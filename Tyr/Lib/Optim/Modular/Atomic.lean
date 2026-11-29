@@ -29,8 +29,8 @@ The dual norm (for gradients) is the nuclear norm:
 Input sensitivity ν = ||W||_σ since ||Wx||₂ ≤ ||W||_σ ||x||₂.
 -/
 
-instance (in_dim out_dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
-    NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
+instance (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim] {d : DType} {dev : Device}
+    [DType.FloatingOrComplex d] : NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
   norm m :=
     let weightNorm := Tensor.spectralNorm m.weight
     match m.bias with
@@ -152,7 +152,8 @@ def forward {vocabSize dim batch seq : Nat}
 
 end Embedding
 
-instance (vocabSize dim : Nat) [DType.FloatingOrComplex dtype] : NormedModule (Embedding vocabSize dim dtype device) where
+instance (vocabSize dim : Nat) [NeZero vocabSize] [DType.FloatingOrComplex dtype] :
+    NormedModule (Embedding vocabSize dim dtype device) where
   norm m := Tyr.Tensor.maxRowNorm m.weight
 
   dualNorm m :=

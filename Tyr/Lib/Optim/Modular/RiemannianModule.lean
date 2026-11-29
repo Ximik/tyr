@@ -22,7 +22,8 @@ structure LocalLinearization (inDim paramDim outDim : Nat) where
 structure LayerStepDiagnostics where
   gradientNorm : Float := 0.0
   factorRank : Nat := 0
-  innerConditionEstimate : Float := 0.0
+  /-- `‖inner‖₂ · ‖inner⁻¹‖₂`; `none` for a rank-0 factor, whose inner matrix is empty. -/
+  innerConditionEstimate : Option Float := none
   residualNorm : Float := 0.0
   updateNorm : Float := 0.0
   deriving Repr
@@ -165,7 +166,9 @@ def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim o
   let stats : LayerStepDiagnostics := {
     gradientNorm := Tensor.l2Norm g
     factorRank := rank
-    innerConditionEstimate := Tensor.spectralNorm inner * Tensor.spectralNorm innerInv
+    innerConditionEstimate :=
+        if h : rank = 0 then none
+        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
     residualNorm := Tensor.l2Norm residual
     updateNorm := Tensor.l2Norm update
   }

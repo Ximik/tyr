@@ -35,27 +35,29 @@ structure Stiefel (n p : Nat) (dtype : DType := .Float32)
   matrix : Tensor ⟨#[n, p], dtype, device⟩
   /-- Orthonormal p-column frames in ℝⁿ require p ≤ n. -/
   tall : p ≤ n
+  /-- A frame has at least one column. -/
+  nonempty : 0 < p
 
 namespace Stiefel
 
 /-- Create a Stiefel element from the first p columns of a random matrix via QR.
     Uses QR decomposition of a random n×p matrix. -/
-def random (n p : Nat) (h : p ≤ n := by decide) : IO (Stiefel n p) := do
+def random (n p : Nat) (h : p ≤ n := by decide) (hp : 0 < p := by decide) : IO (Stiefel n p) := do
   let mat ← Tensor.randn #[n, p]
   -- QR decomposition gives Q with orthonormal columns
   let (Q, _R) := Tensor.qrReduced mat h
-  return ⟨Q, h⟩
+  return ⟨Q, h, hp⟩
 
 /-- Identity element for St(n, n) = O(n) -/
-def identity [DType.ConstantSupported d dev] (n : Nat) : Stiefel n n d dev :=
-  ⟨Tensor.eyeFor d dev, Nat.le_refl _⟩
+def identity [DType.ConstantSupported d dev] (n : Nat) (hn : 0 < n := by decide) : Stiefel n n d dev :=
+  ⟨Tensor.eyeFor d dev, Nat.le_refl _, hn⟩
 
 /-- Project a general matrix to the Stiefel manifold using QR decomposition.
     The Q factor of QR has orthonormal columns. -/
 def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
-    (h : p ≤ n := by decide) : Stiefel n p d dev :=
+    (h : p ≤ n := by decide) (hp : 0 < p := by decide) : Stiefel n p d dev :=
   let (Q, _R) := Tensor.qrReduced mat h
-  ⟨Q, h⟩
+  ⟨Q, h, hp⟩
 
 end Stiefel
 
@@ -108,6 +110,6 @@ instance stiefelManifold (n p : Nat) : DifferentiableManifold (Stiefel n p d dev
   exp X Z :=
     -- QR retraction: R(X, Z) = qr(X + Z).Q
     let (Q, _R) := Tensor.qrReduced (Tensor.add X.matrix Z.vec) X.tall
-    ⟨Q, X.tall⟩
+    ⟨Q, X.tall, X.nonempty⟩
 
 end Tyr.Optim.Manifolds

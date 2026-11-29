@@ -38,26 +38,28 @@ structure Grassmann (n p : Nat) (dtype : DType := .Float32)
   matrix : Tensor ⟨#[n, p], dtype, device⟩
   /-- Orthonormal p-column frames in ℝⁿ require p ≤ n. -/
   tall : p ≤ n
+  /-- A subspace representative has at least one column. -/
+  nonempty : 0 < p
 
 namespace Grassmann
 
 /-- Create a random point on Gr(n, p) via QR decomposition -/
-def random (n p : Nat) (h : p ≤ n := by decide) : IO (Grassmann n p) := do
+def random (n p : Nat) (h : p ≤ n := by decide) (hp : 0 < p := by decide) : IO (Grassmann n p) := do
   let mat ← Tensor.randn #[n, p]
   let (Q, _R) := Tensor.qrReduced mat h
-  return ⟨Q, h⟩
+  return ⟨Q, h, hp⟩
 
 /-- Project a general n×p matrix to Gr(n, p) using QR decomposition -/
 def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
-    (h : p ≤ n := by decide) : Grassmann n p d dev :=
+    (h : p ≤ n := by decide) (hp : 0 < p := by decide) : Grassmann n p d dev :=
   let (Q, _R) := Tensor.qrReduced mat h
-  ⟨Q, h⟩
+  ⟨Q, h, hp⟩
 
 /-- Standard basis subspace: span{e₁, ..., eₚ}
     Created by projecting a simple matrix to get orthonormal columns. -/
-def standard (n p : Nat) (h : p ≤ n := by decide) : Grassmann n p :=
+def standard (n p : Nat) (h : p ≤ n := by decide) (hp : 0 < p := by decide) : Grassmann n p :=
   -- QR of ones matrix gives a valid orthonormal basis
-  project n p (Tensor.ones #[n, p]) h
+  project n p (Tensor.ones #[n, p]) h hp
 
 /-- Compute the projection matrix P = X @ Xᵀ onto the subspace -/
 def projectionMatrix (X : Grassmann n p d dev) : Tensor ⟨#[n, n], d, dev⟩ :=
@@ -156,6 +158,6 @@ instance grassmannManifold (n p : Nat) : DifferentiableManifold (Grassmann n p d
     -- QR-based retraction: R(X, Z) = qr(X + Z).Q
     -- This is a first-order approximation to the geodesic
     let (Q, _R) := Tensor.qrReduced (Tensor.add X.matrix Z.vec) X.tall
-    ⟨Q, X.tall⟩
+    ⟨Q, X.tall, X.nonempty⟩
 
 end Tyr.Optim.Manifolds
