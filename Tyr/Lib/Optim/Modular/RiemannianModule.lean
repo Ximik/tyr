@@ -70,13 +70,11 @@ private def mapRows {rows inDim outDim : Nat} {d : DType} {dev : Device}
     (matrix : Tensor ⟨#[rows, inDim], d, dev⟩)
     (f : Tensor ⟨#[inDim], d, dev⟩ → Tensor ⟨#[outDim], d, dev⟩) :
     Tensor ⟨#[rows, outDim], d, dev⟩ :=
-  let mapped : Array (Tensor ⟨#[outDim], d, dev⟩) := Id.run do
-    let mut acc : Array (Tensor ⟨#[outDim], d, dev⟩) := #[]
-    for h : i in [:rows] do
-      acc := acc.push (f (rowAt matrix ⟨i, h.upper⟩))
-    pure acc
-  let stacked := Tensor.stack1d! mapped
-  Tensor.reshape stacked #[rows, outDim]
+  if h : rows = 0 then
+    Tensor.reshape matrix #[rows, outDim] (by simp [Shape.numel, h])
+  else
+    let mapped := Array.ofFn fun i => f (rowAt matrix i)
+    Tensor.reshape (Tensor.stack1d mapped (by simp only [mapped, Array.size_ofFn]; omega)) #[rows, outDim]
 
 /-- Materialize the dense input Jacobian for debugging/tests. -/
 def materializeA {inDim paramDim outDim : Nat}
@@ -167,7 +165,7 @@ def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim o
   let stats : LayerStepDiagnostics := {
     gradientNorm := Tensor.l2Norm g
     factorRank := rank
-    innerConditionEstimate := Tensor.spectralNorm! inner * Tensor.spectralNorm! innerInv
+    innerConditionEstimate := Tensor.spectralNorm inner * Tensor.spectralNorm innerInv
     residualNorm := Tensor.l2Norm residual
     updateNorm := Tensor.l2Norm update
   }

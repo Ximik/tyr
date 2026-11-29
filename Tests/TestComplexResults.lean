@@ -37,26 +37,31 @@ example (_x : Tensor ⟨#[2, 2], .Float8E4M3FN, .CPU⟩) : True := by
   fail_if_success have _ := Tensor.matrixLog? _x
   trivial
 
+private def checkRowNorms (complex real : DType) [DType.FloatingOrComplex complex] : IO Unit := do
+  let input := diagonal complex
+  let norms := Tensor.rowNorms input
+  LeanTest.assertEqual norms.raw.dtype real
+  LeanTest.assertEqual (← norms.toFloatArray) #[3, 4]
+  LeanTest.assertTrue (norms.raw.device == input.raw.device)
+  LeanTest.assertEqual (Tensor.frobeniusNorm input) 5
+  LeanTest.assertEqual (Tensor.maxRowNorm input) 4
+
 @[test] def testComplexRowNormsAreReal : IO Unit := do
-  for (complex, real) in #[(DType.Complex64, DType.Float32), (.Complex128, .Float64)] do
-    let input := diagonal complex
-    let norms := Tensor.rowNorms! input
-    LeanTest.assertEqual norms.raw.dtype real
-    LeanTest.assertEqual (← norms.toFloatArray) #[3, 4]
-    LeanTest.assertTrue (norms.raw.device == input.raw.device)
-    LeanTest.assertEqual (Tensor.frobeniusNorm! input) 5
-    LeanTest.assertEqual (Tensor.maxRowNorm! input) 4
+  checkRowNorms .Complex64 .Float32
+  checkRowNorms .Complex128 .Float64
+
+private def checkSingularValues (complex real : DType) [DType.FloatingOrComplex complex] : IO Unit := do
+  let input := diagonal complex
+  let values := Tensor.svdvals input
+  LeanTest.assertEqual values.raw.dtype real
+  LeanTest.assertEqual (← values.toFloatArray) #[4, 3]
+  LeanTest.assertTrue (values.raw.device == input.raw.device)
 
 @[test] def testComplexSingularValuesAreReal : IO Unit := do
-  for (complex, real) in #[(DType.Complex64, DType.Float32), (.Complex128, .Float64)] do
-    let input := diagonal complex
-    let values := Tensor.svdvals! input
-    LeanTest.assertEqual values.raw.dtype real
-    LeanTest.assertEqual (← values.toFloatArray) #[4, 3]
-    LeanTest.assertTrue (values.raw.device == input.raw.device)
+  checkSingularValues .Complex64 .Float32
+  checkSingularValues .Complex128 .Float64
 
-@[test] def testComplexSVDKeepsComplexVectorsAndRealValues : IO Unit := do
-  for (complex, real) in #[(DType.Complex64, DType.Float32), (.Complex128, .Float64)] do
+private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : IO Unit := do
     let input := diagonal complex
     let (u, values, vh) := Tensor.svdReduced! input
     LeanTest.assertEqual values.raw.dtype real
@@ -66,8 +71,12 @@ example (_x : Tensor ⟨#[2, 2], .Float8E4M3FN, .CPU⟩) : True := by
     -- Singular values are converted explicitly only when reconstructing a
     -- complex matrix with the same-dtype matrix-multiplication primitive.
     let diagonalValues := (Tensor.diagflat values).castDType complex
-    let reconstructed := Tensor.mm! (Tensor.mm! u diagonalValues) vh
+    let reconstructed := Tensor.mm (Tensor.mm u diagonalValues) vh
     LeanTest.assertEqual (← reconstructed.toFloatArray) #[3, 0, 0, 4]
+
+@[test] def testComplexSVDKeepsComplexVectorsAndRealValues : IO Unit := do
+  checkSVD .Complex64 .Float32
+  checkSVD .Complex128 .Float64
 
 @[test] def testRealMatrixLogRoundtrip : IO Unit := do
   let input := diagonal .Float64

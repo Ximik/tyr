@@ -106,12 +106,16 @@ example {d : DType} [DType.FloatingOrComplex d]
     (input : Tensor ⟨#[2, 2], d, .CPU⟩) : Float :=
   Tensor.spectralNorm input + Tensor.nuclearNorm input
 
+private def checkSingularValueNorms (dtype : DType) [DType.FloatingOrComplex dtype] : IO Unit := do
+  let input := ((Tensor.fromFloatArray #[3, 0, 0, 4]).reshape #[2, 2]).castDType dtype
+  LeanTest.assertEqual (Tensor.spectralNorm input) 4
+  LeanTest.assertEqual (Tensor.nuclearNorm input) 7
+
 @[test] def testSingularValueNormDomains : IO Unit := do
-  let real := (Tensor.fromFloatArray #[3, 0, 0, 4]).reshape #[2, 2]
-  for dtype in #[DType.Float32, .Float64, .Complex64, .Complex128] do
-    let input := real.castDType dtype
-    LeanTest.assertEqual (Tensor.spectralNorm! input) 4
-    LeanTest.assertEqual (Tensor.nuclearNorm! input) 7
+  checkSingularValueNorms .Float32
+  checkSingularValueNorms .Float64
+  checkSingularValueNorms .Complex64
+  checkSingularValueNorms .Complex128
   LeanTest.assertEqual (Tensor.nuclearNorm (Tensor.zeros #[0, 2])) 0
 
 end Tests.OperationContracts

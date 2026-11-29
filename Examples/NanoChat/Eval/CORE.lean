@@ -230,15 +230,15 @@ structure EvalResult where
 /-- Compute per-token losses from model output.
     Returns losses tensor where losses[i] is loss for predicting token i+1 from position i. -/
 def computeLosses {batch seq vocab : Nat} (logits : Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device })
-    (targetIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) : Tensor { shape := #[batch, seq], dtype := .Float32, device := device } :=
+    (targetIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) : Except String (Tensor { shape := #[batch, seq], dtype := .Float32, device := device }) := do
   -- Compute cross-entropy at each position
   -- logits: [batch, seq, vocab], targets: [batch, seq]
   -- Result: [batch, seq] (loss at each position)
   let batchSeq := batch * seq
   let logitsFlat := Tensor.reshape logits #[batchSeq, vocab]
   let targetsFlat := Tensor.reshape targetIds #[batchSeq]
-  let lossesFlat := Tensor.crossEntropyNone! logitsFlat targetsFlat
-  Tensor.reshape lossesFlat #[batch, seq]
+  let lossesFlat ← Tensor.crossEntropyNone? logitsFlat targetsFlat
+  pure (Tensor.reshape lossesFlat #[batch, seq])
 
 /-- Evaluate multiple choice example.
     Returns index of choice with lowest average continuation loss.
@@ -254,7 +254,7 @@ def evaluateMC {batch seq vocab : Nat}
     (batchInfo : BatchInfo)
     (goldIdx : Nat) : IO EvalResult := do
   -- Compute per-position losses: [batch, seq]
-  let losses2d := computeLosses logits targetIds
+  let losses2d ← IO.ofExcept (computeLosses logits targetIds)
 
   -- For each option, compute mean loss over continuation tokens
   let mut meanLosses : Array Float := #[]

@@ -654,7 +654,7 @@ def testQwen3ASRForwardFromMel : IO Unit := do
   let s := Tensor.item (Tensor.sumAll logits)
   LeanTest.assertTrue (Float.isFinite s) "logit sum should be finite"
 
-  let idxs := Tensor.argmax! logits 2
+  let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs #[batch * outSeq]
   let toks ← Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
@@ -728,7 +728,7 @@ def testQwen3ASRForwardFromOutputWav : IO Unit := do
   let s := Tensor.item (Tensor.sumAll logits)
   LeanTest.assertTrue (Float.isFinite s) "logit sum from WAV-derived mel should be finite"
 
-  let idxs := Tensor.argmax! logits 2
+  let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := idxs.reshape #[batch * outSeq]
   let toks ← Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
@@ -813,7 +813,7 @@ def testQwen3ASRForwardForcedAlignerHead : IO Unit := do
   let s := Tensor.item (Tensor.sumAll logits)
   LeanTest.assertTrue (Float.isFinite s) "forced-aligner logits should be finite"
 
-  let idxs := Tensor.argmax! logits 2
+  let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * seq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs #[batch * seq]
   let ids ← Tensor.toUInt64Array flat
   LeanTest.assertTrue (ids.all (fun i => i.toNat < cfg.thinkerConfig.classifyNum))
@@ -1116,7 +1116,9 @@ def testQwen3ASRBFloat16VariableLengthGeneration : IO Unit := do
   LeanTest.assertEqual (← Tensor.toUInt64Array generated.2)
     (← Tensor.toUInt64Array explicit.2)
     "Float32 frontend features produce the same tokens as an explicit BF16 cast"
-  let prefixIds : Tensor { shape := #[2, 6], dtype := .Int64, device := .CPU } := Tensor.slice! generated.2 1 0 6
+  let ⟨hLen⟩ ← if h : 6 ≤ generated.1 then pure (PLift.up h) else throw (IO.userError "generated sequence is shorter than the prompt")
+  let prefixIds : Tensor { shape := #[2, 6], dtype := .Int64, device := .CPU } :=
+    Tensor.slice generated.2 1 0 6 (_bounds := by simp; omega)
   LeanTest.assertEqual (← Tensor.toUInt64Array prefixIds)
     (← Tensor.toUInt64Array ids) "Generation preserves both prompts"
 

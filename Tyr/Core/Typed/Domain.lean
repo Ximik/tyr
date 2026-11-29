@@ -32,6 +32,11 @@ class Mean (dtype : DType) : Prop where
 
 instance {dtype : DType} [h : IsTrue (reluDomain dtype)] : Relu dtype := ⟨h.valid⟩
 instance {dtype : DType} [h : IsTrue (orderedDomain dtype)] : Ordered dtype := ⟨h.valid⟩
+
+/-- Validate a runtime-selected dtype before using ordering operations. -/
+def ordered? (dtype : DType) : Except String (PLift (Ordered dtype)) :=
+  if valid : orderedDomain dtype = true then .ok ⟨⟨valid⟩⟩
+  else .error s!"Expected an ordered dtype, got {dtype}"
 instance {dtype : DType} [h : IsTrue (meanDomain dtype)] : Mean dtype := ⟨h.valid⟩
 
 instance {dtype : DType} [h : RealFloating dtype] : Relu dtype := by

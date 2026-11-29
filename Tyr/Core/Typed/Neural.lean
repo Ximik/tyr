@@ -16,22 +16,15 @@ def copyInto {s : Shape} {d : DType} {dstDevice srcDevice : Device}
   let raw ← RawTensor.copyInto dst.raw src.raw
   pure (Tensor.ofRaw! raw)
 
-def castDType! {σ : StaticSpec} (t : Tensor σ) (dtype : DType) : Tensor (σ.withDType dtype) :=
-  Tensor.ofRaw! (RawTensor.castDType t.raw dtype)
-
 /-- Cast to `dtype`. A conversion the backend does not implement aborts; no value
 can make a supported conversion fail. -/
 def castDType {σ : StaticSpec} (t : Tensor σ) (dtype : DType) : Tensor (σ.withDType dtype) :=
-  castDType! t dtype
-
-def castLike! {σ τ : StaticSpec} (_reference : Tensor τ) (t : Tensor σ) :
-    Tensor (σ.withDType τ.dtype) :=
-  castDType! t τ.dtype
+  Tensor.ofRaw! (RawTensor.castDType t.raw dtype)
 
 /-- Cast `t` to the reference's dtype, preserving its shape and placement. -/
-def castLike {σ τ : StaticSpec} (reference : Tensor τ) (t : Tensor σ) :
+def castLike {σ τ : StaticSpec} (_reference : Tensor τ) (t : Tensor σ) :
     Tensor (σ.withDType τ.dtype) :=
-  castLike! reference t
+  castDType t τ.dtype
 
 /-- RMS normalization over the last axis, accumulated in Float32, with the output dtype indexed. -/
 def rmsNorm {σ : StaticSpec} (x : Tensor σ) (eps : Float := 1e-6)
@@ -70,50 +63,23 @@ def catMany! {d : DType} {dev : Device}
 def arange (stop : Nat) : Tensor { shape := #[stop], dtype := .Int64, device := .CPU } :=
   Tensor.ofRaw! (RawTensor.arange 0 stop 1)
 
-def sin! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.sin! t.raw)
-
 def sin {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  sin! t
-
-def cos! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.cos! t.raw)
+  Tensor.ofRaw! (RawTensor.sin! t.raw)
 
 def cos {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  cos! t
-
-def elu! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.elu! t.raw)
+  Tensor.ofRaw! (RawTensor.cos! t.raw)
 
 def elu {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
-  elu! t
+  Tensor.ofRaw! (RawTensor.elu! t.raw)
 
-
-/-- Mean for floating or complex checkpoint tensors; invalid axes, integral
-inputs and missing kernels are recoverable errors. -/
-def meanDim! {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (keepdim : Bool := false) :
-    Tensor (σ.withShape (Shape.reduce σ.shape dim keepdim)) :=
-  Tensor.ofRaw! (RawTensor.mean! t.raw (some #[dim]) keepdim)
 
 def meanDim {σ : StaticSpec} [DType.Mean σ.dtype] (t : Tensor σ) (dim : Nat) (keepdim : Bool := false)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) :
     Tensor (σ.withShape (Shape.reduce σ.shape dim keepdim)) :=
-  meanDim! t dim keepdim
-
-def conv2dBias! {batch cin cout height width kh kw : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, cin, height, width], d, dev⟩)
-    (weight : Tensor ⟨#[cout, cin, kh, kw], d, dev⟩)
-    (bias : Tensor ⟨#[cout], d, dev⟩)
-    (stride : Nat × Nat := (1, 1)) (padding : Nat × Nat := (0, 0))
-    (dilation : Nat × Nat := (1, 1)) :
-    Tensor ⟨#[batch, cout,
-      Shape.convLength height kh stride.1 padding.1 dilation.1,
-      Shape.convLength width kw stride.2 padding.2 dilation.2], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.conv2dBias! input.raw weight.raw bias.raw
-    #[stride.1, stride.2] #[padding.1, padding.2] #[dilation.1, dilation.2])
+  Tensor.ofRaw! (RawTensor.mean! t.raw (some #[dim]) keepdim)
 
 /-- Biased two-dimensional convolution; parameters are (height, width) pairs. -/
 def conv2dBias {batch cin cout height width kh kw : Nat} {d : DType} {dev : Device}
@@ -128,7 +94,8 @@ def conv2dBias {batch cin cout height width kh kw : Nat} {d : DType} {dev : Devi
     Tensor ⟨#[batch, cout,
       Shape.convLength height kh stride.1 padding.1 dilation.1,
       Shape.convLength width kw stride.2 padding.2 dilation.2], d, dev⟩ :=
-  conv2dBias! input weight bias stride padding dilation
+  Tensor.ofRaw! (RawTensor.conv2dBias! input.raw weight.raw bias.raw
+    #[stride.1, stride.2] #[padding.1, padding.2] #[dilation.1, dilation.2])
 
 def splitHeads {batch seq heads dim : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[batch, seq, heads, dim], d, dev⟩) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
@@ -168,16 +135,11 @@ macro "attention_heads" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | exact Or.inr ⟨rfl, by assumption⟩)
 
-def attention! {batch heads seq dim : Nat} {d : DType} {dev : Device}
-    (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
-    (causal : Bool := true) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attention! q.raw k.raw v.raw causal)
-
 /-- Zero-dropout attention. -/
 def attention {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (causal : Bool := true) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  attention! q k v causal
+  Tensor.ofRaw! (RawTensor.attention! q.raw k.raw v.raw causal)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device}
@@ -188,12 +150,6 @@ def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device}
     q.raw k.raw v.raw effective causal
   pure (Tensor.ofRaw! raw)
 
-def attentionGQA! {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
-    (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
-    (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
-
 /-- Zero-dropout grouped-query attention. -/
 def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
@@ -201,7 +157,7 @@ def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} 
     (causal : Bool := true) (gqa : Bool := false)
     (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  attentionGQA! q k v causal gqa
+  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
@@ -213,13 +169,6 @@ def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device
     q.raw k.raw v.raw effective causal gqa
   pure (Tensor.ofRaw! raw)
 
-def attentionGQAMask! {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device}
-    (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
-    (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQAMask! q.raw k.raw v.raw mask.raw causal gqa)
-
 /-- Zero-dropout grouped-query attention with a key padding mask. -/
 def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
@@ -228,7 +177,7 @@ def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : D
     (causal : Bool := true) (gqa : Bool := false)
     (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  attentionGQAMask! q k v mask causal gqa
+  Tensor.ofRaw! (RawTensor.attentionGQAMask! q.raw k.raw v.raw mask.raw causal gqa)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device}
@@ -264,12 +213,6 @@ def maskedScatter {s sourceShape : Shape} {d : DType} {dev : Device}
     (source : Tensor ⟨sourceShape, d, dev⟩) : Tensor ⟨s, d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.maskedScatter input.raw mask.raw source.raw)
 
-def attentionGQAQKV! {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device}
-    (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
-    (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
-    (causal : Bool := false) (gqa : Bool := false) : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
-
 /-- Zero-dropout grouped-query attention with separate query and key/value lengths. -/
 def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
@@ -277,7 +220,7 @@ def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev 
     (causal : Bool := false) (gqa : Bool := false)
     (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
     Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
-  attentionGQAQKV! q k v causal gqa
+  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device}
@@ -328,45 +271,29 @@ instance (n nFft hopLength winLength : Nat) (center : Bool) :
     Decidable (StftValid n nFft hopLength winLength center) := by
   unfold StftValid; infer_instance
 
-def stft! {n winLength : Nat} {dev : Device} (input : Tensor { shape := #[n], dtype := .Float32, device := dev }) (nFft hopLength : Nat)
-    (window : Tensor { shape := #[winLength], dtype := .Float32, device := dev }) (center : Bool := true) (normalized : Bool := false) :
-    Tensor { shape := #[nFft / 2 + 1, stftFrames n nFft hopLength center, 2], dtype := .Float32, device := dev } :=
-  Tensor.ofRaw! (RawTensor.stft input.raw nFft hopLength winLength window.raw center normalized)
-
 /-- One-sided STFT with real and imaginary parts packed in the last axis. -/
 def stft {n winLength : Nat} {dev : Device} (input : Tensor { shape := #[n], dtype := .Float32, device := dev }) (nFft hopLength : Nat)
     (window : Tensor { shape := #[winLength], dtype := .Float32, device := dev }) (center : Bool := true) (normalized : Bool := false)
     (_valid : StftValid n nFft hopLength winLength center := by
       first | exact of_decide_eq_true rfl | (simp only [StftValid] <;> omega)) :
     Tensor { shape := #[nFft / 2 + 1, stftFrames n nFft hopLength center, 2], dtype := .Float32, device := dev } :=
-  stft! input nFft hopLength window center normalized
-
-def log10! {σ : StaticSpec} (input : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.log10! input.raw)
+  Tensor.ofRaw! (RawTensor.stft input.raw nFft hopLength winLength window.raw center normalized)
 
 def log10 {σ : StaticSpec} (input : Tensor σ)
     (_inexact : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  log10! input
+  Tensor.ofRaw! (RawTensor.log10! input.raw)
 
 
 def saveWav {σ : StaticSpec} (input : Tensor σ) (path : String) (sampleRate : Nat := 24000) : IO Unit :=
   RawTensor.saveWav input.raw path sampleRate
 
-def lt! {s : Shape} {d : DType} {dev : Device} (a b : Tensor ⟨s, d, dev⟩) :
+def lt {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.lt! a.raw b.raw)
 
-def lt {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
-    Tensor ⟨s, .Bool, dev⟩ :=
-  lt! a b
-
-def ge! {s : Shape} {d : DType} {dev : Device} (a b : Tensor ⟨s, d, dev⟩) :
-    Tensor ⟨s, .Bool, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.ge! a.raw b.raw)
-
 def ge {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
-  ge! a b
+  Tensor.ofRaw! (RawTensor.ge! a.raw b.raw)
 def ltScalar {s : Shape} {d : DType} {dev : Device} (input : Tensor ⟨s, d, dev⟩) (value : Float) :
     Tensor ⟨s, .Bool, dev⟩ := Tensor.ofRaw! (RawTensor.ltScalar input.raw value)
 def maskedFill {s : Shape} {d : DType} {dev : Device}
@@ -385,14 +312,6 @@ macro "conv_groups" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | (refine ⟨?_, ?_, ?_⟩ <;> first | omega | assumption))
 
-def conv1dGroups! {batch cin cout cinPerGroup length kernel : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, cin, length], d, dev⟩)
-    (weight : Tensor ⟨#[cout, cinPerGroup, kernel], d, dev⟩) (bias : Tensor ⟨#[cout], d, dev⟩)
-    (stride : Nat := 1) (padding : Nat := 0) (dilation : Nat := 1) (groups : Nat := 1) :
-    Tensor ⟨#[batch, cout, Shape.convLength length kernel stride padding dilation], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.conv1dGroups! input.raw weight.raw bias.raw
-    stride padding dilation groups)
-
 /-- Grouped biased one-dimensional convolution. -/
 def conv1dGroups {batch cin cout cinPerGroup length kernel : Nat} {d : DType} {dev : Device}
     [DType.FloatingOrComplex d]
@@ -402,7 +321,8 @@ def conv1dGroups {batch cin cout cinPerGroup length kernel : Nat} {d : DType} {d
     (_valid : ConvValid length kernel stride padding dilation := by conv_valid)
     (_groups : ConvGroups cin cinPerGroup cout groups := by conv_groups) :
     Tensor ⟨#[batch, cout, Shape.convLength length kernel stride padding dilation], d, dev⟩ :=
-  conv1dGroups! input weight bias stride padding dilation groups
+  Tensor.ofRaw! (RawTensor.conv1dGroups! input.raw weight.raw bias.raw
+    stride padding dilation groups)
 
 /-- Positive stride, dilation, kernel and input length; output padding below the
 stride or dilation; and padding that leaves a nonempty output. -/
@@ -415,15 +335,6 @@ instance (length kernel stride padding outputPadding dilation : Nat) :
     Decidable (ConvTransposeValid length kernel stride padding outputPadding dilation) := by
   unfold ConvTransposeValid; infer_instance
 
-def convTranspose1d! {batch cin cout length kernel : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, cin, length], d, dev⟩)
-    (weight : Tensor ⟨#[cin, cout, kernel], d, dev⟩) (bias : Tensor ⟨#[cout], d, dev⟩)
-    (stride : Nat := 1) (padding : Nat := 0) (outputPadding : Nat := 0) (dilation : Nat := 1) :
-    Tensor ⟨#[batch, cout,
-      Shape.convTransposeLength length kernel stride padding outputPadding dilation], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.convTranspose1d! input.raw weight.raw bias.raw
-    stride padding outputPadding dilation)
-
 /-- Biased one-dimensional transposed convolution. -/
 def convTranspose1d {batch cin cout length kernel : Nat} {d : DType} {dev : Device}
     [DType.FloatingOrComplex d]
@@ -434,13 +345,8 @@ def convTranspose1d {batch cin cout length kernel : Nat} {d : DType} {dev : Devi
       exact of_decide_eq_true rfl) :
     Tensor ⟨#[batch, cout,
       Shape.convTransposeLength length kernel stride padding outputPadding dilation], d, dev⟩ :=
-  convTranspose1d! input weight bias stride padding outputPadding dilation
-
-def attentionWindow! {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
-    (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
-    (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false) (window : Nat := 0) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionWindow! q.raw k.raw v.raw causal gqa window)
+  Tensor.ofRaw! (RawTensor.convTranspose1d! input.raw weight.raw bias.raw
+    stride padding outputPadding dilation)
 
 /-- Zero-dropout sliding-window attention. -/
 def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -449,7 +355,7 @@ def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Devic
     (causal : Bool := true) (gqa : Bool := false) (window : Nat := 0)
     (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  attentionWindow! q k v causal gqa window
+  Tensor.ofRaw! (RawTensor.attentionWindow! q.raw k.raw v.raw causal gqa window)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
@@ -461,12 +367,9 @@ def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Dev
     q.raw k.raw v.raw effective causal gqa window
   pure (Tensor.ofRaw! raw)
 
-def log! {σ : StaticSpec} (input : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.log! input.raw)
-
 def log {σ : StaticSpec} (input : Tensor σ)
     (_inexact : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  log! input
+  Tensor.ofRaw! (RawTensor.log! input.raw)
 
 
 /-- Clip the parameter's accumulated gradient in place, returning its pre-clip norm. -/
@@ -512,28 +415,12 @@ def loadU16Bin (count : Nat) (path : String) : IO (Tensor { shape := #[count], d
 def linspace (start stop : Float) (count : Nat) : Tensor { shape := #[count], dtype := .Float32, device := .CPU } :=
   Tensor.ofRaw! (RawTensor.linspace start stop count false)
 
-/-- Reduce the last axis, preserving the actual input dtype, without precondition
-checks; libtorch rejects an unordered dtype or an empty axis and the process aborts. -/
-def maxLast3d! {batch seq vocab : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, seq, vocab], d, dev⟩) :
-    Tensor ⟨#[batch, seq], d, dev⟩ × Tensor ⟨#[batch, seq], .Int64, dev⟩ :=
-  let (values, indices) := RawTensor.maxLast3d! input.raw 2
-  (Tensor.ofRaw! values, Tensor.ofRaw! indices)
-
 /-- Reduce a nonempty last axis of an ordered tensor. -/
 def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered d]
     (input : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
     (_nonempty : 0 < vocab := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[batch, seq], d, dev⟩ × Tensor ⟨#[batch, seq], .Int64, dev⟩ :=
-  maxLast3d! input
-
-/-- Select the largest `k` entries per row, preserving the actual input dtype,
-without precondition checks; libtorch rejects an unordered dtype or `k` above the
-row width and the process aborts. -/
-def topKLast2d! {rows cols : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[rows, cols], d, dev⟩) (k : Nat) :
-    Tensor ⟨#[rows, k], d, dev⟩ × Tensor ⟨#[rows, k], .Int64, dev⟩ :=
-  let (values, indices) := RawTensor.topKLast2d! input.raw k 1
+  let (values, indices) := RawTensor.maxLast3d! input.raw 2
   (Tensor.ofRaw! values, Tensor.ofRaw! indices)
 
 /-- Select the largest `k` entries of ordered rows with sufficient width. -/
@@ -541,7 +428,8 @@ def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d]
     (input : Tensor ⟨#[rows, cols], d, dev⟩) (k : Nat)
     (_range : k ≤ cols := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[rows, k], d, dev⟩ × Tensor ⟨#[rows, k], .Int64, dev⟩ :=
-  topKLast2d! input k
+  let (values, indices) := RawTensor.topKLast2d! input.raw k 1
+  (Tensor.ofRaw! values, Tensor.ofRaw! indices)
 
 /-- Length of the end-exclusive range from `start` to `stop` by `step`. -/
 def rangeLength (start stop step : Nat) : Nat :=

@@ -59,9 +59,9 @@ private partial def run [DType.RealFloating dtype] {cap len : Nat}
       if steps == 1 then pure (tokens, logits)
       else run m cross hcap caches' [next] (steps - 1) choose tokens logits
 
-private def argmaxToken {vocab : Nat}
+private def argmaxToken {vocab : Nat} (hVocab : 0 < vocab)
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] }) : IO Nat := do
-  let ids ← (Tensor.argmax! (Tensor.castDType logits .Float32) 1).toUInt64Array
+  let ids ← (Tensor.argmax (Tensor.castDType logits .Float32) 1 (_nonempty := by simpa using hVocab)).toUInt64Array
   match ids[0]? with
   | some id => pure id.toNat
   | none => throw <| IO.userError "argmax of an empty row"
@@ -103,7 +103,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     throw <| IO.userError "empty decoder prompt"
   let fresh := model.initLayerKVCaches (batch := 1) cap device hpos
   let (tokens, _) ← run model cross hcap fresh request.prompt.toList request.max_new_tokens
-    (fun _ logits => argmaxToken logits) #[] #[]
+    (fun _ logits => argmaxToken cfg.vocabSizePos logits) #[] #[]
   let steps := request.forced.size
   let (_, forcedLogits) ← run model cross hcap fresh request.prompt.toList steps
     (fun index _ => pure (request.forced.getD index 0)) #[] #[]

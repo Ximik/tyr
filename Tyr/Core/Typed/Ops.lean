@@ -90,64 +90,37 @@ def to {σ : StaticSpec} (t : Tensor σ) (device : Device) :
 def requiresGrad {σ : StaticSpec} (t : Tensor σ) : Bool :=
   RawTensor.requiresGrad t.raw
 
-def item! {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩) : Float :=
-  RawTensor.item t.raw
-
 /-- Read a real or Boolean scalar as a host Float. -/
 def item {d : DType} {dev : Device} [DType.Ordered d] (t : Tensor ⟨#[], d, dev⟩) : Float :=
-  item! t
-
-/-- Euclidean norm of an indexed vector. -/
-def l2Norm! {n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[n], d, dev⟩) : Float :=
-  RawTensor.l2Norm! t.raw
+  RawTensor.item t.raw
 
 def l2Norm {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[n], d, dev⟩) : Float :=
-  l2Norm! t
-
-def maximum! {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) : Tensor ⟨s, result, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.maximum! a.raw b.raw)
+  RawTensor.l2Norm! t.raw
 
 def maximum {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result] [DType.Ordered l] [DType.Ordered r]
     (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) : Tensor ⟨s, result, dev⟩ :=
-  maximum! a b
+  Tensor.ofRaw! (RawTensor.maximum! a.raw b.raw)
 
 /-- Diagonal of a square matrix, retaining dtype and device. -/
 def diag {n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.diag t.raw)
 
-/-- Frobenius norm of an indexed matrix. -/
-def frobeniusNorm! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  RawTensor.frobeniusNorm! t.raw
-
 def frobeniusNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  frobeniusNorm! t
-
-def rowNorms! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m], d.realResult, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.rowNorms! t.raw)
+  RawTensor.frobeniusNorm! t.raw
 
 /-- Row norms are real, including for a complex input matrix. -/
 def rowNorms {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m], d.realResult, dev⟩ :=
-  rowNorms! t
-
-/-- Maximum Euclidean row norm of a matrix. -/
-def maxRowNorm! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  RawTensor.maxRowNorm! t.raw
+  Tensor.ofRaw! (RawTensor.rowNorms! t.raw)
 
 def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩)
     (_rows : 0 < m := by first | exact of_decide_eq_true rfl | omega) : Float :=
-  maxRowNorm! t
+  RawTensor.maxRowNorm! t.raw
 
 /-- Apply dropout while retaining shape, dtype and device. -/
 def dropout {σ : StaticSpec} (t : Tensor σ) (p : Float) (training : Bool := true) :
@@ -238,14 +211,10 @@ def svdReduced? {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex 
   let (u, s, vh) ← RawTensor.svd? t.raw
   return (Tensor.ofRaw! u, Tensor.ofRaw! s, Tensor.ofRaw! vh)
 
-def svdvals! {n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n], d.realResult, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.svdvals! t.raw)
-
 /-- Real singular values of a square matrix in descending order. -/
 def svdvals {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n], d.realResult, dev⟩ :=
-  svdvals! t
+  Tensor.ofRaw! (RawTensor.svdvals! t.raw)
 
 /-- Diagonal matrix built from a vector, retaining dtype and device. -/
 def diagflat {n : Nat} {d : DType} {dev : Device}
@@ -259,24 +228,16 @@ macro "numel_pos" : tactic => `(tactic| first
   | omega
   | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> omega))
 
-def spectralNorm! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  RawTensor.spectralNorm! t.raw
-
 /-- Largest singular value of a nonempty floating or complex matrix. -/
 def spectralNorm {m n : Nat} {d : DType} {dev : Device}
     [DType.FloatingOrComplex d] (t : Tensor ⟨#[m, n], d, dev⟩)
     (_nonempty : 0 < Shape.numel #[m, n] := by numel_pos) : Float :=
-  spectralNorm! t
-
-def nuclearNorm! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  RawTensor.nuclearNorm! t.raw
+  RawTensor.spectralNorm! t.raw
 
 /-- Sum of the singular values of a floating or complex matrix. -/
 def nuclearNorm {m n : Nat} {d : DType} {dev : Device}
     [DType.FloatingOrComplex d] (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  nuclearNorm! t
+  RawTensor.nuclearNorm! t.raw
 
 /-! ## Casts -/
 
@@ -296,53 +257,29 @@ that dtype to a successful `promote?` result; unsupported pairs have no
 instance. This witnesses dtype inference, not backend kernel availability.
 -/
 
-def add! {s : Shape} {l r result : DType} {dev : Device}
+def add {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result]
     (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
     Tensor ⟨s, result, dev⟩ :=
   Tensor.ofRaw! (RawTensor.add! a.raw b.raw)
 
-def add {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
-    Tensor ⟨s, result, dev⟩ :=
-  add! a b
-
-def sub! {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
-    Tensor ⟨s, result, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.sub! a.raw b.raw)
-
 def sub {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result] [DType.NonBool l] [DType.NonBool r]
     (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
     Tensor ⟨s, result, dev⟩ :=
-  sub! a b
-
-def mul! {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
-    Tensor ⟨s, result, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.mul! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.sub! a.raw b.raw)
 
 def mul {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result]
     (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
     Tensor ⟨s, result, dev⟩ :=
-  mul! a b
-
-def div! {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
-    Tensor ⟨s, result.atLeastFloat, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.div! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.mul! a.raw b.raw)
 
 def div {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result]
     (a : Tensor ⟨s, l, dev⟩) (b : Tensor ⟨s, r, dev⟩) :
     Tensor ⟨s, result.atLeastFloat, dev⟩ :=
-  div! a b
+  Tensor.ofRaw! (RawTensor.div! a.raw b.raw)
 
 instance {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result] :
@@ -373,45 +310,25 @@ instance {σ : StaticSpec} [DType.Promotes σ.dtype σ.dtype σ.dtype] : Mul (Te
 
 /-! ## Scalar arithmetic (host Float uses the Float32 default category) -/
 
-def addScalar! {σ : StaticSpec} {result : DType}
-    [DType.ScalarPromotes σ.dtype .Float32 result] (t : Tensor σ) (value : Float) :
-    Tensor (σ.withDType result) :=
-  Tensor.ofRaw! (RawTensor.addScalar! t.raw value)
-
 def addScalar {σ : StaticSpec} {result : DType}
     [DType.ScalarPromotes σ.dtype .Float32 result]
     (t : Tensor σ) (value : Float) : Tensor (σ.withDType result) :=
-  addScalar! t value
-
-def subScalar! {σ : StaticSpec} {result : DType}
-    [DType.ScalarPromotes σ.dtype .Float32 result] (t : Tensor σ) (value : Float) :
-    Tensor (σ.withDType result) :=
-  Tensor.ofRaw! (RawTensor.subScalar! t.raw value)
+  Tensor.ofRaw! (RawTensor.addScalar! t.raw value)
 
 def subScalar {σ : StaticSpec} {result : DType}
     [DType.ScalarPromotes σ.dtype .Float32 result] [DType.NonBool σ.dtype]
     (t : Tensor σ) (value : Float) : Tensor (σ.withDType result) :=
-  subScalar! t value
-
-def mulScalar! {σ : StaticSpec} {result : DType}
-    [DType.ScalarPromotes σ.dtype .Float32 result] (t : Tensor σ) (value : Float) :
-    Tensor (σ.withDType result) :=
-  Tensor.ofRaw! (RawTensor.mulScalar! t.raw value)
+  Tensor.ofRaw! (RawTensor.subScalar! t.raw value)
 
 def mulScalar {σ : StaticSpec} {result : DType}
     [DType.ScalarPromotes σ.dtype .Float32 result]
     (t : Tensor σ) (value : Float) : Tensor (σ.withDType result) :=
-  mulScalar! t value
-
-def divScalar! {σ : StaticSpec} {result : DType}
-    [DType.ScalarPromotes σ.dtype .Float32 result] (t : Tensor σ) (value : Float) :
-    Tensor (σ.withDType result) :=
-  Tensor.ofRaw! (RawTensor.divScalar! t.raw value)
+  Tensor.ofRaw! (RawTensor.mulScalar! t.raw value)
 
 def divScalar {σ : StaticSpec} {result : DType}
     [DType.ScalarPromotes σ.dtype .Float32 result]
     (t : Tensor σ) (value : Float) : Tensor (σ.withDType result) :=
-  divScalar! t value
+  Tensor.ofRaw! (RawTensor.divScalar! t.raw value)
 
 instance {σ : StaticSpec} {result : DType} [DType.ScalarPromotes σ.dtype .Float32 result] :
     HAdd (Tensor σ) Float (Tensor (σ.withDType result)) := ⟨addScalar⟩
@@ -434,102 +351,61 @@ def clampFloat {σ : StaticSpec} {result : DType}
 
 /-! ## Elementwise unary -/
 
-def relu! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
+def relu {σ : StaticSpec} [DType.Relu σ.dtype] (t : Tensor σ) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.relu! t.raw)
 
-def relu {σ : StaticSpec} [DType.Relu σ.dtype] (t : Tensor σ) : Tensor σ :=
-  relu! t
-
-def abs! {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType σ.dtype.absResult) :=
-  Tensor.ofRaw! (RawTensor.abs! t.raw)
-
 def abs {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType σ.dtype.absResult) :=
-  abs! t
+  Tensor.ofRaw! (RawTensor.abs! t.raw)
 
 /-! ## Dtype-preserving unary math
 
 Complex-capable operations accept inexact dtypes. Real-only activations use
-standard real floating dtypes. The `!` variants omit the domain requirement;
-libtorch rejects an unsupported dtype and the process aborts with its error.
-Integer-to-floating promotion is not hidden behind a preserving index. -/
-
-def exp! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.exp! t.raw)
+standard real floating dtypes. Integer-to-floating promotion is not hidden behind a preserving index. -/
 
 def exp {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  exp! t
-
-def sqrt! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.sqrt! t.raw)
+  Tensor.ofRaw! (RawTensor.exp! t.raw)
 
 def sqrt {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  sqrt! t
-
-def rsqrt! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.rsqrt! t.raw)
+  Tensor.ofRaw! (RawTensor.sqrt! t.raw)
 
 def rsqrt {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  rsqrt! t
-
-def sigmoid! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.sigmoid! t.raw)
+  Tensor.ofRaw! (RawTensor.rsqrt! t.raw)
 
 def sigmoid {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  sigmoid! t
-
-def tanh! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.tanh! t.raw)
+  Tensor.ofRaw! (RawTensor.sigmoid! t.raw)
 
 def tanh {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  tanh! t
-
-def atan! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.atan! t.raw)
+  Tensor.ofRaw! (RawTensor.tanh! t.raw)
 
 def atan {σ : StaticSpec} (t : Tensor σ)
     (_inexact : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  atan! t
-
-def gelu! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.gelu! t.raw)
+  Tensor.ofRaw! (RawTensor.atan! t.raw)
 
 def gelu {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
-  gelu! t
-
-def geluTanh! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.geluTanh! t.raw)
+  Tensor.ofRaw! (RawTensor.gelu! t.raw)
 
 def geluTanh {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
-  geluTanh! t
-
-def silu! {σ : StaticSpec} (t : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.silu! t.raw)
+  Tensor.ofRaw! (RawTensor.geluTanh! t.raw)
 
 def silu {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
-  silu! t
-
-def pow! {σ : StaticSpec} (t : Tensor σ) (exponent : Float) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.pow! t.raw exponent)
+  Tensor.ofRaw! (RawTensor.silu! t.raw)
 
 def pow {σ : StaticSpec} (t : Tensor σ) (exponent : Float)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
-  pow! t exponent
-
-def softmax! {σ : StaticSpec} (t : Tensor σ) (dim : Nat := σ.shape.size - 1) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.softmax! t.raw dim)
+  Tensor.ofRaw! (RawTensor.pow! t.raw exponent)
 
 def softmax {σ : StaticSpec} (t : Tensor σ) (dim : Nat := σ.shape.size - 1)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) : Tensor σ :=
-  softmax! t dim
+  Tensor.ofRaw! (RawTensor.softmax! t.raw dim)
 
 /-! ## Matmul family (operands must share dtype and device) -/
 
@@ -539,11 +415,6 @@ private def checkMatrixOperands {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor
     Except String Unit := do
   DType.expectedEq a.raw.dtype b.raw.dtype
   Tensor.checkSameDevice a b
-
-def matmul! {s1 s2 : Shape} {d : DType} {dev : Device}
-    (a : Tensor ⟨s1, d, dev⟩) (b : Tensor ⟨s2, d, dev⟩) :
-    Tensor ⟨Shape.matmul s1 s2, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.matmul! a.raw b.raw)
 
 /-- Discharges `Shape.MatmulCompatible` for shapes with symbolic dimensions, including
     broadcast batch axes; fails hard on incompatible shapes. -/
@@ -556,69 +427,38 @@ def matmul {s1 s2 : Shape} {d : DType} {dev : Device} [DType.FloatingOrComplex d
     (a : Tensor ⟨s1, d, dev⟩) (b : Tensor ⟨s2, d, dev⟩)
     (_h : Shape.MatmulCompatible s1 s2 := by matmul_shape) :
     Tensor ⟨Shape.matmul s1 s2, d, dev⟩ :=
-  matmul! a b
-
-def mm! {m k n : Nat} {d : DType} {dev : Device}
-    (a : Tensor ⟨#[m, k], d, dev⟩) (b : Tensor ⟨#[k, n], d, dev⟩) :
-    Tensor ⟨#[m, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.mm! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.matmul! a.raw b.raw)
 
 def mm {m k n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (a : Tensor ⟨#[m, k], d, dev⟩) (b : Tensor ⟨#[k, n], d, dev⟩) :
     Tensor ⟨#[m, n], d, dev⟩ :=
-  mm! a b
-
-def linear! {m n b : Nat} {d : DType} {dev : Device}
-    (x : Tensor ⟨#[b, m], d, dev⟩) (weight : Tensor ⟨#[n, m], d, dev⟩) :
-    Tensor ⟨#[b, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.linear! x.raw weight.raw)
+  Tensor.ofRaw! (RawTensor.mm! a.raw b.raw)
 
 def linear {m n b : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (x : Tensor ⟨#[b, m], d, dev⟩) (weight : Tensor ⟨#[n, m], d, dev⟩) :
     Tensor ⟨#[b, n], d, dev⟩ :=
-  linear! x weight
-
-def linear3d! {batch seq inDim outDim : Nat} {d : DType} {dev : Device}
-    (x : Tensor ⟨#[batch, seq, inDim], d, dev⟩)
-    (weight : Tensor ⟨#[outDim, inDim], d, dev⟩) :
-    Tensor ⟨#[batch, seq, outDim], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.linear! x.raw weight.raw)
 
 def linear3d {batch seq inDim outDim : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (x : Tensor ⟨#[batch, seq, inDim], d, dev⟩)
     (weight : Tensor ⟨#[outDim, inDim], d, dev⟩) :
     Tensor ⟨#[batch, seq, outDim], d, dev⟩ :=
-  linear3d! x weight
-
-def matmul3d! {batch seq k n : Nat} {d : DType} {dev : Device}
-    (a : Tensor ⟨#[batch, seq, k], d, dev⟩) (b : Tensor ⟨#[k, n], d, dev⟩) :
-    Tensor ⟨#[batch, seq, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.matmul! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.linear! x.raw weight.raw)
 
 def matmul3d {batch seq k n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (a : Tensor ⟨#[batch, seq, k], d, dev⟩) (b : Tensor ⟨#[k, n], d, dev⟩) :
     Tensor ⟨#[batch, seq, n], d, dev⟩ :=
-  matmul3d! a b
-
-def bmm! {b m k n : Nat} {d : DType} {dev : Device}
-    (a : Tensor ⟨#[b, m, k], d, dev⟩) (x : Tensor ⟨#[b, k, n], d, dev⟩) :
-    Tensor ⟨#[b, m, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.bmm! a.raw x.raw)
+  Tensor.ofRaw! (RawTensor.matmul! a.raw b.raw)
 
 def bmm {b m k n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (a : Tensor ⟨#[b, m, k], d, dev⟩) (x : Tensor ⟨#[b, k, n], d, dev⟩) :
     Tensor ⟨#[b, m, n], d, dev⟩ :=
-  bmm! a x
-
-def bmm4d! {b h m k n : Nat} {d : DType} {dev : Device}
-    (a : Tensor ⟨#[b, h, m, k], d, dev⟩) (x : Tensor ⟨#[b, h, k, n], d, dev⟩) :
-    Tensor ⟨#[b, h, m, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.matmul! a.raw x.raw)
+  Tensor.ofRaw! (RawTensor.bmm! a.raw x.raw)
 
 def bmm4d {b h m k n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (a : Tensor ⟨#[b, h, m, k], d, dev⟩) (x : Tensor ⟨#[b, h, k, n], d, dev⟩) :
     Tensor ⟨#[b, h, m, n], d, dev⟩ :=
-  bmm4d! a x
+  Tensor.ofRaw! (RawTensor.matmul! a.raw x.raw)
 
 /-! ## Broadcasting elementwise ops
 
@@ -635,11 +475,6 @@ macro "broadcast_compatible" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | (simp [List.range_succ] <;> fail "shapes do not broadcast"))
 
-def addB! {σ₁ σ₂ : StaticSpec} {result : DType}
-    [TensorSpec.Promotes σ₁.toTensorSpec σ₂.toTensorSpec result]
-    (a : Tensor σ₁) (b : Tensor σ₂) : Tensor (σ₁.pointwise σ₂) :=
-  Tensor.ofRaw! (RawTensor.add! a.raw b.raw)
-
 /-- Broadcasting elementwise addition (`a +ᵇ b`). -/
 def addB {σ₁ σ₂ : StaticSpec} {result : DType}
     [Device.SameDeviceCompatible σ₁.device σ₂.device]
@@ -647,12 +482,7 @@ def addB {σ₁ σ₂ : StaticSpec} {result : DType}
     (a : Tensor σ₁) (b : Tensor σ₂)
     (_h : Shape.BroadcastCompatible σ₁.shape σ₂.shape := by broadcast_compatible) :
     Tensor (σ₁.pointwise σ₂) :=
-  addB! a b
-
-def subB! {σ₁ σ₂ : StaticSpec} {result : DType}
-    [TensorSpec.Promotes σ₁.toTensorSpec σ₂.toTensorSpec result]
-    (a : Tensor σ₁) (b : Tensor σ₂) : Tensor (σ₁.pointwise σ₂) :=
-  Tensor.ofRaw! (RawTensor.sub! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.add! a.raw b.raw)
 
 /-- Broadcasting elementwise subtraction (`a -ᵇ b`). -/
 def subB {σ₁ σ₂ : StaticSpec} {result : DType}
@@ -661,12 +491,7 @@ def subB {σ₁ σ₂ : StaticSpec} {result : DType}
     (a : Tensor σ₁) (b : Tensor σ₂)
     (_h : Shape.BroadcastCompatible σ₁.shape σ₂.shape := by broadcast_compatible) :
     Tensor (σ₁.pointwise σ₂) :=
-  subB! a b
-
-def mulB! {σ₁ σ₂ : StaticSpec} {result : DType}
-    [TensorSpec.Promotes σ₁.toTensorSpec σ₂.toTensorSpec result]
-    (a : Tensor σ₁) (b : Tensor σ₂) : Tensor (σ₁.pointwise σ₂) :=
-  Tensor.ofRaw! (RawTensor.mul! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.sub! a.raw b.raw)
 
 /-- Broadcasting elementwise multiplication (`a *ᵇ b`). -/
 def mulB {σ₁ σ₂ : StaticSpec} {result : DType}
@@ -675,12 +500,7 @@ def mulB {σ₁ σ₂ : StaticSpec} {result : DType}
     (a : Tensor σ₁) (b : Tensor σ₂)
     (_h : Shape.BroadcastCompatible σ₁.shape σ₂.shape := by broadcast_compatible) :
     Tensor (σ₁.pointwise σ₂) :=
-  mulB! a b
-
-def divB! {σ₁ σ₂ : StaticSpec} {result : DType}
-    [TensorSpec.Promotes σ₁.toTensorSpec σ₂.toTensorSpec result]
-    (a : Tensor σ₁) (b : Tensor σ₂) : Tensor (σ₁.division σ₂) :=
-  Tensor.ofRaw! (RawTensor.div! a.raw b.raw)
+  Tensor.ofRaw! (RawTensor.mul! a.raw b.raw)
 
 /-- Broadcasting elementwise division (`a /ᵇ b`). -/
 def divB {σ₁ σ₂ : StaticSpec} {result : DType}
@@ -689,16 +509,12 @@ def divB {σ₁ σ₂ : StaticSpec} {result : DType}
     (a : Tensor σ₁) (b : Tensor σ₂)
     (_h : Shape.BroadcastCompatible σ₁.shape σ₂.shape := by broadcast_compatible) :
     Tensor (σ₁.division σ₂) :=
-  divB! a b
+  Tensor.ofRaw! (RawTensor.div! a.raw b.raw)
 
 /-- Discharges `Shape.BroadcastToCompatible` for shapes with symbolic dimensions. -/
 macro "broadcast_shape" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | (simp [List.range_succ] <;> (repeat' split) <;> simp_all <;> fail "shapes do not broadcast"))
-
-def broadcastTo! {σ : StaticSpec} (t : Tensor σ) (target : Shape) :
-    Tensor (σ.withShape target) :=
-  Tensor.ofRaw! (RawTensor.expand! t.raw target)
 
 /-- Asymmetric broadcast: stretch `t` to `target` (a libtorch `expand` view,
     no copy). The fixed-side proof `Shape.BroadcastToCompatible s target` rules out targets
@@ -706,48 +522,30 @@ def broadcastTo! {σ : StaticSpec} (t : Tensor σ) (target : Shape) :
 def broadcastTo {σ : StaticSpec} (t : Tensor σ) (target : Shape)
     (_h : Shape.BroadcastToCompatible σ.shape target := by broadcast_shape) :
     Tensor (σ.withShape target) :=
-  broadcastTo! t target
+  Tensor.ofRaw! (RawTensor.expand! t.raw target)
 
 /-! ## Reductions -/
 
-def sumAll! {σ : StaticSpec} (t : Tensor σ) : Tensor σ.sumSpec :=
+def sumAll {σ : StaticSpec} (t : Tensor σ) : Tensor σ.sumSpec :=
   Tensor.ofRaw! (RawTensor.sum! t.raw none false)
 
-def sumAll {σ : StaticSpec} (t : Tensor σ) : Tensor σ.sumSpec :=
-  sumAll! t
-
-/-- Maximum of all elements, without precondition checks; libtorch rejects an
-empty or unordered tensor and the process aborts with its error. -/
-def maxAll! {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withShape #[]) :=
-  Tensor.ofRaw! (RawTensor.maxAll! t.raw)
-
-/-- Maximum over a nonempty ordered tensor. Runtime shapes/dtypes use `maxAll!`. -/
+/-- Maximum over a nonempty ordered tensor. -/
 def maxAll {σ : StaticSpec} [DType.Ordered σ.dtype] (t : Tensor σ)
     (_nonempty : 0 < Shape.numel σ.shape := by numel_pos) :
     Tensor (σ.withShape #[]) :=
-  maxAll! t
-
-def sumDim! {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (keepdim : Bool := false) :
-    Tensor (σ.sumSpec.withShape (Shape.reduce σ.shape dim keepdim)) :=
-  Tensor.ofRaw! (RawTensor.sum! t.raw (some #[dim]) keepdim)
+  Tensor.ofRaw! (RawTensor.maxAll! t.raw)
 
 /-- Reduce one axis using libtorch's accumulation dtype. -/
 def sumDim {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (keepdim : Bool := false)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) :
     Tensor (σ.sumSpec.withShape (Shape.reduce σ.shape dim keepdim)) :=
-  sumDim! t dim keepdim
-
-def meanAll! {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withShape #[]) :=
-  Tensor.ofRaw! (RawTensor.mean! t.raw none false)
+  Tensor.ofRaw! (RawTensor.sum! t.raw (some #[dim]) keepdim)
 
 def meanAll {σ : StaticSpec} [DType.Mean σ.dtype] (t : Tensor σ) :
     Tensor (σ.withShape #[]) :=
-  meanAll! t
+  Tensor.ofRaw! (RawTensor.mean! t.raw none false)
 
 /-! ## Shape ops (dtype/device-preserving) -/
-
-def reshape! {σ : StaticSpec} (t : Tensor σ) (shape' : Shape) : Tensor (σ.withShape shape') :=
-  Tensor.ofRaw! (RawTensor.reshape! t.raw shape')
 
 /-- Reshape without changing the element count; an empty target creates a scalar.
 Native code rejects extents not representable as signed 64-bit integers. -/
@@ -757,19 +555,13 @@ def reshape {σ : StaticSpec} (t : Tensor σ) (shape' : Shape)
       | exact of_decide_eq_true rfl
       | (simp +zetaDelta [Nat.mul_assoc, Nat.mul_comm, Nat.mul_left_comm] <;> omega)) :
     Tensor (σ.withShape shape') :=
-  reshape! t shape'
-
-/-- Slice an exact number of entries along a valid axis. Bounds are checked in
-natural arithmetic so `start + len` cannot wrap or silently truncate. -/
-def slice! {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (start len : Nat) :
-    Tensor (σ.withShape (σ.shape.set! dim len)) :=
-  Tensor.ofRaw! (RawTensor.slice t.raw dim start len)
+  Tensor.ofRaw! (RawTensor.reshape! t.raw shape')
 
 def slice {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (start len : Nat)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ σ.shape[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor (σ.withShape (σ.shape.set! dim len)) :=
-  slice! t dim start len
+  Tensor.ofRaw! (RawTensor.slice t.raw dim start len)
 
 def permute {σ : StaticSpec} (t : Tensor σ) (permutation : Array Nat)
     (_h : Shape.IsPermutation permutation σ.shape.size := by
@@ -777,15 +569,11 @@ def permute {σ : StaticSpec} (t : Tensor σ) (permutation : Array Nat)
     Tensor (σ.withShape (Shape.permute σ.shape permutation)) :=
   Tensor.ofRaw! (RawTensor.permute t.raw permutation)
 
-def transpose! {σ : StaticSpec} (t : Tensor σ) (dim0 dim1 : Nat) :
-    Tensor (σ.withShape (Shape.transpose σ.shape dim0 dim1)) :=
-  Tensor.ofRaw! (RawTensor.transpose! t.raw dim0 dim1)
-
 def transpose {σ : StaticSpec} (t : Tensor σ) (dim0 dim1 : Nat)
     (_h0 : dim0 < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_h1 : dim1 < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range")) :
     Tensor (σ.withShape (Shape.transpose σ.shape dim0 dim1)) :=
-  transpose! t dim0 dim1
+  Tensor.ofRaw! (RawTensor.transpose! t.raw dim0 dim1)
 
 def transpose2d {m n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[n, m], d, dev⟩ :=
@@ -807,21 +595,11 @@ macro "cat_shape" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | (simp <;> fail "incompatible cat shapes"))
 
-def cat! {s1 s2 : Shape} {d : DType} {dev : Device}
-    (t1 : Tensor ⟨s1, d, dev⟩) (t2 : Tensor ⟨s2, d, dev⟩) (dim : Nat) :
-    Tensor ⟨Shape.cat s1 s2 dim, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.cat! t1.raw t2.raw dim)
-
 def cat {s1 s2 : Shape} {d : DType} {dev : Device}
     (t1 : Tensor ⟨s1, d, dev⟩) (t2 : Tensor ⟨s2, d, dev⟩) (dim : Nat)
     (_h : Shape.CatCompatible s1 s2 dim := by cat_shape) :
     Tensor ⟨Shape.cat s1 s2 dim, d, dev⟩ :=
-  cat! t1 t2 dim
-
-def stack1d! {cols : Nat} {d : DType} {dev : Device}
-    (tensors : Array (Tensor ⟨#[cols], d, dev⟩)) :
-    Tensor ⟨#[tensors.size, cols], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.stack1d (tensors.map Tensor.toTensor) 0)
+  Tensor.ofRaw! (RawTensor.cat! t1.raw t2.raw dim)
 
 /-- Stack a nonempty runtime list of equal vectors along a new leading axis; the
     result shape records the actual list length. -/
@@ -829,7 +607,7 @@ def stack1d {cols : Nat} {d : DType} {dev : Device}
     (tensors : Array (Tensor ⟨#[cols], d, dev⟩))
     (_nonempty : 0 < tensors.size := by first | exact of_decide_eq_true rfl | simp | omega) :
     Tensor ⟨#[tensors.size, cols], d, dev⟩ :=
-  stack1d! tensors
+  Tensor.ofRaw! (RawTensor.stack1d (tensors.map Tensor.toTensor) 0)
 
 /-- Vector-Jacobian product, checked against `x`'s spec. Saved intermediates
 are released by default. As in PyTorch, omitted retention follows `createGraph`.
@@ -870,19 +648,13 @@ def fromInt64ArrayAs? (arr : Array Int64) (shape : Shape) : Except String (Tenso
   if h : arr.size = Shape.numel shape then .ok (fromInt64ArrayShaped arr shape h)
   else .error s!"expected {Shape.numel shape} values for shape {shape}, got {arr.size}"
 
-/-- Argmax along `dim`, without precondition checks; libtorch rejects an
-unordered dtype, an invalid axis or an empty axis and the process aborts. -/
-def argmax! {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩) (dim : Nat) :
-    Tensor ⟨Shape.reduce s dim false, .Int64, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.argmax! t.raw dim)
-
-/-- Argmax along a valid nonempty axis of an ordered tensor. Runtime dtypes use `argmax!`. -/
+/-- Argmax along a valid nonempty axis of an ordered tensor. -/
 def argmax {s : Shape} {d : DType} {dev : Device} [DType.Ordered d]
     (t : Tensor ⟨s, d, dev⟩) (dim : Nat)
     (axis : dim < s.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range"))
     (_nonempty : 0 < s[dim]'axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨Shape.reduce s dim false, .Int64, dev⟩ :=
-  argmax! t dim
+  Tensor.ofRaw! (RawTensor.argmax! t.raw dim)
 
 /-- Top-k filter over logits (entries outside the top k become -inf), spec-preserving. -/
 def topKFilter {σ : StaticSpec} (logits : Tensor σ) (k : Nat) : Tensor σ :=
@@ -910,56 +682,44 @@ def indexSelect? {n k : Nat} {d : DType} {dev : Device}
     Except String (Tensor ⟨#[k], d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.indexSelect? data.raw 0 indices.raw))
 
-/-- Per-element cross entropy, without precondition checks; a non-floating dtype,
-an invalid label or a backend error aborts the process. The default ignored label
-is -100, matching the native operation. -/
-def crossEntropyNone! {n c : Nat} {d : DType} {dev : Device}
+/-- Per-element cross entropy. Fails when a target is outside `[0, c)` and is not
+the ignored label -100, the native default. -/
+def crossEntropyNone? {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Tensor ⟨#[n], .Int64, dev⟩) :
-    Tensor ⟨#[n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.crossEntropyNone! logits.raw targets.raw)
+    Except String (Tensor ⟨#[n], d, dev⟩) := do
+  pure (Tensor.ofRaw! (← RawTensor.crossEntropyNone? logits.raw targets.raw))
 
 /-- Extract an Int64 scalar. -/
 def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩) : Int64 :=
   RawTensor.itemInt t.raw
 
-/-- Selection promotes the value operands; a Bool condition never changes dtype. -/
-def whereSelect! {s : Shape} {l r result : DType} {dev : Device}
-    [DType.Promotes l r result]
-    (condition : Tensor ⟨s, .Bool, dev⟩) (x : Tensor ⟨s, l, dev⟩)
-    (y : Tensor ⟨s, r, dev⟩) : Tensor ⟨s, result, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.whereSelect! condition.raw x.raw y.raw)
-
 def whereSelect {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result]
     (condition : Tensor ⟨s, .Bool, dev⟩) (x : Tensor ⟨s, l, dev⟩)
     (y : Tensor ⟨s, r, dev⟩) : Tensor ⟨s, result, dev⟩ :=
-  whereSelect! condition x y
+  Tensor.ofRaw! (RawTensor.whereSelect! condition.raw x.raw y.raw)
 
 /-- Elementwise logical negation of a Bool tensor. -/
 def logicalNot {s : Shape} {dev : Device} (t : Tensor ⟨s, .Bool, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.logicalNot t.raw)
 
-def logicalAnd! {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
-    Tensor ⟨s, .Bool, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.logicalAnd! a.raw b.raw)
-
 /-- Elementwise logical conjunction of two Bool tensors. -/
 def logicalAnd {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
-  logicalAnd! a b
+  Tensor.ofRaw! (RawTensor.logicalAnd! a.raw b.raw)
 
 /-- Elementwise logical disjunction of two Bool tensors. -/
 def logicalOr {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
   logicalNot (logicalAnd (logicalNot a) (logicalNot b))
 
-/-- Mean cross entropy, without precondition checks; a non-floating dtype, an
-invalid label or a backend error aborts the process. -/
-def crossEntropy! {n c : Nat} {d : DType} {dev : Device}
+/-- Mean cross entropy. Fails when a target is outside `[0, c)` and is not the
+ignored label -100, the native default. -/
+def crossEntropy? {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Tensor ⟨#[n], .Int64, dev⟩) :
-    Tensor ⟨#[], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.crossEntropy! logits.raw targets.raw)
+    Except String (Tensor ⟨#[], d, dev⟩) := do
+  pure (Tensor.ofRaw! (← RawTensor.crossEntropy? logits.raw targets.raw))
 
 /-- Draw `numSamples` Int64 indices per row of a probability matrix. -/
 def multinomial {n v : Nat} {d : DType} {dev : Device}
@@ -987,14 +747,11 @@ def allclose {σ : StaticSpec} (a b : Tensor σ) (rtol : Float := 1e-05) (atol :
 def isLeaf {σ : StaticSpec} (t : Tensor σ) : Bool :=
   RawTensor.isLeaf t.raw
 
-def logSoftmax! {σ : StaticSpec} (t : Tensor σ) (dim : Nat := σ.shape.size - 1) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.logSoftmax! t.raw dim)
-
 /-- Log-softmax for standard real floating tensors. -/
 def logSoftmax {σ : StaticSpec} (t : Tensor σ) (dim : Nat := σ.shape.size - 1)
     (_real : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) : Tensor σ :=
-  logSoftmax! t dim
+  Tensor.ofRaw! (RawTensor.logSoftmax! t.raw dim)
 
 /-- Backward from a scalar loss (gradient = 1.0). Saved intermediates are released
 by default; omitted retention follows `createGraph`, as in PyTorch. -/
@@ -1030,20 +787,13 @@ def setRequiresGrad {σ : StaticSpec} (t : Tensor σ) (requiresGrad : Bool) :
 def parameter {σ : StaticSpec} (t : Tensor σ) : IO (Tensor σ) :=
   setRequiresGrad (detach t) true
 
-def affine3d! {batch seq inDim outDim : Nat} {d : DType} {dev : Device}
-    (x : Tensor ⟨#[batch, seq, inDim], d, dev⟩)
-    (weight : Tensor ⟨#[outDim, inDim], d, dev⟩)
-    (bias : Tensor ⟨#[outDim], d, dev⟩) :
-    Tensor ⟨#[batch, seq, outDim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.affine3d! x.raw weight.raw bias.raw)
-
 /-- Fused affine for 3D input: `x @ Wᵀ + b`. -/
 def affine3d {batch seq inDim outDim : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (x : Tensor ⟨#[batch, seq, inDim], d, dev⟩)
     (weight : Tensor ⟨#[outDim, inDim], d, dev⟩)
     (bias : Tensor ⟨#[outDim], d, dev⟩) :
     Tensor ⟨#[batch, seq, outDim], d, dev⟩ :=
-  affine3d! x weight bias
+  Tensor.ofRaw! (RawTensor.affine3d! x.raw weight.raw bias.raw)
 
 /-- Fused layer normalization over the last dimension, preserving the spec. -/
 def layerNorm {batch seq n : Nat} {d : DType} {dev : Device}
@@ -1052,12 +802,6 @@ def layerNorm {batch seq n : Nat} {d : DType} {dev : Device}
     (bias : Tensor ⟨#[n], d, dev⟩) (eps : Float := 1e-5) :
     Tensor ⟨#[batch, seq, n], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.layerNorm x.raw weight.raw bias.raw eps)
-
-def rmsNormWeighted! {σ : StaticSpec} {w : Shape} {result : DType}
-    [TensorSpec.Promotes ⟨σ.shape, .Float32⟩ ⟨w, σ.dtype⟩ result]
-    (x : Tensor σ) (weight : Tensor (σ.withShape w)) (eps : Float := 1e-6) :
-    Tensor (σ.withDType (TensorSpec.pointwiseDType ⟨σ.shape, .Float32⟩ ⟨w, σ.dtype⟩)) :=
-  Tensor.ofRaw! (RawTensor.rmsNormWeighted! x.raw weight.raw eps)
 
 /-- Weighted RMS normalization over the last dimension.
 
@@ -1071,7 +815,7 @@ def rmsNormWeighted {σ : StaticSpec} {w : Shape} {result : DType}
     (_float : σ.dtype.isFloating = true := by first | rfl | decide)
     (_weight : Shape.BroadcastToCompatible w σ.shape := by broadcast_shape) :
     Tensor (σ.withDType (TensorSpec.pointwiseDType ⟨σ.shape, .Float32⟩ ⟨w, σ.dtype⟩)) :=
-  rmsNormWeighted! x weight eps
+  Tensor.ofRaw! (RawTensor.rmsNormWeighted! x.raw weight.raw eps)
 
 end Tensor
 
@@ -1121,14 +865,6 @@ macro "conv_valid" : tactic => `(tactic| first
   | assumption
   | (refine ⟨?_, ?_, ?_, ?_⟩ <;> omega))
 
-def conv1d! {batch inChannels outChannels length kernel : Nat}
-    {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, inChannels, length], d, dev⟩)
-    (weight : Tensor ⟨#[outChannels, inChannels, kernel], d, dev⟩)
-    (stride : Nat := 1) (padding : Nat := 0) (dilation : Nat := 1) :
-    Tensor ⟨#[batch, outChannels, Shape.convLength length kernel stride padding dilation], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.conv1d! input.raw weight.raw stride padding dilation)
-
 /-- One-dimensional convolution without bias. -/
 def conv1d {batch inChannels outChannels length kernel : Nat}
     {d : DType} {dev : Device} [DType.FloatingOrComplex d]
@@ -1137,7 +873,7 @@ def conv1d {batch inChannels outChannels length kernel : Nat}
     (stride : Nat := 1) (padding : Nat := 0) (dilation : Nat := 1)
     (_valid : ConvValid length kernel stride padding dilation := by conv_valid) :
     Tensor ⟨#[batch, outChannels, Shape.convLength length kernel stride padding dilation], d, dev⟩ :=
-  conv1d! input weight stride padding dilation
+  Tensor.ofRaw! (RawTensor.conv1d! input.raw weight.raw stride padding dilation)
 
 /-- Copy tensor values to a host Float array through the native conversion. -/
 def toFloatArray {σ : StaticSpec} (t : Tensor σ) : IO (Array Float) :=

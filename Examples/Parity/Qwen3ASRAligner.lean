@@ -57,7 +57,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size device
   let logits ← model.forward prompt (some mel) (some features.featureAttentionMask)
 
-  let predicted ← (Tensor.argmax! logits 2).toUInt64Array
+  let predicted ← (Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)).toUInt64Array
   let marker := cfg.timestampTokenId.toNat
   let classes := (Array.range promptIds.size).filterMap fun i =>
     if promptIds[i]! == marker then some (predicted[i]!.toNat) else none

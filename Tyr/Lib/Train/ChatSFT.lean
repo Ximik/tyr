@@ -163,7 +163,7 @@ def SFTBatch.ofConversationBatch (batch : ConversationBatch) : SFTBatch (device 
     Float32).
 -/
 def maskedCrossEntropy? {batch seq vocab : Nat} {d m result : DType} {dev : Device}
-    [DType.Promotes d m result]
+    [DType.RealFloating d] [DType.Promotes d m result]
     (logits : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
     (targets : Tensor ⟨#[batch, seq], .Int64, dev⟩)
     (mask : Tensor ⟨#[batch, seq], m, dev⟩)
@@ -175,16 +175,16 @@ def maskedCrossEntropy? {batch seq vocab : Nat} {d m result : DType} {dev : Devi
   let logitsFlat := logits.reshape #[batchSeq, vocab]
   let targetsFlat := targets.reshape #[batchSeq]
   -- Compute per-element loss
-  let lossesFlat := Tensor.crossEntropyNone! logitsFlat targetsFlat
+  let lossesFlat ← Tensor.crossEntropyNone? logitsFlat targetsFlat
   -- Apply mask and compute mean over valid positions
   let maskFlat := mask.reshape #[batchSeq]
   let maskedLosses : Tensor ⟨#[batchSeq], DType.promote d m, dev⟩ := Tensor.mul lossesFlat maskFlat
   -- Sum losses and divide by number of valid tokens
   let totalLoss := Tensor.sumAll maskedLosses
-  let numValid := Tensor.sumAll maskFlat
+  let numValid := Tensor.sumAll (maskFlat.castDType .Float32)
   -- Divide by number of valid tokens to get mean loss
   -- Use scalar multiplication with the reciprocal to avoid tensor division
-  let numValidFloat := Tensor.item! numValid
+  let numValidFloat := Tensor.item numValid
   let epsFloat : Float := 1e-8
   let floating ← DType.realFloating? (DType.promote d m).sumResult
   let _ := floating.down

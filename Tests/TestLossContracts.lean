@@ -20,28 +20,30 @@ example (_logits : Tensor ⟨#[1, 2, 2], .Float32, .CPU⟩)
   fail_if_success have _ := Train.ChatSFT.maskedCrossEntropy _logits _targets _mask
   trivial
 
-@[test] def testCrossEntropyFloatingDTypes : IO Unit := do
-  let logits := Tensor.zeros #[2, 2]
+private def checkCrossEntropy (dtype : DType) [DType.RealFloating dtype] : IO Unit := do
+  let input := (Tensor.zeros #[2, 2]).castDType dtype
   let targets := Tensor.fromInt64Array #[0, 1]
-  for dtype in #[DType.Float32, .Float64] do
-    let input := logits.castDType dtype
-    let mean := Tensor.crossEntropy! input targets
-    let losses := Tensor.crossEntropyNone! input targets
-    LeanTest.assertEqual mean.raw.dtype dtype
-    LeanTest.assertEqual losses.raw.dtype dtype
-    LeanTest.assertTrue (Float.abs (mean.item! - Float.log 2) < 1e-6)
-    let values ← losses.toFloatArray
-    LeanTest.assertEqual values.size 2
-    for value in values do
-      LeanTest.assertTrue (Float.abs (value - Float.log 2) < 1e-6)
+  let mean ← IO.ofExcept (Tensor.crossEntropy? input targets)
+  let losses ← IO.ofExcept (Tensor.crossEntropyNone? input targets)
+  LeanTest.assertEqual mean.raw.dtype dtype
+  LeanTest.assertEqual losses.raw.dtype dtype
+  LeanTest.assertTrue (Float.abs (mean.item - Float.log 2) < 1e-6)
+  let values ← losses.toFloatArray
+  LeanTest.assertEqual values.size 2
+  for value in values do
+    LeanTest.assertTrue (Float.abs (value - Float.log 2) < 1e-6)
+
+@[test] def testCrossEntropyFloatingDTypes : IO Unit := do
+  checkCrossEntropy .Float32
+  checkCrossEntropy .Float64
 
 @[test] def testCrossEntropyIgnoreIndexAndGradient : IO Unit := do
   let logits ← (Tensor.zeros #[2, 2]).parameter
   let targets := Tensor.fromInt64Array #[-100, 1]
-  let losses := Tensor.crossEntropyNone! logits targets
+  let losses ← IO.ofExcept (Tensor.crossEntropyNone? logits targets)
   let values ← losses.toFloatArray
   LeanTest.assertEqual values[0]! 0
-  let mean := Tensor.crossEntropy! logits targets
+  let mean ← IO.ofExcept (Tensor.crossEntropy? logits targets)
   LeanTest.assertTrue (Float.abs (mean.item - Float.log 2) < 1e-6)
   Tensor.backwardLoss mean
   LeanTest.assertEqual (← (← logits.gradOf).toFloatArray) #[0, 0, 0.5, -0.5]

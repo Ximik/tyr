@@ -48,13 +48,13 @@ def testMaskedLoss : IO Unit := do
   let logits ← Tensor.randn #[(2 : Nat), 32, 128] false
   let targets ← Tensor.randint 0 127 #[(2 : Nat), 32]
   let x_t := Tensor.fullInt #[(2 : Nat), 32] 0  -- All masked
-  let loss := maskedCrossEntropyLoss logits targets x_t 0
+  let loss ← IO.ofExcept (maskedCrossEntropyLoss logits targets x_t 0)
   let lossVal := Tensor.item loss
   LeanTest.assertTrue (not lossVal.isNaN) "Loss not NaN"
   LeanTest.assertTrue (lossVal > 0) "Loss positive"
   -- Test with no masked positions
   let x_t_none ← Tensor.randint 1 127 #[(2 : Nat), 32]  -- No masks
-  let loss_none := maskedCrossEntropyLoss logits targets x_t_none 0
+  let loss_none ← IO.ofExcept (maskedCrossEntropyLoss logits targets x_t_none 0)
   let lossValNone := Tensor.item loss_none
   -- When no positions are masked, loss should be ~0 (masked loss / small epsilon)
   LeanTest.assertTrue (lossValNone < 1.0) "Loss with no masks is small"
