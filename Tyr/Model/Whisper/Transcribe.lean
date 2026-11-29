@@ -630,7 +630,7 @@ private def sampleTokenFromLogits {vocab : Nat}
   let mut tries : Nat := 0
   while tries < 8 do
     let sampled ← Tensor.multinomial probs 1 false
-    let sampledFlat : Tensor { device := device, shape := #[1], dtype := .Int64 } := Tensor.reshape sampled #[1]
+    let sampledFlat : Tensor { device := device, shape := #[1], dtype := .Int64 } := Tensor.reshape sampled.toTensor #[1]
     let sampledVals ← Tensor.toUInt64Array sampledFlat
     let id := (sampledVals.getD 0 0).toUInt32
     if !isForbiddenToken rules id then

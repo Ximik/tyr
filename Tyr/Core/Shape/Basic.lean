@@ -83,6 +83,11 @@ rank, and it is no larger than the input on every other axis. -/
 instance (input indices : Shape) (dim : Nat) : Decidable (GatherCompatible input indices dim) := by
   unfold GatherCompatible; infer_instance
 
+/-- Indices and sources of shape `indices` scatter-add into `input` along `dim`:
+the same condition as gathering them. -/
+abbrev ScatterAddCompatible (input indices : Shape) (dim : Nat) : Prop :=
+  GatherCompatible input indices dim
+
 /-- `source` can replace a slice of `input` along `dim`: `dim` is an axis and
 the shapes agree on every other axis. The slice bound is not part of this. -/
 @[simp] def SliceScatterCompatible (input source : Shape) (dim : Nat) : Prop :=

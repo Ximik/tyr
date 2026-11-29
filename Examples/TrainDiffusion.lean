@@ -192,7 +192,7 @@ def sampleAnimatedMultiple {cfg : Config}
       let maskedConf := Tensor.whereSelect maskedPositions confidences negInf
       let (_, topkIdx) := Tensor.topKLast2d maskedConf k hk
       let selectMask := Tensor.scatter2d (Tensor.zeros #[1, cfg.seq_len]) 1
-                          topkIdx.toTensor (Tensor.ones #[1, k])
+                          topkIdx (Tensor.ones #[1, k])
       let finalMask := Tensor.logicalAnd (Tensor.lt (Tensor.zeros #[1, cfg.seq_len]) selectMask) maskedPositions
       x := Tensor.whereSelect finalMask (predictedTokens) x
       maskedPositions := getMaskedPositions' x cfg.mask_token_id

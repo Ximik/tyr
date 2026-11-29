@@ -1804,7 +1804,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
                     else Tensor.mulScalar rowLogits (1.0 / grpoCfg.temperature)
       let filtered := grpoCfg.topK.filter scaled
       let probs := Tensor.softmax filtered
-      let sampled ← Tensor.multinomial probs 1
+      let sampled := (← Tensor.multinomial probs 1).toTensor
       let sampled := sampled.reshape #[]
       return (Tensor.itemInt sampled).toUInt64
 

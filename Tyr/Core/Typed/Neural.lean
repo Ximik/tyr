@@ -191,15 +191,6 @@ def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev :
     q.raw k.raw v.raw mask.raw effective causal gqa
   pure (Tensor.ofRaw! raw)
 
-/-- Gather has the index tensor's shape, and the source tensor's dtype. -/
-def gather {s indicesShape : Shape} {d : DType} {dev : Device}
-    (input : Tensor ⟨s, d, dev⟩) (dim : Nat)
-    (indices : Tensor ⟨indicesShape, .Int64, dev⟩)
-    (_h : Shape.GatherCompatible s indicesShape dim := by
-      first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible gather shapes")) :
-    Tensor ⟨indicesShape, d, dev⟩ :=
-  (Tensor.ofRaw! (RawTensor.gather input.raw dim indices.raw))
-
 /-- Masked selection returns an existential vector length, checked against the native result. -/
 def maskedSelect {s : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩) :

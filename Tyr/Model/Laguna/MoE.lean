@@ -84,7 +84,7 @@ def route {tokens : Nat}
     | none => scores
   let (_, topIdxIx) := Tensor.topKLast2d selectionScores cfg.num_experts_per_tok (cfg.expertsValid (of_decide_eq_true hMoE)).2
   let topIdx := topIdxIx.toTensor
-  let weights := Tensor.gather scores 1 topIdx
+  let weights := Tensor.gather scores 1 topIdxIx
   let weights := if cfg.norm_topk_prob then
       Tensor.div weights (Tensor.broadcastTo (Tensor.sumDim weights 1 true) #[tokens, cfg.num_experts_per_tok])
     else weights
@@ -345,9 +345,8 @@ def forward2d {tokens : Nat}
         -- Routing weights multiply the expert OUTPUT (moe_apply_router_weight_on_input=false).
         let wCol := wE.reshape #[nE, 1]
         let outEW : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.mul (Tensor.broadcastTo wCol #[nE, cfg.hidden_size]) outE
-        let idxRows : Tensor { device := device, shape := #[nE, cfg.hidden_size], dtype := .Int64 } :=
-          Tensor.reshape (Tensor.broadcastTo (Tensor.reshape tokE.toTensor #[nE, 1]) #[nE, cfg.hidden_size]) #[nE, cfg.hidden_size]
-        acc := scatterAdd acc 0 idxRows outEW
+        let idxRows : Indices #[nE, cfg.hidden_size] tokens device := (tokE.reshape #[nE, 1]).broadcastTo #[nE, cfg.hidden_size]
+        acc := Tensor.scatterAdd acc 0 idxRows outEW
       -- Dense shared expert (SwiGLU MLP, no gating score).
       let sharedH : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.shared_expert_intermediate_size] } :=
         Tensor.mul (Tensor.silu (Tensor.linear x m.sharedGateProj)) (Tensor.linear x m.sharedUpProj)

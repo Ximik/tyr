@@ -71,9 +71,6 @@ private def maskRowCounts {batch seq : Nat} (attentionMask : Tensor { device := 
     counts := counts.push c
   pure counts
 
-private def clipTo (x hi : Nat) : Nat :=
-  if hi == 0 then 0 else if x < hi then x else hi - 1
-
 /-- Derive per-batch position rows used by reference `get_rope_index`.
     Padded tokens map to position `1`; valid tokens are `0,1,2,...`. -/
 private def positionRowsFromMask {batch seq : Nat}
@@ -100,11 +97,10 @@ private def gatherRowsByPositions {seq half : Nat}
     (table : Tensor { device := device, shape := #[seq, half], dtype := .Float32 })
     (positions : Array Nat)
     : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } :=
-  let idxVals : Array Int64 := Array.ofFn (n := seq) fun i => Int64.ofNat (clipTo (positions.getD i.val 0) seq)
-  let idxCpu : Tensor { device := .CPU, shape := #[seq], dtype := .Int64 } := Tensor.fromInt64ArrayShaped idxVals #[seq] (by simp [idxVals])
-  let idx : Tensor { device := device, shape := #[seq], dtype := .Int64 } := idxCpu.to table.device
-  let idx2d : Tensor { device := device, shape := #[seq, half], dtype := .Int64 } := Tensor.broadcastTo (Tensor.reshape idx #[seq, 1]) #[seq, half]
-  Tensor.reshape (Tensor.gather table 0 idx2d) #[seq, half]
+  let idx : Indices #[seq] seq device :=
+    (Indices.ofFn fun (i : Fin seq) => (⟨min (positions.getD i.val 0) (seq - 1), by have := i.isLt; omega⟩ : Fin seq)).to device
+  let idx2d : Indices #[seq, half] seq device := (idx.reshape #[seq, 1]).broadcastTo #[seq, half]
+  Tensor.gather table 0 idx2d
 
 /-- Output container mirroring `...CausalLMOutputWithPast` fields that are
     currently represented in the Lean port. -/

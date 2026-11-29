@@ -11,6 +11,7 @@ import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 import Tyr.Lib.Optim
+import Tyr.Core.Typed.Indices
 
 namespace Examples.GPT
 
@@ -231,7 +232,7 @@ def generate {cfg : Config}
     let probs := Tyr.Tensor.softmax scaledLogits
 
     -- Sample from the distribution using multinomial
-    let sampled ← Tyr.Tensor.multinomial probs 1 false
+    let sampled := (← Tyr.Tensor.multinomial probs 1 false).toTensor
     let nextTokenId := (sampled.reshape #[]).itemInt
 
     tokens := tokens.push nextTokenId

@@ -296,7 +296,7 @@ private def applySampling {batch vocab : Nat}
     else Tensor.topPFilter filtered topP
   let probs := Tensor.softmax filtered
   let sampled ← Tensor.multinomial probs 1 false
-  pure (Tensor.reshape sampled #[batch])
+  pure (Tensor.reshape sampled.toTensor #[batch])
 
 private def applySuppressTail {batch vocab : Nat}
     (logits : Tensor { shape := #[batch, vocab], dtype := dtype.val, device := device })
@@ -337,7 +337,7 @@ private def applySuppressEos {batch vocab : Nat}
 
 private def applyRepetitionPenalty {batch vocab histLen : Nat}
     (logits : Tensor { shape := #[batch, vocab], dtype := dtype.val, device := device })
-    (history : Tensor { shape := #[batch, histLen], dtype := .Int64, device := device })
+    (history : Indices #[batch, histLen] vocab device)
     (penalty : Float)
     : Tensor { shape := #[batch, vocab], dtype := dtype.val, device := device } :=
   if histLen == 0 || penalty == 1.0 || penalty <= 0.0 then
@@ -355,7 +355,7 @@ private def applyRepetitionPenalty {batch vocab histLen : Nat}
 private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     (m : TalkerForConditionalGeneration (dtype := dtype) (device := device) cfg)
     (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device })
-    (historyFirstCodes : Option (Sigma fun histLen => Tensor { shape := #[batch, histLen], dtype := .Int64, device := device }) := none)
+    (historyFirstCodes : Option (Sigma fun histLen => Indices #[batch, histLen] cfg.vocabSize device) := none)
     (allowEos : Bool := true)
     (temperature : Float := 0.9)
     (topK : TopK := none)
@@ -488,7 +488,7 @@ def generateFrame {batch seq : Nat} (cfg : TalkerConfig)
     (m : TalkerForConditionalGeneration (dtype := dtype) (device := device) cfg)
     (talkerInputs : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device })
     (attnMask : Option (Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) := none)
-    (historyFirstCodes : Option (Sigma fun histLen => Tensor { shape := #[batch, histLen], dtype := .Int64, device := device }) := none)
+    (historyFirstCodes : Option (Sigma fun histLen => Indices #[batch, histLen] cfg.vocabSize device) := none)
     (allowEos : Bool := true)
     (temperature : Float := 0.9)
     (topK : TopK := none)
@@ -680,9 +680,12 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
           let histLen : Nat := historyCols.size
           let hist : Tensor { shape := #[batch, histLen], dtype := .Int64, device := device } :=
             Tensor.reshape (Tensor.catVector (n := histLen) ⟨historyCols, rfl⟩ 1 (by simp; omega)) #[batch, histLen] (by simp)
-          some ⟨histLen, hist⟩
+          some (⟨histLen, hist⟩ : Sigma fun n => Tensor { shape := #[batch, n], dtype := .Int64, device := device })
       let allowEos := step >= minNewTokens
-      let frameOut ← generateFrameFromLastHidden cfg m lastHidden historyOpt
+      let historyIx ← match historyOpt with
+        | none => pure none
+        | some ⟨histLen, hist⟩ => pure (some ⟨histLen, ← IO.ofExcept (Indices.ofTensor? hist cfg.vocabSize)⟩)
+      let frameOut ← generateFrameFromLastHidden cfg m lastHidden historyIx
         allowEos temperature topK topP repetitionPenalty suppressTail
         subtalkerTemperature subtalkerTopK subtalkerTopP
         subtalkerTemperaturesByGroup subtalkerTopKsByGroup subtalkerTopPsByGroup

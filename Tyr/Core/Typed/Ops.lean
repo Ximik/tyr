@@ -690,23 +690,6 @@ def crossEntropy? {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     Except String (Tensor ⟨#[], d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.crossEntropy? logits.raw targets.raw))
 
-/-- Draw `numSamples` Int64 indices per row of a probability matrix. -/
-def multinomial {n v : Nat} {d : DType} {dev : Device}
-    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) (replacement : Bool := false) :
-    IO (Tensor ⟨#[n, numSamples], .Int64, dev⟩) := do
-  let raw ← RawTensor.multinomial probs.raw numSamples replacement
-  pure (Tensor.ofRaw! raw)
-
-/-- Scatter `src` into a clone of `input` along `dim` at Int64 `indices`;
-    result preserves the input spec. -/
-def scatter2d {batch seq k : Nat} {d : DType} {dev : Device}
-    (input : Tensor ⟨#[batch, seq], d, dev⟩) (dim : Nat)
-    (indices : Tensor ⟨#[batch, k], .Int64, dev⟩) (src : Tensor ⟨#[batch, k], d, dev⟩)
-    (_axis : dim = 1 ∨ (dim = 0 ∧ k ≤ seq) := by
-      first | exact of_decide_eq_true rfl | (simp <;> fail "scatter axis out of range")) :
-    Tensor ⟨#[batch, seq], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.scatter2d input.raw dim indices.raw src.raw)
-
 /-- All-close predicate over two tensors of the same spec. -/
 def allclose {σ : StaticSpec} (a b : Tensor σ) (rtol : Float := 1e-05) (atol : Float := 1e-08) :
     Bool :=

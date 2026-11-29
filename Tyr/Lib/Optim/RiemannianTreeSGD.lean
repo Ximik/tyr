@@ -1,5 +1,6 @@
 import Tyr.Lib.Optim
 import Tyr.Lib.Optim.Modular.MetricFactor
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Optim.RiemannianTreeSGD
 
