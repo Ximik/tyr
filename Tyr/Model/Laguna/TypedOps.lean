@@ -1,7 +1,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Laguna
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -21,4 +21,4 @@ def randnDynamic (shape : Shape) (device : Device := .CPU) (dtype : DType := .Fl
 def hasGradFn {σ : StaticSpec} (x : Tensor σ) : Bool :=
   RawTensor.hasGradFn x.raw
 
-end torch.laguna
+end Tyr.Laguna

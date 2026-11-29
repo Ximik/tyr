@@ -21,7 +21,7 @@ import Tyr.Model.VAE.ResnetBlock
 import Tyr.Model.VAE.AttnBlock
 import Tyr.Model.VAE.Upsample
 
-namespace torch.vae
+namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -177,4 +177,4 @@ def forward {batch height width : Nat}
 
 end Decoder
 
-end torch.vae
+end Tyr.VAE

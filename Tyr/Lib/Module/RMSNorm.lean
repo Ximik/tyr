@@ -10,7 +10,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch
+namespace Tyr.Module
 
 /-- RMS Layer Normalization: normalizes using root mean square.
     y = x / sqrt(mean(x^2) + eps) * weight
@@ -72,4 +72,4 @@ instance {dim batch seq : Nat} {dev : Device} :
       (Tensor ⟨#[batch, seq, dim], .Float32, dev⟩) where
   forward rn x := RMSNorm.forward3d rn x
 
-end torch
+end Tyr.Module

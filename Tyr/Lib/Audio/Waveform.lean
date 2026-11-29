@@ -6,8 +6,9 @@
 import Tyr.Core.FFI.Runtime
 import Tyr.IO.Audio
 import Tyr.IO.Path
+open Tyr.Path
 
-namespace torch.audio
+namespace Tyr.Audio
 
 private def clamp01 (x : Float) : Float :=
   if x > 1.0 then 1.0 else if x < (-1.0) then -1.0 else x
@@ -63,6 +64,6 @@ def normalizeAudioTo16kFromWav (path : String) : IO (Array Float) := do
   if sr == 16000 || sr == 0 then
     pure (normalizeFloatRange wav)
   else
-    pure (normalizeFloatRange (← data.resampleSoxrHQ wav sr 16000))
+    pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr 16000))
 
-end torch.audio
+end Tyr.Audio

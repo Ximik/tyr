@@ -16,7 +16,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.FluxStep
 
-open Lean torch torch.flux
+open Lean Tyr Tyr.Flux
 
 structure Request where
   dtype : String
@@ -33,7 +33,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let cfg ← FluxConfig.loadFromPretrainedDir args.weights.toString
   let ⟨_, model⟩ ← loadFluxModel s!"{args.weights}/flux-2-klein-4b.safetensors" cfg (device := device)
   let model ← TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
-  let src ← safetensors.Source.open request.inputs
+  let src ← SafeTensors.Source.open request.inputs
   let some textSpec := src.spec? "text" | throw <| IO.userError s!"{request.inputs} has no 'text'"
   let some tokens := textSpec.shape[1]? | throw <| IO.userError s!"'text' has shape {textSpec.shape}"
   let imgSeq := request.height * request.width

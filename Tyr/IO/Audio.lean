@@ -5,7 +5,7 @@
 -/
 import Tyr.Core.Util
 
-namespace torch.audio
+namespace Tyr.Audio
 
 private def hasTag4 (bytes : ByteArray) (offset : Nat) (tag : String) : Bool :=
   offset + 4 <= bytes.size && bytes.extract offset (offset + 4) == tag.toUTF8
@@ -116,4 +116,4 @@ def loadMonoPcm16Wav (path : String) : IO (Nat × Array Float) := do
   let bytes ← IO.FS.readBinFile path
   loadMonoPcm16WavFromBytes bytes path
 
-end torch.audio
+end Tyr.Audio

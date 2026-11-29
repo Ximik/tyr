@@ -1,7 +1,7 @@
 import Tyr.Core.Typed.Ops
 import Tyr.Core.FFI.Neural
 
-namespace torch.Tensor
+namespace Tyr.Tensor
 
 /-- Return a copy of the source in the destination's placement, reusing the
 destination storage only when it has no observable aliases.
@@ -592,9 +592,9 @@ def softplus {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.softplus t.raw)
 
-end torch.Tensor
+end Tyr.Tensor
 
-namespace torch.SomeDTypeTensor
+namespace Tyr.SomeDTypeTensor
 
 /-- Load the exact stored shape and placement while retaining the stored dtype
 as an existential index. Loading does not cast or reshape the tensor. -/
@@ -605,4 +605,4 @@ def loadTensorExact (shape : Shape) (device : Device) (path : String) :
     throw (IO.userError s!"SomeDTypeTensor.loadTensorExact {path}: stored on another device than requested")
   pure (SomeDTypeTensor.ofRaw! raw)
 
-end torch.SomeDTypeTensor
+end Tyr.SomeDTypeTensor

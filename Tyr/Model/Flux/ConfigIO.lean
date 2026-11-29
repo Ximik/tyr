@@ -6,7 +6,7 @@
 import Tyr.Model.Flux.Config
 import Tyr.IO.ConfigJson
 
-namespace torch.flux
+namespace Tyr.Flux
 
 open Lean ConfigJson
 
@@ -101,4 +101,4 @@ def checkPipelineDir (modelDir : String) : IO Unit := do
 
 end FluxConfig
 
-end torch.flux
+end Tyr.Flux

@@ -49,11 +49,11 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Laguna.Model
 import Tyr.Core.Util
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device}
-open torch.Log
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.SafeTensors (Source)
 
 /-- Candidate names for one checkpoint tensor, tolerant of common
     wrapper prefixes (mirrors the Qwen35 loader). -/
@@ -354,4 +354,4 @@ def load (path : String) (cfg : Config := Config.laguna_s_2_1)
 
 end LagunaForCausalLM
 
-end torch.laguna
+end Tyr.Laguna

@@ -1,8 +1,8 @@
 import Tyr
 import Tyr.Model.KittenTTS
 
-open torch
-open torch.kittentts
+open Tyr
+open Tyr.KittenTTS
 
 private def usage : String :=
   "Usage: lake exe KittenTTSPretrained <device> <model_dir_or_repo> <phonemes> <voice> <out_audio> [speed]"
@@ -38,7 +38,7 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let device ← Device.acquireNamed deviceName
 
-  let log : torch.Log.Handlers := {
+  let log : Tyr.Log.Handlers := {
     onInfo := IO.println
     onWarn := fun msg => IO.eprintln s!"warning: {msg}"
     onError := fun msg => IO.eprintln s!"error: {msg}"

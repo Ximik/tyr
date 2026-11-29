@@ -3,7 +3,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.DTypeUnary
 
-open torch
+open Tyr
 
 private def magnitude (t : Tensor ⟨#[1], .Complex64, .CPU⟩) : Float :=
   (Tensor.maxAll (Tensor.abs t)).item

@@ -4,7 +4,7 @@ import Tyr.Core.Typed.Tensor
 /-! A SafeTensors checkpoint opened once, single file or shard directory alike.
 Shape and dtype are checked against the header before any bytes are read. -/
 
-namespace torch.safetensors
+namespace Tyr.SafeTensors
 
 structure Source where
   path : String
@@ -82,4 +82,4 @@ def loadAs (src : Source) (name : String) (spec : TensorSpec) (device : Device :
 
 end Source
 
-end torch.safetensors
+end Tyr.SafeTensors

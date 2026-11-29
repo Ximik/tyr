@@ -10,7 +10,7 @@ The failing modes must abort on CPU and need no accelerator.
 -/
 import Tyr.Core.Typed
 
-open torch
+open Tyr
 
 namespace Tests.FfiCrashProbe
 

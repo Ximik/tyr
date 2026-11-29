@@ -5,7 +5,7 @@
 -/
 import Tyr.Model.Qwen35.Config
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 /-- Vision backbone config used by Qwen3.5 multimodal checkpoints. -/
 structure Qwen35VisionConfig where
@@ -161,4 +161,4 @@ def qwen36_35B_A3B : VLConfig := Qwen35VLConfig.qwen36_35B_A3B
 
 end VLConfig
 
-end torch.qwen35
+end Tyr.Qwen35

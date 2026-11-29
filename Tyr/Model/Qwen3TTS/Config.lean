@@ -10,7 +10,7 @@
 import Tyr.Core.FFI.Basic
 import Tyr.Lib.Tokenizer.Types
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 /-- A "same"-padded convolution: a positive kernel and dilation, with
     `dilation * (kernel - 1)` even so that half of it pads each side. -/
@@ -156,4 +156,4 @@ def supportedLanguages (cfg : Qwen3TTSConfig) : Array String :=
 
 end Qwen3TTSConfig
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

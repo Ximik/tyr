@@ -14,7 +14,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.GatedDelta
 
-namespace torch.Tensor
+namespace Tyr.Tensor
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -45,4 +45,4 @@ def recurrentGatedDeltaRule {batch seq heads kdim vdim : Nat}
     query.raw key.raw value.raw g.raw beta.raw initialState.raw
   (Tensor.ofRaw! out, Tensor.ofRaw! state)
 
-end torch.Tensor
+end Tyr.Tensor

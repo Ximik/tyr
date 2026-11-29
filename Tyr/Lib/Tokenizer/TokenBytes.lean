@@ -13,9 +13,9 @@ import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.Torch
 import Tyr.Core.Typed
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -127,4 +127,4 @@ def TokenBytes.dummy (vocabSize : Nat) : TokenBytes :=
   let byteCounts : Array Int64 := Array.replicate vocabSize 2  -- Default 2 bytes per token
   { vocabSize, bytes := Tensor.fromInt64ArrayShaped byteCounts #[vocabSize] (by simp [byteCounts]) }
 
-end tokenizer
+end Tyr.Tokenizer

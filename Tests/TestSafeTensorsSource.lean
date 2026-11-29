@@ -5,8 +5,8 @@ import Tyr.Model.Qwen.Weights
 
 namespace Tests.SafeTensorsSource
 
-open torch
-open torch.safetensors (Source)
+open Tyr
+open Tyr.SafeTensors (Source)
 
 -- Stored dtype is a witnessed index, not a shape-only tensor or implicit cast.
 example (src : Source) (name : String) (shape : Shape) (device : Device) :
@@ -132,14 +132,14 @@ other `.safetensors` files in it are never read. -/
   let source := (Tensor.fromFloatArray #[1.5, -2.0]).castDType .BFloat16
   source.saveSafeTensor path "model.norm.weight"
   for src in #[← Source.open path, ← Source.open dir.toString] do
-    let norm ← qwen.loadRMSNorm src "model.norm" 2
+    let norm ← Qwen.loadRMSNorm src "model.norm" 2
     LeanTest.assertEqual norm.weight.raw.dtype .Float32
     LeanTest.assertEqual (← norm.weight.toFloatArray) #[1.5, -2.0]
 
 @[test] def testExactDTypeFP8DequantizationKeepsIndependentScaleDType : IO Unit := do
   let weight := (Tensor.ones #[128, 128]).castDType .Float8E4M3FN
   let scale := (Tensor.fromFloatArray #[2]).reshape #[1, 1]
-  let result : Tensor ⟨#[128, 128], .Float32, .CPU⟩ := Model.dequantizeFP8 weight scale (by decide)
+  let result : Tensor ⟨#[128, 128], .Float32, .CPU⟩ := Quantization.dequantizeFP8 weight scale (by decide)
   LeanTest.assertEqual (Tensor.sumAll result).item 32768
   LeanTest.assertEqual weight.raw.dtype .Float8E4M3FN
   LeanTest.assertEqual scale.raw.dtype .Float32

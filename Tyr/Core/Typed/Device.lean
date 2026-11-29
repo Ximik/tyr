@@ -6,7 +6,7 @@ import Tyr.Core.Typed.Spec
 `StaticSpec.device` is an actual placement, possibly selected at runtime.
 -/
 
-namespace torch
+namespace Tyr
 
 namespace DeviceKind
 
@@ -48,4 +48,4 @@ def check (expected actual : Device) : Except String Unit :=
 
 end Device
 
-end torch
+end Tyr

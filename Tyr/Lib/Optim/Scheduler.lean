@@ -12,9 +12,9 @@
 import Tyr.Lib.Optim
 import Tyr.Core.Util
 
-namespace torch.Optim.Scheduler
+namespace Tyr.Optim.Scheduler
 
-open torch.Optim (Schedule)
+open Tyr.Optim (Schedule)
 
 /-! ## Primitive Schedule Constructors
 
@@ -159,4 +159,4 @@ def cosine_weight_decay (baseWd : Float) (totalSteps : Nat) : Schedule := fun st
     let progress := step.toFloat / totalSteps.toFloat
     baseWd * 0.5 * (1.0 + Float.cos (Float.pi * progress))
 
-end torch.Optim.Scheduler
+end Tyr.Optim.Scheduler

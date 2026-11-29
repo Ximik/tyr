@@ -3,7 +3,7 @@ import Tyr.Core.FFI.Basic
 /-! Native process-group and collective bindings. The typed API is in
 `Tyr.Lib.Distributed`; `Native` holds the raw-handle entry points it wraps. -/
 
-namespace torch.dist
+namespace Tyr.Distributed
 
 /-- Reduce operation for collective communications -/
 inductive ReduceOp where
@@ -180,4 +180,4 @@ opaque cautiousUpdateImpl (param update : @& RawTensor) (lr wd : Float) : IO Raw
 
 end Native
 
-end torch.dist
+end Tyr.Distributed

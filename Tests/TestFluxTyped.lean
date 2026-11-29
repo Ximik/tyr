@@ -3,7 +3,7 @@ import Tyr.IO.Checkpoint
 import LeanTest
 import Tests.Assertions
 
-open torch torch.flux
+open Tyr Tyr.Flux
 namespace Tests.FluxTyped
 
 private def cfg : FluxConfig := {
@@ -98,8 +98,8 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[noinline, nospecialize]
 private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) : IO α := do
-  checkpoint.saveParams value dir
-  checkpoint.loadParams value dir
+  Checkpoint.saveParams value dir
+  Checkpoint.loadParams value dir
 
 @[test] def testFluxIndexedCheckpoint : IO Unit := IO.FS.withTempDir fun dir => do
   let model ← FluxModel.init cfg

@@ -9,11 +9,11 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Qwen.Weights
 import Tyr.Model.Qwen3.Model
 
-namespace torch.qwen3
+namespace Tyr.Qwen3
 
 variable {device : Device}
-open torch.Log
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.SafeTensors (Source)
 
 namespace Qwen3ForCausalLM
 
@@ -24,7 +24,7 @@ def load (path : String) (cfg : Config := Config.qwen3_4B)
     (device : Device := .CPU) : IO (Qwen3ForCausalLM (device := device) cfg) := do
   log.onInfo s!"Loading Qwen3ForCausalLM from {path}..."
   let src ← Source.open path
-  let model ← qwen.loadQwen3Model (device := device) src cfg true log
+  let model ← Qwen.loadQwen3Model (device := device) src cfg true log
 
   let lmHeadOpt ← src.load? "lm_head.weight" #[cfg.vocab_size, cfg.hidden_size] device
   let (lmHead, tieWordEmbeddings) ←
@@ -39,4 +39,4 @@ def load (path : String) (cfg : Config := Config.qwen3_4B)
 
 end Qwen3ForCausalLM
 
-end torch.qwen3
+end Tyr.Qwen3

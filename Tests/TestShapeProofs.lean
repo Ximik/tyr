@@ -10,7 +10,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.ShapeProofs
 
-open torch
+open Tyr
 
 abbrev DTensor (shape : Shape) (dtype : DType) : Type :=
   Tensor { shape, dtype, device := .CPU }

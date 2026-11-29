@@ -2,7 +2,7 @@ import Tests.Assertions
 import Tyr.Model.Laguna.Weights
 import LeanTest
 
-open torch torch.laguna
+open Tyr Tyr.Laguna
 
 namespace Tests.LagunaDTypes
 

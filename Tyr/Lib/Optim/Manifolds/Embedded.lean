@@ -4,9 +4,9 @@ import Tyr.Lib.Optim.Manifolds.Orthogonal
 import Tyr.Lib.Optim.Manifolds.Grassmann
 import Tyr.Lib.Optim.Manifolds.Hyperbolic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -56,4 +56,4 @@ instance hyperbolicEmbedded [DType.ConstantSupported d dev] (n : Nat) : Embedded
   toAmbient := fun x => x.coords
   projectAmbientTangent := fun {x} Z => HyperbolicTangent.project x Z
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

@@ -2,8 +2,9 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Neural
 import Tyr.Lib.Module.LayerNorm
 import Tyr.Core.TensorStruct.DeriveCast
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 def randomWeight (s : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := s }) := do
@@ -27,4 +28,4 @@ def fromAttention {b h s d : Nat} {dt : DType} (x : Tensor { device := device, s
 def saveImagePPM {b h w : Nat} (image : Tensor { dtype := dtype, device := device, shape := #[b, 3, h, w] }) (path : String) : IO Unit :=
   RawTensor.savePPM (image.to .CPU).raw path
 
-end torch.flux
+end Tyr.Flux

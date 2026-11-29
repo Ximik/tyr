@@ -5,7 +5,7 @@ import Tyr.Model.Flux.TypedOps
 import Tyr.Model.KittenTTS.TypedOps
 import Tyr.Core.Torch
 
-open torch
+open Tyr
 
 example : True := by
   fail_if_success have _ := Tensor.onesFor ⟨#[2], .QInt8, .CPU⟩
@@ -27,14 +27,14 @@ def testEffectfulFactoryShapeValidation : IO Unit := do
 
 @[test]
 def testModelConstantInitializers : IO Unit := do
-  let norm ← flux.initLayerNorm 2
+  let norm ← Flux.initLayerNorm 2
   LeanTest.assertEqual (← norm.weight.toFloatArray) #[1.0, 1.0]
   LeanTest.assertEqual (← norm.bias.toFloatArray) #[0.0, 0.0]
   LeanTest.assertTrue norm.weight.requiresGrad
 
 @[test]
 def testRandomTemplateFactories : IO Unit := do
-  let values ← kittentts.uniformTensor (device := .CPU) #[2] 0 1
+  let values ← KittenTTS.uniformTensor (device := .CPU) #[2] 0 1
   LeanTest.assertTrue ((← values.toFloatArray).all fun x => x >= 0 && x <= 1)
   LeanTest.assertEqual values.runtimeShape #[2]
 
@@ -55,7 +55,7 @@ def testPureConstantFactoriesPreserveSpecification : IO Unit := do
   let single := Tensor.ones #[2]
   LeanTest.assertEqual single.raw.dtype .Float32
   Tests.assertThrows (DType.QInt8.acquireConstantSupport .CPU)
-  let norm ← RMSNorm.init 2 (dtype := .Float64)
+  let norm ← Module.RMSNorm.init 2 (dtype := .Float64)
   LeanTest.assertEqual norm.weight.raw.dtype .Float64
   LeanTest.assertTrue norm.weight.requiresGrad
   let identity := Tensor.eyeFor (n := 2) .Float64

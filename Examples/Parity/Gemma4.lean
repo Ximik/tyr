@@ -10,7 +10,7 @@ import Tyr.Model.Gemma4.Weights
 
 namespace Examples.Parity.Gemma4
 
-open Lean torch torch.gemma4
+open Lean Tyr Tyr.Gemma4
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device

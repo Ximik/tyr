@@ -16,7 +16,7 @@ import Tyr.Core.FFI.AppleAudioInput
 import Tyr.Core.FFI.AppleAudioOutput
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-open torch.whisper
+open Tyr.Whisper
 
 namespace Examples.Whisper.VoiceMode
 
@@ -186,12 +186,12 @@ private def printInline (s : String) : IO Unit := do
     Runs Whisper on the accumulated audio every `transcribeIntervalSec` seconds
     of new audio, updating the terminal in-place. -/
 private def runOnce
-    {dtype : torch.DType} [torch.DType.RealFloating dtype]
-    {device : torch.Device}
+    {dtype : Tyr.DType} [Tyr.DType.RealFloating dtype]
+    {device : Tyr.Device}
     {cfg : WhisperConfig}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (pre : torch.audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (pre : Tyr.Audio.LogMelConfig)
     (hMel : pre.featureSize = cfg.numMelBins)
     (args : Args)
     (decodeOpts : WhisperDecodeOptions)
@@ -315,7 +315,7 @@ def runMain (argv : List String) : IO UInt32 := do
 
   IO.println "Loading Whisper model..."
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
   let bundle ← loadFromPretrainedDir args.modelDir device
   IO.println s!"Model loaded ({args.modelDir})"
   IO.println s!"Language: {args.language}, continuous: {args.continuous}"

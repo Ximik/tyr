@@ -17,7 +17,7 @@ It also defines simple evaluator scheduling utilities that can be reused by
 recipe-style training entrypoints.
 -/
 
-namespace torch.Train.RunLedger
+namespace Tyr.Train.RunLedger
 
 open Lean (Json)
 
@@ -175,4 +175,4 @@ def runDueEvaluators (evaluators : Array (Evaluator α)) (ctx : α) (step : Nat)
       metrics := metrics ++ result.map (fun (k, v) => (s!"{evaluator.name}/{k}", v))
   pure metrics
 
-end torch.Train.RunLedger
+end Tyr.Train.RunLedger

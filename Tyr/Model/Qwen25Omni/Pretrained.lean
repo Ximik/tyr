@@ -9,10 +9,10 @@ import Tyr.IO.Hub
 import Tyr.Model.Qwen25Omni.ConfigIO
 import Tyr.Model.Qwen25Omni.Weights
 
-namespace torch.qwen25omni.hub
+namespace Tyr.Qwen25Omni.Pretrained
 
 variable {device : Device}
-open torch.Hub
+open Tyr.Hub
 
 /-- Qwen2.5-Omni model ids (HF collection `Qwen/qwen25-omni`). -/
 def qwen25OmniCollectionRepoIds : Array String := #[
@@ -33,11 +33,11 @@ def tokenizerFiles : Array String := #[
   "merges.txt"
 ]
 
-export torch.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
+export Tyr.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
 
-end torch.qwen25omni.hub
+end Tyr.Qwen25Omni.Pretrained
 
-namespace torch.qwen25omni
+namespace Tyr.Qwen25Omni
 
 namespace Qwen25OmniForCausalLM
 
@@ -52,11 +52,11 @@ def loadFromPretrained
     source
     revision
     cacheDir
-    hub.tokenizerFiles
+    Pretrained.tokenizerFiles
     (fun modelDir cfg => Config.loadFromPretrainedDir modelDir cfg)
     defaults
     (fun path cfg => Qwen25OmniForCausalLM.load (device := device) path cfg)
 
 end Qwen25OmniForCausalLM
 
-end torch.qwen25omni
+end Tyr.Qwen25Omni

@@ -19,11 +19,11 @@ import Tyr.IO.HuggingFace
 import Examples.NanoChat.Eval.CORE
 import Lean.Data.Json
 
-namespace torch.Eval.COREData
+namespace Examples.NanoChat.Eval.COREData
 
-open torch.Data.Download
-open torch.Data.HuggingFace
-open torch.Eval.CORE
+open Tyr.Download
+open Tyr.HuggingFace
+open Examples.NanoChat.Eval.CORE
 
 /-! ## CORE Task Configuration -/
 
@@ -278,4 +278,4 @@ def coreTaskMetaToConfig (taskMeta : TaskMeta) (configs : Array CORETaskConfig)
   configs.find? fun cfg =>
     normalizeTaskLabel cfg.label == normalizeTaskLabel taskMeta.taskName
 
-end torch.Eval.COREData
+end Examples.NanoChat.Eval.COREData

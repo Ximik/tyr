@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Cast
 
 namespace Tests.TensorStructDeriveCast
 
-open torch
+open Tyr
 
 structure Precision where
   compute : DType
@@ -68,7 +68,7 @@ private def input : Source := {
 
 structure UnifiedModel (dtype : DType) where
   weight : Tensor ⟨#[2], dtype, .CPU⟩
-  deriving torch.Model
+  deriving Tyr.Model
 
 example (source : UnifiedModel .Float32) : IO (UnifiedModel .BFloat16) :=
   TensorStruct.castTo (UnifiedModel .BFloat16) source
@@ -99,6 +99,6 @@ structure DependentFields where
 
 /-- error: Automatic TensorTreeCast derivation does not support fields whose types depend on earlier field values; use a manual TensorTreeCast instance. -/
 #guard_msgs in
-run_cmd torch.deriveTensorTreeCastFor ``DependentFields
+run_cmd Tyr.deriveTensorTreeCastFor ``DependentFields
 
 end Tests.TensorStructDeriveCast

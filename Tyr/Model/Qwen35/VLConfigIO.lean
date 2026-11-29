@@ -6,8 +6,9 @@
 import Tyr.Model.Qwen35.ConfigIO
 import Tyr.Model.Qwen35.VLConfig
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 open Lean ConfigJson
 
@@ -95,4 +96,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : VLConfig := {}) : IO V
 
 end VLConfig
 
-end torch.qwen35
+end Tyr.Qwen35

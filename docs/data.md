@@ -21,7 +21,7 @@ unrelated roots:
 
 - `tokenizer` (global, no `Tyr` prefix) — the BPE stack in `Tyr/Lib/Tokenizer/`.
   Umbrella import: `import Tyr.Lib.Tokenizer` (re-exports all 13 submodules).
-- `torch.DataLoader` (`Tyr/Lib/Data/Loader.lean`) and `torch.Data.*`
+- `Tyr.Data.Loader` (`Tyr/Lib/Data/Loader.lean`) and `Tyr.Data.*`
   (`Tyr/Lib/Data/{Task,TaskClass,Tasks,Download,HuggingFace}.lean`).
   Umbrella `import Tyr.Lib.Data` re-exports all of them.
 - `Tyr.Text` (`Tyr/Text/`) — streaming-ASR utilities; no umbrella module and
@@ -31,7 +31,7 @@ Token tensors use `Tensor { shape := shape, dtype := .Int64, device := .CPU }`; 
 
 ### BPE tokenizer stack
 
-The core type is `tokenizer.BPETokenizer` (`Tyr/Lib/Tokenizer/Types.lean`), a
+The core type is `Tyr.Tokenizer.BPETokenizer` (`Tyr/Lib/Tokenizer/Types.lean`), a
 purely functional structure of arrays and `Std.HashMap`s:
 
 ```lean
@@ -70,21 +70,21 @@ Separate structures load HF tokenizers without round-tripping through
 `BPETokenizer`; they reuse only `MergeRule` and duplicate the merge
 loop internally:
 
-- `tokenizer.ByteLevelBPETokenizer` (`Tyr/Model/Qwen/Tokenizer.lean`) — byte-level
+- `Tyr.Tokenizer.ByteLevelBPETokenizer` (`Tyr/Model/Qwen/Tokenizer.lean`) — byte-level
   BPE loaded from `tokenizer.json` or `vocab.json` + `merges.txt`
   (`loadTokenizer`, `Qwen3.lean`), plus chat templates and TTS text
   wrappers.
-- `tokenizer.qwen35` / `tokenizer.qwen36` — `abbrev` aliases of the Qwen3
+- `Tyr.Qwen35.Tokenizer` / `Tyr.Qwen35.Qwen36.Tokenizer` — `abbrev` aliases of the Qwen3
   codec with family-specific chat templates (`chatTemplateThinking`,
   `userPrefix`, `assistantGenerationSuffix`; `Tyr/Model/Qwen35/Tokenizer.lean`,
   `Qwen36.lean`).
-- `tokenizer.gemma4.GemmaTokenizer` (`Tyr/Model/Gemma4/Tokenizer.lean`) —
+- `Tyr.Gemma4.Tokenizer.GemmaTokenizer` (`Tyr/Model/Gemma4/Tokenizer.lean`) —
   SentencePiece-style BPE with `▁` whitespace marker and `<0x..>` byte
   fallback, loaded from `tokenizer.json` (`loadTokenizer`, `Gemma4.lean`).
 
 ### Binary shard loading
 
-`torch.DataLoader` (`Tyr/Lib/Data/Loader.lean`) streams fixed-shape windows out of
+`Tyr.Data.Loader` (`Tyr/Lib/Data/Loader.lean`) streams fixed-shape windows out of
 uint16 `.bin` shards in the fineweb/modded-nanogpt format (256 int32 header
 words, magic `20240520`, version 1; `splitFinewebPayload`,
 `DataLoader.lean`). The chain:
@@ -141,19 +141,19 @@ retain both the input and target dimensions and their Int64 dtype.
 
 ### Parquet
 
-`torch.Data.Parquet` (`Tyr/Core/FFI/Parquet.lean`) binds Apache Arrow
+`Tyr.Data.Parquet` (`Tyr/Core/FFI/Parquet.lean`) binds Apache Arrow
 through `@[extern]` declarations implemented in `cc/src/tyr_parquet.cpp`: `listParquetFiles`, `getParquetMetadata`,
 `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson`.
 
-`torch.Data.Download` shells out to `curl`/`unzip` with retry/backoff
+`Tyr.Download` shells out to `curl`/`unzip` with retry/backoff
 (`downloadWithRetry`, `Tyr/IO/Download.lean`) and resolves HF parquet
-URLs (`ensureHFParquet`). `torch.Data.HuggingFace` turns parquet into
+URLs (`ensureHFParquet`). `Tyr.HuggingFace` turns parquet into
 `Lean.Json` rows and ships per-dataset loaders (`loadARC`, `loadGSM8K`,
 `loadMMLU`, `loadSmolTalk`; `Tyr/IO/HuggingFace.lean`).
 
 ### Tasks, conversations, and mixtures
 
-`torch.Data.Task` (`Tyr/Lib/Data/Task.lean`) models chat data:
+`Tyr.Data.Task` (`Tyr/Lib/Data/Task.lean`) models chat data:
 `Conversation = Array Message` with `Role` (system/user/assistant/tool) and
 optional structured `ContentPart`s (text/code/toolCall/toolResult).
 `renderConversation` (`Task.lean`) is the loss-mask heart:
@@ -203,7 +203,7 @@ one-token shift — the nanochat midtraining data flow.
 
 ## Key APIs
 
-### Tokenizer core — `namespace tokenizer`
+### Tokenizer core — `namespace Tyr.Tokenizer`
 
 | API | Signature | Location |
 | --- | --- | --- |
@@ -216,12 +216,12 @@ one-token shift — the nanochat midtraining data flow.
 | `defaultChatSpecialTokens` | `Array String` (nanochat chat token set) | `Tyr/Lib/Tokenizer/Training.lean` |
 | `TokenBytes.fromTokenizer` / `.totalBytes` | `BPETokenizer → TokenBytes` / `TokenBytes → Array UInt32 → IO UInt64` | `Tyr/Lib/Tokenizer/TokenBytes.lean` |
 
-### HF codecs — `tokenizer.qwen3` / `qwen35` / `qwen36` / `gemma4`
+### HF codecs — `Tyr.Qwen.Tokenizer` / `qwen35` / `qwen36` / `gemma4`
 
 | API | Signature | Location |
 | --- | --- | --- |
-| `tokenizer.ByteLevelBPETokenizer.load` | `(dir : String) : IO ByteLevelBPETokenizer` | `Tyr/Lib/Tokenizer/ByteLevelBPE.lean` |
-| `tokenizer.ByteLevelBPETokenizer.encodeText` / `decodeText` | `(tok) (text : String) : Array UInt32` / `(tok) (ids) : String` | `Tyr/Lib/Tokenizer/ByteLevelBPE.lean` |
+| `Tyr.Tokenizer.ByteLevelBPETokenizer.load` | `(dir : String) : IO ByteLevelBPETokenizer` | `Tyr/Lib/Tokenizer/ByteLevelBPE.lean` |
+| `Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText` / `decodeText` | `(tok) (text : String) : Array UInt32` / `(tok) (ids) : String` | `Tyr/Lib/Tokenizer/ByteLevelBPE.lean` |
 | `qwen3.chatTemplate` | `(prompt : String) : String` | `Tyr/Model/Qwen/Tokenizer.lean` |
 | `qwen3.encodePrompt` | `(tok) (prompt) (maxLen : Nat := 512) : Array UInt32 × Array UInt32` (tokens + attention mask) | `Tyr/Model/Qwen/Tokenizer.lean` |
 | `qwen3.ttsAssistantText` | `String → String` | `Qwen3.lean` |
@@ -232,7 +232,7 @@ one-token shift — the nanochat midtraining data flow.
 `qwen35` re-exports the qwen3 codec as `abbrev`s (`loadTokenizer`,
 `encodeText`, ...); `qwen36` re-exports `qwen35`.
 
-### Shard loading — `namespace torch.DataLoader`
+### Shard loading — `namespace Tyr.Data.Loader`
 
 | API | Signature | Location |
 | --- | --- | --- |
@@ -248,7 +248,7 @@ one-token shift — the nanochat midtraining data flow.
 | `DistributedDataGenerator.nextBatchGPT` | `(gen) (batchSize seqLen : Nat)`; GPT input/target batch | `Examples/GPT/GPTDataLoader.lean` |
 | `SequentialLoader.fromFile` / `SequentialBatchIterator.new` / `.next` | fixed-dim Shakespeare-style loading, `Tensor { shape := #[b, s], dtype := .Int64, device := .CPU }` batches | `Examples/GPT/GPTDataLoader.lean` |
 
-### Parquet / downloads — `torch.Data.Parquet`, `torch.Data.Download`, `torch.Data.HuggingFace`
+### Parquet / downloads — `Tyr.Data.Parquet`, `Tyr.Download`, `Tyr.HuggingFace`
 
 | API | Signature | Location |
 | --- | --- | --- |
@@ -258,7 +258,7 @@ one-token shift — the nanochat midtraining data flow.
 | `loadARC` / `loadGSM8K` / `loadMMLU` / `loadSmolTalk` | `... : IO (Array Lean.Json)` | `Tyr/IO/HuggingFace.lean` |
 | `loadJsonlFromFile` | `... : IO (Array Lean.Json)` | `HuggingFace.lean` |
 
-### Tasks — `torch.Data.Task`, `torch.Data.TaskClass`
+### Tasks — `Tyr.Data.Task`, `Tyr.Data.TaskClass`
 
 | API | Signature | Location |
 | --- | --- | --- |
@@ -289,17 +289,17 @@ Train, persist, and use a BPE tokenizer — reconstructed example (from
 import Tyr.Lib.Tokenizer
 
 -- texts : Array String, e.g. loaded from parquet shards
-let trainConfig : tokenizer.TrainConfig := {
+let trainConfig : Tyr.Tokenizer.TrainConfig := {
   vocabSize := 32768
-  specialTokens := tokenizer.defaultChatSpecialTokens
+  specialTokens := Tyr.Tokenizer.defaultChatSpecialTokens
 }
-let result ← tokenizer.trainBPE texts trainConfig
-tokenizer.save result.tokenizer "tokenizer.bin"
+let result ← Tyr.Tokenizer.trainBPE texts trainConfig
+Tyr.Tokenizer.save result.tokenizer "tokenizer.bin"
 
-let tok ← tokenizer.load "tokenizer.bin"
-let ids := tokenizer.encodeWithSpecials tok "<|user_start|>hello<|user_end|>"
-let text := tokenizer.decode tok ids
-let n := tokenizer.countTokens tok someText
+let tok ← Tyr.Tokenizer.load "tokenizer.bin"
+let ids := Tyr.Tokenizer.encodeWithSpecials tok "<|user_start|>hello<|user_end|>"
+let text := Tyr.Tokenizer.decode tok ids
+let n := Tyr.Tokenizer.countTokens tok someText
 ```
 
 Pretraining batches from fineweb shards — reconstructed example (from
@@ -307,7 +307,7 @@ Pretraining batches from fineweb shards — reconstructed example (from
 
 ```lean
 import Tyr.Lib.Data.Loader
-open torch torch.DataLoader
+open Tyr Tyr.Data.Loader
 
 def nextTokenCount (gen : DistributedDataGenerator) : IO Nat := do
   let (batch?, _) ← gen.nextBatch 8 1024
@@ -329,7 +329,7 @@ Fixed-dim Shakespeare batches — reconstructed example (from
 
 ```lean
 import Examples.GPT.GPTDataLoader
-open torch.DataLoader
+open Tyr.Data.Loader
 
 let ⟨n, loader⟩ ← SequentialLoader.fromFile "data/shakespeare_char/train.bin"
 let iter : SequentialBatchIterator n 4 32 := SequentialBatchIterator.new loader 4 32
@@ -342,11 +342,11 @@ Midtraining/SFT token stream over a task mixture — reconstructed example
 ```lean
 import Tyr.Lib.Tokenizer
 import Tyr.Lib.Data
-open torch.Data.Task
+open Tyr.Data.Task
 
-let tok ← tokenizer.load tokenizerFile
+let tok ← Tyr.Tokenizer.load tokenizerFile
 let chatTokens ← buildChatTokensFromTokenizer tok   -- helper: look up special ids in `tok`
-let encode := fun (text : String) => (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+let encode := fun (text : String) => (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
 let mixture := (← createMidtrainTaskMixture cfg).toConversationMixture
 let stream := TaskTokenStream.new mixture batchSize seqLen chatTokens encode rank worldSize
 let (pair?, stream') ← stream.nextGPTBatch          -- optional indexed Int64 input/target pair
@@ -358,10 +358,10 @@ HF tokenizer for inference — reconstructed example (from
 ```lean
 import Tyr.Lib.Tokenizer
 
-let tok ← tokenizer.qwen35.loadTokenizer modelDir
-let text := tokenizer.qwen35.chatTemplate prompt    -- or chatTemplateThinking
-let ids := (tokenizer.qwen35.encodeText tok text).map (·.toUInt64)
-let out := tokenizer.qwen35.decodeText tok generatedIds
+let tok ← Tyr.Qwen35.Tokenizer.loadTokenizer modelDir
+let text := Tyr.Qwen35.Tokenizer.chatTemplate prompt    -- or chatTemplateThinking
+let ids := (Tyr.Qwen35.Tokenizer.encodeText tok text).map (·.toUInt64)
+let out := Tyr.Qwen35.Tokenizer.decodeText tok generatedIds
 ```
 
 ## Caveats

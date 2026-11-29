@@ -12,7 +12,7 @@ import Tyr.IO.Audio
 
 namespace Examples.Parity.Qwen3TTSEncode
 
-open Lean torch torch.qwen3tts
+open Lean Tyr Tyr.Qwen3TTS
 
 structure Request where
   audio : String
@@ -22,7 +22,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let ⟨dtypes, encoder⟩ ← SpeechTokenizer12HzEncoder.loadFromDir s!"{args.weights}/speech_tokenizer" device
   have : DType.RealFloating dtypes.compute.val := inferInstance
-  let (rate, wave) ← audio.loadMonoPcm16Wav request.audio
+  let (rate, wave) ← Audio.loadMonoPcm16Wav request.audio
   unless rate == 24000 do
     throw <| IO.userError s!"{request.audio} is {rate} Hz; the speech tokenizer reads 24 kHz"
   let ⟨hs⟩ ← if h : 0 < wave.size then pure (PLift.up h) else throw <| IO.userError "empty audio"

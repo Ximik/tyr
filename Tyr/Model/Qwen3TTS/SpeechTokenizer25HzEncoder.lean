@@ -22,7 +22,7 @@ import Tyr.Lib.Audio.LogMel
 import Tyr.Lib.Audio.LogMelConfig
 import Tyr.IO.ConfigJson
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
@@ -71,14 +71,14 @@ end SpeechTokenizer25HzEncoderConfig
 
 private def loadFrozen (path : String) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
-  let packed ← (← safetensors.Source.open path).load name s device
+  let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype.val with
   | .ok t => pure (Tensor.detach t)
   | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
 
 private def loadFrozenOrZeros (path : String) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
-  match ← (← safetensors.Source.open path).load? name s device with
+  match ← (← SafeTensors.Source.open path).load? name s device with
   | none =>
     let support ← dtype.val.acquireConstantSupport device
     let _ := support.down
@@ -209,7 +209,7 @@ def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : 
   let cfg ← SpeechTokenizer25HzEncoderConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
 
   let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
-  let anchor ← (← safetensors.Source.open weightsPath).load "encoder.tokenizer.conv1.weight" #[1280, 128, 3] device
+  let anchor ← (← SafeTensors.Source.open weightsPath).load "encoder.tokenizer.conv1.weight" #[1280, 128, 3] device
   let floating ← IO.ofExcept (DType.realFloating? anchor.1)
   let _ := floating.down
   let dtype := RealFloatingDType.ofDType anchor.1
@@ -338,7 +338,7 @@ def encodeWaveToCodes
   if wave.isEmpty then
     throw <| IO.userError "Audio encode input is empty"
 
-  let preCfg : audio.LogMelConfig := {
+  let preCfg : Audio.LogMelConfig := {
     featureSize := 128
     samplingRate := m.inputSampleRate.val.val
     samplingRatePos := m.inputSampleRate.val.property
@@ -350,7 +350,7 @@ def encodeWaveToCodes
     dither := 0.0
   }
 
-  let ⟨melFrames, frontendOut⟩ ← audio.logMelFeaturesDynamic preCfg wave 0.0 none
+  let ⟨melFrames, frontendOut⟩ ← Audio.logMelFeaturesDynamic preCfg wave 0.0 none
   let feats : Tensor { shape := #[1, 128, melFrames], dtype := dtype.val, device := device } := Tensor.castLike m.conv1Weight (frontendOut.inputFeatures.to device)
 
   let chunkMel : Nat := 200
@@ -376,4 +376,4 @@ def encodeWaveToCodes
 
 end SpeechTokenizer25HzEncoder
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

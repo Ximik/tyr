@@ -2,7 +2,7 @@ import LeanTest
 import Lean.Data.Json
 import Examples.NanoChat.Tasks.LLM
 
-open torch.Tasks.LLM
+open Examples.NanoChat.Tasks.LLM
 
 private def parseJsonOrFail (raw : String) : IO Lean.Json := do
   match Lean.Json.parse raw with

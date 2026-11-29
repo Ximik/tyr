@@ -1,12 +1,12 @@
 import Tyr.Lib.Optim
 import Tyr.Lib.Optim.Modular.MetricFactor
 
-namespace torch.Optim.RiemannianTreeSGD
+namespace Tyr.Optim.RiemannianTreeSGD
 
-open torch
+open Tyr
 
 variable {device : Device}
-open Tyr.Lib.Optim.Modular
+open Tyr.Optim.Modular
 
 /-- Whole-model diagnostics for one tree-structured Riemannian step. -/
 structure StepDiagnostics where
@@ -149,7 +149,7 @@ private def finalizePreparedStepWithTreeFactor
   let inner := TreeMetricFactor.woodburyInner mass factor
   let innerInv := Tensor.inv inner
   let residual := TreeMetricFactor.applyRegularized mass factor update |> fun x => TensorStruct.sub x gradient
-  let params' ← torch.Optim.apply_updates params (TensorStruct.scale update (-lr))
+  let params' ← Tyr.Optim.apply_updates params (TensorStruct.scale update (-lr))
   pure {
     params := params'
     prediction := Tensor.detach predictionReq
@@ -287,7 +287,7 @@ def stepCrossEntropy
     let inner := TreeMetricFactor.woodburyInner mass factor
     let innerInv := Tensor.inv inner
     let residual := TreeMetricFactor.applyRegularized mass factor update |> fun x => TensorStruct.sub x paramGrad
-    let params' ← torch.Optim.apply_updates params (TensorStruct.scale update (-lr))
+    let params' ← Tyr.Optim.apply_updates params (TensorStruct.scale update (-lr))
     pure {
       params := params'
       prediction := Tensor.detach predictionReq
@@ -334,4 +334,4 @@ def stepCrossEntropySampledFisher
       params predictionReq mass factor gradient lr
   pure { result with loss := Tensor.item lossT }
 
-end torch.Optim.RiemannianTreeSGD
+end Tyr.Optim.RiemannianTreeSGD

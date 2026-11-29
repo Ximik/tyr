@@ -12,13 +12,13 @@ import Tyr.Lib.Quantization.FP8
 import Tyr.Model.Qwen35.Model
 import Tyr.Core.Util
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open torch.Log
-open torch.Model (dequantizeFP8 dequantizeFP8Experts checkFP8Blocks)
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts checkFP8Blocks)
+open Tyr.SafeTensors (Source)
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
@@ -299,4 +299,4 @@ def load (path : String) (cfg : Config := Config.qwen35_9B)
 
 end Qwen35ForCausalLM
 
-end torch.qwen35
+end Tyr.Qwen35

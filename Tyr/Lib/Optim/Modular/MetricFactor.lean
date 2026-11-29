@@ -1,8 +1,8 @@
 import Tyr.Core.TensorStruct
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch
+open Tyr
 
 /-- Euclidean-valued factor for a positive semidefinite pullback metric. -/
 structure MetricFactor (rank dim : Nat) (dtype : DType := .Float32)
@@ -136,4 +136,4 @@ def solveWoodbury {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloatin
 
 end MetricFactor
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

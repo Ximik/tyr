@@ -1,4 +1,4 @@
-namespace Tyr.Text
+namespace Tyr.Inference
 
 structure ConsensusConfig where
   historyWindows : Nat := 6
@@ -131,4 +131,4 @@ def updateWithSignals
   }
   (st', { stableAppend, unstableText, fullText })
 
-end Tyr.Text
+end Tyr.Inference

@@ -26,11 +26,11 @@ import Examples.NanoChat.ModdedTrain
 import Tyr.Lib.Optim.NorMuon
 import Tyr.Lib.Optim.DistAdam
 
-open torch
-open torch.moddedGpt
-open torch.DataLoader
-open torch.ModdedTrain
-open torch.dist
+open Tyr
+open Examples.NanoChat.ModdedGPT
+open Tyr.Data.Loader
+open Examples.NanoChat.ModdedTrain
+open Tyr.Distributed
 
 /-- Runtime environment state for standalone training. -/
 structure TrainEnvState where
@@ -135,8 +135,8 @@ def initDistributedIfNeeded (env : TrainEnvState) : IO Bool := do
     let masterPort := env.masterPort?.getD 29500
     IO.println s!"Initializing distributed: rank {rank} (local {localRank})/{worldSize} master={masterAddr}:{masterPort}"
     if ← cuda_is_available then
-      dist.setCudaDevice localRank
-    dist.initProcessGroup "nccl" masterAddr masterPort rank worldSize
+      Distributed.setCudaDevice localRank
+    Distributed.initProcessGroup "nccl" masterAddr masterPort rank worldSize
     return true
   else
     return false
@@ -156,7 +156,7 @@ def runTraining (args : Args) (env : TrainEnvState) : IO Unit := do
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let some deviceKind := DeviceKind.ofString? deviceName
     | throw (IO.userError s!"unknown device '{deviceName}'")
-  let trainDevice ← torch.Pipeline.acquireTrainingDevice deviceKind localRank isDistributed
+  let trainDevice ← Tyr.Train.Pipeline.acquireTrainingDevice deviceKind localRank isDistributed
   let seed : UInt64 := 42 + rank.toUInt64
   manualSeed seed
   IO.println s!"Rank {rank}/{worldSize} local={localRank} device={deviceToString trainDevice}"
@@ -219,7 +219,7 @@ def runTraining (args : Args) (env : TrainEnvState) : IO Unit := do
   }
 
   -- Data config
-  let dataConfig : DataLoader.Config := {
+  let dataConfig : Data.Loader.Config := {
     dataPath := args.dataPath
     valPath := some args.valPath
     seqLen := cfg.maxSeqLen
@@ -254,8 +254,8 @@ def runTraining (args : Args) (env : TrainEnvState) : IO Unit := do
 
   -- Cleanup distributed
   if isDistributed then
-    dist.barrier
-    dist.destroyProcessGroup
+    Distributed.barrier
+    Distributed.destroyProcessGroup
 
   if isMaster then
     IO.println ""
@@ -273,7 +273,7 @@ def main (args : List String) : IO Unit := do
   catch e =>
     IO.eprintln s!"Error: {e}"
     -- Cleanup if distributed
-    let isInit ← dist.isInitialized
+    let isInit ← Distributed.isInitialized
     if isInit then
-      dist.destroyProcessGroup
+      Distributed.destroyProcessGroup
     IO.Process.exit 1

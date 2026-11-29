@@ -10,7 +10,7 @@ import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.VAE.ResnetBlock
 
-namespace torch.vae
+namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -70,4 +70,4 @@ def forward {batch channels height width : Nat}
 
 end Downsample
 
-end torch.vae
+end Tyr.VAE

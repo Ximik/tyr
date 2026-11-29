@@ -3,7 +3,7 @@ import Tyr.Core.FFI.RawTensor
 /-! Native SafeTensors byte transfer. Headers are parsed and written in Lean
 (`Tyr.IO.SafeTensors.File`); native code only moves tensor data. -/
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
 /-- Read `length` bytes at byte `offset` of `path` into a new CPU tensor of
 `dtype` and `shape`. Fails unless `length` is that tensor's byte size. -/
@@ -18,4 +18,4 @@ its entry in `lengths`. -/
 opaque safeTensorsWrite (path header : @& String) (tensors : @& Array RawTensor)
     (lengths : @& Array UInt64) : IO Unit
 
-end torch.RawTensor
+end Tyr.RawTensor

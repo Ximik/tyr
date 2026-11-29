@@ -11,9 +11,9 @@ import Tyr.Model.Qwen35.Weights
 import Tyr.Model.Qwen35.VLConfigIO
 import Tyr.Model.Qwen35.VLWeights
 
-namespace torch.qwen35.hub
+namespace Tyr.Qwen35.Pretrained
 
-open torch.Hub
+open Tyr.Hub
 
 /-- Public Qwen3.5/Qwen3.6 repo ids explicitly covered by Tyr as of 2026-04-16. -/
 def qwen35CollectionRepoIds : Array String := #[
@@ -42,11 +42,11 @@ def tokenizerFiles : Array String := #[
   "merges.txt"
 ]
 
-export torch.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
+export Tyr.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
 
-end torch.qwen35.hub
+end Tyr.Qwen35.Pretrained
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 variable {device : Device}
 
@@ -64,7 +64,7 @@ def loadFromPretrained
     source
     revision
     cacheDir
-    hub.tokenizerFiles
+    Pretrained.tokenizerFiles
     (fun modelDir cfg => Config.loadFromPretrainedDir modelDir cfg)
     defaults
     (fun path cfg => Qwen35ForCausalLM.load path cfg device)
@@ -85,11 +85,11 @@ def loadFromPretrained
     source
     revision
     cacheDir
-    hub.tokenizerFiles
+    Pretrained.tokenizerFiles
     (fun modelDir cfg => VLConfig.loadFromPretrainedDir modelDir cfg)
     defaults
     (fun path cfg => Qwen35ForConditionalGeneration.load path cfg device)
 
 end Qwen35ForConditionalGeneration
 
-end torch.qwen35
+end Tyr.Qwen35

@@ -29,7 +29,7 @@ A first program uses indexed tensors:
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 def exampleTensor : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU } :=
   Tensor.ones #[2, 3]
@@ -206,9 +206,9 @@ import Tyr
 import Examples.GPT.GPT
 import Examples.GPT.Train
 
-open torch
-open torch.gpt
-open torch.train
+open Tyr
+open Examples.GPT
+open Examples.GPT.Train
 
 def main : IO Unit := do
   let device ← Device.acquireNamed "cpu"

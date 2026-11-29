@@ -7,8 +7,9 @@
 import Lean.Data.Json
 import Tyr.IO.SafeTensors.File
 import Tyr.IO.Path
+open Tyr.Path
 
-namespace torch.Hub
+namespace Tyr.Hub
 
 open Lean
 
@@ -35,7 +36,7 @@ def ensureParentDir (path : String) : IO Unit := do
 /-- The unique shard files named by a `model.safetensors.index.json`. -/
 def shardFilesFromIndexFile (indexPath : String) : IO (Array String) := do
   let mut out : Array String := #[]
-  for (_, shard) in ← safetensors.readWeightMap indexPath do
+  for (_, shard) in ← SafeTensors.readWeightMap indexPath do
     unless out.contains shard do
       out := out.push shard
   pure out
@@ -223,4 +224,4 @@ def loadModelFromPretrained
   let cfg ← loadConfig modelDir defaults
   pure ⟨cfg, ← load modelDir cfg⟩
 
-end torch.Hub
+end Tyr.Hub

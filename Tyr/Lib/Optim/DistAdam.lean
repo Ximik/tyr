@@ -23,10 +23,10 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Distributed
 import Tyr.Lib.Distributed.Sharding
 
-namespace torch.Optim.DistAdam
+namespace Tyr.Optim.DistAdam
 
-open torch
-open torch.Sharding
+open Tyr
+open Tyr.Distributed.Sharding
 
 /-- DistAdam configuration -/
 structure Config where
@@ -152,12 +152,12 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
   if !cfg.distributed then
     return (← stepSingle param grad state cfg lrMul wdMul)
 
-  let isDist ← dist.isInitialized
+  let isDist ← Distributed.isInitialized
   if !isDist then
     return (← stepSingle param grad state cfg lrMul wdMul)
 
-  let worldSize ← dist.getWorldSize
-  let rank ← dist.getRank
+  let worldSize ← Distributed.getWorldSize
+  let rank ← Distributed.getRank
   if worldSize <= 1 then
     return (← stepSingle param grad state cfg lrMul wdMul)
 
@@ -165,7 +165,7 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
   -- If not shardable, fall back to all-reduce + local step for compatibility.
   if !canShardFirstDim σ.shape worldSize then
     let gradReduced := Tensor.detach grad
-    let gradReduced ← dist.allReduce gradReduced .avg
+    let gradReduced ← Distributed.allReduce gradReduced .avg
     return (← stepSingle param gradReduced state cfg lrMul wdMul)
 
   let step := state.step + 1
@@ -188,7 +188,7 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
   let expAvgSqLocal := sliceFirstDim expAvgSqBase start localRows localShape
 
   -- 2) reduce-scatter averaged gradient shard
-  let gradLocal := (← dist.reduceScatter worldSize grad .avg)
+  let gradLocal := (← Distributed.reduceScatter worldSize grad .avg)
   let gradLocal : Tensor (σ.withShape localShape) ←
     pure (Tensor.ofRaw! gradLocal.raw)
   let g := Tensor.detach gradLocal
@@ -217,7 +217,7 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
 
   -- 4) all-gather updated local shard and optimizer shards back to replicated form
   let gatherAs (label : String) (shard : Tensor (σ.withShape localShape)) : IO (Tensor σ) := do
-    let gathered ← dist.allGather worldSize shard
+    let gathered ← Distributed.allGather worldSize shard
     pure (Tensor.ofRaw! (σ := σ) gathered.raw)
   let gatheredParam ← gatherAs "parameter" newLocalParam
   let gatheredExpAvg ← gatherAs "first moment" newExpAvg
@@ -231,4 +231,4 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
   }
   return (newParam, newState)
 
-end torch.Optim.DistAdam
+end Tyr.Optim.DistAdam

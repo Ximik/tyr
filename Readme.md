@@ -4,13 +4,13 @@ A deep learning framework for Lean 4 with a typed tensor facade over LibTorch.
 
 ## Overview
 
-Use `torch.Tensor` for shape, dtype, and device indices in model code.
+Use `Tyr.Tensor` for shape, dtype, and device indices in model code.
 Native adapters use `RawTensor` handles internally; checked constructors validate
 external metadata before exposing indexed tensors.
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 def forward : Tensor { shape := #[32, 512], dtype := .Float32, device := .CPU } :=
   let x := Tensor.ones #[32, 768]
@@ -246,7 +246,7 @@ lake exe GenerateSafeTensorsRecord /path/to/model_dir_or_file ModelWeights > Mod
 ```lean
 import ModelWeights
 
-open torch
+open Tyr
 
 def inspectWeights : IO Unit := do
   let src ← safetensors.Source.open "/path/to/model_dir_or_file"
@@ -260,7 +260,7 @@ def inspectWeights : IO Unit := do
 ```
 
 Notes:
-- Tensor schema dtype metadata uses the core `torch.DType` type (not raw strings).
+- Tensor schema dtype metadata uses the core `Tyr.DType` type (not raw strings).
 - For sharded checkpoints, unsafe index shard paths (absolute paths or `..` traversal) are rejected.
 
 ## FFI Reference Counting

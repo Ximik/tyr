@@ -9,16 +9,17 @@ import Tyr.Model.Flux.TypedOps
 import Tyr.IO.Log
 import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.Model
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
-open torch.Log
+open Tyr.Log
 
 private def loadWeight (path : String) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
   let some name := names[0]? | throw (IO.userError "Empty weight name")
-  (← safetensors.Source.open path).loadAs name { shape, dtype } device
+  (← SafeTensors.Source.open path).loadAs name { shape, dtype } device
 
 /-- Load RMSNorm weights from Flux2 format (uses .scale suffix) -/
 def loadRMSNormFlux2 (path : String) (name : String) (dim : Nat) (eps : Float)
@@ -129,7 +130,7 @@ def loadFluxModel (path : String) (cfg : FluxConfig)
   log.onInfo s!"Loading Flux model from {path}..."
 
   -- Input projections
-  let anchor ← (← safetensors.Source.open path).load "img_in.weight" #[cfg.hidden_size, cfg.in_channels] device
+  let anchor ← (← SafeTensors.Source.open path).load "img_in.weight" #[cfg.hidden_size, cfg.in_channels] device
   let dtype := anchor.1
   let floating ← IO.ofExcept (DType.realFloating? dtype)
   let _ := floating.down
@@ -179,4 +180,4 @@ def loadFluxModel (path : String) (cfg : FluxConfig)
     }
   }⟩
 
-end torch.flux
+end Tyr.Flux

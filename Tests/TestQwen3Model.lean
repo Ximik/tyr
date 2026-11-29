@@ -2,8 +2,8 @@ import Tyr.Core.Typed
 import Tyr.Model.Qwen3
 import LeanTest
 
-open torch
-open torch.qwen3
+open Tyr
+open Tyr.Qwen3
 
 private def tinyCfg : Config := {
   vocab_size := 64
@@ -108,19 +108,19 @@ def testQwen3GreedyCachedEmptyPromptThrows : IO Unit := do
 set_option linter.unusedVariables false in
 example : True := by
   fail_if_success
-    have := GroupedQueryAttention.initKVCache (batch := 1) (num_kv_heads := 1) (head_dim := 4) 0
+    have := Attention.GroupedQueryAttention.initKVCache (batch := 1) (num_kv_heads := 1) (head_dim := 4) 0
   trivial
 
 set_option linter.unusedVariables false in
-example (layer : qwen.QwenLayer (device := .CPU) 8 2 1 4 16 .Float32)
+example (layer : Qwen.QwenLayer (device := .CPU) 8 2 1 4 16 .Float32)
     (x : Tensor { shape := #[1, 1, 8], dtype := .Float32, device := .CPU })
     (cos sin : Tensor { shape := #[1, 2], dtype := .Float32, device := .CPU }) : True := by
-  let fresh : GroupedQueryAttention.KVCache 1 1 4 2 0 .Float32 := GroupedQueryAttention.initKVCache 2
+  let fresh : Attention.GroupedQueryAttention.KVCache 1 1 4 2 0 .Float32 := Attention.GroupedQueryAttention.initKVCache 2
   -- A step on a fresh cache writes slot 0 and attends over it alone.
-  have : _ × GroupedQueryAttention.KVCache 1 1 4 2 1 .Float32 := layer.forwardStep (by decide) x cos sin fresh (by decide)
+  have : _ × Attention.GroupedQueryAttention.KVCache 1 1 4 2 1 .Float32 := layer.forwardStep (by decide) x cos sin fresh (by decide)
   -- Writing slot 1 of a fresh cache would attend over the unwritten slot 0.
   fail_if_success
-    have : _ × GroupedQueryAttention.KVCache 1 1 4 2 2 .Float32 := layer.forwardStep (by decide) x cos sin fresh (by decide)
+    have : _ × Attention.GroupedQueryAttention.KVCache 1 1 4 2 2 .Float32 := layer.forwardStep (by decide) x cos sin fresh (by decide)
   trivial
 
 @[test]
@@ -201,22 +201,22 @@ private def mropeConfig (ropeScaling : String) : Lean.Json :=
 
 @[test]
 def testQwenConfigRecordsTheMRopeLayout : IO Unit := do
-  let omni ← IO.ofExcept <| qwen.QwenConfig.parseJson
+  let omni ← IO.ofExcept <| Qwen.QwenConfig.parseJson
     (mropeConfig "{\"type\":\"default\",\"mrope_section\":[1,1,0]}") {} (allowMRope := true)
   LeanTest.assertTrue (omni.mrope == some { sections := #[1, 1, 0], interleaved := false })
     "type default with mrope_section is recorded"
-  let asr ← IO.ofExcept <| qwen.QwenConfig.parseJson
+  let asr ← IO.ofExcept <| Qwen.QwenConfig.parseJson
     (mropeConfig "{\"rope_type\":\"default\",\"mrope_section\":[1,0,1],\"interleaved\":true,\"mrope_interleaved\":true}")
     {} (allowMRope := true)
   LeanTest.assertTrue (asr.mrope == some { sections := #[1, 0, 1], interleaved := true })
     "the interleaved layout is recorded"
-  let plain ← IO.ofExcept <| qwen.QwenConfig.parseJson (mropeConfig "null") {}
+  let plain ← IO.ofExcept <| Qwen.QwenConfig.parseJson (mropeConfig "null") {}
   LeanTest.assertTrue plain.mrope.isNone "no rope_scaling records no layout"
 
 @[test]
 def testQwenConfigRejectsRopeScalingItDoesNotImplement : IO Unit := do
   let rejected (ropeScaling : String) (allowMRope : Bool := true) : Bool :=
-    (qwen.QwenConfig.parseJson (mropeConfig ropeScaling) {} (allowMRope := allowMRope)).toOption.isNone
+    (Qwen.QwenConfig.parseJson (mropeConfig ropeScaling) {} (allowMRope := allowMRope)).toOption.isNone
   LeanTest.assertTrue (rejected "{\"type\":\"default\",\"mrope_section\":[1,1,0]}" (allowMRope := false))
     "multimodal RoPE needs allowMRope"
   LeanTest.assertTrue (rejected "{\"type\":\"yarn\",\"mrope_section\":[1,1,0]}") "another type with mrope_section"

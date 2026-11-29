@@ -9,13 +9,13 @@ import Tyr.IO.Hub
 import Tyr.Model.Qwen35.Pretrained
 import Tyr.Model.Qwen35.Qwen36.ConfigIO
 
-namespace torch.qwen36
+namespace Tyr.Qwen35.Qwen36
 
 variable {device : Device}
 
-namespace hub
+namespace Pretrained
 
-open torch.Hub
+open Tyr.Hub
 
 abbrev DownloadOptions := Hub.DownloadOptions
 
@@ -26,26 +26,26 @@ def qwen36CollectionRepoIds : Array String := #[
 def isQwen36CollectionRepoId (repoId : String) : Bool :=
   qwen36CollectionRepoIds.contains repoId
 
-export torch.qwen35.hub (
+export Tyr.Qwen35.Pretrained (
   tokenizerFiles
 )
 
-export torch.Hub (
+export Tyr.Hub (
   shardFilesFromIndexFile
   findCachedSnapshot?
   resolvePretrainedDir
 )
 
-end hub
+end Pretrained
 
-abbrev Qwen36ForCausalLM (cfg : Config) (dtype : DType := .Float32) := torch.qwen35.Qwen35ForCausalLM (device := device) cfg dtype
+abbrev Qwen36ForCausalLM (cfg : Config) (dtype : DType := .Float32) := Tyr.Qwen35.Qwen35ForCausalLM (device := device) cfg dtype
 abbrev Qwen36ForConditionalGeneration (cfg : VLConfig) (dtype : DType := .Float32)
     (visionDType : DType := .Float32) :=
-  torch.qwen35.Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType
+  Tyr.Qwen35.Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType
 
 namespace Qwen36ForCausalLM
 
-export torch.qwen35.Qwen35ForCausalLM (
+export Tyr.Qwen35.Qwen35ForCausalLM (
   init
   embedTokens
   forwardEmbeds
@@ -58,13 +58,13 @@ export torch.qwen35.Qwen35ForCausalLM (
   generateGreedy
 )
 
-export torch.qwen35.Qwen35ForCausalLM (loadFromPretrained)
+export Tyr.Qwen35.Qwen35ForCausalLM (loadFromPretrained)
 
 end Qwen36ForCausalLM
 
 namespace Qwen36ForConditionalGeneration
 
-export torch.qwen35.Qwen35ForConditionalGeneration (
+export Tyr.Qwen35.Qwen35ForConditionalGeneration (
   init
   getImageFeatures
   getVideoFeatures
@@ -79,4 +79,4 @@ export torch.qwen35.Qwen35ForConditionalGeneration (
 
 end Qwen36ForConditionalGeneration
 
-end torch.qwen36
+end Tyr.Qwen35.Qwen36

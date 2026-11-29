@@ -6,7 +6,7 @@
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Lib.Tokenizer.ByteLevel
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- Decode UTF-8 bytes, falling back to byte-level rendering for invalid streams. -/
 private def decodeUtf8Lossy (bytes : ByteArray) : String :=
@@ -33,4 +33,4 @@ def decodeToBytes (tok : BPETokenizer) (ids : Array UInt32) : ByteArray :=
 def decode (tok : BPETokenizer) (ids : Array UInt32) : String :=
   decodeUtf8Lossy (decodeToBytes tok ids)
 
-end tokenizer
+end Tyr.Tokenizer

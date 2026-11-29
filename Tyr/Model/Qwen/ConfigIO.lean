@@ -6,7 +6,7 @@
 import Tyr.Model.Qwen.Config
 import Tyr.IO.ConfigJson
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 open Lean ConfigJson
 
@@ -86,4 +86,4 @@ def parseJson (j : Json) (d : QwenConfig) (allowMRope : Bool := false) (deriveHe
 
 end QwenConfig
 
-end torch.qwen
+end Tyr.Qwen

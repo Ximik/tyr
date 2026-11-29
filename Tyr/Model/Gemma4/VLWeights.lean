@@ -9,12 +9,12 @@ import Tyr.Model.Gemma4.Weights
 import Tyr.Model.Gemma4.Multimodal
 import Tyr.Core.Util
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open torch.Log
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.SafeTensors (Source)
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
@@ -182,4 +182,4 @@ def load (path : String) (cfg : VLConfig := {})
 
 end Gemma4ForConditionalGeneration
 
-end torch.gemma4
+end Tyr.Gemma4

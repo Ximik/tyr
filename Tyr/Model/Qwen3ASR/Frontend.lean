@@ -7,9 +7,9 @@
 import Tyr.IO.Audio
 import Tyr.Lib.Audio.Waveform
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
-open torch.audio
+open Tyr.Audio
 
 /-- Unified ASR audio input surface, matching upstream-style entry forms. -/
 inductive ASRAudioInput where
@@ -168,7 +168,7 @@ def normalizeAudioInputTo16k (input : ASRAudioInput) : IO (Array Float) := do
       if srcRate == 16000 || srcRate == 0 then
         pure mono
       else
-        pure (normalizeFloatRange (← data.resampleSoxrHQ mono srcRate 16000))
+        pure (normalizeFloatRange (← Data.resampleSoxrHQ mono srcRate 16000))
   | .wavPath path =>
       normalizeAudioTo16kFromWav path
   | .url value => do
@@ -188,6 +188,6 @@ def normalizeAudioInputTo16k (input : ASRAudioInput) : IO (Array Float) := do
       if sr == 16000 || sr == 0 then
         pure (normalizeFloatRange wav)
       else
-        pure (normalizeFloatRange (← data.resampleSoxrHQ wav sr 16000))
+        pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr 16000))
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

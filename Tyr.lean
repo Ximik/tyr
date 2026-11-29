@@ -112,7 +112,7 @@ This root module re-exports the core, general-purpose surface area:
 ```lean
 import Tyr
 
-open torch
+open Tyr
 
 def toyForward : Tensor { shape := #[2, 4], dtype := .Float32 } :=
   let x := Tensor.zeros #[2, 8]

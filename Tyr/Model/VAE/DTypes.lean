@@ -1,7 +1,7 @@
 import Tyr.Core.Typed.Promotion
 import Tyr.Core.Typed.Tensor
 
-namespace torch.vae
+namespace Tyr.VAE
 
 /-- Stored normalization statistics may have independent precision. Their
 mathematical promotion must still produce the decoder's activation dtype. -/
@@ -34,4 +34,4 @@ def AutoEncoderDTypes.ofDTypes? (compute mean variance : DType) :
     else
       throw s!"VAE statistics {variance.val}/{mean} do not preserve decoder precision {compute.val}"
 
-end torch.vae
+end Tyr.VAE

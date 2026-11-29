@@ -5,7 +5,9 @@
 -/
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-namespace tokenizer.qwen3
+namespace Tyr.Qwen.Tokenizer
+
+open Tyr.Tokenizer
 
 /-- Chat template for Qwen3 (single user message, add_generation_prompt=true, enable_thinking=false). -/
 def chatTemplate (prompt : String) : String :=
@@ -33,4 +35,4 @@ def encodePrompt (tok : ByteLevelBPETokenizer) (prompt : String) (maxLen : Nat :
       mask := mask.push (0 : UInt32)
   (outTokens, mask)
 
-end tokenizer.qwen3
+end Tyr.Qwen.Tokenizer

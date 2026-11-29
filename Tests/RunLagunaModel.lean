@@ -52,11 +52,11 @@ import Tyr.Model.Laguna.Rope
 import Tyr.Model.Laguna.MoE
 import Tyr.Model.Laguna.Model
 
-open torch
+open Tyr
 
 variable {device : Device} {dtype : DType}
-open torch.Model
-open torch.laguna
+open Tyr.Inference Tyr.Model
+open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -290,11 +290,11 @@ private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := devi
   let layers ← m.model.layers.mapM fun _ layer => do
     let ffn ← layer.ffn |> mapMoeM fun moe => do
       let p := moe.experts
-      let gateProj ← nvfp4.dequantBank p.gatePacked.2 p.gateScale.2 p.gateGlobal.2
+      let gateProj ← NVFP4.dequantBank p.gatePacked.2 p.gateScale.2 p.gateGlobal.2
         cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-      let upProj ← nvfp4.dequantBank p.upPacked.2 p.upScale.2 p.upGlobal.2
+      let upProj ← NVFP4.dequantBank p.upPacked.2 p.upScale.2 p.upGlobal.2
         cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-      let downProj ← nvfp4.dequantBank p.downPacked.2 p.downScale.2 p.downGlobal.2
+      let downProj ← NVFP4.dequantBank p.downPacked.2 p.downScale.2 p.downGlobal.2
         cfg.num_experts cfg.hidden_size cfg.moe_intermediate_size
       pure { moe with denseExperts := some { gateProj := gateProj.toFloat32, upProj := upProj.toFloat32, downProj := downProj.toFloat32 } }
     pure { layer with ffn }
@@ -438,7 +438,7 @@ private def runCacheParity (cfg : Config) (device : Device) (bf16 : Bool) (tol :
   let _ : DType.RealFloating (if bf16 then .BFloat16 else .Float32) := by
     cases bf16 <;> exact ⟨rfl⟩
   let lbl := s!"{deviceLabel device}{(if bf16 then "/bf16" else "/fp32")}"
-  torch.manualSeed 1234
+  Tyr.manualSeed 1234
   let model := withStableRoutes cfg (← moveModel (← LagunaForCausalLM.init cfg) device bf16)
   if bf16 then
     let reference ← floatReference cfg model
@@ -451,9 +451,9 @@ private def runCacheParity (cfg : Config) (device : Device) (bf16 : Bool) (tol :
 
 private def runSlidingWindowCheck (device : Device) : IO Unit := do
   let lbl := deviceLabel device
-  torch.manualSeed 99
+  Tyr.manualSeed 99
   let mSlide : LagunaForCausalLM (device := device) cfgSlidingOnly ← moveModel (← LagunaForCausalLM.init cfgSlidingOnly) device false
-  torch.manualSeed 199
+  Tyr.manualSeed 199
   let mFull : LagunaForCausalLM (device := device) cfgFullOnly ← moveModel (← LagunaForCausalLM.init cfgFullOnly) device false
 
   -- idsB: token 0 changed; idsC: token 15 changed.
@@ -489,7 +489,7 @@ private def runSlidingWindowCheck (device : Device) : IO Unit := do
 
 private def runGenerateCheck (device : Device) : IO Unit := do
   let lbl := deviceLabel device
-  torch.manualSeed 77
+  Tyr.manualSeed 77
   let model : LagunaForCausalLM (device := device) lagunaTiny .BFloat16 ← moveModel (← LagunaForCausalLM.init lagunaTiny) device true
   let prompt : Array Int64 := #[100, 200, 300, 400, 500]
   let ids : Tensor { shape := #[1, 5], dtype := .Int64, device := device } := mkIds prompt device
@@ -533,7 +533,7 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
   let cfg := if bf16 then lagunaTiny else denseTiny
   let lbl := s!"{deviceLabel device}/{if bf16 then "bf16-moe" else "fp32-dense"}"
   let tol := if bf16 then 0.1 else if device == .CPU then 2e-4 else 1e-2
-  torch.manualSeed 987
+  Tyr.manualSeed 987
   let model := withStableRoutes cfg (← moveModel (← LagunaForCausalLM.init cfg) device bf16)
   let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
   let tables ← precomputeRotaryTables cfg 20 device
@@ -558,7 +558,7 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
     let some oldEntry := functional.kvCaches[1]? | throw <| IO.userError "missing sliding cache"
     let oldCache := oldEntry
     let oldK := oldCache.kStore
-    let oldKCopy ← data.cloneInferenceIO oldK
+    let oldKCopy ← Data.cloneInferenceIO oldK
     let rec decodeFrom (pos : Nat)
         (functional : LagunaCache (device := device) (dtype := (if bf16 then .BFloat16 else .Float32)) cfg 1 20 pos)
         (session : LagunaCacheSession (device := device) (dtype := (if bf16 then .BFloat16 else .Float32)) cfg 1 20 pos)
@@ -615,13 +615,13 @@ example (m : LagunaForCausalLM (device := .CPU) denseTiny .Float32)
 prefill are outside the timer; CUDA is synchronized at both boundaries. -/
 private def runCacheBenchmark (device : Device) : IO Unit := do
   let cfg := denseTiny
-  torch.manualSeed 987
+  Tyr.manualSeed 987
   let model : LagunaForCausalLM (device := device) cfg .Float32 ←
     moveModel (← LagunaForCausalLM.init cfg) device false
   let model := TensorStruct.detach model
   let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
   let prompt : Tensor { shape := #[1, 12], dtype := .Int64, device := device } := Tensor.slice ids 1 0 12
-  let synchronize : IO Unit := if device == .CPU then pure () else torch.cuda_synchronize
+  let synchronize : IO Unit := if device == .CPU then pure () else Tyr.cuda_synchronize
   for hc : capacity in #[(128 : Nat), 8192] do
     let tables ← precomputeRotaryTables cfg capacity device
     let mut functionalMs : Nat := 0
@@ -671,46 +671,46 @@ def main : IO Unit := do
   runCacheParity denseTiny Device.CPU false 2e-4
   -- BF16 layer cache paths use identical incoming reference hidden states.
   runCacheParity lagunaTiny Device.CPU true 0.1
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     runCacheParity denseTiny device false 1e-2
     runCacheParity lagunaTiny device true 0.1
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA (a) cases."
 
   IO.println "-- (b) sliding-window invariance (single-layer fp32 dense models)"
   runSlidingWindowCheck Device.CPU
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     runSlidingWindowCheck device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA (b) cases."
 
   IO.println "-- (c) cached generation (bf16 MoE model)"
   runGenerateCheck Device.CPU
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     runGenerateCheck device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA (c) cases."
 
   IO.println "-- (d) owned cache sessions and ring storage"
   runOwnedCacheCheck Device.CPU
   runOwnedCacheCheck Device.CPU true
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     runOwnedCacheCheck device
     runOwnedCacheCheck device true
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA (d) cases."
 
   if (← IO.getEnv "TYR_LAGUNA_CACHE_BENCH") == some "1" then
     runCacheBenchmark Device.CPU
-    if ← torch.cuda_is_available then
+    if ← Tyr.cuda_is_available then
       let device ← Device.cuda 0
       runCacheBenchmark device
   IO.println "All Laguna model tests passed."

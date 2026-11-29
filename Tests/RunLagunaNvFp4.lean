@@ -13,10 +13,10 @@ import Tyr.Core.Torch
 import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Laguna.NvFp4
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.laguna
+open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -58,7 +58,7 @@ private def findFixture : IO String := do
 
 /-- Load the four tensors of one case, run dequant on `device`, and report. -/
 private def runMatrixCase (path : String) (device : Device) : IO Unit := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let packed ← src.load "m_packed" #[64, 64]
   let packed := packed.2
   let scales ← src.load "m_scales" #[64, 8]
@@ -72,16 +72,16 @@ private def runMatrixCase (path : String) (device : Device) : IO Unit := do
     check (globalS.actualSpec.dtype == .Float32) s!"m_global loads as Float32 (got {globalS.actualSpec.dtype})"
     check (expected.actualSpec.dtype == .BFloat16) s!"m_expected loads as BFloat16 (got {expected.actualSpec.dtype})"
     check (scales.actualSpec.dtype == .Float8E4M3FN) s!"m_scales loads as Float8E4M3FN (got {scales.actualSpec.dtype})"
-  let got ← nvfp4.dequantMatrix (packed.to device) (scales.to device) (globalS.to device) 64 128
+  let got ← NVFP4.dequantMatrix (packed.to device) (scales.to device) (globalS.to device) 64 128
   check (got.actualSpec.dtype == .BFloat16) "dequantMatrix preserves BF16 output dtype"
   if device == .CPU then
     let wrongShapeRejected ← try
-      let _ ← nvfp4.dequantMatrix (packed.reshape #[32, 128] (by simp)) scales globalS 64 128
+      let _ ← NVFP4.dequantMatrix (packed.reshape #[32, 128] (by simp)) scales globalS 64 128
       pure false
     catch _ => pure true
     check wrongShapeRejected "dequant rejects equal-numel packed shape mismatch"
     let wrongGlobalRejected ← try
-      let _ ← nvfp4.dequantMatrix packed scales (globalS.reshape #[1, 1]) 64 128
+      let _ ← NVFP4.dequantMatrix packed scales (globalS.reshape #[1, 1]) 64 128
       pure false
     catch _ => pure true
     check wrongGlobalRejected "dequant rejects non-scalar global-scale layout"
@@ -90,7 +90,7 @@ private def runMatrixCase (path : String) (device : Device) : IO Unit := do
   check (maxAbs <= 1e-3) s!"dequantMatrix [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
 
 private def runBankCase (path : String) (device : Device) : IO Unit := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let packed ← src.load "b_packed" #[4, 32, 32]
   let packed := packed.2
   let scales ← src.load "b_scales" #[4, 32, 4]
@@ -99,7 +99,7 @@ private def runBankCase (path : String) (device : Device) : IO Unit := do
   let globalS := globalS.2
   let expected ← src.load "b_expected" #[4, 32, 64]
   let expected := expected.2
-  let got ← nvfp4.dequantBank (packed.to device) (scales.to device) (globalS.to device) 4 32 64
+  let got ← NVFP4.dequantBank (packed.to device) (scales.to device) (globalS.to device) 4 32 64
   let (maxAbs, maxRel) ← maxErrors got (expected.to device)
   IO.println s!"  dequantBank [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
   check (maxAbs <= 1e-3) s!"dequantBank [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
@@ -112,12 +112,12 @@ def main : IO Unit := do
   runMatrixCase path Device.CPU
   runBankCase path Device.CPU
 
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     IO.println "-- dequantMatrix / dequantBank on CUDA"
     let device ← Device.cuda 0
     runMatrixCase path device
     runBankCase path device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA cases."
 

@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Derive
 
 namespace SingleSafe
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsLinear (device : Device := .CPU) where
   weight : Tensor ⟨#[2, 3], .Float32, device⟩

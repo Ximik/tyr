@@ -9,7 +9,9 @@ constant. The extern check reads each compiled module, so it runs after the
 build; a module of `Tests/`, `Examples/` or `Tools/` without an `.olean` is
 reported and skipped. It also fails if `Tyr.lean` imports a `Tyr.Model` module
 or does not reach, through imports, every module of `Tyr.Core`, `Tyr.IO` and
-`Tyr.Lib` outside `Tyr.Core.FFI`. -/
+`Tyr.Lib` outside `Tyr.Core.FFI`; or if a constant declared in a module
+`Tyr.<layer>.<D>…` is named outside `Tyr.<D>` (`Tyr` for `Tyr.Core`) without
+being in the namespace of a type former declared in another module. -/
 
 open Lean
 
@@ -58,6 +60,38 @@ def externCount (module : Name) : IO Nat := do
   unsafe region.free
   return count
 
+/-- The namespace that constants of `module` must be in: `Tyr` for `Tyr.Core`,
+`Tyr.<D>` for `Tyr.<layer>.<D>…`. -/
+private def namespaceOf? (module : Name) : Option Name :=
+  match module.components with
+  | `Tyr :: `Core :: _ => some `Tyr
+  | `Tyr :: _ :: d :: _ => some (Name.mkStr `Tyr d.toString)
+  | _ => none
+
+/-- Whether a proper prefix of `name` is a type former of `env` (a constant whose
+type ends in a sort) declared outside the module with index `moduleIdx`. -/
+private def inForeignType (env : Environment) (moduleIdx : ModuleIdx) (name : Name) : Bool :=
+  let rec go : Name → Bool
+    | .anonymous => false
+    | p@(.str q _) | p@(.num q _) =>
+        (match env.find? p with
+         | some info => info.type.getForallBody.isSort && env.getModuleIdxFor? p != some moduleIdx
+         | none => false) || go q
+  go name.getPrefix
+
+/-- Constants of the `Tyr` modules in `modules` named against `namespaceOf?`, with their module. -/
+def misnamed (env : Environment) (modules : Array Name) : Array (Name × Name) := Id.run do
+  let mut out := #[]
+  for (name, _) in env.constants.map₁.toList do
+    if name.isInternalDetail then continue
+    let some idx := env.getModuleIdxFor? name | continue
+    let module := env.header.moduleNames[idx.toNat]!
+    if !modules.contains module then continue
+    let some ns := namespaceOf? module | continue
+    if ns.isPrefixOf name || inForeignType env idx name then continue
+    out := out.push (name, module)
+  return out.qsort (fun a b => a.1.toString < b.1.toString)
+
 private def parseImports (path : System.FilePath) : IO (Option (Array Name)) := do
   let (imports, _, messages) ← Elab.parseImports (← IO.FS.readFile path) path.toString
   return if messages.hasErrors then none else some (imports.map (·.module))
@@ -104,6 +138,11 @@ def main : IO UInt32 := do
     if (layerOf? module).any (· < modelLayer) && !inFFI module && !fromTyr.contains module then
       IO.eprintln s!"{module} is not imported from Tyr"
       failed := true
+  let tyrModules := built.filter (layerOf? · |>.isSome)
+  let env ← importModules ((tyrModules.push `Lean).map ({ module := · })) {}
+  for (name, module) in misnamed env tyrModules do
+    IO.eprintln s!"{module} declares {name} outside {(namespaceOf? module).getD .anonymous}"
+    failed := true
   for module in built do
     if inFFI module then continue
     let count ← externCount module

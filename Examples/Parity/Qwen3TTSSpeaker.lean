@@ -12,7 +12,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.Qwen3TTSSpeaker
 
-open Lean torch torch.qwen3tts
+open Lean Tyr Tyr.Qwen3TTS
 
 structure Request where
   dtype : String
@@ -27,7 +27,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← Qwen3TTSConfig.loadFromPretrainedDir weights
   let ⟨_, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
-  let src ← safetensors.Source.open request.mel
+  let src ← SafeTensors.Source.open request.mel
   let some spec := src.spec? "mel" | throw <| IO.userError s!"{request.mel} has no 'mel'"
   let some frames := spec.shape[1]? | throw <| IO.userError s!"'mel' has shape {spec.shape}"
   let ⟨_, mel⟩ ← src.load "mel" #[1, frames, cfg.speakerEncoderConfig.melDim] device

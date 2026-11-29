@@ -3,9 +3,9 @@ import Tyr.Lib.Tokenizer
 import Tyr.Lib.Data.Task
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-open tokenizer
-open torch
-open torch.Data.Task
+open Tyr.Tokenizer
+open Tyr
+open Tyr.Data.Task
 
 private def byteEncode (s : String) : Array UInt64 :=
   s.toUTF8.data.map (fun b => b.toUInt64)
@@ -34,10 +34,10 @@ def testDefaultChatSpecialTokensOrdering : IO Unit := do
 @[test]
 def testEncodeWithSpecialsLongestMatch : IO Unit := do
   let tok := initBaseTokenizer #["<|assistant|>", "<|assistant_start|>"]
-  let ids := tokenizer.encodeWithSpecials tok "<|assistant_start|>"
+  let ids := Tyr.Tokenizer.encodeWithSpecials tok "<|assistant_start|>"
   let expectedId := (tok.specialTokens.get? "<|assistant_start|>").getD (0 : UInt32)
   LeanTest.assertEqual ids #[expectedId]
-  LeanTest.assertEqual (tokenizer.decode tok ids) "<|assistant_start|>"
+  LeanTest.assertEqual (Tyr.Tokenizer.decode tok ids) "<|assistant_start|>"
 
 @[test]
 def testFindBestMergeUsesPriorityMap : IO Unit := do
@@ -243,7 +243,7 @@ def testQwen3VocabIdBeyondTokenIdsRejected : IO Unit := IO.FS.withTempDir fun di
     "{\"model\": {\"vocab\": {\"a\": 4294967296}, \"merges\": []}}"
   let rejected ←
     try
-      let _ ← tokenizer.ByteLevelBPETokenizer.load dir.toString
+      let _ ← Tyr.Tokenizer.ByteLevelBPETokenizer.load dir.toString
       pure false
     catch e => pure ((toString e).contains "UInt32")
   LeanTest.assertTrue rejected "a vocab id beyond UInt32 is rejected instead of wrapping"

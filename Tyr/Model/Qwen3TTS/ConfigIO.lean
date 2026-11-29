@@ -6,8 +6,9 @@
 import Tyr.Model.Qwen3TTS.Config
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 open Lean ConfigJson
 
@@ -226,4 +227,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : Qwen3TTSConfig := {}) 
 
 end Qwen3TTSConfig
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

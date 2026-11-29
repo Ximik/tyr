@@ -1,8 +1,8 @@
 import Tyr.Core.FFI.Basic
 
 /-! Native libtorch ABI. These handles carry no static guarantees.
-Model code should use `torch.Tensor`; only typed adapters call this module. -/
-namespace torch.RawTensor
+Model code should use `Tyr.Tensor`; only typed adapters call this module. -/
+namespace Tyr.RawTensor
 
 @[extern "lean_torch_ones"] opaque ones (shape : Shape) (requiresGrad : Bool := false) (device : Device := .CPU) (noGrad : requiresGrad = false := by decide) : RawTensor
 
@@ -136,9 +136,9 @@ Tyr's fatal libtorch error report. -/
 @[extern "lean_torch_cross_entropy_2d"] opaque crossEntropy!
     (logits targets : @& RawTensor) : RawTensor
 
-end torch.RawTensor
+end Tyr.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
 @[extern "lean_torch_clamp_float"] opaque clampFloat (t : @& RawTensor) (lo hi : Float) : RawTensor
 @[extern "lean_torch_diag"] opaque diag (t : @& RawTensor) : RawTensor
@@ -280,16 +280,16 @@ An invalid label or a native failure aborts through Tyr's fatal libtorch error r
 @[extern "lean_torch_randint"] opaque randint (low high : Int64) (shape : Shape)
     (device : Device) : IO RawTensor
 
-end torch.RawTensor
+end Tyr.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 /-- Differentiate a pure scalar function with private fresh leaves. The callback
 cannot export the temporary leaves; only detached derivatives are returned. -/
 @[extern "lean_torch_functional_grad"] opaque functionalGrad!
     (inputs : @& Array RawTensor) (f : Array RawTensor → RawTensor) : Array RawTensor
-end torch.RawTensor
+end Tyr.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 /-- Native reshape behind `Tensor.reshape!`. A native failure aborts through Tyr's
 fatal libtorch error report. -/
 @[extern "lean_torch_reshape_exact"] opaque reshape! (t : @& RawTensor) (target : @& Shape) : RawTensor
@@ -300,4 +300,4 @@ fatal libtorch error report. -/
     (x weight : @& RawTensor) (eps : Float := 1e-6) : RawTensor
 
 @[extern "lean_torch_matrix_log_try"] opaque matrixLog? (t : @& RawTensor) : Except String RawTensor
-end torch.RawTensor
+end Tyr.RawTensor

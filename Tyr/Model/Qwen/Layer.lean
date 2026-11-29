@@ -15,8 +15,9 @@ import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen.Config
 import Tyr.Lib.Attention
 import Tyr.Model.Qwen.MLP
+open Tyr.Attention Tyr.Module
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 variable {device : Device}
 /-- Qwen transformer layer.
@@ -41,9 +42,9 @@ variable [DType.RealFloating dtype]
 def init (hidden_size num_heads num_kv_heads head_dim intermediate_size : Nat)
     (eps : Float := 1e-6) (dtype : DType := .Float32)
     (device : Device := .CPU) : IO (QwenLayer (device := device) hidden_size num_heads num_kv_heads head_dim intermediate_size dtype) := do
-  let input_layernorm ← RMSNorm.init (device := device) hidden_size eps dtype
-  let self_attn ← GroupedQueryAttention.init (device := device) hidden_size num_heads num_kv_heads head_dim dtype
-  let post_attention_layernorm ← RMSNorm.init (device := device) hidden_size eps dtype
+  let input_layernorm ← Module.RMSNorm.init (device := device) hidden_size eps dtype
+  let self_attn ← Attention.GroupedQueryAttention.init (device := device) hidden_size num_heads num_kv_heads head_dim dtype
+  let post_attention_layernorm ← Module.RMSNorm.init (device := device) hidden_size eps dtype
   let mlp ← QwenMLP.init (device := device) hidden_size intermediate_size dtype
   pure { input_layernorm, self_attn, post_attention_layernorm, mlp }
 
@@ -80,9 +81,9 @@ def forwardStep {batch hidden_size num_heads num_kv_heads half intermediate_size
     (x : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
-    (cache : GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
+    (cache : Attention.GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
     (hlen : len < cap)
-    : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } × GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype :=
+    : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } × Attention.GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype :=
   -- Pre-norm attention.
   let residual1 := x
   let x1 : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } := layer.input_layernorm.forward3d x
@@ -119,4 +120,4 @@ def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediat
 
 end QwenLayer
 
-end torch.qwen
+end Tyr.Qwen

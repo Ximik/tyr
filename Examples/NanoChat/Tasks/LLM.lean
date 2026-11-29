@@ -22,10 +22,10 @@ import Tyr.Lib.Data.Task
 import Tyr.Lib.Data.TaskClass
 import Lean.Data.Json
 
-namespace torch.Tasks.LLM
+namespace Examples.NanoChat.Tasks.LLM
 
-open torch.Data.Task
-open torch.Data.TaskClass (EvalTask EvalType EvalResult BoxedTask boxTask MixtureEntry entry)
+open Tyr.Data.Task
+open Tyr.Data.TaskClass (EvalTask EvalType EvalResult BoxedTask boxTask MixtureEntry entry)
 
 /-! ## String Helpers -/
 
@@ -638,4 +638,4 @@ instance : EvalTask SimpleSpellingTask where
   getExample := SimpleSpellingTask.getExample
   evaluate _ _ response := { correct := true, score := 1.0, expected := "", predicted := response }
 
-end torch.Tasks.LLM
+end Examples.NanoChat.Tasks.LLM

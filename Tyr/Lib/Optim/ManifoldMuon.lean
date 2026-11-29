@@ -16,9 +16,9 @@ import Tyr.Lib.Optim.PolarExpress
 import Tyr.Lib.Optim.NorMuon
 import Tyr.Lib.Optim.Manifolds.Optimizer
 
-namespace torch.Optim.ManifoldMuon
+namespace Tyr.Optim.ManifoldMuon
 
-open torch
+open Tyr
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
 
@@ -206,10 +206,10 @@ def solveDirection {m n : Nat}
     matching Muon's usual tall/wide handling. -/
 def retractStiefel {m n : Nat} (W : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, n], d, dev⟩ :=
   if h : n ≤ m then
-    (Tyr.Lib.Optim.Manifolds.Stiefel.project m n W h).matrix
+    (Tyr.Optim.Manifolds.Stiefel.project m n W h).matrix
   else
     let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-    Tensor.transpose2d (Tyr.Lib.Optim.Manifolds.Stiefel.project n m (Tensor.transpose2d W) h').matrix
+    Tensor.transpose2d (Tyr.Optim.Manifolds.Stiefel.project n m (Tensor.transpose2d W) h').matrix
 
 /-- Single update step with inner-solver diagnostics. -/
 def stepSingleWithDiagnostics {m n : Nat}
@@ -306,15 +306,15 @@ def stepDistributedGroup {m n k : Nat}
   if k = 0 then
     return (params, states)
 
-  let isDist ← dist.isInitialized
+  let isDist ← Distributed.isInitialized
   if !cfg.distributed || !isDist then
     return (← stepGroupLocal params grads states cfg lrMul)
 
-  let worldSize ← dist.getWorldSize
+  let worldSize ← Distributed.getWorldSize
   if worldSize <= 1 then
     return (← stepGroupLocal params grads states cfg lrMul)
 
-  let reducedGrads ← grads.mapM fun g => dist.allReduce (Tensor.detach g) .avg
+  let reducedGrads ← grads.mapM fun g => Distributed.allReduce (Tensor.detach g) .avg
   stepGroupLocal params reducedGrads states cfg lrMul
 
 /-- Measure average local step latency for one parameter (benchmark helper). -/
@@ -341,4 +341,4 @@ def benchmarkLocalStep {m n : Nat}
   else
     return elapsed / numSteps.toFloat
 
-end torch.Optim.ManifoldMuon
+end Tyr.Optim.ManifoldMuon

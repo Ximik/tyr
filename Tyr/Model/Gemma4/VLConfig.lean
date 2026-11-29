@@ -5,7 +5,7 @@
 -/
 import Tyr.Model.Gemma4.Config
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 /-- Vision backbone config published in Gemma 4 `config.json`. -/
 structure Gemma4VisionConfig where
@@ -126,4 +126,4 @@ def imageSoftTokenCount (cfg : VLConfig) : Nat := Gemma4VLConfig.imageSoftTokenC
 
 end VLConfig
 
-end torch.gemma4
+end Tyr.Gemma4

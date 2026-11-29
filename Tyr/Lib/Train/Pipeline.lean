@@ -28,11 +28,11 @@ This module focuses on orchestration and observability of long-running workflows
 Core model math/optimizer logic should remain in model/optim modules and be invoked here.
 -/
 
-namespace torch.Pipeline
+namespace Tyr.Train.Pipeline
 
-open torch
+open Tyr
 open Lean (Json)
-open torch.Train.RunLedger
+open Tyr.Train.RunLedger
 
 /-! ## Retry Policy -/
 
@@ -202,9 +202,9 @@ def checkpointPath (baseDir : String) : String :=
 
 /-- Current distributed rank, or 0 when not initialized. -/
 def currentDistributedRank : IO Nat := do
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   if isDistributed then
-    let (rank, _) ← dist.getRankAndWorldSize
+    let (rank, _) ← Distributed.getRankAndWorldSize
     pure rank
   else
     pure 0
@@ -467,9 +467,9 @@ def recordMetrics (metrics : List (String × String)) : PipelineM Unit := do
 /-- Initialize pipeline state with explicit log handlers. -/
 def initPipelineWithHandlers (config : PipelineConfig) (logHandlers : Log.Handlers := {}) : IO PipelineState := do
   -- Check distributed status
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let (rank, worldSize) ← if isDistributed then
-      dist.getRankAndWorldSize
+      Distributed.getRankAndWorldSize
     else
       pure (0, 1)
 
@@ -592,14 +592,14 @@ def withDistributedWithHandlers (config : PipelineConfig) (logHandlers : Log.Han
 
   if worldSize > 1 then
     if ← cuda_is_available then
-      dist.setCudaDevice localRank
-    dist.initProcessGroup "nccl" masterAddr masterPort rank worldSize
+      Distributed.setCudaDevice localRank
+    Distributed.initProcessGroup "nccl" masterAddr masterPort rank worldSize
 
   let result ← runPipelineWithHandlers config logHandlers action
 
   if worldSize > 1 then
-    dist.destroyProcessGroup
+    Distributed.destroyProcessGroup
 
   return result
 
-end torch.Pipeline
+end Tyr.Train.Pipeline

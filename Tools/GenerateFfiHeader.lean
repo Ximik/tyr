@@ -99,7 +99,7 @@ def main (args : List String) : IO UInt32 := do
   if check? then return ← checkExports env (modules.foldl NameSet.insert {}) out
   let generated := do
     let protos ← prototypes env (modules.foldl NameSet.insert {})
-    let enums ← #[`torch.DType, `torch.DeviceKind, `torch.dist.ReduceOp].mapM (tagEnum env)
+    let enums ← #[`Tyr.DType, `Tyr.DeviceKind, `Tyr.Distributed.ReduceOp].mapM (tagEnum env)
     return (protos, enums)
   match generated with
   | .error message => IO.eprintln s!"GenerateFfiHeader: {message}"; return 1

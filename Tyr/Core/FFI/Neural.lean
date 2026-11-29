@@ -1,7 +1,7 @@
 import Tyr.Core.FFI.RawTensor
 
 /-! Native neural-network operations. Only typed adapters consume these handles. -/
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
 @[extern "lean_torch_copy_"] opaque copyInto
     (dst : RawTensor) (src : @& RawTensor) : IO RawTensor
@@ -117,8 +117,8 @@ namespace torch.RawTensor
     (maxPeriod timeFactor : Float) : RawTensor
 @[extern "lean_torch_save_ppm"] opaque savePPM (image : @& RawTensor) (path : @& String) : IO Unit
 
-end torch.RawTensor
+end Tyr.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 @[extern "lean_torch_cat_dyn_try"] opaque catMany? (tensors : @& Array RawTensor) (dim : @& Nat) : Except String RawTensor
-end torch.RawTensor
+end Tyr.RawTensor

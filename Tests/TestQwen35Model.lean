@@ -3,9 +3,9 @@ import Tyr.Model.Qwen35.Weights
 import LeanTest
 import Tests.Assertions
 
-open torch
-open torch.Model
-open torch.qwen35
+open Tyr
+open Tyr.Inference
+open Tyr.Qwen35
 
 private def floatArrayDynamic (values : Array Float) := (Tensor.fromFloatArray values)
 

@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Derive
 
 namespace NestedSafe
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsBlocksItemItem (device : Device := .CPU) where
   weight : Tensor ⟨#[1], .Float32, device⟩

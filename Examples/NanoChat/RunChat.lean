@@ -11,15 +11,16 @@ import Tyr.Lib.Tokenizer
 import Examples.NanoChat.ModdedGPT
 import Examples.NanoChat.ModdedTrain
 import Tyr.IO.Path
+open Tyr.Path
 
-namespace torch.NanoChat.Chat
+namespace Examples.NanoChat.Chat
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.moddedGpt
-open torch.ModdedTrain
-open tokenizer
+open Examples.NanoChat.ModdedGPT
+open Examples.NanoChat.ModdedTrain
+open Tyr.Tokenizer
 
 /-- Runtime environment state for chat inference defaults. -/
 private structure ChatEnvState where
@@ -223,7 +224,7 @@ private def sampleNextToken {cfg : Config}
   have hWindowPos : 0 < window.size := by have := cfg.maxSeqLenPos; omega
   let inputTensor := Tensor.fromInt64Array (window.map (·.toInt64))
   let inputReshaped := (inputTensor.reshape #[1, window.size]).to device
-  let logits ← moddedGpt.forward params yarn inputReshaped hseq false
+  let logits ← ModdedGPT.forward params yarn inputReshaped hseq false
 
   -- Keep the final time step, then view its logits as one sampling row.
   let lastLogits := Tensor.slice logits 1 (window.size - 1) 1
@@ -271,7 +272,7 @@ unsafe def main (rawArgs : List String) : IO UInt32 := do
   let cfg ← IO.ofExcept (buildModelConfig args)
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let device ← Device.acquireNamed deviceName
-  let tok ← tokenizer.load tokenizerPath
+  let tok ← Tyr.Tokenizer.load tokenizerPath
   let markers ← resolveChatMarkers tok
   let eosToken := args.eosToken.getD (if args.useChatMarkers then markers.assistantEnd else markers.bos)
 
@@ -294,8 +295,8 @@ unsafe def main (rawArgs : List String) : IO UInt32 := do
 
   let yarn ← YarnRotary.init cfg.halfHeadDim cfg.maxSeqLen cfg.ropeBase (device := device)
 
-  let encodeFn := fun (text : String) => (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
-  let decodeFn := fun (tokens : Array UInt64) => tokenizer.decode tok (tokens.map (·.toUInt32))
+  let encodeFn := fun (text : String) => (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+  let decodeFn := fun (tokens : Array UInt64) => Tyr.Tokenizer.decode tok (tokens.map (·.toUInt32))
   let nextTokenFn := sampleNextToken paramsOnDevice yarn args.temperature args.topK
 
   let runTurn := fun (baseCtx : Array UInt64) (prompt : String) => do
@@ -346,6 +347,6 @@ unsafe def main (rawArgs : List String) : IO UInt32 := do
     IO.println s!"completion: {response}"
     pure 0
 
-end torch.NanoChat.Chat
+end Examples.NanoChat.Chat
 
-unsafe def main : List String → IO UInt32 := torch.NanoChat.Chat.main
+unsafe def main : List String → IO UInt32 := Examples.NanoChat.Chat.main

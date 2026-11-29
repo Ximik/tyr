@@ -9,7 +9,7 @@ import Tyr.Core.FFI.Basic
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Tokenizer.Types
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 /-- Per-layer attention schedule entry used by Gemma 4. -/
 inductive LayerType where
@@ -411,4 +411,4 @@ def hasPerLayerInput (cfg : Config) : Bool := Gemma4Config.hasPerLayerInput cfg
 
 end Config
 
-end torch.gemma4
+end Tyr.Gemma4

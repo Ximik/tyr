@@ -9,7 +9,7 @@
 
 import Tyr.Lib.Text.Unicode
 
-namespace tokenizer.wordSplit
+namespace Tyr.Tokenizer.WordSplit
 
 def isCRLF (c : Char) : Bool := c == '\r' || c == '\n'
 
@@ -43,15 +43,15 @@ private def matchContraction (chars : Array Char) (i : Nat) : Option Nat := Id.r
 private def matchWord (chars : Array Char) (i : Nat) : Option Nat := Id.run do
   if i >= chars.size then return none
   let c := chars[i]!
-  if unicode.isLetter c then
+  if Text.Unicode.isLetter c then
     let mut j := i
-    while j < chars.size && unicode.isLetter chars[j]! do
+    while j < chars.size && Text.Unicode.isLetter chars[j]! do
       j := j + 1
     return some (j - i)
-  else if !isCRLF c && !unicode.isLetter c && !unicode.isNumber c then
-    if i + 1 < chars.size && unicode.isLetter chars[i + 1]! then
+  else if !isCRLF c && !Text.Unicode.isLetter c && !Text.Unicode.isNumber c then
+    if i + 1 < chars.size && Text.Unicode.isLetter chars[i + 1]! then
       let mut j := i + 1
-      while j < chars.size && unicode.isLetter chars[j]! do
+      while j < chars.size && Text.Unicode.isLetter chars[j]! do
         j := j + 1
       return some (j - i)
     else
@@ -67,10 +67,10 @@ private def matchPunct (chars : Array Char) (i : Nat) : Option Nat := Id.run do
     j := j + 1
   if j >= chars.size then
     return none
-  else if unicode.isWhitespace chars[j]! || unicode.isLetter chars[j]! || unicode.isNumber chars[j]! then
+  else if Text.Unicode.isWhitespace chars[j]! || Text.Unicode.isLetter chars[j]! || Text.Unicode.isNumber chars[j]! then
     return none
   else
-    while j < chars.size && !unicode.isWhitespace chars[j]! && !unicode.isLetter chars[j]! && !unicode.isNumber chars[j]! do
+    while j < chars.size && !Text.Unicode.isWhitespace chars[j]! && !Text.Unicode.isLetter chars[j]! && !Text.Unicode.isNumber chars[j]! do
       j := j + 1
     while j < chars.size && isCRLF chars[j]! do
       j := j + 1
@@ -81,7 +81,7 @@ private def matchWhitespaceNewline (chars : Array Char) (i : Nat) : Option Nat :
   if i >= chars.size then return none
   let mut j := i
   let mut lastNewline : Option Nat := none
-  while j < chars.size && unicode.isWhitespace chars[j]! do
+  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
     if isCRLF chars[j]! then
       lastNewline := some j
     j := j + 1
@@ -94,10 +94,10 @@ private def matchWhitespaceNewline (chars : Array Char) (i : Nat) : Option Nat :
     end of input leaves its last whitespace char for the next match). -/
 private def matchWhitespaceEnd (chars : Array Char) (i : Nat) : Option Nat := Id.run do
   if i >= chars.size then return none
-  if !unicode.isWhitespace chars[i]! then
+  if !Text.Unicode.isWhitespace chars[i]! then
     return none
   let mut j := i
-  while j < chars.size && unicode.isWhitespace chars[j]! do
+  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
     j := j + 1
   let run := j - i
   if j == chars.size then
@@ -110,10 +110,10 @@ private def matchWhitespaceEnd (chars : Array Char) (i : Nat) : Option Nat := Id
 /-- Match `\s+`. -/
 private def matchWhitespace (chars : Array Char) (i : Nat) : Option Nat := Id.run do
   if i >= chars.size then return none
-  if !unicode.isWhitespace chars[i]! then
+  if !Text.Unicode.isWhitespace chars[i]! then
     return none
   let mut j := i
-  while j < chars.size && unicode.isWhitespace chars[j]! do
+  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
     j := j + 1
   return some (j - i)
 
@@ -129,7 +129,7 @@ def splitWords (chars : Array Char) (start : Nat := 0) : Array String := Id.run 
         match matchWord chars i with
         | some n => n
         | none =>
-          if i < chars.size && unicode.isNumber chars[i]! then 1 else
+          if i < chars.size && Text.Unicode.isNumber chars[i]! then 1 else
           match matchPunct chars i with
           | some n => n
           | none =>
@@ -146,4 +146,4 @@ def splitWords (chars : Array Char) (start : Nat := 0) : Array String := Id.run 
     i := i + len
   out
 
-end tokenizer.wordSplit
+end Tyr.Tokenizer.WordSplit

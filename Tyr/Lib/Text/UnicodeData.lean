@@ -6,7 +6,7 @@
   inclusive ends.
 -/
 
-namespace tokenizer.unicode
+namespace Tyr.Text.Unicode
 
 /-- General category `L*` (letters). -/
 def letterRanges : Array (Nat × Nat) := #[
@@ -149,4 +149,4 @@ def numberRanges : Array (Nat × Nat) := #[
   (0x01ECB1, 0x01ECB4), (0x01ED01, 0x01ED2D), (0x01ED2F, 0x01ED3D), (0x01F100, 0x01F10C), (0x01FBF0, 0x01FBF9)
 ]
 
-end tokenizer.unicode
+end Tyr.Text.Unicode

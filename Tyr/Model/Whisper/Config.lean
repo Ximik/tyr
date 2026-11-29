@@ -6,7 +6,7 @@
 import Tyr.Core.FFI.Basic
 import Tyr.Lib.Tokenizer.Types
 
-namespace torch.whisper
+namespace Tyr.Whisper
 
 structure WhisperConfig where
   numMelBins : Nat := 80
@@ -56,4 +56,4 @@ def conv2OutputSeq (frames : Nat) : Nat :=
 
 end WhisperConfig
 
-end torch.whisper
+end Tyr.Whisper

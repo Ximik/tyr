@@ -6,8 +6,9 @@
 import Tyr.Model.Laguna.Config
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 open Lean ConfigJson
 
@@ -202,4 +203,4 @@ def Config.loadFromFile (path : String) (defaults : Config := Config.laguna_s_2_
 def Config.loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.laguna_s_2_1) : IO Config :=
   Config.loadFromFile (modelDir ++ "/config.json") defaults
 
-end torch.laguna
+end Tyr.Laguna

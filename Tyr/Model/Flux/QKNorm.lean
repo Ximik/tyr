@@ -9,8 +9,9 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Module.RMSNorm
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 /-- Query-Key normalization.
@@ -26,8 +27,8 @@ namespace QKNorm
 /-- Initialize QK normalization -/
 def init (head_dim : Nat) (eps : Float := 1e-6) (device : Device := .CPU) (dtype : DType := .Float32) : IO (QKNorm (device := device) (dtype := dtype) head_dim) := do
   pure {
-    query_norm := (← RMSNorm.init (dtype := dtype) (device := device) head_dim eps)
-    key_norm := (← RMSNorm.init (dtype := dtype) (device := device) head_dim eps) }
+    query_norm := (← Module.RMSNorm.init (dtype := dtype) (device := device) head_dim eps)
+    key_norm := (← Module.RMSNorm.init (dtype := dtype) (device := device) head_dim eps) }
 
 /-- Forward pass: normalize Q and K.
     q, k: [batch, seq, n_head, head_dim] or [batch, n_head, seq, head_dim]
@@ -53,4 +54,4 @@ def forwardAttn {batch n_head seq head_dim : Nat}
 
 end QKNorm
 
-end torch.flux
+end Tyr.Flux

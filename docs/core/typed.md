@@ -1,6 +1,6 @@
 # Tensor specifications and checked boundaries
 
-`torch.Tensor σ` is Tyr's public tensor type. Its `StaticSpec` index survives
+`Tyr.Tensor σ` is Tyr's public tensor type. Its `StaticSpec` index survives
 Lean typechecking and records shape, dtype, and concrete device. The underlying
 `RawTensor` is a native LibTorch handle used by implementation adapters.
 
@@ -33,7 +33,7 @@ Every `StaticSpec` names an actual device. Dtype may remain dynamic:
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 abbrev RuntimeDType := SomeDTypeTensor #[2, 3] .CPU
 abbrev FloatWeights := Tensor {
@@ -92,7 +92,7 @@ pairs; a runtime-selected pair obtains the same erased evidence at setup:
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 def inspectConstants (dtype : DType) (device : Device) : IO Unit := do
   let support ← dtype.acquireConstantSupport device
@@ -130,7 +130,7 @@ The deriving handlers retain those parameters:
 
 ```lean
 import Tyr.Core.TensorStruct.Derive
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -186,7 +186,7 @@ dtypes. Generic forward functions carry the constraint explicitly:
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 -- Tensor.add has this same shape/dtype/device signature.
 def combine {s : Shape} {l r result : DType} {dev : Device}
@@ -276,7 +276,7 @@ The result follows the non-CPU operand when this exception applies.
 ```lean
 import Tyr.Core.Typed
 import Tyr.Core.Torch
-open torch
+open Tyr
 
 def addHostScalar {device : Device} (scalar : Tensor ⟨#[], .Float32, .CPU⟩)
     (vector : Tensor ⟨#[2], .Float32, device⟩) :
@@ -386,7 +386,7 @@ reproducibility across devices or backend algorithms.
 
 ```lean
 import Tyr.Core.Typed
-open torch
+open Tyr
 
 def admitRaw (raw : RawTensor) : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU } :=
   Tensor.ofRaw! "example" raw
@@ -425,7 +425,7 @@ type. If the native computation determines it, package it existentially:
 ```lean
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
-open torch
+open Tyr
 
 def matchingPositions (tokens : Tensor { shape := #[4], dtype := .Int64, device := .CPU }) :=
   Tensor.findTokenPositions tokens 7
@@ -457,7 +457,7 @@ weights and retain Int64 indices:
 
 ```lean
 import Tyr.Core.TensorStruct.DeriveCast
-open torch
+open Tyr
 
 structure StoredWeights where
   weight : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU }

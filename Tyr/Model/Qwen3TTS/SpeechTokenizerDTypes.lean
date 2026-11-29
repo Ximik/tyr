@@ -2,7 +2,7 @@ import Tyr.Model.Qwen3TTS.DTypes
 import Tyr.Core.Typed.Ops
 import Tyr.IO.SafeTensors.Source
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 /-- A codec's weights share `compute`; codebook statistics retain their stored
 precisions. Their true-division result must agree with the projection input. -/
@@ -49,9 +49,9 @@ def ofDTypes? (compute usage sum : DType) : Except String SpeechTokenizerDTypes 
 against these roles by the model loader. No checkpoint tensor is converted. -/
 def load (path computeName : String) (computeShape : Shape)
     (usageName sumName : String) (device : Device) : IO SpeechTokenizerDTypes := do
-  let compute ← (← safetensors.Source.open path).load computeName computeShape device
-  let usage ← (← safetensors.Source.open path).load usageName #[2048] device
-  let sum ← (← safetensors.Source.open path).load sumName #[2048, 256] device
+  let compute ← (← SafeTensors.Source.open path).load computeName computeShape device
+  let usage ← (← SafeTensors.Source.open path).load usageName #[2048] device
+  let sum ← (← SafeTensors.Source.open path).load sumName #[2048, 256] device
   match ofDTypes? compute.1 usage.1 sum.1 with
   | .ok dtypes => pure dtypes
   | .error message => throw <| IO.userError s!"Speech tokenizer codebook '{sumName}': {message}"
@@ -66,4 +66,4 @@ def divideCodebook (dtypes : SpeechTokenizerDTypes) {shape : Shape} {device : De
   dtypes.resultEq ▸ Tensor.div sum usage
 
 end SpeechTokenizerDTypes
-end torch.qwen3tts
+end Tyr.Qwen3TTS

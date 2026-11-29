@@ -6,8 +6,9 @@
 import Tyr.Model.Gemma4.Config
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 open Lean ConfigJson
 
@@ -203,4 +204,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.gemma
 
 end Config
 
-end torch.gemma4
+end Tyr.Gemma4

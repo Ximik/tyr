@@ -7,7 +7,7 @@ import Tyr.Model.Gemma4.VLWeights
 import Tyr.IO.Checkpoint
 import LeanTest
 
-open torch torch.gemma4
+open Tyr Tyr.Gemma4
 
 namespace Tests.Gemma4Typed
 
@@ -129,8 +129,8 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[noinline, nospecialize]
 private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String) : IO α := do
-  checkpoint.saveParams params dir
-  checkpoint.loadParams params dir
+  Checkpoint.saveParams params dir
+  Checkpoint.loadParams params dir
 
 @[test] def testGemma4IndexedCheckpoint : IO Unit := IO.FS.withTempDir fun dir => do
   let m := textModel cfg
@@ -253,13 +253,13 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
   let bytes := ByteArray.mk #[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 112, 104, 56, 0, 68, 12, 16, 10, 0, 40, 14, 6, 1, 67, 58, 99, 218, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
   IO.FS.writeBinFile path bytes
   if System.Platform.isOSX then
-    let ⟨rows, ⟨cols, grid⟩⟩ ← media.loadImagePatchGrid vlCfg path.toString
+    let ⟨rows, ⟨cols, grid⟩⟩ ← Media.loadImagePatchGrid vlCfg path.toString
     LeanTest.assertTrue (rows > 0 && cols > 0 && rows % 2 == 0 && cols % 2 == 0)
     LeanTest.assertEqual grid.runtimeShape #[rows, cols, 12]
     LeanTest.assertEqual grid.actualSpec.dtype .Float32
     LeanTest.assertTrue ((← grid.toFloatArray).all Float.isFinite)
   else
-    Tests.assertThrows (media.loadImagePatchGrid vlCfg path.toString) (some "requires macOS")
+    Tests.assertThrows (Media.loadImagePatchGrid vlCfg path.toString) (some "requires macOS")
 
 
 @[test] def testGemma4VisionResidualIsFloat32 : IO Unit := do

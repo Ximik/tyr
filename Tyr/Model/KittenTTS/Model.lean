@@ -14,11 +14,11 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.KittenTTS.Config
 import Tyr.Lib.Module.Init
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open torch.Model
+open Tyr.Module
 
 /-- A stride-1 convolution padded by half its dilated receptive field keeps the frame count. -/
 private theorem convLength_same {f k p d : Nat} (hf : 0 < f) (hp : 2 * p = d * (k - 1)) :
@@ -1822,4 +1822,4 @@ def debugSynthesizeIds {seq : Nat}
 
 end Model
 
-end torch.kittentts
+end Tyr.KittenTTS

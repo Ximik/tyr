@@ -14,7 +14,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.Qwen35VL
 
-open Lean torch torch.qwen35
+open Lean Tyr Tyr.Qwen35
 
 structure ProcessorInputs where
   image_grid_thw : Array (Array Nat)
@@ -34,7 +34,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let cfg ← VLConfig.loadFromPretrainedDir weights
   let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
   let model ← TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
-  let src ← safetensors.Source.open images.tensors
+  let src ← SafeTensors.Source.open images.tensors
   let some spec := src.spec? "pixel_values" | throw <| IO.userError s!"{images.tensors} has no 'pixel_values'"
   let some patches := spec.shape[0]? | throw <| IO.userError s!"'pixel_values' has shape {spec.shape}"
   let pixels ← src.loadAs "pixel_values" ⟨#[patches, VisionConfig.patchDim cfg.vision_config], .Float32⟩ device

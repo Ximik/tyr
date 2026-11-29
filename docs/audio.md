@@ -52,9 +52,9 @@ layer to the valid prefix, and runs attention through
 `Tensor.attentionGQAQKV` (libtorch scaled-dot-product attention).
 
 One namespace quirk: the module is named `Tyr.Lib.Inference.KVCache` but declares
-`namespace torch.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`), a
+`namespace Tyr.Inference.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`), a
 leftover from its NanoChat origin. Call sites write
-`torch.Generator.KVCache.Cache`, or `open torch.Generator` and use
+`Tyr.Inference.Generator.KVCache.Cache`, or `open Tyr.Inference.Generator` and use
 `KVCache.Cache`.
 
 **Position bookkeeping is the caller's job.** `Cache.attendLayer` appends and
@@ -116,7 +116,7 @@ tone — do not mix it with synchronous `beep` in the same run unless you know
 the async tone has finished (hazard documented at
 `Tyr/Core/FFI/AppleAudioOutput.lean`).
 
-### `torch.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`)
+### `Tyr.Inference.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`)
 
 `LayerCache batch maxSeqLen numKvHeads headDim dtype device` stores indexed key
 and value tensors of shape `#[batch, numKvHeads, maxSeqLen, headDim]`.
@@ -200,7 +200,7 @@ One indexed BF16 decode step with GQA:
 
 ```lean
 import Tyr.Lib.Inference.KVCache
-open torch torch.Generator
+open Tyr Tyr.Inference.Generator
 
 def decodeStep {batch maxLen kvHeads : UInt64}
     (cache : KVCache.Cache 1 batch maxLen kvHeads 128)

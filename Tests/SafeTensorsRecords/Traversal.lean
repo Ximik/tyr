@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Derive
 
 namespace TraversalSafe
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsWeights (device : Device := .CPU) where
   left : Tensor ⟨#[2], .Float32, device⟩

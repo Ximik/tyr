@@ -6,7 +6,7 @@
 import Tyr.Model.Qwen25Omni.Config
 import Tyr.Model.Qwen.ConfigIO
 
-namespace torch.qwen25omni
+namespace Tyr.Qwen25Omni
 
 open Lean ConfigJson
 
@@ -15,7 +15,7 @@ private def parseTextConfig (root : Json) (defaults : Config) : Except String Co
   let textJson ← match ← objectField? root "thinker_config" with
     | some thinker => pure ((← objectField? thinker "text_config").getD thinker)
     | none => pure ((← objectField? root "text_config").getD root)
-  qwen.QwenConfig.parseJson textJson defaults (allowMRope := true)
+  Qwen.QwenConfig.parseJson textJson defaults (allowMRope := true)
 
 namespace Config
 
@@ -29,4 +29,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen2
 
 end Config
 
-end torch.qwen25omni
+end Tyr.Qwen25Omni

@@ -16,7 +16,7 @@ import Tests.SafeTensorsRecords.Traversal
 import Tyr.IO.SafeTensors.Record
 import LeanTest
 
-open torch
+open Tyr
 
 private def fixture (name : String) : String := s!"Tests/fixtures/safetensors/{name}"
 
@@ -29,7 +29,7 @@ example : True := by
   trivial
 
 @[test] def testSafeTensorsRecordTraversalCapabilities : IO Unit := do
-  let weights ← TraversalSafe.Weights.load (← safetensors.Source.open (fixture "traversal.safetensors")) ""
+  let weights ← TraversalSafe.Weights.load (← SafeTensors.Source.open (fixture "traversal.safetensors")) ""
   let doubled := TensorStruct.scale weights.weights 2.0
   LeanTest.assertEqual (← doubled.left.toFloatArray) #[2.0, 4.0]
   LeanTest.assertEqual (← doubled.right.toFloatArray) #[6.0]
@@ -70,21 +70,21 @@ private def headerPrefix (size : UInt64) : ByteArray := Id.run do
 def testSafeTensorsHeaderReadBounds : IO Unit := IO.FS.withTempDir fun dir => do
   let path := (dir / "bounded.safetensors").toString
   IO.FS.writeBinFile path (ByteArray.mk #[1, 2, 3])
-  Tests.assertThrows (safetensors.introspect path) (some "missing 8-byte header size")
+  Tests.assertThrows (SafeTensors.introspect path) (some "missing 8-byte header size")
   IO.FS.writeBinFile path (headerPrefix 4096)
-  Tests.assertThrows (safetensors.introspect path) (some "header exceeds file size")
-  IO.FS.writeBinFile path (headerPrefix (safetensors.maxHeaderBytes + 1).toUInt64)
-  Tests.assertThrows (safetensors.introspect path) (some "byte limit")
+  Tests.assertThrows (SafeTensors.introspect path) (some "header exceeds file size")
+  IO.FS.writeBinFile path (headerPrefix (SafeTensors.maxHeaderBytes + 1).toUInt64)
+  Tests.assertThrows (SafeTensors.introspect path) (some "byte limit")
   let header := "{\"x\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}".toUTF8
   -- Payload bytes are deliberately not UTF-8 and must not enter JSON parsing.
   IO.FS.writeBinFile path (headerPrefix header.size.toUInt64 ++ header ++ ByteArray.mk #[255, 254, 253, 252])
-  let schema ← safetensors.introspect path
+  let schema ← SafeTensors.introspect path
   LeanTest.assertEqual schema.tensors.size 1
   LeanTest.assertTrue ((schema.find? "x").isSome)
 
 @[test]
 def testSafeTensorsIntrospectionSingle : IO Unit := do
-  let schema ← safetensors.introspect "Tests/fixtures/safetensors/single.safetensors"
+  let schema ← SafeTensors.introspect "Tests/fixtures/safetensors/single.safetensors"
   LeanTest.assertEqual schema.sourceIsDirectory false "single source should not be a directory"
   LeanTest.assertEqual schema.tensors.size 1 "single fixture should have one tensor"
 
@@ -96,7 +96,7 @@ def testSafeTensorsIntrospectionSingle : IO Unit := do
 
 @[test]
 def testSafeTensorsIntrospectionSharded : IO Unit := do
-  let schema ← safetensors.introspect "Tests/fixtures/safetensors/sharded"
+  let schema ← SafeTensors.introspect "Tests/fixtures/safetensors/sharded"
   LeanTest.assertEqual schema.sourceIsDirectory true "sharded source should be a directory"
   LeanTest.assertEqual schema.tensors.size 2 "sharded fixture should have two tensors"
 
@@ -112,7 +112,7 @@ def testSafeTensorsIntrospectionSharded : IO Unit := do
 
 @[test]
 def testSafeTensorsIntrospectionShardedIndexJson : IO Unit := do
-  let schema ← safetensors.introspect "Tests/fixtures/safetensors/indexed_dir"
+  let schema ← SafeTensors.introspect "Tests/fixtures/safetensors/indexed_dir"
   LeanTest.assertEqual schema.sourceIsDirectory true "indexed sharded source should be a directory"
   LeanTest.assertEqual schema.tensors.size 2 "weight_map should define exactly two tensors"
 
@@ -133,28 +133,28 @@ def testSafeTensorsIntrospectionIndexValidationErrors : IO Unit := do
     "index_missing_weight_map"
     "{\"metadata\":{}}"
   Tests.assertThrows
-    (safetensors.introspect missingWeightMapDir)
+    (SafeTensors.introspect missingWeightMapDir)
     (some "missing 'weight_map'")
 
   let nonObjectWeightMapDir ← writeIndexDir
     "index_non_object_weight_map"
     "{\"weight_map\":[]}"
   Tests.assertThrows
-    (safetensors.introspect nonObjectWeightMapDir)
+    (SafeTensors.introspect nonObjectWeightMapDir)
     (some "'weight_map' must be a JSON object")
 
   let nonStringWeightMapDir ← writeIndexDir
     "index_non_string_weight_map"
     "{\"weight_map\":{\"embed.weight\":123}}"
   Tests.assertThrows
-    (safetensors.introspect nonStringWeightMapDir)
+    (SafeTensors.introspect nonStringWeightMapDir)
     (some "has non-string shard filename")
 
   let missingShardDir ← writeIndexDir
     "index_missing_shard"
     "{\"weight_map\":{\"embed.weight\":\"missing-shard-does-not-exist.safetensors\"}}"
   Tests.assertThrows
-    (safetensors.introspect missingShardDir)
+    (SafeTensors.introspect missingShardDir)
     (some "referenced shard does not exist")
 
   let missingTensorDir ← writeIndexDir
@@ -164,7 +164,7 @@ def testSafeTensorsIntrospectionIndexValidationErrors : IO Unit := do
     "Tests/fixtures/safetensors/sharded/part1.safetensors"
     s!"{missingTensorDir}/part1.safetensors"
   Tests.assertThrows
-    (safetensors.introspect missingTensorDir)
+    (SafeTensors.introspect missingTensorDir)
     (some "tensor 'proj.bias' not found in shard 'part1.safetensors'")
 
 @[test]
@@ -173,19 +173,19 @@ def testSafeTensorsIntrospectionIndexPathSafety : IO Unit := do
     "index_unsafe_traversal"
     "{\"weight_map\":{\"embed.weight\":\"../part1.safetensors\"}}"
   Tests.assertThrows
-    (safetensors.introspect traversalDir)
+    (SafeTensors.introspect traversalDir)
     (some "unsafe shard path")
 
   let absoluteDir ← writeIndexDir
     "index_unsafe_absolute"
     "{\"weight_map\":{\"embed.weight\":\"/tmp/evil.safetensors\"}}"
   Tests.assertThrows
-    (safetensors.introspect absoluteDir)
+    (SafeTensors.introspect absoluteDir)
     (some "unsafe shard path")
 
 @[test]
 def testSafeTensorsRecordSingle : IO Unit := do
-  let src ← safetensors.Source.open (fixture "single.safetensors")
+  let src ← SafeTensors.Source.open (fixture "single.safetensors")
   let weights ← SingleSafe.Weights.load src ""
   LeanTest.assertTrue (weights.linear.weight.runtimeShape == #[2, 3])
     "the record should expose nested typed tensor fields"
@@ -195,13 +195,13 @@ def testSafeTensorsRecordSingle : IO Unit := do
 
 @[test]
 def testSafeTensorsRecordSharded : IO Unit := do
-  let weights ← ShardedSafe.Weights.load (← safetensors.Source.open (fixture "sharded")) ""
+  let weights ← ShardedSafe.Weights.load (← SafeTensors.Source.open (fixture "sharded")) ""
   LeanTest.assertTrue (weights.embed.weight.runtimeShape == #[2, 2]) "embed should load from its shard"
   LeanTest.assertTrue (weights.proj.bias.runtimeShape == #[3]) "bias should load from its shard"
 
 @[test]
 def testSafeTensorsRecordIndexedHierarchy : IO Unit := do
-  let src ← safetensors.Source.open (fixture "indexed.safetensors")
+  let src ← SafeTensors.Source.open (fixture "indexed.safetensors")
   let direct0 ← src.loadAs "layers.0.weight" ⟨#[2], .Float32⟩
   let direct1 ← src.loadAs "layers.1.weight" ⟨#[2], .Float32⟩
   LeanTest.assertTrue (tensorValues direct0.raw != tensorValues direct1.raw)
@@ -219,14 +219,14 @@ def testSafeTensorsRecordIndexedHierarchy : IO Unit := do
 
 @[test]
 def testSafeTensorsRecordNestedArrays : IO Unit := do
-  let weights ← NestedSafe.Weights.load (← safetensors.Source.open (fixture "nested.safetensors")) ""
+  let weights ← NestedSafe.Weights.load (← SafeTensors.Source.open (fixture "nested.safetensors")) ""
   let values ← weights.blocks.mapM fun row => row.mapM fun item => item.weight.toFloatArray
   LeanTest.assertEqual values #[#[#[0.0], #[1.0], #[2.0]], #[#[10.0], #[11.0], #[12.0]]]
     "blocks.i.j.weight holds 10 * i + j"
 
 @[test]
 def testSafeTensorsRecordShardedIndexJson : IO Unit := do
-  let weights ← IndexedDirSafe.Weights.load (← safetensors.Source.open (fixture "indexed_dir")) ""
+  let weights ← IndexedDirSafe.Weights.load (← SafeTensors.Source.open (fixture "indexed_dir")) ""
   LeanTest.assertTrue (weights.embed.weight.runtimeShape == #[2, 2])
     "an index-backed record should load embed from its mapped shard"
   LeanTest.assertTrue (weights.proj.bias.runtimeShape == #[3])
@@ -235,7 +235,7 @@ def testSafeTensorsRecordShardedIndexJson : IO Unit := do
 @[test]
 def testSafeTensorsRecordNonUniformIndexedHierarchy : IO Unit := do
   let weights ← NonUniformSafe.Weights.load
-    (← safetensors.Source.open (fixture "provider_errors/nonuniform.safetensors")) ""
+    (← SafeTensors.Source.open (fixture "provider_errors/nonuniform.safetensors")) ""
   LeanTest.assertTrue (weights.layers.i0.weight.runtimeShape == #[1])
     "non-uniform numeric siblings should become named index fields"
   LeanTest.assertTrue (weights.layers.i1.weight.runtimeShape == #[2])
@@ -243,8 +243,8 @@ def testSafeTensorsRecordNonUniformIndexedHierarchy : IO Unit := do
 
 @[test]
 def testSafeTensorsRecordRejectsNonContiguousIndices : IO Unit := do
-  let schema ← safetensors.introspect (fixture "provider_errors/noncontiguous.safetensors")
-  match safetensors.Record.ofSchema schema.tensors with
+  let schema ← SafeTensors.introspect (fixture "provider_errors/noncontiguous.safetensors")
+  match SafeTensors.Record.ofSchema schema.tensors with
   | .ok _ => throw <| IO.userError "a gap in numeric segments must not build a record"
   | .error message =>
       LeanTest.assertTrue ((message.splitOn "non-contiguous numeric path segment under 'layers'").length > 1)
@@ -257,7 +257,7 @@ def testSafeTensorsRecordRejectsDtype : IO Unit := IO.FS.withTempDir fun dir => 
   let header := "{\"linear.weight\":{\"dtype\":\"I32\",\"shape\":[2,3],\"data_offsets\":[0,24]}}".toUTF8
   IO.FS.writeBinFile path
     (headerPrefix header.size.toUInt64 ++ header ++ ByteArray.mk (Array.replicate 24 0))
-  Tests.assertThrows (discard <| SingleSafe.Weights.load (← safetensors.Source.open path) "") (some "dtype")
+  Tests.assertThrows (discard <| SingleSafe.Weights.load (← SafeTensors.Source.open path) "") (some "dtype")
 
 /-- Equal element counts must not permit a different stored layout. -/
 @[test]
@@ -265,11 +265,11 @@ def testSafeTensorsContractRejectsReshapedLayout : IO Unit := do
   let path := "Tests/fixtures/safetensors/single.safetensors"
   Tests.assertThrows
     (do
-      let src ← safetensors.Source.open path
+      let src ← SafeTensors.Source.open path
       discard <| src.loadAs "linear.weight" ⟨#[3, 2], .Float32⟩)
     (some "shape")
   Tests.assertThrows
     (do
-      let src ← safetensors.Source.open "Tests/fixtures/safetensors/sharded"
+      let src ← SafeTensors.Source.open "Tests/fixtures/safetensors/sharded"
       discard <| src.loadAs "embed.weight" ⟨#[1, 4], .Float32⟩)
     (some "shape")

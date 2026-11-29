@@ -13,9 +13,9 @@
 -/
 import Tyr.Lib.Data.Task
 
-namespace torch.Data.TaskClass
+namespace Tyr.Data.TaskClass
 
-open torch.Data.Task
+open Tyr.Data.Task
 
 /-! ## Evaluation Types -/
 
@@ -200,4 +200,4 @@ def GenericTaskMixture.toConversationMixtureSharded
 def entry [EvalTask α] (task : α) (weight : Nat := 1) : MixtureEntry :=
   { task := boxTask task, weight }
 
-end torch.Data.TaskClass
+end Tyr.Data.TaskClass

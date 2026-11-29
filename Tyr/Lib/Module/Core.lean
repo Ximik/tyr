@@ -5,12 +5,12 @@
 -/
 import Tyr.Core.TensorStruct
 
-namespace torch
+namespace Tyr.Module
 
 /-! ## Module Typeclass
 
 `Module M In Out` is a pure parameterized function `M → In → Out`. It extends
-`torch.TensorStruct M`, so generic parameter transforms (detach, grads,
+`Tyr.TensorStruct M`, so generic parameter transforms (detach, grads,
 checkpoint traversal) apply independently of the forward API.
 
 ```lean
@@ -30,8 +30,8 @@ instance {inDim outDim batch : Nat} :
 -/
 
 /-- A pure module: a parameterized function with no side effects.
-    The module type `M` must have a `torch.TensorStruct` instance for parameter traversal. -/
+    The module type `M` must have a `Tyr.TensorStruct` instance for parameter traversal. -/
 class Module (M : Type) (In : Type) (Out : Type) extends TensorStruct M where
   forward : M → In → Out
 
-end torch
+end Tyr.Module

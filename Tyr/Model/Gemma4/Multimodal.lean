@@ -16,15 +16,15 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Gemma4.Model
 import Tyr.Model.Gemma4.VLConfig
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device} {dtype visionDType projectorDType inputDType : DType}
 variable [DType.RealFloating dtype] [DType.RealFloating visionDType]
 variable [DType.RealFloating projectorDType] [DType.RealFloating inputDType]
 variable [DType.ConstantSupported dtype device]
 
-open torch
-open torch.Model
+open Tyr
+open Tyr.Inference
 
 abbrev ImagePatchGrid (cfg : VLConfig) (dtype : DType := .Float32) :=
   Sigma (fun patchRows =>
@@ -549,4 +549,4 @@ def generateStream {batch seq : Nat}
 
 end Gemma4ForConditionalGeneration
 
-end torch.gemma4
+end Tyr.Gemma4

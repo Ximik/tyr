@@ -7,7 +7,7 @@ import Tyr.Lib.Tokenizer.Types
 import Tyr.Lib.Tokenizer.ByteLevel
 import Tyr.Lib.Tokenizer.Pretokenize
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- Match a special token at position `i` in `chars`, preferring earlier entries.
     Call with specials sorted by decreasing length for longest-match behavior. -/
@@ -159,4 +159,4 @@ def encodeWithSpecials (tok : BPETokenizer) (text : String) : Array UInt32 := Id
 def countTokens (tok : BPETokenizer) (text : String) : Nat :=
   (encodeWithSpecials tok text).size
 
-end tokenizer
+end Tyr.Tokenizer

@@ -7,7 +7,7 @@ set_option linter.unusedVariables false
 
 namespace Tests.TensorConstruction
 
-open torch
+open Tyr
 
 -- Constructor privacy alone does not stop tactics from constructing a structure.
 example {σ : StaticSpec} (_raw : RawTensor) : True := by
@@ -48,11 +48,11 @@ def unsafeCastBypass {σ : StaticSpec} (raw : RawTensor) : Tensor σ := unsafeCa
 elab "tensorPrivateImplementation% " name:ident : term =>
   return Lean.mkConst (Lean.Name.num `_private.Tyr.Core.FFI.Basic 0 ++ name.getId)
 
-/-- error: (kernel) invalid declaration, it uses unsafe declaration '_private.Tyr.Core.FFI.Basic.0.torch.Tensor.zerosForImpl' -/
+/-- error: (kernel) invalid declaration, it uses unsafe declaration '_private.Tyr.Core.FFI.Basic.0.Tyr.Tensor.zerosForImpl' -/
 #guard_msgs in
 def privateImplementationBypass (σ : StaticSpec)
     [DType.ConstantSupported σ.dtype σ.device] : Tensor σ :=
-  (tensorPrivateImplementation% torch.Tensor.zerosForImpl) σ
+  (tensorPrivateImplementation% Tyr.Tensor.zerosForImpl) σ
 
 @[test]
 def testAdmissionAndOpaqueAccessors : IO Unit := do

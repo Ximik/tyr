@@ -3,7 +3,7 @@ import Examples.GPT.GPT
 import Examples.GPT.Train
 import Examples.GPT.Pretraining
 
-open torch torch.gpt
+open Tyr Examples.GPT
 
 namespace Tests.TestGPTTyped
 
@@ -61,24 +61,24 @@ private def config : Config :=
 
 @[test] def typedGPTBatchAndAccumulatedTraining : IO Unit := do
   let stream := Tensor.fromInt64Array #[0, 1, 2, 3, 4, 5]
-  let (x, y) ← train.getBatch stream 2 2
+  let (x, y) ← Train.getBatch stream 2 2
   LeanTest.assertEqual (← x.toUInt64Array) #[0, 1, 3, 4]
   LeanTest.assertEqual (← y.toUInt64Array) #[1, 2, 4, 5]
   for (batch, seq) in #[(0, 2), (2, 0), (3, 2)] do
     let rejected ← try
-      let _ ← train.getBatch stream batch seq
+      let _ ← Train.getBatch stream batch seq
       pure false
     catch _ => pure true
     LeanTest.assertTrue rejected "Invalid batches fail before native sampling/slicing"
   let params ← GPTParams.init config
   let opt := Optim.adamw (α := GPTParams (device := .CPU) config) (lr := 0.001)
-  let trainCfg : train.TrainConfig := { gradAccumSteps := 2, gradClip := 1.0 }
-  let (updated, _, value) ← train.trainStepWithAccum trainCfg params (opt.init params)
+  let trainCfg : Train.TrainConfig := { gradAccumSteps := 2, gradClip := 1.0 }
+  let (updated, _, value) ← Train.trainStepWithAccum trainCfg params (opt.init params)
     (pure (x, y)) 0.001
   LeanTest.assertTrue value.isFinite
   LeanTest.assertTrue ((updated.wte - params.wte).abs.sumAll.item > 0)
     "Accumulated typed losses update GPT parameters"
-  let eval ← train.evalLoss updated stream 2 2 1
+  let eval ← Train.evalLoss updated stream 2 2 1
   LeanTest.assertTrue eval.isFinite
 
 @[test] def typedGPTBinaryTokens : IO Unit := IO.FS.withTempDir fun dir => do

@@ -10,7 +10,7 @@ preserved. Tensor leaves are converted natively and IO.ofExcept against their co
 destination index; static fields retain their values.
 -/
 
-namespace torch
+namespace Tyr
 
 /-- Convert a tensor tree to a possibly different type. Instances preserve its
 structural paths and roles, and tensor leaves validate the destination spec.
@@ -162,4 +162,4 @@ def castTo (β : Type) {α : Type} [TensorTreeCast α β] (source : α) : IO β 
 
 end TensorStruct
 
-end torch
+end Tyr

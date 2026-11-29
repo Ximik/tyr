@@ -17,9 +17,9 @@
 import Tyr.Core.Torch
 import Tyr.Core.Typed
 
-namespace torch.Data.Task
+namespace Tyr.Data.Task
 
-open torch
+open Tyr
 
 /-! ## Message Types -/
 
@@ -540,4 +540,4 @@ def TaskTokenStream.nextGPTBatch (stream : TaskTokenStream batchSize seqLen)
     }
     return (some (inputTensor, targetTensor), sOut)
 
-end torch.Data.Task
+end Tyr.Data.Task

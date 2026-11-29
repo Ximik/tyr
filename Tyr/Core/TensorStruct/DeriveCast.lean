@@ -20,7 +20,7 @@ For parameterized records, declare the shared parameters before a colon:
 These binders scope over both record types and the generated instance.
 -/
 
-namespace torch
+namespace Tyr
 
 open Lean Elab Command Term Meta
 
@@ -172,4 +172,4 @@ elab_rules : command
   | `(derive_tensor_tree_cast $binders:bracketedBinder* : $sourceType => $targetType) =>
       elabTensorTreeCast binders sourceType targetType
 
-end torch
+end Tyr

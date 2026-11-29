@@ -7,13 +7,13 @@
 import LeanTest
 import Tyr
 
-open torch
+open Tyr
 
 namespace Tests.CoreSmoke
 
 /-! ## Log handler smoke tests -/
 
-private def recordingHandlers (ref : IO.Ref (Array String)) : torch.Log.Handlers := {
+private def recordingHandlers (ref : IO.Ref (Array String)) : Tyr.Log.Handlers := {
   onInfo := fun msg => ref.modify (·.push msg)
   onWarn := fun msg => ref.modify (·.push msg)
   onError := fun msg => ref.modify (·.push msg)
@@ -21,7 +21,7 @@ private def recordingHandlers (ref : IO.Ref (Array String)) : torch.Log.Handlers
 
 @[test]
 def testDefaultLogHandlersAreSilentNoOps : IO Unit := do
-  let h : torch.Log.Handlers := {}
+  let h : Tyr.Log.Handlers := {}
   let (output, _) ← IO.FS.withIsolatedStreams do
     h.onInfo "info"
     h.onWarn "warn"
@@ -32,7 +32,7 @@ def testDefaultLogHandlersAreSilentNoOps : IO Unit := do
 def testLogHandlersCombineReachesBothSinks : IO Unit := do
   let ref1 ← IO.mkRef (#[] : Array String)
   let ref2 ← IO.mkRef (#[] : Array String)
-  let combined := torch.Log.Handlers.combine (recordingHandlers ref1) (recordingHandlers ref2)
+  let combined := Tyr.Log.Handlers.combine (recordingHandlers ref1) (recordingHandlers ref2)
   combined.onInfo "hello-info"
   combined.onWarn "hello-warn"
   combined.onError "hello-error"

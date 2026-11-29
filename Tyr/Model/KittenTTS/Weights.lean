@@ -11,11 +11,11 @@ import Tyr.IO.Log
 import Tyr.Model.KittenTTS.Checkpoint
 import Tyr.Model.KittenTTS.Model
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open torch.Log
+open Tyr.Log
 
 private structure LoadedCheckpointWeights where
   bert : KokoroCheckpoint.WeightsBert
@@ -479,7 +479,7 @@ private def loadDecoderFromCheckpoint
   }
 
 private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO LoadedCheckpointWeights := do
-  let src := safetensors.Source.ofHandle (← safetensors.openHandle path)
+  let src := SafeTensors.Source.ofHandle (← SafeTensors.openHandle path)
   log.onInfo "Loading ALBERT backbone..."
   let bert ← KokoroCheckpoint.WeightsBert.load src "bert"
   log.onInfo "Loading ALBERT projection..."
@@ -567,4 +567,4 @@ def loadAutoConfig (path : String) (device : Device) (cfg : KittenTTSConfig := {
 
 end Model
 
-end torch.kittentts
+end Tyr.KittenTTS

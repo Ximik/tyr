@@ -12,19 +12,19 @@ import Examples.GPT.Train
 
 namespace Examples.GPT.Pretraining
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.gpt
-open torch.train
-open torch.Optim
+open Examples.GPT
+open Examples.GPT.Train
+open Tyr.Optim
 
 /-! ## Pretraining Configuration -/
 
 /-- Configuration for base pretraining -/
 structure PretrainingConfig where
   /-- Model configuration -/
-  modelConfig : torch.gpt.Config
+  modelConfig : Examples.GPT.Config
   /-- Batch size per device -/
   deviceBatchSize : Nat := 8
   /-- Sequence length -/
@@ -58,7 +58,7 @@ structure TrainState where
 /-! ## Training Loop -/
 
 /-- Run single training step -/
-def trainStep (cfg : torch.gpt.Config)
+def trainStep (cfg : Examples.GPT.Config)
     (params : GPTParams (device := device) cfg)
     (opt : GradientTransformation (GPTParams (device := device) cfg) (AdamWScheduleState (GPTParams (device := device) cfg)))
     (optState : AdamWScheduleState (GPTParams (device := device) cfg))
@@ -69,7 +69,7 @@ def trainStep (cfg : torch.gpt.Config)
   TensorStruct.zeroGrads params
 
   -- Forward pass and compute loss
-  let lossT ← torch.gpt.loss params x y true
+  let lossT ← Examples.GPT.loss params x y true
 
   -- Backward pass
   Tensor.backwardLoss lossT

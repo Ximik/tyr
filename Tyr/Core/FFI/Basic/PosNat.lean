@@ -9,7 +9,7 @@ is the optional form; aliases such as `TopK` and `StepInterval` document what
 its `none` means.
 -/
 
-namespace torch
+namespace Tyr
 
 /-- A positive count. -/
 abbrev PosNat := { n : Nat // 0 < n }
@@ -51,4 +51,4 @@ def StepInterval.fires (interval : StepInterval) (step : Nat) : Bool :=
   | none => false
   | some n => step % n.val == 0
 
-end torch
+end Tyr

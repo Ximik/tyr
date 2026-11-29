@@ -9,7 +9,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -89,4 +89,4 @@ def applyModulation {batch seq hidden_size : Nat}
   let scale := Tensor.addScalar scale 1.0
   Tensor.add (Tensor.mul scale x) shift
 
-end torch.flux
+end Tyr.Flux

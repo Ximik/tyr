@@ -23,10 +23,10 @@ This module exposes communication primitives and synchronization building blocks
 Higher-level distributed training logic (optimizer/pipeline policies) should compose this layer.
 -/
 
-namespace torch.dist
+namespace Tyr.Distributed
 
-open torch
-open torch.dist.Native
+open Tyr
+open Tyr.Distributed.Native
 
 /-- Handle for async distributed operations -/
 structure WorkHandle where
@@ -42,7 +42,7 @@ def wait (handle : WorkHandle) : IO Unit :=
     `requiresGrad` flag. A trainable result is a new leaf. -/
 def allReduce {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum) : IO (Tensor σ) := do
   let requiresGrad := tensor.requiresGrad
-  let result ← data.cloneInferenceIO tensor
+  let result ← Data.cloneInferenceIO tensor
   let _ ← allReduceImpl result.raw op 0
   result.setRequiresGrad requiresGrad
 
@@ -51,7 +51,7 @@ def allReduce {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum) : I
 def allReduceAsync {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum) :
     IO (IO (Tensor σ)) := do
   let requiresGrad := tensor.requiresGrad
-  let result ← data.cloneInferenceIO tensor
+  let result ← Data.cloneInferenceIO tensor
   let id ← allReduceImpl result.raw op 1
   return do
     wait ⟨id⟩
@@ -61,7 +61,7 @@ def allReduceAsync {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum
     its `requiresGrad` flag. A trainable result is a new leaf. -/
 def broadcast {σ : StaticSpec} (tensor : Tensor σ) (srcRank : Nat) : IO (Tensor σ) := do
   let requiresGrad := tensor.requiresGrad
-  let result ← data.cloneInferenceIO tensor
+  let result ← Data.cloneInferenceIO tensor
   broadcastImpl result.raw srcRank
   result.setRequiresGrad requiresGrad
 
@@ -71,7 +71,7 @@ private def collectiveOutput {σ : StaticSpec} (shape : Shape) (_input : Tensor 
   let support ← σ.dtype.acquireConstantSupport σ.device
   let _ := support.down
   let template := Tensor.zerosFor { shape, dtype := σ.dtype, device := σ.device }
-  let output ← data.cloneInferenceIO template
+  let output ← Data.cloneInferenceIO template
   pure (Tensor.ofRaw! output.raw)
 
 /-- Reduce-scatter (synchronous), return-allocated: the input's leading axis is
@@ -89,7 +89,7 @@ def reduceScatter {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
 def reduceScatterList {σ : StaticSpec} (output : Tensor σ) (inputs : Array (Tensor σ))
     (op : ReduceOp := .sum) : IO (Tensor σ) := do
   let requiresGrad := output.requiresGrad
-  let result ← data.cloneInferenceIO output
+  let result ← Data.cloneInferenceIO output
   reduceScatterListImpl result.raw (inputs.map Tensor.toTensor) op
   result.setRequiresGrad requiresGrad
 
@@ -107,7 +107,7 @@ def allGather {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
 def allGatherList {σ : StaticSpec} (outputs : Array (Tensor σ)) (input : Tensor σ) :
     IO (Array (Tensor σ)) := do
   let requiresGrad := outputs.map Tensor.requiresGrad
-  let results ← outputs.mapM data.cloneInferenceIO
+  let results ← outputs.mapM Data.cloneInferenceIO
   allGatherListImpl (results.map Tensor.toTensor) input.raw
   results.mapIdxM fun i result => result.setRequiresGrad (requiresGrad[i]?.getD false)
 
@@ -213,7 +213,7 @@ def allReduceGradsAsync {α : Type} [TensorStruct α] (grads : α) (op : ReduceO
   try
     let result ← TensorStruct.mapM (fun t => do
       flagsRef.modify (·.push t.requiresGrad)
-      let output ← data.cloneInferenceIO t
+      let output ← Data.cloneInferenceIO t
       let id ← allReduceImpl output.raw op 1
       handlesRef.modify (·.push (WorkHandle.mk id))
       pure output
@@ -329,4 +329,4 @@ def DistributedSampler.create (cfg : DistributedSamplerConfig) : DistributedSamp
 
   { config := cfg, indices := indices, epoch := 0 }
 
-end torch.dist
+end Tyr.Distributed

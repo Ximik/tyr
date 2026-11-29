@@ -1,6 +1,6 @@
 import Tyr.Core.FFI.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
 @[extern "lean_torch_gemma4_text_experts_forward"]
 opaque gemma4TextExperts (tokens numExperts topK inter hidden : @& Nat)
@@ -10,4 +10,4 @@ opaque gemma4TextExperts (tokens numExperts topK inter hidden : @& Nat)
 opaque gemma4LoadImage (path : @& String) (patchSize poolingKernelSize maxSoftTokens : @& Nat)
     (rescaleFactor : Float) : IO RawTensor
 
-end torch.RawTensor
+end Tyr.RawTensor

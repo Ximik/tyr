@@ -15,7 +15,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.Gemma4VL
 
-open Lean torch torch.gemma4
+open Lean Tyr Tyr.Gemma4
 
 structure ProcessorInputs where
   image_position_ids : Array (Array (Array Int))
@@ -59,7 +59,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let (rows, cols) ← gridSize positions
   let ⟨hGrid⟩ ← if h : rows * cols ≤ positions.size then pure (PLift.up h) else
     throw <| IO.userError s!"a {rows}x{cols} grid from {positions.size} patches"
-  let src ← safetensors.Source.open images.tensors
+  let src ← SafeTensors.Source.open images.tensors
   let patchDim := VisionConfig.patchDim cfg.vision_config
   let pixels ← src.loadAs "pixel_values" ⟨#[1, positions.size, patchDim], .Float32⟩ device
   let flat : Tensor { device := device, shape := #[positions.size, patchDim], dtype := .Float32 } :=

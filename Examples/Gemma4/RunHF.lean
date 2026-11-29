@@ -17,11 +17,11 @@ import Tyr.Model.Gemma4.VLWeights
 import Tyr.Model.Gemma4.Tokenizer
 import Examples.ModelRunner
 
-open torch
+open Tyr
 
 variable {device : Device} {dtype visionDType projectorDType : DType}
-open torch.Model
-open torch.gemma4
+open Tyr.Inference
+open Tyr.Gemma4
 open Examples.ModelRunner
 
 namespace Examples.Gemma4
@@ -81,14 +81,14 @@ private def printHelp : IO Unit := do
   IO.println "  --debug-ids                  Print generated token ids alongside decoded text"
 
 private def encodePromptToIds
-    (tok : tokenizer.gemma4.GemmaTokenizer)
+    (tok : Tyr.Gemma4.Tokenizer.GemmaTokenizer)
     (enableThinking : Bool)
     (prompt : String)
     : Array UInt64 :=
   let text :=
-    if enableThinking then tokenizer.gemma4.chatTemplateThinking prompt
-    else tokenizer.gemma4.chatTemplate prompt
-  (tokenizer.gemma4.encodeText tok text).map (fun t => t.toUInt64)
+    if enableThinking then Tyr.Gemma4.Tokenizer.chatTemplateThinking prompt
+    else Tyr.Gemma4.Tokenizer.chatTemplate prompt
+  (Tyr.Gemma4.Tokenizer.encodeText tok text).map (fun t => t.toUInt64)
 
 private def buildImageExpansion (softTokenCount : Nat) : String :=
   Id.run do
@@ -125,7 +125,7 @@ private def injectImageExpansions (prompt : String) (softTokenCounts : Array Nat
     pure out
 
 private def encodePromptToIdsMultimodal
-    (tok : tokenizer.gemma4.GemmaTokenizer)
+    (tok : Tyr.Gemma4.Tokenizer.GemmaTokenizer)
     (enableThinking : Bool)
     (softTokenCounts : Array Nat)
     (prompt : String)
@@ -133,7 +133,7 @@ private def encodePromptToIdsMultimodal
   let prompt' ← injectImageExpansions prompt softTokenCounts
   pure (encodePromptToIds tok enableThinking prompt')
 
-private def eosStopTokenIds (tok : tokenizer.gemma4.GemmaTokenizer) (cfg : Config) : Array UInt32 :=
+private def eosStopTokenIds (tok : Tyr.Gemma4.Tokenizer.GemmaTokenizer) (cfg : Config) : Array UInt32 :=
   if cfg.eos_token_id.isEmpty then tok.eosToken.toArray else cfg.eos_token_id
 
 private def movePatchGridTo {cfg : VLConfig} {sourceDevice : Device} (device : Device) (x : ImagePatchGrid (device := sourceDevice) cfg) : ImagePatchGrid (device := device) cfg :=
@@ -141,7 +141,7 @@ private def movePatchGridTo {cfg : VLConfig} {sourceDevice : Device} (device : D
   | ⟨patchRows, ⟨patchCols, grid⟩⟩ => ⟨patchRows, ⟨patchCols, grid.to device⟩⟩
 
 private def runTextBatches [DType.RealFloating dtype]
-    (tok : tokenizer.gemma4.GemmaTokenizer)
+    (tok : Tyr.Gemma4.Tokenizer.GemmaTokenizer)
     (cfg : Config)
     (model : Gemma4ForCausalLM (device := device) cfg dtype)
     (args : Args)
@@ -153,17 +153,17 @@ private def runTextBatches [DType.RealFloating dtype]
       buildBatchInputWithEncoder tok.padToken.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
-    decodeGeneratedBatch promptLens ids (fun xs => tokenizer.gemma4.decodeText tok xs)
+    decodeGeneratedBatch promptLens ids (fun xs => Tyr.Gemma4.Tokenizer.decodeText tok xs)
   let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
     model.generate cfg ids args.maxNewTokens .greedy generationStopIds
   let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
     model.generateStream cfg ids cb args.maxNewTokens .greedy generationStopIds
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
-    (makeStreamCallback (fun x => tokenizer.gemma4.decodeOne tok x))
+    (makeStreamCallback (fun x => Tyr.Gemma4.Tokenizer.decodeOne tok x))
 
 private def runMultimodalBatches [DType.RealFloating dtype]
-    (tok : tokenizer.gemma4.GemmaTokenizer)
+    (tok : Tyr.Gemma4.Tokenizer.GemmaTokenizer)
     (cfg : VLConfig)
     (model : Gemma4ForConditionalGeneration (device := device) cfg dtype visionDType projectorDType)
     (args : Args)
@@ -178,7 +178,7 @@ private def runMultimodalBatches [DType.RealFloating dtype]
         (encodePromptToIdsMultimodal tok args.enableThinking imageSoftTokenCounts)
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
-    decodeGeneratedBatch promptLens ids (fun xs => tokenizer.gemma4.decodeText tok xs)
+    decodeGeneratedBatch promptLens ids (fun xs => Tyr.Gemma4.Tokenizer.decodeText tok xs)
   let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
     let imageFeaturesChunk :=
       match imageFeatures with
@@ -193,7 +193,7 @@ private def runMultimodalBatches [DType.RealFloating dtype]
     model.generateStream cfg ids cb args.maxNewTokens .greedy generationStopIds imageFeaturesChunk
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
-    (makeStreamCallback (fun x => tokenizer.gemma4.decodeOne tok x))
+    (makeStreamCallback (fun x => Tyr.Gemma4.Tokenizer.decodeOne tok x))
 
 def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
@@ -216,7 +216,7 @@ def runMain (argv : List String) : IO UInt32 := do
   IO.println s!"Model directory: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 
-  let tok ← tokenizer.gemma4.loadTokenizer modelDir
+  let tok ← Tyr.Gemma4.Tokenizer.loadTokenizer modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
 
   if useMultimodal && hasImages then
@@ -228,7 +228,7 @@ def runMain (argv : List String) : IO UInt32 := do
     let mut imageSoftTokenCounts : Array Nat := #[]
     for p in args.imagePaths do
       IO.println s!"Loading image patches from {p}..."
-      let grid := movePatchGridTo device (← media.loadImagePatchGrid cfg p)
+      let grid := movePatchGridTo device (← Media.loadImagePatchGrid cfg p)
       match grid with
       | ⟨patchRows, ⟨patchCols, _⟩⟩ =>
         imageSoftTokenCounts := imageSoftTokenCounts.push

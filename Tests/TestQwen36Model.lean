@@ -1,8 +1,8 @@
 import Tyr.Model.Qwen35.Qwen36
 import LeanTest
 
-open torch
-open torch.qwen36
+open Tyr
+open Tyr.Qwen35.Qwen36
 
 private def tinyCfg : Config := {
   Config.qwen36_35B_A3B with

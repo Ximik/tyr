@@ -3,7 +3,7 @@ import Tyr.Core.Typed.Neural
 import LeanTest
 import Tests.Assertions
 
-open torch
+open Tyr
 
 namespace Tests.ExactDTypeContracts
 

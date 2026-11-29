@@ -4,12 +4,12 @@ import Tyr.Lib.Optim.Modular.Compose
 import Tyr.Lib.Optim.Manifolds.Optimizer
 import Tyr.Lib.Optim.DualOptimizer
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch
+open Tyr
 
 variable {device : Device}
-open Tyr.Lib.Optim.Manifolds
+open Tyr.Optim.Manifolds
 
 /-- Ambient matrix type for manifold carriers: Float32 weights with
     explicit placement, matching the carrier instances' manifold types. -/
@@ -410,14 +410,14 @@ Compile a matrix-group budget multiplier from modular sensitivities of
 manifold-native modules and inject it into `DualOptimizer.Config`.
 -/
 def applyMatrixBudgetFromModules [NormedModule M]
-    (optCfg : torch.Optim.DualOptimizer.Config)
+    (optCfg : Tyr.Optim.DualOptimizer.Config)
     (budgetCfg : BudgetConfig := {})
     (modules : Array M)
-    : torch.Optim.DualOptimizer.Config :=
+    : Tyr.Optim.DualOptimizer.Config :=
   let scales := sequentialDownstreamScales budgetCfg modules
   let matrixMul := meanOrOne scales
   { optCfg with
     useModularBudget := true
     budget := { optCfg.budget with matrix := matrixMul } }
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

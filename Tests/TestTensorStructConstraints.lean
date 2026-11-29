@@ -4,7 +4,7 @@ import Tyr.Lib.Optim
 
 namespace Tests.TensorStructConstraints
 
-open torch LeanTest
+open Tyr LeanTest
 
 structure Block (dtype : DType) {device : Device} where
   weight : Tensor ⟨#[2], dtype, device⟩

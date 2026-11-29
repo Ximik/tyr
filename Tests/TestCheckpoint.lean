@@ -12,10 +12,10 @@ import Tyr.Lib.Optim.DistAdam
 import Tyr.Lib.Optim.NorMuon
 import LeanTest
 
-open torch
-open torch.ModdedTrain
-open torch.Optim
-open torch.checkpoint
+open Tyr
+open Examples.NanoChat.ModdedTrain
+open Tyr.Optim
+open Tyr.Checkpoint
 
 @[test]
 def testCheckpointMetaParsesFloatLosses : IO Unit := do
@@ -39,7 +39,7 @@ def testCheckpointMetaParsesFloatLosses : IO Unit := do
 @[test]
 def testCheckpointCreation : IO Unit := do
   -- Create tiny config
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 128
     nLayer := 2
     nHead := 2
@@ -50,7 +50,7 @@ def testCheckpointCreation : IO Unit := do
   }
 
   -- Init params
-  let params ← moddedGpt.ModdedGPTParams.init cfg
+  let params ← Examples.NanoChat.ModdedGPT.ModdedGPTParams.init cfg
 
   -- Init optimizer state
   let optState := OptimizerState.init cfg params
@@ -139,7 +139,7 @@ def testNorMuonCheckpointing : IO Unit := do
 @[test]
 def testLoadCheckpointMock : IO Unit := do
   -- Test loadCheckpoint stub
-  let cfg : moddedGpt.Config := moddedGpt.Config.default
+  let cfg : Examples.NanoChat.ModdedGPT.Config := Examples.NanoChat.ModdedGPT.Config.default
   let ckpt ← loadCheckpoint cfg "nonexistent.ckpt"
   match ckpt with
   | none => LeanTest.assertTrue true

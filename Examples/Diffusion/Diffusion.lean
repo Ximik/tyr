@@ -15,9 +15,9 @@ import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Examples.Diffusion.Parameters
 
-namespace torch.diffusion
+namespace Examples.Diffusion
 
-open torch
+open Tyr
 open TensorStruct
 
 /-- Diffusion model configuration -/
@@ -361,4 +361,4 @@ def sampleTopK {cfg : Config} {batch : Nat}
 
   return x
 
-end torch.diffusion
+end Examples.Diffusion

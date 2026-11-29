@@ -5,7 +5,7 @@ import Tyr.Core.Typed.Neural
 import Tyr.Model.KittenTTS.TypedOps
 import LeanTest
 
-open torch
+open Tyr
 
 @[test] def testShapePackedTensorTraversalAndCheckpoint : IO Unit := IO.FS.withTempDir fun dir => do
   let values : Array (ShapePackedTensor .Float32 .CPU) := #[
@@ -18,15 +18,15 @@ open torch
   let summed := FloatingTensorStruct.zipWith Tensor.add values moved
   LeanTest.assertEqual (← (← Tests.get summed 0).2.toFloatArray) #[3, 5]
   LeanTest.assertEqual (← (← Tests.get summed 1).2.toFloatArray) #[7, 9, 11, 13]
-  checkpoint.saveParams summed dir.toString
-  let loaded ← checkpoint.loadParams values dir.toString
+  Checkpoint.saveParams summed dir.toString
+  let loaded ← Checkpoint.loadParams values dir.toString
   for i in [:loaded.size] do
     LeanTest.assertEqual (← Tests.get loaded i).1 (← Tests.get values i).1
     LeanTest.assertEqual (← (← Tests.get loaded i).2.toFloatArray) (← (← Tests.get summed i).2.toFloatArray)
 
 @[test] def testKittenCumsumBoundary : IO Unit := do
   let input := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[2, 3]
-  let output := kittentts.cumsumTensor input 1
+  let output := KittenTTS.cumsumTensor input 1
   LeanTest.assertEqual (← output.toFloatArray) #[1, 3, 6, 4, 9, 15]
 
 @[test] def testShapePackedTensorADRebuild : IO Unit := do

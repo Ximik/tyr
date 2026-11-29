@@ -7,9 +7,9 @@ Size and offset of one shard when a dimension is split across ranks, the first
 `fullSize % numShards` shards taking one extra element.
 -/
 
-namespace torch.Sharding
+namespace Tyr.Distributed.Sharding
 
-open torch
+open Tyr
 
 /-! ## Sharding Specification -/
 
@@ -29,4 +29,4 @@ def shardOffset (fullSize numShards shardIdx : Nat) : Nat :=
   else
     remainder * (baseSize + 1) + (shardIdx - remainder) * baseSize
 
-end torch.Sharding
+end Tyr.Distributed.Sharding

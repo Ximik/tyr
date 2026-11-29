@@ -22,9 +22,9 @@ This module defines optimizer math/state mechanics.
 Schedulers, distributed wrappers, and training-loop policy are layered above it.
 -/
 
-namespace torch.Optim
+namespace Tyr.Optim
 
-open torch
+open Tyr
 
 /-! ## Core Types
 
@@ -274,4 +274,4 @@ def clip_by_global_norm [TensorStruct α] [FloatingTensorStruct α] (max_norm : 
 def clip_by_value [TensorStruct α] [FloatingTensorStruct α] (min_val max_val : Float) : GradientTransformation α Unit
 -/
 
-end torch.Optim
+end Tyr.Optim

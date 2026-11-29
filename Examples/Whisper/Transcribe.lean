@@ -1,7 +1,7 @@
 import Tyr.Model.Whisper
 
-open torch.whisper
-open torch (TopK PosNat)
+open Tyr.Whisper
+open Tyr (TopK PosNat)
 
 namespace Examples.Whisper
 
@@ -162,7 +162,7 @@ def runMain (argv : List String) : IO UInt32 := do
   if argv.contains "--help" then return 0
   let decodeOpts ← toDecodeOptions args
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
   let bundle ← loadFromPretrainedDir args.modelDir device
   let out ←
     transcribeWav

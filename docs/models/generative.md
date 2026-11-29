@@ -5,7 +5,7 @@ rectified-flow diffusion transformer plus the decoder of its diffusers
 `AutoencoderKLFlux2`). Use Flux for image generation in a learned latent space.
 
 Everything here is shape-typed Lean 4 over the libtorch FFI. Namespaces:
-`torch.flux`, `torch.vae`.
+`Tyr.Flux`, `Tyr.VAE`.
 
 ## Architecture and main abstractions
 

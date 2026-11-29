@@ -17,7 +17,7 @@ import Tyr.Lib.Tokenizer.ByteLevelBPE
 
 namespace Examples.Parity.Qwen3ASRAligner
 
-open Lean torch torch.qwen3asr
+open Lean Tyr Tyr.Qwen3ASR
 
 structure Request where
   dtype : String
@@ -37,14 +37,14 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     throw <| IO.userError s!"{weights} is not a forced-aligner checkpoint"
   let language ← IO.ofExcept (normalizeLanguageName request.language)
   IO.ofExcept (validateLanguage cfg.supportLanguages language)
-  let tok ← tokenizer.ByteLevelBPETokenizer.load weights
-  let pre ← audio.LogMelConfig.loadFromPretrainedDir weights (requiredSamplingRate := some 16000)
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load weights
+  let pre ← Audio.LogMelConfig.loadFromPretrainedDir weights (requiredSamplingRate := some 16000)
   let ⟨hMel⟩ ← if h : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then pure (PLift.up h) else
     throw <| IO.userError s!"feature_size {pre.featureSize} is not num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}"
   let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
   have : DType.RealFloating dtype.val := inferInstance
 
-  let ⟨frames, features⟩ ← audio.logMelFeaturesDynamic pre (← audio.normalizeAudioTo16kFromWav request.audio)
+  let ⟨frames, features⟩ ← Audio.logMelFeaturesDynamic pre (← Audio.normalizeAudioTo16kFromWav request.audio)
     (device := device)
   let mel : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] } :=
     Tensor.reshape features.inputFeatures #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])

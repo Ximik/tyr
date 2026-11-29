@@ -9,12 +9,12 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Qwen35.Weights
 import Tyr.Model.Qwen35.Multimodal
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open torch.Log
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.SafeTensors (Source)
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
@@ -138,4 +138,4 @@ def load (path : String) (cfg : VLConfig := {})
 
 end Qwen35ForConditionalGeneration
 
-end torch.qwen35
+end Tyr.Qwen35

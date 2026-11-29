@@ -12,11 +12,11 @@ import Tyr.Core.TensorStruct.Schema
 
 open Lean Elab Command Term Meta
 
-namespace torch
+namespace Tyr
 
 /-! ## TensorStruct Instance Generation
 
-This module provides an automatic `deriving` handler for `torch.TensorStruct` on
+This module provides an automatic `deriving` handler for `Tyr.TensorStruct` on
 structure types.
 
 What it handles well:
@@ -140,24 +140,24 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
     (helper "Map", helper "MapM", helper "ZipWith", helper "Fold")
   elabCommand (← `(command|
     @[noinline] private def $mapFn $[$binderStxs]*
-        (f : ∀ {σ : _root_.torch.StaticSpec}, _root_.torch.Tensor σ → _root_.torch.Tensor σ)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
         (x : $appliedType) : $appliedType :=
       { $[$mapFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $mapMFn $[$binderStxs]* {m : Type → Type} [Monad m]
-        (f : ∀ {σ : _root_.torch.StaticSpec}, _root_.torch.Tensor σ → m (_root_.torch.Tensor σ))
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → m (_root_.Tyr.Tensor σ))
         (x : $appliedType) : m $appliedType := do
       $[$mapMBinds:doElem]*
       pure { $[$mapMFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $zipFn $[$binderStxs]*
-        (f : ∀ {σ : _root_.torch.StaticSpec},
-          _root_.torch.Tensor σ → _root_.torch.Tensor σ → _root_.torch.Tensor σ)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec},
+          _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
         (x y : $appliedType) : $appliedType :=
       { $[$zipFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $foldFn $[$binderStxs]* {β : Type}
-        (f : ∀ {σ : _root_.torch.StaticSpec}, _root_.torch.Tensor σ → β → β)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → β → β)
         (init : β) (x : $appliedType) : β :=
       $foldExpr))
   elabCommand (← `(command|
@@ -228,26 +228,26 @@ private def mkTensorStructForInstanceCmd (typeName : Name) : CommandElabM Unit :
     (helper "Map", helper "MapM", helper "ZipWith", helper "Fold")
   elabCommand (← `(command|
     @[noinline] private def $mapFn $[$binders]*
-        (f : ∀ {σ : _root_.torch.StaticSpec}, $predicate σ →
-          _root_.torch.Tensor σ → _root_.torch.Tensor σ)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, $predicate σ →
+          _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
         (x : $appliedType) : $appliedType :=
       { $[$mapFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $mapMFn $[$binders]* {m : Type → Type} [Monad m]
-        (f : ∀ {σ : _root_.torch.StaticSpec}, $predicate σ →
-          _root_.torch.Tensor σ → m (_root_.torch.Tensor σ))
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, $predicate σ →
+          _root_.Tyr.Tensor σ → m (_root_.Tyr.Tensor σ))
         (x : $appliedType) : m $appliedType := do
       $[$mapMBinds:doElem]*
       pure { $[$mapMFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $zipFn $[$binders]*
-        (f : ∀ {σ : _root_.torch.StaticSpec}, $predicate σ →
-          _root_.torch.Tensor σ → _root_.torch.Tensor σ → _root_.torch.Tensor σ)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, $predicate σ →
+          _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
         (x y : $appliedType) : $appliedType :=
       { $[$zipFields:structInstField],* }))
   elabCommand (← `(command|
     @[noinline] private def $foldFn $[$binders]* {β : Type}
-        (f : ∀ {σ : _root_.torch.StaticSpec}, $predicate σ → _root_.torch.Tensor σ → β → β)
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, $predicate σ → _root_.Tyr.Tensor σ → β → β)
         (init : β) (x : $appliedType) : β :=
       $foldExpr))
   elabCommand (← `(command|
@@ -296,4 +296,4 @@ initialize
   registerDerivingHandler ``TensorStruct mkTensorStructHandler
   registerDerivingHandler ``Model mkModelHandler
 
-end torch
+end Tyr

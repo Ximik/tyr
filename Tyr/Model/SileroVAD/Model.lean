@@ -14,10 +14,10 @@ import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Module.Init
 
-namespace torch.silerovad
+namespace Tyr.SileroVAD
 
 variable {device : Device}
-open torch.Model
+open Tyr.Module
 
 private def sampleRate16k : Nat := 16000
 private def chunkSizeSamples : Nat := 512
@@ -50,7 +50,7 @@ private def linear2d {batch inDim outDim : Nat}
 
 private def loadWeight (path name : String) (shape : Shape) (device : Device := .CPU) : IO (Tensor { device := device, shape := shape, dtype := .Float32 }) := do
   try
-    let stored ← (← safetensors.Source.open path).load name shape device
+    let stored ← (← SafeTensors.Source.open path).load name shape device
     -- The checkpoint retains its exact dtype until this model's explicit
     -- Float32 inference policy is applied through the checked conversion.
     pure (stored.2.castDType .Float32)
@@ -360,4 +360,4 @@ def audioForward (rt : (SileroVADRuntime (device := device))) (audio : Array Flo
 
 end SileroVADRuntime
 
-end torch.silerovad
+end Tyr.SileroVAD

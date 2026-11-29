@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -70,4 +70,4 @@ instance positiveManifold (m n : Nat) : DifferentiableManifold (Positive m n d d
       simpa using Tensor.div quad (Tensor.addScalar denom 1e-12)
     Positive.project m n (Tensor.add (Tensor.add x.matrix v.vec) second)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

@@ -7,9 +7,9 @@ import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.ConstantSupport
 
-namespace torch.Model
+namespace Tyr.Module
 
-open torch
+open Tyr
 
 /-- Kaiming-like weight init: randn scaled by sqrt(2 / fanIn).
     The runtime factory produces Float32; the result is cast to `dtype`. -/
@@ -26,4 +26,4 @@ def initBias (shape : Shape) (dtype : DType := .Float32) (device : Device := .CP
   let _ : DType.ConstantSupported dtype device := support.down
   Tensor.parameter (Tensor.zerosFor { shape, dtype, device })
 
-end torch.Model
+end Tyr.Module

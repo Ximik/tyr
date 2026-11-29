@@ -2,7 +2,7 @@ import LeanTest
 import Tyr.Lib.Optim.Modular.Budget
 
 open LeanTest
-open Tyr.Lib.Optim.Modular
+open Tyr.Optim.Modular
 
 /-! Tests for modular LR budget compilation. -/
 
@@ -11,7 +11,7 @@ structure MockLayer where
   muVal : Float
   deriving Repr, BEq
 
-instance : torch.TensorStruct MockLayer where
+instance : Tyr.TensorStruct MockLayer where
   map _ x := x
   mapM _ x := pure x
   zipWith _ x _ := x

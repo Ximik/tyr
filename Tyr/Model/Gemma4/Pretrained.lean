@@ -9,9 +9,9 @@ import Tyr.IO.Hub
 import Tyr.Model.Gemma4.ConfigIO
 import Tyr.Model.Gemma4.Weights
 
-namespace torch.gemma4.hub
+namespace Tyr.Gemma4.Pretrained
 
-open torch.Hub
+open Tyr.Hub
 
 /-- Public Gemma 4 repo ids explicitly covered by Tyr as of 2026-04-02. -/
 def gemma4CollectionRepoIds : Array String := #[
@@ -35,11 +35,11 @@ def tokenizerFiles : Array String := #[
   "processor_config.json"
 ]
 
-export torch.Hub (resolvePretrainedDir findCachedSnapshot?)
+export Tyr.Hub (resolvePretrainedDir findCachedSnapshot?)
 
-end torch.gemma4.hub
+end Tyr.Gemma4.Pretrained
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device}
 
@@ -57,11 +57,11 @@ def loadFromPretrained
     source
     revision
     cacheDir
-    hub.tokenizerFiles
+    Pretrained.tokenizerFiles
     (fun modelDir cfg => Config.loadFromPretrainedDir modelDir cfg)
     defaults
     (fun path cfg => Gemma4ForCausalLM.load (device := device) path cfg)
 
 end Gemma4ForCausalLM
 
-end torch.gemma4
+end Tyr.Gemma4

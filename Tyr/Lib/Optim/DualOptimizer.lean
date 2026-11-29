@@ -16,11 +16,11 @@ import Tyr.Lib.Optim.Scheduler
 import Tyr.Lib.Optim.Modular.Budget
 import Tyr.Lib.Optim.Manifolds.Optimizer
 
-namespace torch.Optim.DualOptimizer
+namespace Tyr.Optim.DualOptimizer
 
-open torch
+open Tyr
 open NorMuon (ParamLabel)
-open Tyr.Lib.Optim.Modular
+open Tyr.Optim.Modular
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
 
@@ -78,7 +78,7 @@ structure Config where
   /-- Dual-ascent learning rate for specialized manifold-Muon. -/
   manifoldDualAscentLr : Float := 0.1
   /-- Inner solver backend for specialized manifold-Muon. -/
-  manifoldSolver : torch.Optim.ManifoldMuon.SolverKind := .dualAscent
+  manifoldSolver : Tyr.Optim.ManifoldMuon.SolverKind := .dualAscent
   /-- Minimum inner iterations before solver convergence checks. -/
   manifoldMinSolveSteps : Nat := 1
   /-- Tangent residual tolerance for specialized manifold-Muon inner solve. -/
@@ -157,7 +157,7 @@ def getMuonConfigAtStep (cfg : Config) (step : Nat) : NorMuon.Config :=
   { toMuonConfig cfg with momentum, weightDecay }
 
 /-- Get current manifold-Muon config with scheduled momentum. -/
-def getManifoldMuonConfigAtStep (cfg : Config) (step : Nat) : torch.Optim.ManifoldMuon.Config :=
+def getManifoldMuonConfigAtStep (cfg : Config) (step : Nat) : Tyr.Optim.ManifoldMuon.Config :=
   let momentum := getScheduledMomentum cfg step
   {
     lr := cfg.matrixLr
@@ -204,7 +204,7 @@ instance {m n : Nat} {d : DType} {dev : Device} :
 inductive MatrixParamState (m n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
   | norMuon (state : NorMuon.ParamState ⟨#[m, n], dtype, device⟩)
-  | manifoldMuon (state : torch.Optim.ManifoldMuon.ParamState m n dtype device)
+  | manifoldMuon (state : Tyr.Optim.ManifoldMuon.ParamState m n dtype device)
   | genericManifold (state : GenericManifoldState m n dtype device)
   deriving Repr
 
@@ -244,7 +244,7 @@ def initMatrixParamState {m n : Nat} (cfg : Config) (param : Tensor ⟨#[m, n], 
   if cfg.matrixOptimizer == .norMuon then
     .norMuon (NorMuon.initParamState param)
   else if usesSpecializedStiefelPath cfg then
-    .manifoldMuon (torch.Optim.ManifoldMuon.initParamState param)
+    .manifoldMuon (Tyr.Optim.ManifoldMuon.initParamState param)
   else
     .genericManifold (initGenericManifoldState param)
 
@@ -265,17 +265,17 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
   match family with
   | .stiefel =>
     if h : n ≤ m then
-      let x : Tyr.Lib.Optim.Manifolds.Stiefel m n d dev := ⟨param, h⟩
-      let g := Tyr.Lib.Optim.Manifolds.StiefelTangent.project x ambientGrad
-      pure (Tyr.Lib.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
+      let x : Tyr.Optim.Manifolds.Stiefel m n d dev := ⟨param, h⟩
+      let g := Tyr.Optim.Manifolds.StiefelTangent.project x ambientGrad
+      pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
     else
       -- Wide matrices have no column-orthonormal frame; step the transposed
       -- (row-orthonormal) Stiefel representative instead, matching Muon's
       -- usual tall/wide handling.
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x : Tyr.Lib.Optim.Manifolds.Stiefel n m d dev := ⟨Tensor.transpose2d param, h'⟩
-      let g := Tyr.Lib.Optim.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
-      pure (Tensor.transpose2d (Tyr.Lib.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
+      let x : Tyr.Optim.Manifolds.Stiefel n m d dev := ⟨Tensor.transpose2d param, h'⟩
+      let g := Tyr.Optim.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
+      pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
   | .orthogonal =>
     let support ← d.acquireConstantSupport dev
     let _ := support.down
@@ -283,22 +283,22 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
     if h : m = n then
       let pSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using param
       let gSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using ambientGrad
-      let x : Tyr.Lib.Optim.Manifolds.Orthogonal n d dev := ⟨pSquare⟩
-      let tg := Tyr.Lib.Optim.Manifolds.OrthogonalTangent.fromAmbient x gSquare
-      let x' := Tyr.Lib.Optim.Manifolds.DualMapGeometry.dualMapStep x tg lr
+      let x : Tyr.Optim.Manifolds.Orthogonal n d dev := ⟨pSquare⟩
+      let tg := Tyr.Optim.Manifolds.OrthogonalTangent.fromAmbient x gSquare
+      let x' := Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x tg lr
       pure (by simpa [h] using x'.matrix : Tensor ⟨#[m, n], d, dev⟩)
     else
       throw <| IO.userError s!"MatrixManifoldFamily.orthogonal requires square matrices, got {m}x{n}"
   | .grassmann =>
     if h : n ≤ m then
-      let x : Tyr.Lib.Optim.Manifolds.Grassmann m n d dev := ⟨param, h⟩
-      let g := Tyr.Lib.Optim.Manifolds.GrassmannTangent.project x ambientGrad
-      pure (Tyr.Lib.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
+      let x : Tyr.Optim.Manifolds.Grassmann m n d dev := ⟨param, h⟩
+      let g := Tyr.Optim.Manifolds.GrassmannTangent.project x ambientGrad
+      pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
     else
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x : Tyr.Lib.Optim.Manifolds.Grassmann n m d dev := ⟨Tensor.transpose2d param, h'⟩
-      let g := Tyr.Lib.Optim.Manifolds.GrassmannTangent.project x (Tensor.transpose2d ambientGrad)
-      pure (Tensor.transpose2d (Tyr.Lib.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
+      let x : Tyr.Optim.Manifolds.Grassmann n m d dev := ⟨Tensor.transpose2d param, h'⟩
+      let g := Tyr.Optim.Manifolds.GrassmannTangent.project x (Tensor.transpose2d ambientGrad)
+      pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
 
 /--
 Single matrix step for the generic manifold path using `DualMapGeometry`.
@@ -361,7 +361,7 @@ def stepMatrixSingle {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating 
         | .manifoldMuon s => pure s
         | _ => throw <| IO.userError s!"stepMatrixSingle: state backend '{state.backendName}' does not match configured backend 'manifoldMuon' (specialized Stiefel path); refusing to silently reset optimizer state"
       let manifoldCfg := getManifoldMuonConfigAtStep cfg step
-      let (p', st') ← torch.Optim.ManifoldMuon.stepSingle param grad st manifoldCfg lrMul
+      let (p', st') ← Tyr.Optim.ManifoldMuon.stepSingle param grad st manifoldCfg lrMul
       return (p', .manifoldMuon st')
     else
       let st ← match state with
@@ -392,7 +392,7 @@ private def allNorMuonStates? {m n k : Nat} {d : DType} {dev : Device}
 
 private def allManifoldMuonStates? {m n k : Nat} {d : DType} {dev : Device}
     (states : Vector (MatrixParamState m n d dev) k) :
-    Option (Vector (torch.Optim.ManifoldMuon.ParamState m n d dev) k) :=
+    Option (Vector (Tyr.Optim.ManifoldMuon.ParamState m n d dev) k) :=
   states.mapM fun
     | .manifoldMuon s => some s
     | _ => none
@@ -432,20 +432,20 @@ def stepMatrixGroupDistributed {m n k : Nat} {d : DType} {dev : Device} [DType.R
       match allManifoldMuonStates? states with
       | some st =>
         let manifoldCfg := getManifoldMuonConfigAtStep cfg step
-        let (params', states') ← torch.Optim.ManifoldMuon.stepDistributedGroup params grads st manifoldCfg lrMul
+        let (params', states') ← Tyr.Optim.ManifoldMuon.stepDistributedGroup params grads st manifoldCfg lrMul
         return (params', states'.map MatrixParamState.manifoldMuon)
       | none =>
         stepMatrixGroupLocal params grads states cfg step lrMul wdMul
     else
-      let isDist ← dist.isInitialized
+      let isDist ← Distributed.isInitialized
       if !cfg.manifoldDistributed || !isDist then
         stepMatrixGroupLocal params grads states cfg step lrMul wdMul
       else
-        let worldSize ← dist.getWorldSize
+        let worldSize ← Distributed.getWorldSize
         if worldSize <= 1 then
           stepMatrixGroupLocal params grads states cfg step lrMul wdMul
         else
-          let reducedGrads ← grads.mapM fun g => dist.allReduce (Tensor.detach g) .avg
+          let reducedGrads ← grads.mapM fun g => Distributed.allReduce (Tensor.detach g) .avg
           stepMatrixGroupLocal params reducedGrads states cfg step lrMul wdMul
 
 /-- Composable matrix backend operations for a fixed shape. -/
@@ -480,4 +480,4 @@ def matrixBackendOps {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating 
   stepGroupDistributed := fun ps gs ss => stepMatrixGroupDistributed ps gs ss cfg step lrMul wdMul
 }
 
-end torch.Optim.DualOptimizer
+end Tyr.Optim.DualOptimizer

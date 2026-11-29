@@ -12,10 +12,10 @@
     `table[p, j] = cos|sin(p * inv_freq[j]) * scale`
 
   which is exactly the layout produced by `torch.rotary.computeFreqsOnDevicePure`
-  and consumed by `torch.Tensor.applyRotary` (see `cc/src/tyr.cpp`
+  and consumed by `Tyr.Tensor.applyRotary` (see `cc/src/tyr.cpp`
   `compute_rotary_freqs_impl` / `lean_torch_apply_rotary_emb`).
 
-  `torch.Tensor.applyRotary` implements the GLM-style NON-interleaved
+  `Tyr.Tensor.applyRotary` implements the GLM-style NON-interleaved
   "rotate-half" convention used by HF `apply_rotary_pos_emb` in
   `modeling_laguna.py` of `poolside/Laguna-XS-2.1` (revision c5f36269): for an input slice of width
   `rotaryDim` it rotates channel pairs `(j, j + rotaryDim/2)` as
@@ -47,7 +47,7 @@ import Tyr.Core.FFI.Basic
 import Tyr.Core.Typed.Neural
 import Tyr.Model.Laguna.Config
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device}
 /-- Dual rotary-embedding cos/sin tables for Laguna's hybrid attention, for
@@ -193,4 +193,4 @@ def applyRotaryPartial {batch seq n_head head_dim half : Nat} {d dc : DType}
   let xPass := x.slice 3 (2 * half) (head_dim - 2 * half)
   (Tensor.cat xRot xPass 3).reshape #[batch, seq, n_head, head_dim] (by simp [Nat.add_sub_cancel' hrot])
 
-end torch.laguna
+end Tyr.Laguna

@@ -1,9 +1,9 @@
 import Tyr.Core.FFI.Runtime
 
 /-! Runtime services and shape utilities for Tyr. Tensor operations are exposed
-through `Tyr.Core.Typed` and `Tyr.Core.Typed.Neural`, using `torch.Tensor` indices. -/
+through `Tyr.Core.Typed` and `Tyr.Core.Typed.Neural`, using `Tyr.Tensor` indices. -/
 
-namespace torch
+namespace Tyr
 
 namespace Device
 
@@ -40,4 +40,4 @@ def mps_is_available_stable (retries : Nat := 4) (delayMs : Nat := 250) : IO Boo
         loop remaining
   loop retries
 
-end torch
+end Tyr

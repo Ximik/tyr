@@ -13,7 +13,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Examples.Parity.LM
 
-open Lean torch
+open Lean Tyr
 
 structure Request where
   dtype : String

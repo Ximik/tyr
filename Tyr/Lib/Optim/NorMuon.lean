@@ -17,9 +17,9 @@ import Tyr.Core.Typed.Neural
 import Tyr.Lib.Distributed
 import Tyr.Lib.Optim.PolarExpress
 
-namespace torch.Optim.NorMuon
+namespace Tyr.Optim.NorMuon
 
-open torch
+open Tyr
 
 /-- Parameter labels for grouping parameters with different update rules -/
 inductive ParamLabel where
@@ -165,17 +165,17 @@ def stepDistributedOwner {σ : StaticSpec} [DType.RealFloating σ.dtype] (param 
     (cfg : Config) (lrMul wdMul : Float) (ownerRank : Nat)
     (hRank : 2 ≤ σ.shape.size := by simp) :
     IO (Tensor σ × ParamState σ) := do
-  let isDist ← dist.isInitialized
+  let isDist ← Distributed.isInitialized
   if !cfg.distributed || !isDist then
     return (← stepSingle param grad state cfg lrMul wdMul hRank)
 
-  let worldSize ← dist.getWorldSize
+  let worldSize ← Distributed.getWorldSize
   if worldSize <= 1 then
     return (← stepSingle param grad state cfg lrMul wdMul hRank)
 
-  let rank ← dist.getRank
+  let rank ← Distributed.getRank
   let gradAvg := Tensor.detach grad
-  let gradAvg ← dist.allReduce gradAvg .avg
+  let gradAvg ← Distributed.allReduce gradAvg .avg
 
   let (ownerParam, ownerState) ←
     if rank == ownerRank then
@@ -184,14 +184,14 @@ def stepDistributedOwner {σ : StaticSpec} [DType.RealFloating σ.dtype] (param 
       pure (param, state)
 
   let paramSynced := if rank == ownerRank then ownerParam else Tensor.detach param
-  let paramSynced ← dist.broadcast paramSynced ownerRank
+  let paramSynced ← Distributed.broadcast paramSynced ownerRank
 
   let momentumSynced :=
     if rank == ownerRank then
       ownerState.momentumBuffer.getD (Tensor.zerosLike paramSynced)
     else
       Tensor.zerosLike paramSynced
-  let momentumSynced ← dist.broadcast momentumSynced ownerRank
+  let momentumSynced ← Distributed.broadcast momentumSynced ownerRank
 
   let newParam ← Tensor.parameter (Tensor.detach paramSynced)
   let newState : ParamState σ := {
@@ -228,15 +228,15 @@ def stepDistributedGroup {σ : StaticSpec} [DType.RealFloating σ.dtype] {k : Na
     : IO (Vector (Tensor σ) k × Vector (ParamState σ) k) := do
   let some template := params[0]? | return (params, states)
 
-  let isDist ← dist.isInitialized
+  let isDist ← Distributed.isInitialized
   if !cfg.distributed || !isDist then
     return (← stepGroupLocal params grads states cfg lrMul wdMul hRank)
 
-  let worldSize ← dist.getWorldSize
+  let worldSize ← Distributed.getWorldSize
   if worldSize <= 1 then
     return (← stepGroupLocal params grads states cfg lrMul wdMul hRank)
 
-  let rank ← dist.getRank
+  let rank ← Distributed.getRank
   let zeroBuf := Tensor.zerosLike template
   let mut outParams := params
   let mut outStates := states
@@ -253,7 +253,7 @@ def stepDistributedGroup {σ : StaticSpec} [DType.RealFloating σ.dtype] {k : Na
     let ownerIdx := base + rank
     let gradOwner := if h : ownerIdx < k then Tensor.zerosLike params[ownerIdx]
       else Tensor.zerosLike zeroBuf
-    let gradOwner ← dist.reduceScatterList gradOwner rsInputs .avg
+    let gradOwner ← Distributed.reduceScatterList gradOwner rsInputs .avg
 
     let (ownerParam, ownerState) ←
       if h : ownerIdx < k then
@@ -267,7 +267,7 @@ def stepDistributedGroup {σ : StaticSpec} [DType.RealFloating σ.dtype] {k : Na
       let idx := base + j
       let t := if h : idx < k then params[idx] else zeroBuf
       gatherParams := gatherParams.push (Tensor.detach t)
-    gatherParams ← dist.allGatherList gatherParams ownerParam
+    gatherParams ← Distributed.allGatherList gatherParams ownerParam
 
     -- Gather owner momentum buffers to keep replicated checkpoint-compatible state.
     let mut gatherMomentum : Array (Tensor σ) := #[]
@@ -276,7 +276,7 @@ def stepDistributedGroup {σ : StaticSpec} [DType.RealFloating σ.dtype] {k : Na
       let t := if h : idx < k then params[idx] else zeroBuf
       gatherMomentum := gatherMomentum.push (Tensor.zerosLike t)
     let agMomentum := ownerState.momentumBuffer.getD (Tensor.zerosLike ownerParam)
-    gatherMomentum ← dist.allGatherList gatherMomentum agMomentum
+    gatherMomentum ← Distributed.allGatherList gatherMomentum agMomentum
 
     for j in [:worldSize] do
       let idx := base + j
@@ -355,4 +355,4 @@ def getMomentum (step totalSteps : Nat) (baseMomentum : Float := 0.95)
   else
     baseMomentum
 
-end torch.Optim.NorMuon
+end Tyr.Optim.NorMuon

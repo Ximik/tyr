@@ -3,9 +3,9 @@ import Tyr.Lib.Tokenizer.Types
 
 /-! Token ids in model configuration files. -/
 
-namespace torch.ConfigJson
+namespace Tyr.Tokenizer
 
-open Lean
+open Lean Tyr.ConfigJson
 
 /-- A token id at `key`, `none` when absent. JSON carries it as a natural number;
 one outside the 32-bit token-id space is an error. -/
@@ -29,4 +29,4 @@ def tokenIdArrayFieldD? (j : Json) (key : String) (default : Array UInt32) :
       throw s!"invalid '{key}' entry {n}: outside the 32-bit token-id space"
     pure n.toUInt32
 
-end torch.ConfigJson
+end Tyr.Tokenizer

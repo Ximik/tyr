@@ -11,10 +11,11 @@ import Tyr.IO.Hub
 import Tyr.Model.KittenTTS.ConfigIO
 import Tyr.Model.KittenTTS.Weights
 import Tyr.IO.Log
+open Tyr.Path
 
-namespace torch.kittentts.hub
+namespace Tyr.KittenTTS.Pretrained
 
-open torch.Hub
+open Tyr.Hub
 
 def defaultRepoId : String := "hexgrad/Kokoro-82M"
 
@@ -155,14 +156,14 @@ def ensureVoiceSafetensors (source revision modelDir voice : String) : IO String
         ensureRemoteFile source revision normalized localPath
     ensureConvertedVoice localPath
 
-end torch.kittentts.hub
+end Tyr.KittenTTS.Pretrained
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open torch.Log
-open torch.Hub
+open Tyr.Log
+open Tyr.Hub
 
 structure PretrainedBundle where
   cfg : KittenTTSConfig
@@ -194,9 +195,9 @@ def inputIdsFromPhonemes (bundle : PretrainedBundle) (phonemes : String) : Array
 
 def loadVoiceStyle (bundle : PretrainedBundle) (voice : String) (phonemeCount : Nat)
     : IO (Tensor { shape := #[1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device }) := do
-  let voicePath ← hub.ensureVoiceSafetensors bundle.source bundle.revision bundle.modelDir voice
+  let voicePath ← Pretrained.ensureVoiceSafetensors bundle.source bundle.revision bundle.modelDir voice
   let table : Tensor { shape := #[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } ←
-    (← safetensors.Source.open voicePath).loadAs "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩ bundle.device
+    (← SafeTensors.Source.open voicePath).loadAs "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩ bundle.device
   let idx := voiceIndexOfPhonemeCount phonemeCount
   let style : Tensor { shape := #[1, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } :=
     Tensor.slice table 0 idx 1 (_bounds := by simp [idx, voiceIndexOfPhonemeCount]; omega)
@@ -232,13 +233,13 @@ namespace Model
 
 def loadFromPretrained
     (device : Device)
-    (source : String := hub.defaultRepoId)
+    (source : String := Pretrained.defaultRepoId)
     (defaults : KittenTTSConfig := {})
     (revision : String := "main")
     (cacheDir : String := Hub.defaultCacheDir)
     (log : Handlers := {})
     : IO PretrainedBundle := do
-  let modelDir ← hub.resolvePretrainedDir source { revision := revision, cacheDir := cacheDir }
+  let modelDir ← Pretrained.resolvePretrainedDir source { revision := revision, cacheDir := cacheDir }
   let cfg0 ← KittenTTSConfig.loadFromPretrainedDir modelDir defaults
   let loaded ← Model.loadAutoConfig s!"{modelDir}/model.safetensors" device cfg0 log
   let cfg := loaded.cfg
@@ -248,4 +249,4 @@ def loadFromPretrained
 
 end Model
 
-end torch.kittentts
+end Tyr.KittenTTS

@@ -23,13 +23,13 @@ import Tyr.Lib.Optim.NorMuon
 import Tyr.Lib.Optim.DistAdam
 import LeanTest
 
-open torch
-open torch.dist
-open torch.Sharding
-open torch.moddedGpt
-open torch.DataLoader
-open torch.ModdedTrain
-open torch.Optim
+open Tyr
+open Tyr.Distributed
+open Tyr.Distributed.Sharding
+open Examples.NanoChat.ModdedGPT
+open Tyr.Data.Loader
+open Examples.NanoChat.ModdedTrain
+open Tyr.Optim
 
 /-! ## Test Utilities -/
 
@@ -39,23 +39,23 @@ open torch.Optim
 def testPolarExpressFFI : IO Unit := do
   -- Test XXT: A @ A.T
   let A ← Tensor.randn #[32, 32] false
-  let _xxt ← dist.xxt A
+  let _xxt ← Distributed.xxt A
 
   -- Test polar express orthogonalization
   let G ← Tensor.randn #[64, 64] false
-  let orthG ← dist.polarExpress G 5
+  let orthG ← Distributed.polarExpress G 5
 
   -- Verify result is not all zeros
   let norm := Tensor.item (Tensor.meanAll (Tensor.abs orthG))
   LeanTest.assertTrue (norm > 0.0) "Orthogonalized gradient should be non-zero"
 
 example (_ints : Tensor ⟨#[2, 2], .Int64, .CPU⟩) (_floats : Tensor ⟨#[2, 2], .Float32, .CPU⟩) : True := by
-  have _ := dist.baPlusCaa _floats 0.5 0.5
-  fail_if_success have _ := dist.baPlusCaa _ints 0.5 0.5
-  have _ := dist.newtonSchulzStep _floats 0.5 0.5 0.5
-  fail_if_success have _ := dist.newtonSchulzStep _ints 0.5 0.5 0.5
-  have _ := dist.cautiousUpdate _floats _floats 0.1 0.1
-  fail_if_success have _ := dist.cautiousUpdate _ints _ints 0.1 0.1
+  have _ := Distributed.baPlusCaa _floats 0.5 0.5
+  fail_if_success have _ := Distributed.baPlusCaa _ints 0.5 0.5
+  have _ := Distributed.newtonSchulzStep _floats 0.5 0.5 0.5
+  fail_if_success have _ := Distributed.newtonSchulzStep _ints 0.5 0.5 0.5
+  have _ := Distributed.cautiousUpdate _floats _floats 0.1 0.1
+  fail_if_success have _ := Distributed.cautiousUpdate _ints _ints 0.1 0.1
   trivial
 
 /-- Successful native results retain the full claimed metadata, including an
@@ -71,11 +71,11 @@ where
     let input := Tensor.onesFor ⟨#[2, 2], dtype, .CPU⟩
     let rectangular := Tensor.onesFor ⟨#[2, 3], dtype, .CPU⟩
     for (operation, result) in #[
-        ("xxt", ← dist.xxt rectangular),
-        ("baPlusCaa", ← dist.baPlusCaa input 0.5 0.5),
-        ("newtonSchulzStep", ← dist.newtonSchulzStep input 0.5 0.5 0.5),
-        ("polarExpress", ← dist.polarExpress input 1),
-        ("cautiousUpdate", ← dist.cautiousUpdate input input 0.1 0.1)] do
+        ("xxt", ← Distributed.xxt rectangular),
+        ("baPlusCaa", ← Distributed.baPlusCaa input 0.5 0.5),
+        ("newtonSchulzStep", ← Distributed.newtonSchulzStep input 0.5 0.5 0.5),
+        ("polarExpress", ← Distributed.polarExpress input 1),
+        ("cautiousUpdate", ← Distributed.cautiousUpdate input input 0.1 0.1)] do
       LeanTest.assertEqual result.runtimeShape #[2, 2] operation
       LeanTest.assertEqual result.actualSpec.dtype dtype operation
       LeanTest.assertTrue (result.device == .CPU) s!"{operation}: result must stay on CPU"
@@ -203,7 +203,7 @@ def testYarnRotary : IO Unit := do
 @[test]
 def testModdedGPTForward : IO Unit := do
   -- Tiny config
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 1000
     nLayer := 2
     nHead := 2
@@ -238,7 +238,7 @@ def testModdedGPTForward : IO Unit := do
 @[test]
 def testLoss : IO Unit := do
   -- Tiny config
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 1000
     nLayer := 2
     nHead := 2
@@ -258,7 +258,7 @@ def testLoss : IO Unit := do
   let targets ← Tensor.randint 0 cfg.vocabSize.toInt64 #[batchSize, seqLen]
 
   -- Compute loss (window pattern is now in cfg)
-  let lossT ← moddedGpt.loss params yarn input targets (by decide)
+  let lossT ← Examples.NanoChat.ModdedGPT.loss params yarn input targets (by decide)
   let lossVal := Tensor.item lossT
 
   LeanTest.assertTrue (lossVal.isFinite) "Loss should be finite"
@@ -284,7 +284,7 @@ def testDataLoader : IO Unit := do
 @[test] def testMuonBFloat16Boundary : IO Unit := do
   let grad := (Tensor.fromFloatArray #[0.13, -0.27, 0.41, 0.59, -0.71, 0.83]).reshape #[2, 3]
   let param := Tensor.ones #[2, 3]
-  let orth ← dist.muonOrthogonalize grad 5
+  let orth ← Distributed.muonOrthogonalize grad 5
   LeanTest.assertEqual orth.actualSpec.dtype DType.BFloat16
   LeanTest.assertEqual orth.runtimeShape #[2, 3]
   let cfg : NorMuon.Config := { momentum := 0.0, lr := 0.023, weightDecay := 0.0 }

@@ -12,7 +12,7 @@ import Tyr.Core.Typed.Neural
 import Tyr.IO.Audio
 import Tyr.Lib.Audio.LogMelConfig
 
-namespace torch.audio
+namespace Tyr.Audio
 
 variable {device : Device}
 structure LogMelFeatures (melBins frames : Nat) where
@@ -345,7 +345,7 @@ def wavLogMelFeatures
     if sr == cfg.samplingRate || sr == 0 then
       pure wav
     else
-      data.resampleSoxrHQ wav sr cfg.samplingRate
+      Data.resampleSoxrHQ wav sr cfg.samplingRate
   logMelFeatures cfg wavTarget
 
-end torch.audio
+end Tyr.Audio

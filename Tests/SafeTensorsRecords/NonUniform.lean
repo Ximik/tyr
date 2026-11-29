@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Derive
 
 namespace NonUniformSafe
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsLayersI0 (device : Device := .CPU) where
   weight : Tensor ⟨#[1], .Float32, device⟩

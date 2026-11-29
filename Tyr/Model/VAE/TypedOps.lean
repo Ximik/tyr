@@ -2,7 +2,7 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Neural
 import Tyr.Core.TensorStruct.DeriveCast
 
-namespace torch.vae
+namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 def groupNorm {b c h w : Nat} (x : Tensor { dtype := dtype, device := device, shape := #[b, c, h, w] })
@@ -12,4 +12,4 @@ def groupNorm {b c h w : Nat} (x : Tensor { dtype := dtype, device := device, sh
 def upsample2 {b c h w : Nat} (x : Tensor { dtype := dtype, device := device, shape := #[b, c, h, w] }) : Tensor { dtype := dtype, device := device, shape := #[b, c, h * 2, w * 2] } :=
   (Tensor.ofRaw! (RawTensor.interpolate x.raw #[h * 2, w * 2] "nearest" false))
 
-end torch.vae
+end Tyr.VAE

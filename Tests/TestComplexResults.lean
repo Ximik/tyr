@@ -3,7 +3,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.ComplexResults
 
-open torch
+open Tyr
 
 private def diagonal (dtype : DType) : Tensor ⟨#[2, 2], dtype, .CPU⟩ :=
   ((Tensor.fromFloatArray #[3, 0, 0, 4]).reshape #[2, 2]).castDType dtype

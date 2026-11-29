@@ -9,10 +9,10 @@ import Tyr.IO.Hub
 import Tyr.Lib.Inference.Generation
 import Tyr.Core.TensorStruct
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.Model
+open Tyr.Inference
 
 namespace Examples.ModelRunner
 

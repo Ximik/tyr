@@ -9,7 +9,7 @@
 import Tyr.IO.SafeTensors.File
 import Tyr.Core.Typed.Tensor
 
-namespace torch.safetensors
+namespace Tyr.SafeTensors
 
 
 /-- One tensor entry discovered in a SafeTensors source. -/
@@ -59,4 +59,4 @@ def introspect (source : String) : IO Schema := do
     throw <| IO.userError s!"SafeTensors file must use '.safetensors' extension: {source}"
   return { source, sourceIsDirectory := false, tensors := schemasOf (storedIn (← readHeader source)) }
 
-end torch.safetensors
+end Tyr.SafeTensors

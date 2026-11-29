@@ -62,12 +62,12 @@ import Tyr.Model.Laguna.MoE
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Inference.Generation
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-open torch
-open torch.Model
+open Tyr
+open Tyr.Inference Tyr.Model
 
 /-! ## RMSNorm helpers (plain one-centered LagunaRMSNorm) -/
 
@@ -117,9 +117,9 @@ structure LagunaMLP (cfg : Config) (dtype : DType := .Float32) where
 namespace LagunaMLP
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaMLP (device := device) (dtype := dtype) cfg) := do
-  let gate ← Model.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let up ← Model.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let down ← Model.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.intermediate_size] cfg.intermediate_size
+  let gate ← Module.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
+  let up ← Module.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
+  let down ← Module.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.intermediate_size] cfg.intermediate_size
   pure { gate_proj := gate, up_proj := up, down_proj := down }
 
 /-- `down_proj(silu(gate_proj(x)) * up_proj(x))` (`hidden_act = "silu"`). -/
@@ -168,14 +168,14 @@ namespace LagunaAttention
 /-- Per-layer static KV cache (existentially indexed K/V stores of shape
     `[batch, cfg.num_key_value_heads, maxLen, cfg.head_dim]`). -/
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
+  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
 def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaAttention (device := device) (dtype := dtype) cfg numHeads) := do
-  let q ← Model.initWeight (device := device) (dtype := dtype) #[numHeads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
-  let k ← Model.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
-  let v ← Model.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
-  let o ← Model.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, numHeads * cfg.head_dim] (numHeads * cfg.head_dim)
-  let g ← Model.initWeight (device := device) (dtype := dtype) #[numHeads, cfg.hidden_size] cfg.hidden_size
+  let q ← Module.initWeight (device := device) (dtype := dtype) #[numHeads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
+  let k ← Module.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
+  let v ← Module.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
+  let o ← Module.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, numHeads * cfg.head_dim] (numHeads * cfg.head_dim)
+  let g ← Module.initWeight (device := device) (dtype := dtype) #[numHeads, cfg.hidden_size] cfg.hidden_size
   let qn ← Tensor.parameter (Tensor.ones #[cfg.head_dim] (device := device))
   let kn ← Tensor.parameter (Tensor.ones #[cfg.head_dim] (device := device))
   pure {
@@ -375,17 +375,17 @@ private def forwardOwned {batch seq rotaryHalf numHeads cap : Nat}
     let slot := sourceStart % cap
     have _hSlot : slot < cap := Nat.mod_lt _ cache.cap_pos
     let first := min retained (cap - slot)
-    kStore ← data.copySliceIO kStore 2 slot (Tensor.slice kh 2 sourceStart first)
-    vStore ← data.copySliceIO vStore 2 slot (Tensor.slice vh 2 sourceStart first)
+    kStore ← Data.copySliceIO kStore 2 slot (Tensor.slice kh 2 sourceStart first)
+    vStore ← Data.copySliceIO vStore 2 slot (Tensor.slice vh 2 sourceStart first)
     if first < retained then
-      kStore ← data.copySliceIO kStore 2 0 (Tensor.slice kh 2 (sourceStart + first) (retained - first))
-      vStore ← data.copySliceIO vStore 2 0 (Tensor.slice vh 2 (sourceStart + first) (retained - first))
+      kStore ← Data.copySliceIO kStore 2 0 (Tensor.slice kh 2 (sourceStart + first) (retained - first))
+      vStore ← Data.copySliceIO vStore 2 0 (Tensor.slice vh 2 (sourceStart + first) (retained - first))
   else
     let slot := position % cap
     have _hSlot : slot < cap := Nat.mod_lt _ cache.cap_pos
     have _hOne : seq = 1 := hDecode (by simpa using hp)
-    kStore ← data.copySliceIO kStore 2 slot kh
-    vStore ← data.copySliceIO vStore 2 slot vh
+    kStore ← Data.copySliceIO kStore 2 slot kh
+    vStore ← Data.copySliceIO vStore 2 slot vh
   let total := if prefill then seq else position + seq
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } :=
     if prefill then
@@ -513,11 +513,11 @@ private def initPackedExperts (cfg : Config) (device : Device := .CPU) : IO (Lag
     random shared expert). For fresh models/tests; checkpoint loading
     constructs `LagunaSparseMoeBlock` directly from real tensors. -/
 def initSparseMoeBlock (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg) := do
-  let routerW ← Model.initWeight (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
+  let routerW ← Module.initWeight (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
   let experts ← initPackedExperts (device := device) cfg
-  let sharedGate ← Model.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let sharedUp ← Model.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let sharedDown ← Model.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.shared_expert_intermediate_size]
+  let sharedGate ← Module.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
+  let sharedUp ← Module.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
+  let sharedDown ← Module.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.shared_expert_intermediate_size]
     cfg.shared_expert_intermediate_size
   pure {
     router := { weight := routerW.packDType, eScoreCorrectionBias := none }
@@ -674,7 +674,7 @@ def initCache {batch : Nat}
   Id.run do
     let mut caches : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch maxLen 0) := Array.mkEmpty cfg.num_hidden_layers
     for _ in [:cfg.num_hidden_layers] do
-      caches := caches.push (GroupedQueryAttention.initKVCache
+      caches := caches.push (Attention.GroupedQueryAttention.initKVCache
         maxLen
         (batch := batch)
         (num_kv_heads := cfg.num_key_value_heads)
@@ -744,10 +744,10 @@ def initCacheSession {batch : Nat} (cfg : Config) (_m : LagunaModel (device := d
     -- buffers through IO, even when they have identical shape and contents.
     have hCapacity : 0 < capacity := by
       simp only [capacity]; split <;> omega
-    let template := GroupedQueryAttention.initKVCache capacity
+    let template := Attention.GroupedQueryAttention.initKVCache capacity
       (batch := batch) (num_kv_heads := cfg.num_key_value_heads) (head_dim := cfg.head_dim) device dtype hCapacity
-    let k ← data.cloneInferenceIO template.kStore
-    let v ← data.cloneInferenceIO template.vStore
+    let k ← Data.cloneInferenceIO template.kStore
+    let v ← Data.cloneInferenceIO template.vStore
     caches := caches.push ⟨capacity, { kStore := k, vStore := v, cap_pos := hCapacity, len_le := Nat.min_le_right _ _ }⟩
   return { kvCaches := caches }
 
@@ -800,7 +800,7 @@ def init (cfg : Config) (tieWordEmbeddings : Bool := false) (device : Device := 
     if tieWordEmbeddings then
       pure model.embed_tokens
     else
-      Model.initWeight (device := device) (dtype := dtype) #[cfg.vocab_size, cfg.hidden_size] cfg.hidden_size
+      Module.initWeight (device := device) (dtype := dtype) #[cfg.vocab_size, cfg.hidden_size] cfg.hidden_size
   pure { model := model, lmHead := lmHead, tieWordEmbeddings := tieWordEmbeddings }
 
 def embedTokens {batch seq : Nat}
@@ -1022,4 +1022,4 @@ def generateGreedy {batch seq : Nat}
 
 end LagunaForCausalLM
 
-end torch.laguna
+end Tyr.Laguna

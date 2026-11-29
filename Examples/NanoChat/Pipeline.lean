@@ -29,25 +29,26 @@ import Examples.NanoChat.ModdedTrain
 import Examples.NanoChat.Eval.CORE
 import Examples.NanoChat.Eval.COREData
 import Examples.NanoChat.Tasks.LLM
+open Tyr.Path
 
-namespace torch.NanoChat.Pipeline
+namespace Examples.NanoChat.Pipeline
 
-open torch
-open torch.Pipeline
-open torch.ModdedTrain
-open torch.moddedGpt
-open torch.Data.Parquet
-open torch.Data.Task
-open torch.Data.TaskClass
-open torch.Data.Download
-open torch.Data.HuggingFace
-open torch.Train.ChatSFT
-open torch.Train.RunLedger
-open torch.RL.GRPO
-open torch.Eval.CORE
-open torch.Eval.COREData
-open torch.Tasks.LLM
-open tokenizer
+open Tyr
+open Tyr.Train.Pipeline
+open Examples.NanoChat.ModdedTrain
+open Examples.NanoChat.ModdedGPT
+open Tyr.Data.Parquet
+open Tyr.Data.Task
+open Tyr.Data.TaskClass
+open Tyr.Download
+open Tyr.HuggingFace
+open Tyr.Train.ChatSFT
+open Tyr.Train.RunLedger
+open Tyr.Train.GRPO
+open Examples.NanoChat.Eval.CORE
+open Examples.NanoChat.Eval.COREData
+open Examples.NanoChat.Tasks.LLM
+open Tyr.Tokenizer
 
 /-! ## Pipeline Configuration -/
 
@@ -57,21 +58,21 @@ private def consolePipelineLogHandlers : Log.Handlers := {
   onError := fun msg => IO.eprintln msg
 }
 
-private def consoleSFTCallbacks : torch.Train.ChatSFT.Callbacks := {
+private def consoleSFTCallbacks : Tyr.Train.ChatSFT.Callbacks := {
   onTrainStep := fun step trainLoss lrm numTokens => do
-    IO.println <| torch.Train.ChatSFT.formatTrainUpdate step trainLoss lrm numTokens
+    IO.println <| Tyr.Train.ChatSFT.formatTrainUpdate step trainLoss lrm numTokens
     (← IO.getStdout).flush
   onValidation := fun step valLoss => do
-    IO.println <| torch.Train.ChatSFT.formatValidationUpdate step valLoss
+    IO.println <| Tyr.Train.ChatSFT.formatValidationUpdate step valLoss
     (← IO.getStdout).flush
 }
 
-private def consoleGRPOCallbacks : torch.RL.GRPO.Callbacks := {
+private def consoleGRPOCallbacks : Tyr.Train.GRPO.Callbacks := {
   onTrainStep := fun result state => do
-    IO.println <| torch.RL.GRPO.formatTrainUpdate result state
+    IO.println <| Tyr.Train.GRPO.formatTrainUpdate result state
     (← IO.getStdout).flush
   onEval := fun passK step => do
-    IO.println <| torch.RL.GRPO.formatEvalUpdate passK step
+    IO.println <| Tyr.Train.GRPO.formatEvalUpdate passK step
     (← IO.getStdout).flush
 }
 
@@ -226,7 +227,7 @@ private def findHeads? (modelDim targetHeadDim : Nat) : Option (Nat × Nat) := I
   return best
 
 /-- Convert to model config -/
-def NanoChatConfig.toModelConfig? (cfg : NanoChatConfig) : Except String moddedGpt.Config := do
+def NanoChatConfig.toModelConfig? (cfg : NanoChatConfig) : Except String ModdedGPT.Config := do
   let modelDim := cfg.modelDepth * cfg.modelAspectRatio
   let some (nHead, halfHeadDim) := findHeads? modelDim cfg.targetHeadDim
     | throw s!"model dim {modelDim} (depth {cfg.modelDepth} * aspect ratio {cfg.modelAspectRatio}) does not split into heads of even width"
@@ -429,19 +430,19 @@ private def loadNanoChatEnvState : IO NanoChatEnvState := do
   }
 
 private def runOnMaster (action : PipelineM Unit) : PipelineM Unit := do
-  let isDistributed ← dist.isInitialized
-  let (rank, _) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, _) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   if rank == 0 then
     action
     if isDistributed then
-      dist.barrier
+      Distributed.barrier
   else
     if isDistributed then
-      dist.barrier
+      Distributed.barrier
 
 private def runOnMasterIO (action : IO Unit) : IO Unit := do
-  let isDistributed ← dist.isInitialized
-  let (rank, _) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, _) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   if rank == 0 then
     action
 
@@ -463,7 +464,7 @@ private def requireSpecialId (tok : BPETokenizer) (label : String) (names : Arra
 private def loadTokenizerForPipeline (cfg : NanoChatConfig) : IO BPETokenizer := do
   let tokenizerPath ← cfg.getTokenizerPath
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
-  tokenizer.load tokenizerFile
+  Tyr.Tokenizer.load tokenizerFile
 
 private def resolveBosTokenId (cfg : NanoChatConfig) : IO UInt64 := do
   let tok ← loadTokenizerForPipeline cfg
@@ -686,12 +687,12 @@ def trainTokenizer (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
   }
 
   -- Train the tokenizer
-  let result ← tokenizer.trainBPE texts trainConfig
+  let result ← Tyr.Tokenizer.trainBPE texts trainConfig
 
   -- Create tokenizer directory and save
   IO.FS.createDirAll ⟨tokenizerPath⟩
   log s!"Saving tokenizer to {tokenizerFile}"
-  tokenizer.save result.tokenizer tokenizerFile
+  Tyr.Tokenizer.save result.tokenizer tokenizerFile
 
   recordMetrics [
     ("vocab_size", toString result.stats.finalVocabSize),
@@ -708,7 +709,7 @@ def evalTokenizer (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
 
   -- Load the trained tokenizer
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
 
   let dataDir ← cfg.getDataDir
   let parquetFiles ← listParquetFiles dataDir
@@ -743,7 +744,7 @@ def evalTokenizer (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
 
   for (name, text) in sampleTexts do
     totalChars := totalChars + text.length
-    let tokenCount := tokenizer.countTokens tok text
+    let tokenCount := Tyr.Tokenizer.countTokens tok text
     totalTokens := totalTokens + tokenCount
     let ratio := if tokenCount > 0 then text.length.toFloat / tokenCount.toFloat else 0.0
     metrics := metrics ++ [
@@ -881,7 +882,7 @@ private def ParquetTokenStream.pushDocuments
     let mut chunkTokens : Array UInt64 := #[]
     for doc in chunk do
       chunkTokens := chunkTokens.push stream.bosToken
-      let ids := tokenizer.encodeWithSpecials stream.tok doc
+      let ids := Tyr.Tokenizer.encodeWithSpecials stream.tok doc
       for id in ids do
         chunkTokens := chunkTokens.push id.toUInt64
     st := { st with buffer := st.buffer ++ chunkTokens }
@@ -964,8 +965,8 @@ private def ParquetTokenStream.nextBatch
 
 /-- Use model config captured in checkpoint metadata when available. -/
 private def resolveModelConfigFromCheckpoint
-    (fallback : moddedGpt.Config) (checkpointDir : String)
-    (label : String := "resume") : PipelineM moddedGpt.Config := do
+    (fallback : ModdedGPT.Config) (checkpointDir : String)
+    (label : String := "resume") : PipelineM ModdedGPT.Config := do
   let ckptPath := s!"{checkpointDir}/latest.ckpt"
   if !(← checkpointExists ckptPath) then
     return fallback
@@ -1020,7 +1021,7 @@ def pretrainBaseModel (cfg : NanoChatConfig) : PipelineM Unit := do
   IO.FS.createDirAll ⟨checkpointDir⟩
   let tokenizerPath ← cfg.getTokenizerPath
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
   let bosTokenId ← requireSpecialId tok "BOS" #["<|bos|>", "<|endoftext|>"]
   let pretrainTextColumn := pretrainEnv.textColumn
   let pretrainTokenizerBatchSize := max 1 pretrainEnv.tokenizerBatchSize
@@ -1030,8 +1031,8 @@ def pretrainBaseModel (cfg : NanoChatConfig) : PipelineM Unit := do
   let hasCheckpoint ← checkpointExists ckptPath
 
   -- Initialize or resume training state
-  let isDistributed ← dist.isInitialized
-  let (rank, worldSize) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, worldSize) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   let localRank ← getLocalRankFromEnv
   let trainDevice ← acquireTrainingDevice cfg.device localRank isDistributed
   let isMaster := rank == 0
@@ -1128,12 +1129,12 @@ def evalBaseModel (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
 
   -- Load tokenizer for evaluation
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
   let bosTokenId ← requireSpecialId tok "bos" #["<|bos|>", "<|endoftext|>"]
 
   -- Load model checkpoint
   let ckptPath := s!"{checkpointDir}/latest.ckpt"
-  let evalDevice ← acquireTrainingDevice cfg.device (← getLocalRankFromEnv) (← dist.isInitialized)
+  let evalDevice ← acquireTrainingDevice cfg.device (← getLocalRankFromEnv) (← Distributed.isInitialized)
   let maybeCkpt ← loadCheckpoint modelCfg ckptPath (device := evalDevice)
 
   match maybeCkpt with
@@ -1145,7 +1146,7 @@ def evalBaseModel (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
 
     -- Create tokenization function
     let tokenizeFn := fun (text : String) =>
-      (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+      (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
 
     -- Initialize YaRN rotary embeddings for evaluation
     let yarn ← YarnRotary.init modelCfg.halfHeadDim modelCfg.maxSeqLen modelCfg.ropeBase (device := evalDevice)
@@ -1155,7 +1156,7 @@ def evalBaseModel (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
       let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
       let inputTyped := input.to evalDevice
-      let logits ← moddedGpt.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
+      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
       pure logits
 
     -- Evaluate on CORE tasks
@@ -1211,7 +1212,7 @@ def createMidtrainTaskMixture (cfg : NanoChatConfig) : IO GenericTaskMixture := 
   let simpleSpelling ← createSimpleSpellingTaskWithDownload cacheDir 200000 "train"
   let spellingBee ← createSpellingBeeTaskWithDownload cacheDir 80000 "train"
 
-  let entries : Array torch.Data.TaskClass.MixtureEntry := #[
+  let entries : Array Tyr.Data.TaskClass.MixtureEntry := #[
     entry smolTalk 1,
     entry mmluAux 1,
     entry gsm8k 1,
@@ -1242,7 +1243,7 @@ def createMidtrainValTaskMixture (cfg : NanoChatConfig) : IO GenericTaskMixture 
     config := { stop := some 420 }
   }
 
-  let entries : Array torch.Data.TaskClass.MixtureEntry := #[
+  let entries : Array Tyr.Data.TaskClass.MixtureEntry := #[
     entry smolTalkTest 1,
     entry mmluVal 1,
     entry gsm8kVal 1
@@ -1313,7 +1314,7 @@ def createSFTTaskMixture (cfg : NanoChatConfig) : IO GenericTaskMixture := do
   let simpleSpelling ← createSimpleSpellingTaskWithDownload cacheDir 300 "train"
   let spellingBee ← createSpellingBeeTaskWithDownload cacheDir 300 "train"
 
-  let entries : Array torch.Data.TaskClass.MixtureEntry := #[
+  let entries : Array Tyr.Data.TaskClass.MixtureEntry := #[
     entry arcEasy 1,
     entry arcChallenge 1,
     entry gsm8k 1,
@@ -1393,8 +1394,8 @@ def midtrain (cfg : NanoChatConfig) : PipelineM Unit := do
     if hasMid then none else some baseCkptPath
 
   -- Run training loop
-  let isDistributed ← dist.isInitialized
-  let (rank, worldSize) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, worldSize) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   let localRank ← getLocalRankFromEnv
   let trainDevice ← acquireTrainingDevice cfg.device localRank isDistributed
   let isMaster := rank == 0
@@ -1402,10 +1403,10 @@ def midtrain (cfg : NanoChatConfig) : PipelineM Unit := do
   -- Build task mixtures and streaming token providers.
   let tokenizerPath ← cfg.getTokenizerPath
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
   let chatTokens ← buildChatTokensFromTokenizer tok
   let encode := fun (text : String) =>
-    (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+    (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
 
   let trainTaskMixture := (← createMidtrainTaskMixture cfg).toConversationMixture
   let valTaskMixture := (← createMidtrainValTaskMixture cfg).toConversationMixture
@@ -1497,12 +1498,12 @@ def evalChat (cfg : NanoChatConfig) (checkpoint : String) : PipelineM Unit := ru
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
 
   -- Load tokenizer
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
   let bosTokenId ← requireSpecialId tok "bos" #["<|bos|>", "<|endoftext|>"]
 
   -- Load checkpoint
   let ckptPath := s!"{checkpointDir}/latest.ckpt"
-  let evalDevice ← acquireTrainingDevice cfg.device (← getLocalRankFromEnv) (← dist.isInitialized)
+  let evalDevice ← acquireTrainingDevice cfg.device (← getLocalRankFromEnv) (← Distributed.isInitialized)
   let maybeCkpt ← loadCheckpoint modelCfg ckptPath (device := evalDevice)
 
   match maybeCkpt with
@@ -1514,7 +1515,7 @@ def evalChat (cfg : NanoChatConfig) (checkpoint : String) : PipelineM Unit := ru
 
     -- Create tokenization function
     let tokenizeFn := fun (text : String) =>
-      (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+      (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
 
     -- Initialize model inference components
     let yarn ← YarnRotary.init modelCfg.halfHeadDim modelCfg.maxSeqLen modelCfg.ropeBase (device := evalDevice)
@@ -1524,7 +1525,7 @@ def evalChat (cfg : NanoChatConfig) (checkpoint : String) : PipelineM Unit := ru
       let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
       let inputTyped := input.to evalDevice
-      let logits ← moddedGpt.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
+      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
       pure logits
 
     -- Evaluate on multiple task categories
@@ -1579,8 +1580,8 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
   let modelCfg ← resolveModelConfigFromCheckpoint (← IO.ofExcept cfg.toModelConfig?) midCheckpointDir "sft"
   let sftCheckpointDir ← cfg.getCheckpointDir "sft"
   IO.FS.createDirAll ⟨sftCheckpointDir⟩
-  let isDistributed ← dist.isInitialized
-  let (rank, worldSize) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, worldSize) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   let localRank ← getLocalRankFromEnv
   let trainDevice ← acquireTrainingDevice cfg.device localRank isDistributed
   let runBaseDir := (← get).config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
@@ -1628,7 +1629,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
       fun params {batch seq} input => do
         let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
           throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-        let logits ← moddedGpt.forward (batch := batch) (seq := seq) params yarn (input.to trainDevice) hseq
+        let logits ← ModdedGPT.forward (batch := batch) (seq := seq) params yarn (input.to trainDevice) hseq
         pure ⟨modelCfg.vocabSize, logits⟩
 
     let lossFn : {batch seq vocab : Nat} → Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := trainDevice } →
@@ -1642,7 +1643,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
     -- Load tokenizer
     let tokenizerPath ← cfg.getTokenizerPath
     let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
-    let tok ← tokenizer.load tokenizerFile
+    let tok ← Tyr.Tokenizer.load tokenizerFile
 
     -- Create task mixture from HuggingFace data
     let sftMixture ← createSFTTaskMixture cfg
@@ -1652,7 +1653,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
     let chatTokens ← buildChatTokensFromTokenizer tok
 
     -- Create encode function
-    let encode := fun (text : String) => (tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
+    let encode := fun (text : String) => (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
 
     -- Create task iterator
     let taskIterator := TaskIterator.new taskMixture sftCfg.deviceBatchSize.val sftCfg.maxSeqLen chatTokens encode
@@ -1669,7 +1670,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
 
     -- Run SFT training loop
     log "Starting SFT training..."
-    let sftCallbacks := consoleSFTCallbacks.combine (torch.Train.ChatSFT.artifactCallbacks runArtifacts "sft")
+    let sftCallbacks := consoleSFTCallbacks.combine (Tyr.Train.ChatSFT.artifactCallbacks runArtifacts "sft")
     let (finalParams, finalOptState, finalState) ← trainLoop sftCfg paramsOnDevice optState
       forwardFn lossFn trainDataFn none numTrainExamples sftCallbacks
 
@@ -1712,7 +1713,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
         ("sft_checkpoint", sftCheckpointDir)
       ]
     if isDistributed then
-      dist.barrier
+      Distributed.barrier
 
 /-! ## Reinforcement Learning Stage -/
 
@@ -1727,8 +1728,8 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
   let tokenizerPath ← cfg.getTokenizerPath
   let tokenizerFile := s!"{tokenizerPath}/tokenizer.bin"
   IO.FS.createDirAll ⟨rlCheckpointDir⟩
-  let isDistributed ← dist.isInitialized
-  let (rank, worldSize) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, worldSize) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   let runBaseDir := (← get).config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
   let runArtifacts := RunArtifacts.ofBaseDir runBaseDir
   let localRank ← getLocalRankFromEnv
@@ -1757,7 +1758,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
   }
 
   -- Load tokenizer
-  let tok ← tokenizer.load tokenizerFile
+  let tok ← Tyr.Tokenizer.load tokenizerFile
   let bosTokenId ← requireSpecialId tok "bos" #["<|bos|>", "<|endoftext|>"]
   let assistantEndId ← requireSpecialId tok "assistant_end" #["<|assistant_end|>", "<|eot|>"]
   let grpoCfg : GRPOConfig := {
@@ -1786,7 +1787,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
 
     -- Create decode function
     let decodeFn := fun (tokens : Array UInt64) =>
-      tokenizer.decode tok (tokens.map (·.toUInt32))
+      Tyr.Tokenizer.decode tok (tokens.map (·.toUInt32))
 
     -- Create generation function (single token sampling)
     let generateOneFn := fun (params : ModdedGPTParams (device := trainDevice) modelCfg) (context : Array UInt64) => do
@@ -1794,7 +1795,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
       let inputReshaped := (inputTensor.reshape #[1, context.size]).to trainDevice
       let ⟨hseq⟩ ← if h : context.size ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"context of {context.size} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-      let logits ← moddedGpt.forward params yarn inputReshaped hseq
+      let logits ← ModdedGPT.forward params yarn inputReshaped hseq
       let ⟨hCtx⟩ ← if h : 0 < context.size then pure (PLift.up h) else
         throw <| IO.userError "generation requires a non-empty context"
       let lastLogits := logits.slice 1 (context.size - 1) 1
@@ -1812,7 +1813,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
     let forwardFn := fun (params : ModdedGPTParams (device := trainDevice) modelCfg) (input : Tensor { shape := #[1, 256], dtype := .Int64, device := trainDevice }) (target : Tensor { shape := #[1, 256], dtype := .Int64, device := trainDevice }) => do
       let ⟨hseq⟩ ← if h : 256 ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"policy sequence of 256 tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-      let logits ← moddedGpt.forward params yarn (input.to trainDevice) hseq
+      let logits ← ModdedGPT.forward params yarn (input.to trainDevice) hseq
       -- Compute per-token cross-entropy (NLL)
       let logitsFlat := logits.reshape #[256, modelCfg.vocabSize]
       let targetFlat := (target.to trainDevice).reshape #[256]
@@ -1826,7 +1827,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
     -- Convert GSM8K examples to (tokenized_prompt, question, expected_answer) tuples
     let gsm8kPromptsAll : Array (Array UInt64 × String × String) :=
       gsm8kTask.examples.filterMap fun ex => do
-        let promptTokens := (tokenizer.encodeWithSpecials tok ex.question).map (·.toUInt64)
+        let promptTokens := (Tyr.Tokenizer.encodeWithSpecials tok ex.question).map (·.toUInt64)
         -- Extract the numerical answer after "#### " marker
         let expectedAnswer ← extractHashAnswer ex.answer
         some (promptTokens, ex.question, expectedAnswer)
@@ -1863,7 +1864,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
     let numEpochs := grpoEpochs  -- Multiple passes over GSM8K
 
     let initAdamState := adamStateOnDevice
-    let grpoCallbacks := consoleGRPOCallbacks.combine (torch.RL.GRPO.artifactCallbacks runArtifacts "grpo")
+    let grpoCallbacks := consoleGRPOCallbacks.combine (Tyr.Train.GRPO.artifactCallbacks runArtifacts "grpo")
     let (finalParams, finalAdamState, result) ← trainOnPromptsWithUpdates 1 256
       gsm8kPrompts
       generateOneFn
@@ -1915,7 +1916,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
         ("rl_checkpoint", rlCheckpointDir)
       ]
     if isDistributed then
-      dist.barrier
+      Distributed.barrier
 
 /-! ## Utility Functions -/
 
@@ -1964,9 +1965,9 @@ def runNanoChatPipeline (cfg : NanoChatConfig) : PipelineM Unit := do
   -- Wait for all data shards before pretraining
   stage "data-download-complete" do
     await moreDataTask
-    let isDistributed ← dist.isInitialized
+    let isDistributed ← Distributed.isInitialized
     if isDistributed then
-      dist.barrier
+      Distributed.barrier
     log s!"All {cfg.numDataShards} data shards ready"
 
   stage "pretrain" do
@@ -2098,8 +2099,8 @@ def main (args : List String) : IO UInt32 := do
       runNanoChatPipeline cfg
   return 0
 
-end torch.NanoChat.Pipeline
+end Examples.NanoChat.Pipeline
 
 /-- Executable entrypoint wrapper. -/
 unsafe def main (args : List String) : IO UInt32 :=
-  torch.NanoChat.Pipeline.main args
+  Examples.NanoChat.Pipeline.main args

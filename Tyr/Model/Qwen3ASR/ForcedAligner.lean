@@ -9,7 +9,7 @@
 import Tyr.Core.Typed
 import Tyr.Model.Qwen3ASR.Config
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device}
 structure ForcedAlignItem where
@@ -301,4 +301,4 @@ def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype
   let indices := Tensor.argmax logits 2 (_nonempty := by simpa using hVocab)
   alignFromOutputIds inputIds (indices.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

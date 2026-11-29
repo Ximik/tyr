@@ -9,7 +9,7 @@ import Tyr.Model.Qwen25Omni
 
 namespace Examples.Parity.Qwen25Omni
 
-open Lean torch torch.qwen25omni
+open Lean Tyr Tyr.Qwen25Omni
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device

@@ -5,7 +5,7 @@ import Tyr.Core.FFI.Qwen35
 import Tyr.Core.FFI.GatedDelta
 import Tyr.Core.FFI.Gemma4
 
-open torch
+open Tyr
 
 namespace Tests.TestFFIBoundary
 

@@ -9,7 +9,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch.vae
+namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -185,4 +185,4 @@ def forward {batch in_ch out_ch height width : Nat}
 
 end ResnetBlock
 
-end torch.vae
+end Tyr.VAE

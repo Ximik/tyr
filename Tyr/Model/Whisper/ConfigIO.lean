@@ -6,8 +6,9 @@
 import Tyr.Model.Whisper.Config
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.whisper
+namespace Tyr.Whisper
 
 open Lean ConfigJson
 
@@ -89,4 +90,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : WhisperConfig := {}) :
 
 end WhisperConfig
 
-end torch.whisper
+end Tyr.Whisper

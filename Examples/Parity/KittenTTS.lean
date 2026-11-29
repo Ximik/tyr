@@ -13,7 +13,7 @@ import Tyr.Model.KittenTTS
 
 namespace Examples.Parity.KittenTTS
 
-open Lean torch torch.kittentts
+open Lean Tyr Tyr.KittenTTS
 
 structure Request where
   phonemes : String
@@ -34,7 +34,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ids := bundle.inputIdsFromPhonemes request.phonemes
   let inputIds := (Tensor.reshape (Tensor.fromInt64Array (ids.map (·.toInt64))) #[1, ids.size]).to bundle.device
   let style ← bundle.loadVoiceStyle request.voice request.phonemes.length
-  torch.manualSeed request.seed.toUInt64
+  Tyr.manualSeed request.seed.toUInt64
   let out ← bundle.model.debugSynthesizeIds inputIds style request.speed
   pure {
     json := Json.mkObj [("durations", toJson out.predDurations)]

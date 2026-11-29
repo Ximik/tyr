@@ -7,7 +7,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch
+namespace Tyr.Module
 
 /-- Linear layer: y = xW^T (+ b optionally)
     Weight shape is [out_features, in_features] following PyTorch convention. -/
@@ -64,4 +64,4 @@ instance {in_dim out_dim batch seq : Nat} {d : DType} {dev : Device} [DType.Floa
       (Tensor ⟨#[batch, seq, out_dim], d, dev⟩) where
   forward := Linear.forward3d
 
-end torch
+end Tyr.Module

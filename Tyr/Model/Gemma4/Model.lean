@@ -16,14 +16,14 @@ import Tyr.Lib.Attention
 import Tyr.Model.Gemma4.Config
 import Tyr.Lib.Inference.Generation
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
 variable [DType.ConstantSupported dtype device]
 
-open torch
-open torch.Model
+open Tyr
+open Tyr.Inference
 
 /-- Gemma 4 RMSNorm with standard learned scale. -/
 structure Gemma4RMSNorm (dim : Nat) where
@@ -202,7 +202,7 @@ structure Gemma4Attention (cfg : Config) (dtype : DType := .Float32) where
 namespace Gemma4Attention
 
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  GroupedQueryAttention.KVCache (device := device) batch (Config.maxKVHeads cfg) (Config.maxHeadDim cfg) cap len dtype
+  Attention.GroupedQueryAttention.KVCache (device := device) batch (Config.maxKVHeads cfg) (Config.maxHeadDim cfg) cap len dtype
 
 private def qProjSliding {batch seq : Nat}
     (cfg : Config)
@@ -1148,7 +1148,7 @@ def initCache {batch : Nat}
     : Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch maxLen 0 :=
   let layers : Vector Nat cfg.num_hidden_layers := Vector.range cfg.num_hidden_layers
   { attnCaches := layers.map fun _ =>
-      let kv := GroupedQueryAttention.initKVCache
+      let kv := Attention.GroupedQueryAttention.initKVCache
         maxLen
         (batch := batch)
         (num_kv_heads := Config.maxKVHeads cfg)
@@ -2037,4 +2037,4 @@ def generateFromEmbedsStreamWithPerLayerInputs {batch seq : Nat}
 
 end Gemma4ForCausalLM
 
-end torch.gemma4
+end Tyr.Gemma4

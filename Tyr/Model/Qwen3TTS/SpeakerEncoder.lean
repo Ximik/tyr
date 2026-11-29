@@ -16,14 +16,14 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Qwen3TTS.Config
 import Tyr.Lib.Module.Init
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
 private def initWeight (shape : Shape) (fanIn : Nat) : IO (Tensor { shape := shape, dtype := dtype.val, device := device }) :=
-  Model.initWeight (device := device) shape fanIn dtype.val
+  Module.initWeight (device := device) shape fanIn dtype.val
 private def initBias (shape : Shape) : IO (Tensor { shape := shape, dtype := dtype.val, device := device }) :=
-  Model.initBias (device := device) shape dtype.val
+  Module.initBias (device := device) shape dtype.val
 
 private def c0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 0 512
 private def c1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 1 512
@@ -334,4 +334,4 @@ def forward {batch frames : Nat}
 
 end SpeakerEncoder
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

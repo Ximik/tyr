@@ -1,6 +1,6 @@
 import Tyr.Core.FFI.ConstantSupport.Types
 
-namespace torch.DType
+namespace Tyr.DType
 
 @[extern "lean_torch_acquire_constant_support"]
 private opaque acquireConstantSupportImpl (dtype : @& DType) (device : @& Device) :
@@ -25,4 +25,4 @@ def acquireConstantSupport (dtype : DType) (device : Device) :
   else
     acquireConstantSupportImpl dtype device
 
-end torch.DType
+end Tyr.DType

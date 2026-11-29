@@ -1,18 +1,20 @@
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-namespace tokenizer.qwen35
+namespace Tyr.Qwen35.Tokenizer
+
+open Tyr.Tokenizer
 
 /--
 Qwen3.5 uses the same HuggingFace `tokenizer.json` model format as Qwen3 in the
 current checkpoints we support, so reuse the full tokenizer loader/codec and
 specialize only the chat template surface here.
 -/
-abbrev QwenTokenizer := tokenizer.ByteLevelBPETokenizer
+abbrev QwenTokenizer := Tyr.Tokenizer.ByteLevelBPETokenizer
 
-abbrev loadTokenizer := tokenizer.ByteLevelBPETokenizer.load
-abbrev encodeText := tokenizer.ByteLevelBPETokenizer.encodeText
-abbrev decodeText := tokenizer.ByteLevelBPETokenizer.decodeText
-abbrev decodeOne := tokenizer.ByteLevelBPETokenizer.decodeOne
+abbrev loadTokenizer := Tyr.Tokenizer.ByteLevelBPETokenizer.load
+abbrev encodeText := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText
+abbrev decodeText := Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText
+abbrev decodeOne := Tyr.Tokenizer.ByteLevelBPETokenizer.decodeOne
 
 /-- Qwen3.5 generation prompt for a single user turn with `enable_thinking=false`,
     which is the default branch in the HF tokenizer template when no explicit
@@ -38,4 +40,4 @@ def assistantGenerationSuffix : String :=
 def assistantGenerationSuffixThinking : String :=
   "<|im_end|>\n<|im_start|>assistant\n<think>\n"
 
-end tokenizer.qwen35
+end Tyr.Qwen35.Tokenizer

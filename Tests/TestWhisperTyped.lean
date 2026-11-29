@@ -2,8 +2,9 @@ import Tyr.Model.Whisper
 import Tyr.IO.Checkpoint
 import LeanTest
 import Tyr.Lib.Tokenizer.ByteLevelBPE
+open Tyr.Module
 
-open torch torch.whisper
+open Tyr Tyr.Whisper
 namespace Tests.WhisperTyped
 
 private def cfg : WhisperConfig := {
@@ -126,8 +127,8 @@ example : True := by
 
 @[noinline, nospecialize]
 private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) : IO α := do
-  checkpoint.saveParams value dir
-  checkpoint.loadParams value dir
+  Checkpoint.saveParams value dir
+  Checkpoint.loadParams value dir
 
 @[test] def testWhisperIndexedCheckpoint : IO Unit := IO.FS.withTempDir fun dir => do
   let model ← WhisperForConditionalGeneration.init cfg
@@ -145,11 +146,11 @@ private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) 
     weight := zerosFor #[8], bias := (Tensor.ones #[8]) }
   let projection := Tensor.sliceScatter (zerosFor #[16, 8]) 0 0 ((Tensor.ones #[1, 8]))
   let model := { model with model := { model.model with decoderLayerNorm := norm }, projOut := projection }
-  let tok : tokenizer.ByteLevelBPETokenizer := {
+  let tok : Tyr.Tokenizer.ByteLevelBPETokenizer := {
     vocabSize := 16, idToToken := Array.replicate 16 "a", tokenToId := {}, charToId := {},
     merges := #[], mergeLookup := {}, mergePriority := {}, specialTokens := {},
     idToSpecial := {}, specialList := #[], unkToken := none, padToken := 0, nfc := false }
-  let pre : audio.LogMelConfig := {
+  let pre : Audio.LogMelConfig := {
     featureSize := 4, hopLength := 64, nFft := 64,
     nSamples := 2048, nbMaxFrames := 32, chunkLength := 0 }
   let waveform := Array.ofFn (n := 1024) fun i => 0.1 * Float.sin (i.val.toFloat * 0.2)

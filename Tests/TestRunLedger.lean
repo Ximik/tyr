@@ -5,7 +5,7 @@ import Lean.Data.Json.Parser
 
 namespace Tests.RunLedger
 
-open torch.Train.RunLedger
+open Tyr.Train.RunLedger
 
 @[test]
 def testPrepareWritesConfigAndLedgers : IO Unit := do

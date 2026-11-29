@@ -17,13 +17,14 @@ import Tyr.Lib.Quantization.FP8
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Model
 import Tyr.Model.Qwen.Embedder
+open Tyr.Attention Tyr.Module
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 variable {device : Device}
-open torch.Log
-open torch.Model (dequantizeFP8 checkFP8Blocks)
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.Quantization (dequantizeFP8 checkFP8Blocks)
+open Tyr.SafeTensors (Source)
 
 /-- Load a (potentially FP8-quantized) linear weight.
     If a matching weight_scale_inv exists, dequantize to float32;
@@ -137,4 +138,4 @@ def loadQwenFluxEmbedder (path : String) (cfg : QwenConfig)
   let model ← loadQwen3Model (device := device) (← Source.open path) cfg true log
   QwenFluxEmbedder.fromModel cfg max_seq model outputLayers
 
-end torch.qwen
+end Tyr.Qwen

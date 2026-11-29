@@ -8,7 +8,7 @@ A small, LeanMLX-inspired tensor spec layer for Tyr: shape plus dtype, with
 pure result-spec algebra for common tensor operations.
 -/
 
-namespace torch
+namespace Tyr
 
 structure TensorSpec where
   shape : Shape
@@ -56,4 +56,4 @@ def checkCompatible (expected actual : TensorSpec) : Except String Unit := do
 
 end TensorSpec
 
-end torch
+end Tyr

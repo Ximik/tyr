@@ -6,8 +6,9 @@
 import Tyr.Model.Qwen3ASR.Config
 import Tyr.Model.Qwen.ConfigIO
 import Tyr.Lib.Tokenizer.ConfigJson
+open Tyr.Tokenizer
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 open Lean ConfigJson
 
@@ -54,7 +55,7 @@ private def parseAudioConfig (j : Json) (d : AudioEncoderConfig := {}) : Except 
 rejects behavior the decoder hard-codes. -/
 private def parseTextConfig (j : Json) (d : TextConfig := {}) : Except String TextConfig := do
   let tie ← fieldD? j "tie_word_embeddings" d.tieWordEmbeddings
-  let q ← qwen.QwenConfig.parseJson j d.toQwenConfig (allowMRope := true) (deriveHeadDim := false)
+  let q ← Qwen.QwenConfig.parseJson j d.toQwenConfig (allowMRope := true) (deriveHeadDim := false)
   pure {
     vocabSize := q.vocab_size
     hiddenSize := q.hidden_size
@@ -136,4 +137,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : Qwen3ASRConfig := {}) 
 
 end Qwen3ASRConfig
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

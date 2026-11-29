@@ -36,7 +36,7 @@ the returned placement is shared across the model's indexed fields.
 The common audio currency is a 16 kHz mono waveform as `Array Float`. WAV loading is in
 `Tyr/IO/Audio.lean`; resampling and log-mel features are in `Tyr/Lib/Audio/`.
 
-### KittenTTS (`torch.kittentts`)
+### KittenTTS (`Tyr.KittenTTS`)
 
 A Kokoro/StyleTTS2-style single-utterance TTS port. Import `Tyr.Model.KittenTTS`.
 
@@ -66,7 +66,7 @@ for this port; call sites pass IPA strings (e.g. `"həˈloʊ wɜːld"`). Voice s
 of a `[510, 1, fullStyleDim]` safetensors table selected by phoneme count
 (`PretrainedBundle.loadVoiceStyle`).
 
-### Qwen3TTS (`torch.qwen3tts`)
+### Qwen3TTS (`Tyr.Qwen3TTS`)
 
 A Qwen3-TTS codec-LM port: an autoregressive **talker** generates speech-tokenizer
 codes, a **speech tokenizer decoder** turns codes into 24 kHz audio. Import
@@ -114,7 +114,7 @@ index; the speaker encoder may retain a different checkpoint dtype. Pieces:
   tokenizer); `Examples/Qwen3TTS/EndToEnd.lean` then decodes through a Python
   script.
 
-### Qwen3ASR (`torch.qwen3asr`)
+### Qwen3ASR (`Tyr.Qwen3ASR`)
 
 A Qwen3-ASR "thinker" port covering offline transcription, streaming, and forced
 alignment. Import `Tyr.Model.Qwen3ASR`.
@@ -177,7 +177,7 @@ The **offline API** (`Transcribe.lean`) returns
 `ASRTranscription` (`language`, `text`, `timeStamps : Option ForcedAlignResult`) through
 `transcribeWaveform(s)`, `transcribeWav(s)`, `transcribeAudioInput(s)`, and
 `transcribeAudioSource(s)` — both free functions and method-style wrappers on
-`Qwen3ASRForConditionalGeneration`. All take the model, a `tokenizer.ByteLevelBPETokenizer`,
+`Qwen3ASRForConditionalGeneration`. All take the model, a `Tyr.Tokenizer.ByteLevelBPETokenizer`,
 and a `audio.LogMelConfig`, plus optional `forcedAligner`, `context`, `language`,
 `returnTimeStamps`, `maxNewTokens`, and `eosTokenIds` arguments. Long audio is chunked
 internally (20 min max per chunk, 3 min when timestamps are requested).
@@ -194,7 +194,7 @@ inductive StreamingDecodeMode where
 abbrev StreamingDecodeFn := String → Array Float → IO String
 
 def streamingTranscribe
-    (tok : tokenizer.ByteLevelBPETokenizer) (decodeFn : StreamingDecodeFn)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer) (decodeFn : StreamingDecodeFn)
     (pcm16k : Array Float) (state : ASRStreamingState) : IO ASRStreamingState
 ```
 
@@ -223,7 +223,7 @@ structure ForcedAlignResult where
 Official HF repos are `Qwen/Qwen3-ASR-0.6B` and `Qwen/Qwen3-ASR-1.7B`
 (`Tyr/Model/Qwen3ASR/Pretrained.lean`).
 
-### SileroVAD (`torch.silerovad`)
+### SileroVAD (`Tyr.SileroVAD`)
 
 The tiny Silero voice-activity detector. Import `Tyr.Model.SileroVAD`. 16 kHz mono only,
 512-sample chunks. `SileroVAD` (`Tyr/Model/SileroVAD/Model.lean`) is a flat parameter
@@ -239,7 +239,7 @@ Silero segmentation heuristics: `timestampsFromProbabilities` under a `Timestamp
 `timestampsToSeconds`, the streaming `VADIterator` emitting `.start`/`.stop` boundaries,
 and `collectChunks`/`dropChunks` to cut audio by timestamps.
 
-### Whisper (`torch.whisper`)
+### Whisper (`Tyr.Whisper`)
 
 A native Whisper encoder-decoder port with a whisper.cpp-style decode loop. Import
 `Tyr.Model.Whisper`. `WhisperConfig` (`Tyr/Model/Whisper/Config.lean`) holds the usual
@@ -272,7 +272,7 @@ structure WhisperBundle where
   device : Device
   dtype : RealFloatingDType
   model : WhisperForConditionalGeneration (device := device) cfg dtype.val
-  tok : tokenizer.ByteLevelBPETokenizer
+  tok : Tyr.Tokenizer.ByteLevelBPETokenizer
   preprocessor : audio.LogMelConfig
 
 def loadFromPretrainedDir (modelDir : String) : IO WhisperBundle
@@ -280,7 +280,7 @@ def loadFromPretrainedDir (modelDir : String) : IO WhisperBundle
 def transcribeWav {cfg : WhisperConfig} {device : Device} {dtype : DType}
     [DType.RealFloating dtype]
     (model : WhisperForConditionalGeneration (device := device) cfg dtype)
-    (tok : tokenizer.ByteLevelBPETokenizer) (pre : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer) (pre : audio.LogMelConfig)
     (wavPath : String) (language : String := "en")
     (maxNewTokens : UInt64 := 128)      -- 0 = model maximum
     (noTimestamps : Bool := true) (decodeOpts : WhisperDecodeOptions := {})
@@ -332,7 +332,7 @@ Reconstructed example (from `Examples/KittenTTSPretrained.lean`):
 ```lean
 import Tyr.Model.KittenTTS
 
-open torch torch.kittentts
+open Tyr Tyr.KittenTTS
 
 def main (args : List String) : IO UInt32 := do
   let bundle ← Model.loadFromPretrained (← Device.acquireNamed "cpu") "hexgrad/Kokoro-82M"
@@ -347,11 +347,11 @@ Reconstructed example (from `Examples/Qwen3TTS/EndToEnd.lean`):
 import Tyr.Model.Qwen3TTS
 import Tyr.Model.Qwen.Tokenizer
 
-open torch torch.qwen3tts
+open Tyr Tyr.Qwen3TTS
 
 let cfg ← Qwen3TTSConfig.loadFromPretrainedDir modelDir
 let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded modelDir cfg device
-let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
+let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
 -- example-local helper: folds text, language id, speaker embedding into talker inputs
 let talkerInputs ← buildTalkerInputsEquivalent cfg model tokenIds languageId thinkMode speakerEmbed
 
@@ -372,12 +372,12 @@ Reconstructed example (from `Examples/Qwen3ASR/Transcribe.lean`):
 import Tyr.Model.Qwen3ASR
 import Tyr.Model.Qwen3ASR.StreamModel
 
-open torch.qwen3asr
+open Tyr.Qwen3ASR
 
 -- offline, with optional forced-alignment timestamps
 let modelDir ← hub.resolvePretrainedDir "Qwen/Qwen3-ASR-0.6B" {}
 let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
-let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
+let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
 let pre ← audio.LogMelConfig.loadFromPretrainedDir modelDir
 let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device
 let outs ← model.transcribeWavs tok pre #["MLKDream.wav"]
@@ -399,7 +399,7 @@ Reconstructed example (from `Examples/Whisper/Transcribe.lean`):
 ```lean
 import Tyr.Model.Whisper
 
-open torch.whisper
+open Tyr.Whisper
 
 let bundle ← loadFromPretrainedDir "weights/whisper-base.en" device
 let out ← transcribeWav bundle.model bundle.tok bundle.preprocessor
@@ -412,7 +412,7 @@ Reconstructed example (from `Tests/TestSileroVAD.lean`):
 ```lean
 import Tyr.Model.SileroVAD
 
-open torch torch.silerovad
+open Tyr Tyr.SileroVAD
 
 let model ← SileroVAD.load "silero_vad_16k.safetensors"
 let rt := SileroVADRuntime.init model

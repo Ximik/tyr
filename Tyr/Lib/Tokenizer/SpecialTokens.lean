@@ -5,7 +5,7 @@
 -/
 import Tyr.Lib.Tokenizer.Types
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- Add special tokens to a tokenizer -/
 def addSpecialTokens (tok : BPETokenizer) (tokens : Array String) (startId : UInt32)
@@ -25,4 +25,4 @@ def addSpecialTokens (tok : BPETokenizer) (tokens : Array String) (startId : UIn
     id := id + 1
   return { result with vocabSize := result.idToBytes.size }
 
-end tokenizer
+end Tyr.Tokenizer

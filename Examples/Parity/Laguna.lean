@@ -10,7 +10,7 @@ import Tyr.Model.Laguna.Weights
 
 namespace Examples.Parity.Laguna
 
-open Lean torch torch.laguna
+open Lean Tyr Tyr.Laguna
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device

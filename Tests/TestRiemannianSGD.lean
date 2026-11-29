@@ -7,8 +7,8 @@ import Tyr.Lib.Optim.RiemannianSGD
 namespace Tests.RiemannianSGD
 
 open LeanTest
-open torch
-open Tyr.Lib.Optim.Modular
+open Tyr
+open Tyr.Optim.Modular
 
 @[test]
 def testTreePullbackAfterOutputCotangentReleasesGraph : IO Unit := do
@@ -29,10 +29,10 @@ def testTreePullbackAfterOutputCotangentReleasesGraph : IO Unit := do
 
 @[test]
 def testLinearRiemannianMSEStepProducesFiniteDiagnostics : IO Unit := do
-  let layer ← torch.Linear.init 4 3 true
+  let layer ← Tyr.Module.Linear.init 4 3 true
   let x ← Tensor.randn #[4]
   let target ← Tensor.randn #[3]
-  let result ← torch.Optim.RiemannianSGD.stepMSE layer x target 0.02
+  let result ← Tyr.Optim.RiemannianSGD.stepMSE layer x target 0.02
   LeanTest.assertEqual result.diagnostics.size 1
   let stats ← Tests.get result.diagnostics 0
   LeanTest.assertTrue (Float.isFinite result.loss && result.loss >= 0.0)
@@ -42,10 +42,10 @@ def testLinearRiemannianMSEStepProducesFiniteDiagnostics : IO Unit := do
 
 @[test]
 def testManifoldLinearRiemannianStepPreservesStiefelConstraint : IO Unit := do
-  let layer ← ManifoldLinear.init (M := Tyr.Lib.Optim.Manifolds.Stiefel) 4 6 false
+  let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 4 6 false
   let x ← Tensor.randn #[4]
   let target ← Tensor.randn #[6]
-  let result ← torch.Optim.RiemannianSGD.stepMSE layer x target 0.02
+  let result ← Tyr.Optim.RiemannianSGD.stepMSE layer x target 0.02
   let w := result.params.weight.matrix
   let wtW := Tensor.mm (Tensor.transpose2d w) w
   let I := Tensor.eye 4
@@ -54,14 +54,14 @@ def testManifoldLinearRiemannianStepPreservesStiefelConstraint : IO Unit := do
 
 @[test]
 def testSequentialFactorRecursionMatchesExplicitGlobalJacobian : IO Unit := do
-  let l1 ← torch.Linear.init 4 3 false
-  let l2 ← torch.Linear.init 3 2 false
-  let net : Sequential (torch.Linear 4 3) (torch.Linear 3 2) := ⟨l1, l2⟩
+  let l1 ← Tyr.Module.Linear.init 4 3 false
+  let l2 ← Tyr.Module.Linear.init 3 2 false
+  let net : Sequential (Tyr.Module.Linear 4 3) (Tyr.Module.Linear 3 2) := ⟨l1, l2⟩
   let x ← Tensor.randn #[4]
   let (_y, (tape1, tape2)) :
-      AmbientVector 2 × SequentialTape (torch.Linear 4 3) 4 3 (torch.Linear 3 2) 2 :=
+      AmbientVector 2 × SequentialTape (Tyr.Module.Linear 4 3) 4 3 (Tyr.Module.Linear 3 2) 2 :=
     sequentialForwardWithTape
-      (M₁ := torch.Linear 4 3) (M₂ := torch.Linear 3 2)
+      (M₁ := Tyr.Module.Linear 4 3) (M₂ := Tyr.Module.Linear 3 2)
       (inDim := 4) (midDim := 3) (outDim := 2)
       net x
   let lin1 := RiemannianModule.localLinearization net.first tape1
@@ -79,14 +79,14 @@ def testSequentialFactorRecursionMatchesExplicitGlobalJacobian : IO Unit := do
 
 @[test]
 def testSequentialRiemannianMSEStepReturnsLayerDiagnostics : IO Unit := do
-  let l1 ← torch.Linear.init 4 3 false
-  let l2 ← torch.Linear.init 3 2 false
-  let net : Sequential (torch.Linear 4 3) (torch.Linear 3 2) := ⟨l1, l2⟩
+  let l1 ← Tyr.Module.Linear.init 4 3 false
+  let l2 ← Tyr.Module.Linear.init 3 2 false
+  let net : Sequential (Tyr.Module.Linear 4 3) (Tyr.Module.Linear 3 2) := ⟨l1, l2⟩
   let x ← Tensor.randn #[4]
   let target ← Tensor.randn #[2]
   let result ←
-    torch.Optim.RiemannianSGD.stepSequentialMSE
-      (M₁ := torch.Linear 4 3) (M₂ := torch.Linear 3 2)
+    Tyr.Optim.RiemannianSGD.stepSequentialMSE
+      (M₁ := Tyr.Module.Linear 4 3) (M₂ := Tyr.Module.Linear 3 2)
       (inDim := 4) (midDim := 3) (outDim := 2)
       net x target 0.02
   LeanTest.assertEqual result.diagnostics.size 2

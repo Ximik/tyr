@@ -1,7 +1,7 @@
 import Tyr.Model.Qwen35.Model
 import LeanTest
 
-open torch torch.qwen35
+open Tyr Tyr.Qwen35
 
 namespace Tests.Qwen35DTypes
 

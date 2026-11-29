@@ -6,7 +6,7 @@
 -/
 import Tyr.Core.Typed.Neural
 
-namespace torch
+namespace Tyr.RoPE
 
 variable {device : Device}
 
@@ -23,4 +23,4 @@ def init (max_seq half : Nat) (theta : Float := 10000.0) (device : Device := .CP
 
 end RoPECache
 
-end torch
+end Tyr.RoPE

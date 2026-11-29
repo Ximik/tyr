@@ -1,6 +1,6 @@
 import Tyr.Model.Gemma4.Model
 
-open torch torch.gemma4
+open Tyr Tyr.Gemma4
 
 /-- The activation and cache index is selected explicitly, even with independent
 checkpoint dtypes for normalization and routing parameters. -/

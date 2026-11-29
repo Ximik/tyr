@@ -8,7 +8,7 @@ import Tyr.Core.FFI.Basic
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Tokenizer.Types
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 /-- Per-layer token-mixer kind used by Qwen3.5 hybrid blocks. -/
 inductive LayerType where
@@ -264,4 +264,4 @@ theorem linear_key_heads_mul_repeat (cfg : Config) :
 
 end Config
 
-end torch.qwen35
+end Tyr.Qwen35

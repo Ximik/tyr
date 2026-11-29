@@ -15,9 +15,9 @@
 import Tyr.Lib.Optim.Modular.Norm
 import Tyr.Core.TensorStruct.Derive
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch (TensorStruct)
+open Tyr (TensorStruct)
 
 /-! ## Product Types
 
@@ -179,4 +179,4 @@ instance [NormedModule M] {n : Nat} : NormedModule (Vector M n) where
 
   normalizeDual v := v.map NormedModule.normalizeDual
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

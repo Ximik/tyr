@@ -14,8 +14,9 @@ import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.Modulation
 import Tyr.Model.Flux.SingleStreamBlock
 import Tyr.Model.Flux.DoubleStreamBlock
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -176,7 +177,7 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
     (txt_ids : Tensor { device := device, shape := #[batch, txt_seq, 4], dtype := .Int64 })
     : Tensor { dtype := dtype, device := device, shape := #[batch, img_seq, cfg.in_channels] } :=
   -- Compute timestep embedding
-  let t_emb := flux.timestepEmbedding timesteps cfg.time_dim
+  let t_emb := Flux.timestepEmbedding timesteps cfg.time_dim
   let vec := model.time_in.forward (Tensor.castLike model.time_in.in_layer t_emb)  -- [batch, hidden_size]
   let mod_img := model.double_stream_modulation_img.forward true vec
   let mod_txt := model.double_stream_modulation_txt.forward true vec
@@ -187,8 +188,8 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
   let txt := Tensor.linear3d txt model.txt_in  -- [batch, txt_seq, hidden_size]
 
   -- Compute RoPE embeddings
-  let img_pe := flux.ropeEmbed (half_head_dim := cfg.half_head_dim) img_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
-  let txt_pe := flux.ropeEmbed (half_head_dim := cfg.half_head_dim) txt_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
+  let img_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) img_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
+  let txt_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) txt_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
 
   -- Double-stream blocks (using fold to avoid Id.run bug)
   let (img, txt) := processDoubleBlocks model.double_blocks img txt img_pe txt_pe mod_img mod_txt
@@ -198,7 +199,7 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
 
   -- Compute combined RoPE for concatenated img+txt sequence
   let combined_ids : Tensor { device := device, shape := #[batch, txt_seq + img_seq, 4], dtype := .Int64 } := Tensor.cat txt_ids img_ids 1
-  let combined_pe := flux.ropeEmbed (half_head_dim := cfg.half_head_dim) combined_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
+  let combined_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) combined_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
 
   -- Single-stream blocks (using fold to avoid Id.run bug)
   let x := processSingleBlocks model.single_blocks x combined_pe mod_single
@@ -221,4 +222,4 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
 
 end FluxModel
 
-end torch.flux
+end Tyr.Flux

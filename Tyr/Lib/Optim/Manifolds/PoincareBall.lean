@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -62,4 +62,4 @@ instance poincareBallManifold (n : Nat) : DifferentiableManifold (PoincareBall n
   exp x v := PoincareBall.project n (Tensor.add x.coords v.vec)
   retract x v := PoincareBall.project n (Tensor.add x.coords v.vec)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

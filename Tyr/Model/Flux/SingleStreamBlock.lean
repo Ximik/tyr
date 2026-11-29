@@ -13,8 +13,9 @@ import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.RoPE
 import Tyr.Model.Flux.Modulation
 import Tyr.Model.Flux.QKNorm
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -99,8 +100,8 @@ def forward {batch seq hidden_size num_heads half mlp_hidden : Nat}
   let (q, k) := block.norm.forward q k
 
   -- Apply RoPE
-  let q := flux.applyRope q pe
-  let k := flux.applyRope k pe
+  let q := Flux.applyRope q pe
+  let k := Flux.applyRope k pe
 
   -- Transpose for attention: [batch, num_heads, seq, head_dim]
   let q := transposeAttention q
@@ -132,4 +133,4 @@ def forward {batch seq hidden_size num_heads half mlp_hidden : Nat}
 
 end SingleStreamBlock
 
-end torch.flux
+end Tyr.Flux

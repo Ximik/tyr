@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.Derive
 
 namespace IndexedDirSafe
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsEmbed (device : Device := .CPU) where
   weight : Tensor ⟨#[2, 2], .Float32, device⟩

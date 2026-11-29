@@ -2,8 +2,9 @@ import LeanTest
 import Tests.Devices
 import Tyr.Core.Typed.Ops
 import Tyr.Lib.Optim.Modular.RiemannianModule
+open Tyr.Module
 
-open torch
+open Tyr
 
 namespace Tests.DeviceIdentity
 
@@ -25,24 +26,24 @@ example {left right : Device} (_x : Tensor ⟨#[2], .Float32, left⟩)
 
 -- Generic model/manifold operations must retain arbitrary runtime placement.
 example (device : Device) : IO (Linear 2 3 .Float32 device) :=
-  Linear.init 2 3 (device := device)
+  Module.Linear.init 2 3 (device := device)
 
 example {device : Device} (model : Linear 2 3 .Float32 device)
     (input : Tensor ⟨#[1, 2], .Float32, device⟩) :
     Tensor ⟨#[1, 3], .Float32, device⟩ := model.forward2d input
 
 example (device : Device) :
-    Tyr.Lib.Optim.Modular.MatrixManifoldCarrier (fun m n => Tyr.Lib.Optim.Manifolds.Stiefel m n .Float32 device) device :=
+    Tyr.Optim.Modular.MatrixManifoldCarrier (fun m n => Tyr.Optim.Manifolds.Stiefel m n .Float32 device) device :=
   inferInstance
 
 example (device : Device) :
-    Tyr.Lib.Optim.Modular.RiemannianModule (Linear 2 3 .Float32 device) 2 3 device :=
+    Tyr.Optim.Modular.RiemannianModule (Linear 2 3 .Float32 device) 2 3 device :=
   inferInstance
 
 example {device : Device}
-    (lin : Tyr.Lib.Optim.Modular.LocalLinearization (device := device) 2 6 3) :
+    (lin : Tyr.Optim.Modular.LocalLinearization (device := device) 2 6 3) :
     Tensor ⟨#[3, 2], .Float32, device⟩ :=
-  Tyr.Lib.Optim.Modular.LocalLinearization.materializeA lin
+  Tyr.Optim.Modular.LocalLinearization.materializeA lin
 
 -- Equality evidence recovered at runtime permits a shared-device operation.
 private def addPacked (x y : Sigma fun device => Tensor ⟨#[2], .Float32, device⟩) :

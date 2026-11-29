@@ -2,10 +2,11 @@ import LeanTest
 import Tyr.Lib.Module.Linear
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.Torch
+open Tyr.Module
 
 namespace Tests.ModuleTyped
 
-open torch
+open Tyr
 
 -- Linear maps require floating or complex dtypes; integral data is cast explicitly.
 example (_layer : Linear 2 3 .Int32) (_x : Tensor ⟨#[4, 2], .Int32, .CPU⟩) : True := by

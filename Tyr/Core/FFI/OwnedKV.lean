@@ -2,7 +2,7 @@ import Tyr.Core.FFI.Basic
 
 /-! Native KV-cache update bindings wrapped by `Tyr.Core.Typed.Inplace`. -/
 
-namespace torch.data.Native
+namespace Tyr.Data.Native
 
 /-- Checked native slice update, consuming the destination reference. -/
 @[extern "lean_torch_copy_slice_io"]
@@ -14,4 +14,4 @@ for ABI compatibility only; the native side never reads it. -/
 @[extern "lean_torch_clone_inference_io"]
 opaque cloneInferenceIORaw (src : @& RawTensor) : IO RawTensor
 
-end torch.data.Native
+end Tyr.Data.Native

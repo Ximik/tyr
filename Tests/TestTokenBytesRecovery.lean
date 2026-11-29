@@ -5,7 +5,7 @@ import Tyr.Core.TensorStruct.Cast
 
 namespace Tests.TokenBytesRecovery
 
-open torch tokenizer
+open Tyr Tyr.Tokenizer
 
 private def mapping : TokenBytes :=
   { vocabSize := 4, bytes := Tensor.fromInt64Array #[0, 1, 3, 5] }

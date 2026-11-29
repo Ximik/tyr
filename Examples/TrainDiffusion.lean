@@ -12,10 +12,10 @@ import Examples.Diffusion.DiffusionCheckpoint
 
 namespace Examples.TrainDiffusion
 
-open torch
-open torch.diffusion
-open torch.diffusion.train
-open torch.diffusion.checkpoint
+open Tyr
+open Examples.Diffusion
+open Examples.Diffusion.Train
+open Examples.Diffusion.Checkpoint
 
 -- ANSI escape codes for TUI animation
 def ansiReset : String := "\x1b[0m"

@@ -8,7 +8,7 @@ Executables and examples remain responsible for wiring handlers to console sinks
 files, or structured artifact sinks.
 -/
 
-namespace torch.Log
+namespace Tyr.Log
 
 /-- A string log sink. -/
 abbrev Sink := String → IO Unit
@@ -32,4 +32,4 @@ def Handlers.combine (lhs rhs : Handlers) : Handlers := {
     rhs.onError msg
 }
 
-end torch.Log
+end Tyr.Log

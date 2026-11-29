@@ -24,14 +24,14 @@ import Tyr.Lib.Optim
 import Tyr.Lib.Optim.NorMuon
 import Tyr.Lib.Optim.DistAdam
 
-namespace torch.ModdedTrain
+namespace Examples.NanoChat.ModdedTrain
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.moddedGpt
-open torch.DataLoader
-open torch.Optim
+open Examples.NanoChat.ModdedGPT
+open Tyr.Data.Loader
+open Tyr.Optim
 
 /-! ## Hyperparameters -/
 
@@ -140,7 +140,7 @@ def batchLrScale (hp : Hyperparameters) (referenceBatch : Float := 524288.0) : F
     Float.sqrt (hp.totalBatchSizeTokens.toFloat / referenceBatch)
 
 /-- Scale Adam learning rates by model dimension: (d_model / 768)^(-0.5). -/
-def dModelLrScale (cfg : moddedGpt.Config) : Float :=
+def dModelLrScale (cfg : ModdedGPT.Config) : Float :=
   Float.pow (cfg.modelDim.toFloat / 768.0) (-0.5)
 
 /-- Compute grad-accum steps from global token budget and world size.
@@ -184,7 +184,7 @@ def getMuonMomentum (step : Nat) (hp : Hyperparameters)
 /-! ## Optimizer State -/
 
 /-- Muon state for an attention module. -/
-structure MuonAttnState (cfg : moddedGpt.Config) where
+structure MuonAttnState (cfg : ModdedGPT.Config) where
   wQ : NorMuon.ParamState ⟨#[cfg.nHead * cfg.headDim, cfg.modelDim], .Float32, device⟩
   wK : NorMuon.ParamState ⟨#[cfg.nHead * cfg.headDim, cfg.modelDim], .Float32, device⟩
   wV : NorMuon.ParamState ⟨#[cfg.nHead * cfg.headDim, cfg.modelDim], .Float32, device⟩
@@ -192,14 +192,14 @@ structure MuonAttnState (cfg : moddedGpt.Config) where
   deriving Repr, TensorStruct
 
 /-- Muon state for a transformer block. -/
-structure MuonBlockState (cfg : moddedGpt.Config) where
+structure MuonBlockState (cfg : ModdedGPT.Config) where
   attn : Option (MuonAttnState (device := device) cfg)
   cFc : NorMuon.ParamState ⟨#[4 * cfg.modelDim, cfg.modelDim], .Float32, device⟩
   cProj : NorMuon.ParamState ⟨#[4 * cfg.modelDim, cfg.modelDim], .Float32, device⟩
   deriving Repr, TensorStruct
 
 /-- Full dual-optimizer parameter state (DistAdam + Muon). -/
-structure DualParamState (cfg : moddedGpt.Config) where
+structure DualParamState (cfg : ModdedGPT.Config) where
   embed : DistAdam.ParamState ⟨#[cfg.vocabSize, cfg.modelDim], .Float32, device⟩
   valueEmbeds : Vector (DistAdam.ParamState ⟨#[cfg.vocabSize, cfg.modelDim], .Float32, device⟩) cfg.numValueEmbeds
   lmHead : DistAdam.ParamState ⟨#[cfg.vocabSize, cfg.modelDim], .Float32, device⟩
@@ -208,7 +208,7 @@ structure DualParamState (cfg : moddedGpt.Config) where
   blocks : Vector (MuonBlockState (device := device) cfg) cfg.nLayer
   deriving Repr, TensorStruct
 
-private def initDualParamState (cfg : moddedGpt.Config) (params : ModdedGPTParams (device := device) cfg) : DualParamState (device := device) cfg :=
+private def initDualParamState (cfg : ModdedGPT.Config) (params : ModdedGPTParams (device := device) cfg) : DualParamState (device := device) cfg :=
   let attnState? (attn : Option (CausalSelfAttention (device := device) cfg.modelDim cfg.headDim cfg.nHead)) :
       Option (MuonAttnState (device := device) cfg) :=
     match attn with
@@ -237,7 +237,7 @@ private def initDualParamState (cfg : moddedGpt.Config) (params : ModdedGPTParam
 
 /-- Combined optimizer state for training.
     Keeps legacy Adam state for compatibility, and dual parameter states for updates. -/
-structure OptimizerState (cfg : moddedGpt.Config) where
+structure OptimizerState (cfg : ModdedGPT.Config) where
   /-- Legacy AdamW optimizer state (kept for checkpoint compatibility). -/
   adamState : Optim.AdamWState (ModdedGPTParams (device := device) cfg)
   /-- DistAdam + Muon parameter states used by the training step. -/
@@ -250,7 +250,7 @@ structure OptimizerState (cfg : moddedGpt.Config) where
   weightDecay : Float := 0.01
 
 /-- Initialize optimizer state from model parameters -/
-def OptimizerState.init (cfg : moddedGpt.Config) (params : ModdedGPTParams (device := device) cfg)
+def OptimizerState.init (cfg : ModdedGPT.Config) (params : ModdedGPTParams (device := device) cfg)
     (lr : Float := 0.023) (weightDecay : Float := 0.0) : OptimizerState (device := device) cfg :=
   let opt := Optim.adamw (lr := lr) (weight_decay := weightDecay)
   {
@@ -285,7 +285,7 @@ structure StepResult where
     5. Apply optimizer (AdamW)
     6. Return updated params and optimizer state
 -/
-def trainStep {cfg : moddedGpt.Config} {batch seq : Nat}
+def trainStep {cfg : ModdedGPT.Config} {batch seq : Nat}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
     (hseq : seq ≤ cfg.maxSeqLen)
@@ -302,7 +302,7 @@ def trainStep {cfg : moddedGpt.Config} {batch seq : Nat}
   TensorStruct.zeroGrads params
 
   -- Forward pass (window pattern is in cfg)
-  let lossT ← moddedGpt.loss params yarn input target hseq true
+  let lossT ← ModdedGPT.loss params yarn input target hseq true
 
   -- Backward pass
   Tensor.backwardLoss lossT
@@ -376,7 +376,7 @@ structure ValidationResult where
   deriving Repr
 
 /-- Run validation on held-out data -/
-def validate {cfg : moddedGpt.Config}
+def validate {cfg : ModdedGPT.Config}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
     (valData : Σ n, DataShard n)
@@ -398,7 +398,7 @@ def validate {cfg : moddedGpt.Config}
     | some (input, target) =>
       let input := input.to device
       let target := target.to device
-      let lossT ← moddedGpt.loss params yarn input target hseq false
+      let lossT ← ModdedGPT.loss params yarn input target hseq false
       totalLoss := totalLoss + Tensor.item lossT
       numValid := numValid + 1
     | none => break
@@ -417,7 +417,7 @@ def validate {cfg : moddedGpt.Config}
 /-! ## Checkpointing -/
 
 /-- Checkpoint state -/
-structure Checkpoint (cfg : moddedGpt.Config) where
+structure Checkpoint (cfg : ModdedGPT.Config) where
   /-- Model parameters -/
   params : ModdedGPTParams (device := device) cfg
   /-- Optimizer state -/
@@ -451,7 +451,7 @@ structure CheckpointMetadata where
   /-- `repr cfg` captured at save time for compatibility checks. -/
   modelConfigRepr : String
   /-- Structured model config captured at save time for robust resume. -/
-  modelConfig? : Option moddedGpt.Config := none
+  modelConfig? : Option ModdedGPT.Config := none
   /-- Saved training hyperparameters for resume parity. -/
   hyperparameters : Hyperparameters
   /-- Total tokens processed when this checkpoint was written. -/
@@ -468,7 +468,7 @@ private def checkpointExistsAt (path : String) : IO Bool := do
 
 /-- Resolve once, retaining whether strict snapshot metadata is required. -/
 private def resolveCheckpointPath (path : String) : IO (String × Bool) := do
-  let snapshot ← checkpoint.resolveSnapshot path
+  let snapshot ← Tyr.Checkpoint.resolveSnapshot path
   let inSnapshotDir := ((System.FilePath.mk snapshot).parent >>= System.FilePath.fileName) == some ".snapshots"
   pure (snapshot, snapshot != path || inSnapshotDir)
 
@@ -531,7 +531,7 @@ private def muonStateLayout {s : Shape} (state : NorMuon.ParamState ⟨s, .Float
   secondMomentShape? := state.secondMoment.map (·.runtimeShape)
 }
 
-private def checkpointStateMetadata {cfg : moddedGpt.Config} (ckpt : Checkpoint (device := device) cfg)
+private def checkpointStateMetadata {cfg : ModdedGPT.Config} (ckpt : Checkpoint (device := device) cfg)
     (trainingMetadata : Bool) :
     CheckpointStateMetadata := Id.run do
   let state := ckpt.optState.dualState
@@ -563,7 +563,7 @@ private def restoreMuonState {s : Shape} (layouts : Array MuonStateLayout) (inde
     step := layout.step
   }
 
-private def restoreDualStateLayout {cfg : moddedGpt.Config} (state : DualParamState (device := device) cfg)
+private def restoreDualStateLayout {cfg : ModdedGPT.Config} (state : DualParamState (device := device) cfg)
     (metadata : CheckpointStateMetadata) : Except String (DualParamState (device := device) cfg) := do
   if metadata.version != 1 then
     throw s!"Unsupported checkpoint state metadata version: {metadata.version}"
@@ -678,7 +678,7 @@ private def mergedResumeHyperparameters (requested saved : Hyperparameters) : Hy
     extensionIterations := requested.extensionIterations
   }
 
-private def mkCheckpointMetadata (cfg : moddedGpt.Config) (hp : Hyperparameters)
+private def mkCheckpointMetadata (cfg : ModdedGPT.Config) (hp : Hyperparameters)
     (totalTokens : Nat) (dataCursor? : Option DataCursor) : CheckpointMetadata := {
   version := 1
   modelConfigRepr := s!"{repr cfg}"
@@ -690,14 +690,14 @@ private def mkCheckpointMetadata (cfg : moddedGpt.Config) (hp : Hyperparameters)
 
 /-- Publish parameters, optimizer tensors/layout, counters, and training metadata
 as one immutable snapshot. Existing readers retain the previously published directory. -/
-def saveCheckpoint {cfg : moddedGpt.Config} (ckpt : Checkpoint (device := device) cfg) (path : String)
+def saveCheckpoint {cfg : ModdedGPT.Config} (ckpt : Checkpoint (device := device) cfg) (path : String)
     (metadata? : Option CheckpointMetadata := none)
     (writeExtra? : Option (String → IO Unit) := none)
     : IO Unit := do
-  checkpoint.publishSnapshot path "CURRENT" fun snapshot => do
-    checkpoint.saveParams ckpt.params snapshot "param"
-    checkpoint.saveParams ckpt.optState.adamState snapshot "optim_adam"
-    checkpoint.saveParams ckpt.optState.dualState snapshot "optim_dual"
+  Tyr.Checkpoint.publishSnapshot path "CURRENT" fun snapshot => do
+    Tyr.Checkpoint.saveParams ckpt.params snapshot "param"
+    Tyr.Checkpoint.saveParams ckpt.optState.adamState snapshot "optim_adam"
+    Tyr.Checkpoint.saveParams ckpt.optState.dualState snapshot "optim_dual"
     -- Keep the legacy scalar files for checkpoint inspection tools. The state
     -- sidecar restores exact Float bits and all optimizer-local counters.
     saveScalarNat ckpt.step s!"{snapshot}/step.pt"
@@ -721,7 +721,7 @@ def saveCheckpoint {cfg : moddedGpt.Config} (ckpt : Checkpoint (device := device
   IO.println s!"  Parameters: {numTensors} tensors, {numParams} elements"
   IO.println s!"  Best validation loss: {ckpt.bestValLoss}"
 
-private def loadCheckpointAt (cfg : moddedGpt.Config) (path : String) (quiet : Bool := false)
+private def loadCheckpointAt (cfg : ModdedGPT.Config) (path : String) (quiet : Bool := false)
     (strict : Bool := false) (device : Device := .CPU)
     : IO (Option (Checkpoint (device := device) cfg)) := do
   if !(← checkpointExistsAt path) then
@@ -733,17 +733,17 @@ private def loadCheckpointAt (cfg : moddedGpt.Config) (path : String) (quiet : B
     let templateOpt := OptimizerState.init cfg templateParams
     let stateMetadata? ← loadCheckpointStateMetadata path strict
 
-    let params ← checkpoint.loadParams templateParams path "param"
-    let loadedAdamState ← checkpoint.loadParams templateOpt.adamState path "optim_adam"
+    let params ← Tyr.Checkpoint.loadParams templateParams path "param"
+    let loadedAdamState ← Tyr.Checkpoint.loadParams templateOpt.adamState path "optim_adam"
       (asParameters := false)
     let loadedDualState ← match stateMetadata? with
       | some metadata => do
           let dualTemplate ← IO.ofExcept (restoreDualStateLayout templateOpt.dualState metadata)
-          checkpoint.loadParams dualTemplate path "optim_dual" (asParameters := false)
+          Tyr.Checkpoint.loadParams dualTemplate path "optim_dual" (asParameters := false)
       | none => do
           -- Only legacy flat checkpoints lack layout metadata. Their optional
           -- Muon buffers/counters were not recorded; retain the old best-effort fallback.
-          try checkpoint.loadParams templateOpt.dualState path "optim_dual" (asParameters := false)
+          try Tyr.Checkpoint.loadParams templateOpt.dualState path "optim_dual" (asParameters := false)
           catch _ => pure (initDualParamState cfg params)
 
     let (step, optStep, adamCount, bestValLoss, baseLr, weightDecay) ← match stateMetadata? with
@@ -784,7 +784,7 @@ private def loadCheckpointAt (cfg : moddedGpt.Config) (path : String) (quiet : B
 
 /-- Load all checkpoint tensors and scalars from one resolved snapshot, or a
 legacy flat directory when no CURRENT pointer exists. -/
-def loadCheckpoint (cfg : moddedGpt.Config) (path : String) (quiet : Bool := false) (device : Device := .CPU) :
+def loadCheckpoint (cfg : ModdedGPT.Config) (path : String) (quiet : Bool := false) (device : Device := .CPU) :
     IO (Option (Checkpoint (device := device) cfg)) := do
   try
     let (snapshot, strict) ← resolveCheckpointPath path
@@ -793,7 +793,7 @@ def loadCheckpoint (cfg : moddedGpt.Config) (path : String) (quiet : Bool := fal
     if !quiet then IO.eprintln s!"Failed to load checkpoint from {path}: {e}"
     return none
 
-private def loadCheckpointForResumeAt (cfg : moddedGpt.Config) (path : String) (quiet : Bool)
+private def loadCheckpointForResumeAt (cfg : ModdedGPT.Config) (path : String) (quiet : Bool)
     (strict : Bool) (device : Device := .CPU)
     : IO (Option (Checkpoint (device := device) cfg × Option CheckpointMetadata)) := do
   let rawMetadata? ← loadCheckpointMetadataAt path quiet strict
@@ -824,7 +824,7 @@ private def loadCheckpointForResumeAt (cfg : moddedGpt.Config) (path : String) (
   | some ckpt => return some (ckpt, metadata?)
 
 /-- Pin the snapshot once before reading both training metadata and tensors. -/
-def loadCheckpointForResume (cfg : moddedGpt.Config) (path : String) (quiet : Bool := false) (device : Device := .CPU) :
+def loadCheckpointForResume (cfg : ModdedGPT.Config) (path : String) (quiet : Bool := false) (device : Device := .CPU) :
     IO (Option (Checkpoint (device := device) cfg × Option CheckpointMetadata)) := do
   try
     let (snapshot, strict) ← resolveCheckpointPath path
@@ -836,7 +836,7 @@ def loadCheckpointForResume (cfg : moddedGpt.Config) (path : String) (quiet : Bo
 /-! ## Training Loop -/
 
 /-- Training state for the main loop -/
-structure TrainState (cfg : moddedGpt.Config) where
+structure TrainState (cfg : ModdedGPT.Config) where
   /-- Model parameters -/
   params : ModdedGPTParams (device := device) cfg
   /-- YaRN rotary embeddings -/
@@ -893,7 +893,7 @@ def runValidation (state : TrainState (device := device) cfg) (hp : Hyperparamet
 
 /-- Blocks whose attention has both parameters and gradients, with their Muon
     states; these form the attention parameter groups. -/
-private def attentionEntries (cfg : moddedGpt.Config)
+private def attentionEntries (cfg : ModdedGPT.Config)
     (params grads : ModdedGPTParams (device := device) cfg) (state : DualParamState (device := device) cfg) :
     Array (Fin cfg.nLayer ×
       CausalSelfAttention (device := device) cfg.modelDim cfg.headDim cfg.nHead ×
@@ -912,7 +912,7 @@ private def attentionEntries (cfg : moddedGpt.Config)
     | _, _ => none
 
 /-- Distributed training step with gradient accumulation over micro-batches. -/
-def trainStepDistributedAccum {cfg : moddedGpt.Config} {batch seq : Nat}
+def trainStepDistributedAccum {cfg : ModdedGPT.Config} {batch seq : Nat}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
     (hseq : seq ≤ cfg.maxSeqLen)
@@ -924,14 +924,14 @@ def trainStepDistributedAccum {cfg : moddedGpt.Config} {batch seq : Nat}
   if microBatches.isEmpty then
     return (params, optState, { loss := 0.0, gradNorm := 0.0, tokensProcessed := 0, timeMs := 0.0 })
   let startTime ← IO.monoMsNow
-  let isDistributed ← dist.isInitialized
-  let worldSize ← if isDistributed then dist.getWorldSize else pure 1
+  let isDistributed ← Distributed.isInitialized
+  let worldSize ← if isDistributed then Distributed.getWorldSize else pure 1
   let params ← TensorStruct.makeLeafParams params
   TensorStruct.zeroGrads params
   let microCount := microBatches.size
   let mut totalLoss := 0.0
   for (input, target) in microBatches do
-    let lossT ← moddedGpt.loss params yarn input target hseq true
+    let lossT ← ModdedGPT.loss params yarn input target hseq true
     let scaledLoss := Tensor.divScalar lossT microCount.toFloat
     Tensor.backwardLoss scaledLoss
     totalLoss := totalLoss + Tensor.item lossT
@@ -1087,33 +1087,33 @@ def trainStepDistributedAccum {cfg : moddedGpt.Config} {batch seq : Nat}
 /-! ## Distributed Training -/
 
 /-- Synchronize model parameters across ranks -/
-def syncParameters {cfg : moddedGpt.Config} (params : ModdedGPTParams (device := device) cfg) : IO (ModdedGPTParams (device := device) cfg) := do
-  let isDistributed ← dist.isInitialized
+def syncParameters {cfg : ModdedGPT.Config} (params : ModdedGPTParams (device := device) cfg) : IO (ModdedGPTParams (device := device) cfg) := do
+  let isDistributed ← Distributed.isInitialized
   if isDistributed then
-    let syncedParams ← dist.broadcastParams params
-    dist.barrier
+    let syncedParams ← Distributed.broadcastParams params
+    Distributed.barrier
     TensorStruct.makeLeafParams syncedParams
   else
     TensorStruct.makeLeafParams params
 
 /-- Distributed training state with sampler -/
-structure DistributedTrainState (cfg : moddedGpt.Config) extends TrainState (device := device) cfg where
+structure DistributedTrainState (cfg : ModdedGPT.Config) extends TrainState (device := device) cfg where
   /-- Distributed sampler for data sharding -/
-  sampler : Option dist.DistributedSampler := none
+  sampler : Option Distributed.DistributedSampler := none
   /-- World size -/
   worldSize : Nat := 1
   /-- This rank -/
   rank : Nat := 0
 
 /-- Initialize distributed training state -/
-def DistributedTrainState.init (cfg : moddedGpt.Config) (dataConfig : DataLoader.Config)
+def DistributedTrainState.init (cfg : ModdedGPT.Config) (dataConfig : Data.Loader.Config)
     (device : Device := Device.CPU)
     (lr : Float := 0.023) (weightDecay : Float := 0.0)
     : IO (DistributedTrainState (device := device) cfg) := do
   -- Check distributed status
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let (rank, worldSize) ← if isDistributed then
-      dist.getRankAndWorldSize
+      Distributed.getRankAndWorldSize
     else
       pure (0, 1)
 
@@ -1138,7 +1138,7 @@ def DistributedTrainState.init (cfg : moddedGpt.Config) (dataConfig : DataLoader
 
   -- Create distributed sampler if in distributed mode
   let sampler := if isDistributed then
-      some (dist.DistributedSampler.create {
+      some (Distributed.DistributedSampler.create {
         datasetSize := 1000000  -- Will be updated based on actual data
         rank := rank
         worldSize := worldSize
@@ -1166,7 +1166,7 @@ def DistributedTrainState.init (cfg : moddedGpt.Config) (dataConfig : DataLoader
   }
 
 /-- Distributed training loop with proper gradient sync -/
-def trainLoopDistributed (cfg : moddedGpt.Config) (hp : Hyperparameters)
+def trainLoopDistributed (cfg : ModdedGPT.Config) (hp : Hyperparameters)
     (state : DistributedTrainState (device := device) cfg) (checkpointDir : String := "checkpoints/modded")
     : IO (DistributedTrainState (device := device) cfg) := do
   let totalSteps := hp.numIterations + hp.extensionIterations
@@ -1246,15 +1246,15 @@ def trainLoopDistributed (cfg : moddedGpt.Config) (hp : Hyperparameters)
   return state
 
 /-- Distributed training loop wrapper -/
-def trainDistributed (cfg : moddedGpt.Config) (hp : Hyperparameters)
-    (dataConfig : DataLoader.Config) (device : Device)
+def trainDistributed (cfg : ModdedGPT.Config) (hp : Hyperparameters)
+    (dataConfig : Data.Loader.Config) (device : Device)
     (checkpointDir : String := "checkpoints/modded")
     (resume : Option String := none)
     : IO (DistributedTrainState (device := device) cfg) := do
   -- Check if distributed
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let (rank, worldSize) ← if isDistributed then
-      dist.getRankAndWorldSize
+      Distributed.getRankAndWorldSize
     else
       pure (0, 1)
 
@@ -1360,7 +1360,7 @@ def trainDistributed (cfg : moddedGpt.Config) (hp : Hyperparameters)
 
   -- Barrier to ensure all ranks are ready
   if isDistributed then
-    dist.barrier
+    Distributed.barrier
 
   -- Run distributed training loop
   let finalState ← trainLoopDistributed cfg effectiveHp state checkpointDir
@@ -1377,7 +1377,7 @@ abbrev GPTBatchProvider (batch seq : Nat) :=
     Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU }))
 
 /-- Distributed streaming training state (no shard-backed data generator). -/
-structure StreamTrainState (cfg : moddedGpt.Config) where
+structure StreamTrainState (cfg : ModdedGPT.Config) where
   params : ModdedGPTParams (device := device) cfg
   yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen
   optState : OptimizerState (device := device) cfg
@@ -1399,12 +1399,12 @@ private def logStreamProgress (state : StreamTrainState (device := device) cfg) 
     let lr := getLearningRate state.step hp
     IO.println s!"Step {state.step}: loss={result.loss} lr={lr} batch={hp.deviceBatchSize} seq={hp.maxSeqLen} tok/s={tokensPerSec} time={result.timeMs}ms"
 
-private def initStreamTrainState (cfg : moddedGpt.Config) (device : Device)
+private def initStreamTrainState (cfg : ModdedGPT.Config) (device : Device)
     (lr : Float := 0.023) (weightDecay : Float := 0.0)
     : IO (StreamTrainState (device := device) cfg) := do
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let (rank, worldSize) ← if isDistributed then
-      dist.getRankAndWorldSize
+      Distributed.getRankAndWorldSize
     else
       pure (0, 1)
 
@@ -1437,7 +1437,7 @@ private def collectMicroBatches {batch seq : Nat}
       microBatches := microBatches.push (input, target)
   return microBatches
 
-private def validateWithProvider {cfg : moddedGpt.Config} {batch seq : Nat}
+private def validateWithProvider {cfg : ModdedGPT.Config} {batch seq : Nat}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
     (hseq : seq ≤ cfg.maxSeqLen)
@@ -1456,7 +1456,7 @@ private def validateWithProvider {cfg : moddedGpt.Config} {batch seq : Nat}
     | some (input, target) =>
       let input := input.to device
       let target := target.to device
-      let lossT ← moddedGpt.loss params yarn input target hseq false
+      let lossT ← ModdedGPT.loss params yarn input target hseq false
       totalLoss := totalLoss + Tensor.item lossT
       seen := seen + 1
 
@@ -1472,7 +1472,7 @@ private def checkpointPhase (label : String) (worldSize : Nat) (device : Device)
   let failure? ← try action; pure none catch e => pure (some s!"{e}")
   let failed : Bool ← if worldSize > 1 then do
       let flag := (Tensor.full #[1] (if failure?.isSome then 1.0 else 0.0)).to device
-      let flag ← dist.allReduce flag .max
+      let flag ← Distributed.allReduce flag .max
       pure (decide (Tensor.item (flag.reshape #[]) > 0.0))
     else pure failure?.isSome
   match failed with
@@ -1508,7 +1508,7 @@ private def removeStreamCursorStaging (staging? : Option String) (rank : Nat) : 
     if let some staging := staging? then
       try IO.FS.removeDirAll staging catch _ => pure ()
 
-private def trainLoopDistributedStream (cfg : moddedGpt.Config) (hp : Hyperparameters)
+private def trainLoopDistributedStream (cfg : ModdedGPT.Config) (hp : Hyperparameters)
     (state : StreamTrainState (device := device) cfg)
     (trainProvider : GPTBatchProvider hp.deviceBatchSize hp.maxSeqLen)
     (valProvider? : Option (GPTBatchProvider hp.deviceBatchSize hp.maxSeqLen))
@@ -1611,7 +1611,7 @@ private def trainLoopDistributedStream (cfg : moddedGpt.Config) (hp : Hyperparam
 /-- Train from streaming GPT batch providers instead of parquet shards.
     This keeps the distributed optimizer/checkpoint path unchanged while
     allowing task-mixture token-buffer data feeding. -/
-def trainDistributedWithBatchProvider (cfg : moddedGpt.Config) (hp : Hyperparameters)
+def trainDistributedWithBatchProvider (cfg : ModdedGPT.Config) (hp : Hyperparameters)
     (device : Device)
     (trainProvider : GPTBatchProvider hp.deviceBatchSize hp.maxSeqLen)
     (valProvider? : Option (GPTBatchProvider hp.deviceBatchSize hp.maxSeqLen) := none)
@@ -1621,9 +1621,9 @@ def trainDistributedWithBatchProvider (cfg : moddedGpt.Config) (hp : Hyperparame
     (saveStreamCursor? : Option (String → IO Unit) := none)
     (restoreStreamCursor? : Option (String → IO Unit) := none)
     : IO (StreamTrainState (device := device) cfg) := do
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let (rank, worldSize) ← if isDistributed then
-      dist.getRankAndWorldSize
+      Distributed.getRankAndWorldSize
     else
       pure (0, 1)
 
@@ -1719,7 +1719,7 @@ def trainDistributedWithBatchProvider (cfg : moddedGpt.Config) (hp : Hyperparame
   validateGradAccumConfig effectiveHp worldSize
 
   if isDistributed then
-    dist.barrier
+    Distributed.barrier
 
   -- The providers emit batches of the requested shape.
   if effectiveHp.deviceBatchSize != hp.deviceBatchSize || effectiveHp.maxSeqLen != hp.maxSeqLen then
@@ -1735,4 +1735,4 @@ def trainDistributedWithBatchProvider (cfg : moddedGpt.Config) (hp : Hyperparame
 
   return finalState
 
-end torch.ModdedTrain
+end Examples.NanoChat.ModdedTrain

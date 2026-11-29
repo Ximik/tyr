@@ -1,8 +1,9 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Lib.Module.RMSNorm
 import LeanTest
+open Tyr.Module
 
-open torch
+open Tyr
 
 @[test] def testTypedAttentionValuesAndMetadata : IO Unit := do
   let σ : StaticSpec := ⟨#[1, 1, 2, 2], .Float64, .CPU⟩

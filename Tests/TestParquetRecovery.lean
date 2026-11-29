@@ -1,7 +1,7 @@
 import LeanTest
 import Tyr.Core.FFI.Parquet
 
-open torch.Data.Parquet
+open Tyr.Data.Parquet
 
 namespace Tests.TestParquetRecovery
 

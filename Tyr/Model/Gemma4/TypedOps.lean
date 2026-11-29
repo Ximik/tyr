@@ -1,7 +1,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Gemma4
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
@@ -42,4 +42,4 @@ def avgPool2d {b c h w : Nat} (x : Tensor { device := device, shape := #[b, c, h
     Tensor { device := device, shape := #[b, c, h / pool, w / pool], dtype := dtype } :=
   Tensor.ofRaw! (RawTensor.avgPool2d x.raw #[pool, pool] #[pool, pool] #[0, 0])
 
-end torch.gemma4
+end Tyr.Gemma4

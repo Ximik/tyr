@@ -12,10 +12,10 @@ import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.Torch
 import Tyr.Core.Typed
 
-namespace torch.Model
+namespace Tyr.Inference
 
 variable {device : Device}
-open torch
+open Tyr
 
 /-! ## Sampling Strategy -/
 
@@ -83,4 +83,4 @@ def applyFinishedEos {n : Nat}
     (Tensor.fullInt #[n] (Int64.ofNat eosToken.toNat)).to tokens.device
   Tensor.whereSelect finished eos tokens
 
-end torch.Model
+end Tyr.Inference

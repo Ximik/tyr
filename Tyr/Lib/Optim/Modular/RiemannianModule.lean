@@ -4,12 +4,12 @@ import Tyr.Lib.Optim.Modular.Manifold
 import Tyr.Lib.Module.Linear
 import Tyr.Lib.Optim.Manifolds.Embedded
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch
+open Tyr
 
 variable {device : Device}
-open Tyr.Lib.Optim.Manifolds
+open Tyr.Optim.Manifolds
 
 /-- Local linearization data for one module at one forward point. -/
 structure LocalLinearization (inDim paramDim outDim : Nat) where
@@ -174,7 +174,7 @@ def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim o
   pure (m', LPrev, lambdaPrev, stats)
 
 instance linearRiemannianModule (inDim outDim : Nat) :
-    RiemannianModule (torch.Linear inDim outDim .Float32 device) inDim outDim device where
+    RiemannianModule (Tyr.Module.Linear inDim outDim .Float32 device) inDim outDim device where
   paramDim := outDim * inDim + outDim
   Tape := AmbientVector (device := device) inDim
   forwardWithTape lin x :=
@@ -285,4 +285,4 @@ def sequentialBackwardMetricStep
     RiemannianModule.backwardLeafStep (device := device) net.first tape₁ midFactor midCotangent lr
   pure ({ first := first', second := second' }, inFactor, inCotangent, #[stats₁, stats₂])
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

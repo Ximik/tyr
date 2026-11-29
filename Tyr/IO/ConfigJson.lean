@@ -7,7 +7,7 @@
 -/
 import Lean.Data.Json
 
-namespace torch.ConfigJson
+namespace Tyr.ConfigJson
 
 open Lean
 
@@ -63,4 +63,4 @@ def requireEq {α : Type} [FromJson α] [BEq α] [ToString α] (j : Json) (key :
     unless value == expected do
       throw s!"unsupported '{key}' = {value}; this model implements {expected}"
 
-end torch.ConfigJson
+end Tyr.ConfigJson

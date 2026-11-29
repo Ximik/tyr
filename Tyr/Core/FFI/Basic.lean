@@ -27,7 +27,7 @@ Typed numerical operations live in `Tyr.Core.Typed.Ops`; native adapters live in
 `Tyr.Core.FFI.RawTensor`. Public numerical APIs use indexed `Tensor` values.
 -/
 
-namespace torch
+namespace Tyr
 
 namespace RawTensor
 
@@ -163,4 +163,4 @@ instance {σ : StaticSpec} : Repr (Tensor σ) where
 
 end Tensor
 
-end torch
+end Tyr

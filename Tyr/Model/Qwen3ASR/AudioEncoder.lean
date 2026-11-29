@@ -14,18 +14,19 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Module.LayerNorm
 import Tyr.Model.Qwen3ASR.Config
 import Tyr.Lib.Module.Init
+open Tyr.Module
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device} {dtype featureDType : DType}
 variable [DType.RealFloating dtype]
-open torch.Model
+open Tyr.Module
 
 private def initWeight (shape : Shape) (fanIn : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
-  Model.initWeight (device := device) shape fanIn dtype
+  Module.initWeight (device := device) shape fanIn dtype
 
 private def initBias (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
-  Model.initBias (device := device) shape dtype
+  Module.initBias (device := device) shape dtype
 
 private def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LayerNorm (device := device) dim dtype) := do
   let support ← dtype.acquireConstantSupport device
@@ -615,4 +616,4 @@ def forward {batch frames : Nat}
 
 end AudioEncoder
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

@@ -15,8 +15,8 @@ Tyr has three cooperating serialization subsystems, each aimed at a different jo
   plus mirrored Adam-style optimizer state — for resume. Use this for Tyr's own
   training checkpoints, not for HF interop.
 
-Everything below lives in three namespaces: `torch.safetensors`, `torch.Hub`, and
-`torch.checkpoint`.
+Everything below lives in three namespaces: `Tyr.SafeTensors`, `Tyr.Hub`, and
+`Tyr.Checkpoint`.
 
 ## Architecture and main abstractions
 
@@ -108,7 +108,7 @@ pinned revision, converts it and regenerates the record.
 
 ### HuggingFace Hub resolution
 
-`Tyr/IO/Hub.lean` (namespace `torch.Hub`) is deliberately small and depends only on
+`Tyr/IO/Hub.lean` (namespace `Tyr.Hub`) is deliberately small and depends only on
 `Lean.Data.Json` and an external `curl` binary — no `Tyr.Core.Torch` import. The flow:
 
 ```lean
@@ -151,7 +151,7 @@ returns the config and model as a dependent pair.
 
 ### Training checkpoints
 
-`Tyr/IO/Checkpoint.lean` (namespace `torch.checkpoint`) is model-agnostic
+`Tyr/IO/Checkpoint.lean` (namespace `Tyr.Checkpoint`) is model-agnostic
 persistence over the `TensorStruct` class (see
 [TensorStruct](core/tensorstruct.md)):
 
@@ -220,7 +220,7 @@ SafeTensors export.
 
 ## Key APIs
 
-### SafeTensors schema (`torch.safetensors`, `Tyr/IO/SafeTensors/Schema.lean`)
+### SafeTensors schema (`Tyr.SafeTensors`, `Tyr/IO/SafeTensors/Schema.lean`)
 
 | API | Signature | Notes |
 | --- | --- | --- |
@@ -228,7 +228,7 @@ SafeTensors export.
 | `Schema.find?` | `Schema → String → Option TensorSchema` | exact-name lookup |
 | `TensorSchema.toSpec` | `TensorSchema → TensorSpec` | shape + dtype |
 
-### Hub (`torch.Hub`, `Tyr/IO/Hub.lean`)
+### Hub (`Tyr.Hub`, `Tyr/IO/Hub.lean`)
 
 | API | Signature | Notes |
 | --- | --- | --- |
@@ -239,7 +239,7 @@ SafeTensors export.
 | `ensureModelWeights` / `ensureTokenizerFiles` | `... → IO Unit` | explicit download steps |
 | `loadModelFromPretrained` | see signature above | generic `from_pretrained` |
 
-### Checkpoint (`torch.checkpoint`, `Tyr/IO/Checkpoint.lean`)
+### Checkpoint (`Tyr.Checkpoint`, `Tyr/IO/Checkpoint.lean`)
 
 | API | Signature | Notes |
 | --- | --- | --- |
@@ -261,7 +261,7 @@ Reconstructed example (from `Tests/TestSafeTensorsRecord.lean`):
 ```lean
 import Tests.SafeTensorsRecords.Single
 
-open torch
+open Tyr
 
 def demo : IO Unit := do
   let src ← safetensors.Source.open "Tests/fixtures/safetensors/single.safetensors"
@@ -294,7 +294,7 @@ def Qwen35ForCausalLM.loadFromPretrained
 Combined Adam checkpoint example:
 
 ```lean
-open torch.checkpoint
+open Tyr.Checkpoint
 
 -- Publish the model and optimizer at the same training step.
 saveTrainingCheckpoint finalParams optState.mu optState.nu {

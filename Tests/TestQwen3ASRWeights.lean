@@ -2,7 +2,7 @@ import Tyr.Model.Qwen3ASR.Weights
 import Tests.Assertions
 import LeanTest
 
-open torch torch.qwen3asr
+open Tyr Tyr.Qwen3ASR
 
 namespace Tests.Qwen3ASRWeights
 

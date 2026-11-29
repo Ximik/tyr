@@ -19,11 +19,11 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Lib.Distributed
 
-namespace torch.Eval.CORE
+namespace Examples.NanoChat.Eval.CORE
 
 variable {device : Device}
 
-open torch
+open Tyr
 
 /-- Evaluation models preserve the supplied batch and sequence dimensions and
 expose their actual vocabulary size in the result type. -/
@@ -446,10 +446,10 @@ def evaluateTask {vocab : Nat}
   if examples.isEmpty then return 0.0
 
   -- Get distributed info
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let useDistributed := config.parallelAcrossRanks && isDistributed
   let (rank, worldSize) ← if useDistributed
-    then dist.getRankAndWorldSize
+    then Distributed.getRankAndWorldSize
     else pure (0, 1)
 
   let mut numCorrect : Nat := 0
@@ -470,12 +470,12 @@ def evaluateTask {vocab : Nat}
 
   -- Aggregate across ranks if distributed
   if useDistributed && worldSize > 1 then
-    dist.barrier
+    Distributed.barrier
     -- Read reduced counter values while preserving the local inputs.
     let correctTensor := Tensor.fromInt64Array #[numCorrect.toInt64]
     let totalTensor := Tensor.fromInt64Array #[numTotal.toInt64]
-    let correctTensor ← dist.allReduce correctTensor .sum
-    let totalTensor ← dist.allReduce totalTensor .sum
+    let correctTensor ← Distributed.allReduce correctTensor .sum
+    let totalTensor ← Distributed.allReduce totalTensor .sum
     numCorrect := (Tensor.itemInt (correctTensor.reshape #[])).toInt.toNat
     numTotal := (Tensor.itemInt (totalTensor.reshape #[])).toInt.toNat
 
@@ -508,4 +508,4 @@ def computeCOREScore (taskAccuracies : Array (String × Float)) : Float :=
     let sum := taskAccuracies.foldl (fun acc (_, acc') => acc + acc') 0.0
     sum / taskAccuracies.size.toFloat
 
-end torch.Eval.CORE
+end Examples.NanoChat.Eval.CORE

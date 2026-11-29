@@ -1,6 +1,6 @@
 import Tyr.Core.Typed.Ops
 
-open torch
+open Tyr
 
 namespace Tests.TestDTypeWitness
 

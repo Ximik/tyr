@@ -10,7 +10,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch
+namespace Tyr.Attention
 
 variable {device : Device}
 /-- Attention projections with `num_kv_heads` key/value heads, each shared by
@@ -313,4 +313,4 @@ def forwardMasked {batch seq hidden_size num_heads num_kv_heads half : Nat}
 
 end GroupedQueryAttention
 
-end torch
+end Tyr.Attention

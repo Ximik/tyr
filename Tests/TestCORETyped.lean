@@ -2,7 +2,7 @@ import Examples.NanoChat.Eval.CORE
 import LeanTest
 
 namespace Tests.CORETyped
-open torch torch.Eval.CORE
+open Tyr Examples.NanoChat.Eval.CORE
 
 private def zeroTokenizer (s : String) : Array UInt64 := Array.replicate s.length 0
 private def sevenTokenModel : ModelRunner (device := .CPU) 7 := fun {batch seq} _ =>

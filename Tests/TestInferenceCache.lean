@@ -5,8 +5,8 @@ import Tests.Devices
 
 namespace Tests.InferenceCache
 
-open torch
-open torch.Generator.KVCache
+open Tyr
+open Tyr.Inference.Generator.KVCache
 
 private def values {σ : StaticSpec} (t : Tensor σ) : IO (Array UInt64) :=
   Tensor.toUInt64Array t.toInt64
@@ -26,7 +26,7 @@ private def rejected (action : IO α) (label : String) : IO Unit := do
 
 @[test] def testInferenceCloneChecksMetadataAndOwnsStorage : IO Unit := do
   let src := Tensor.full #[2] 3
-  let copy ← data.cloneInferenceIO src
+  let copy ← Data.cloneInferenceIO src
   let copy ← Tensor.copyInto copy (Tensor.full #[2] 7)
   LeanTest.assertEqual (← src.toFloatArray) #[3, 3]
     "Writing an inference clone must not mutate its source"

@@ -5,7 +5,7 @@
 -/
 import Std.Data.HashMap
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- A BPE merge rule: left + right → result -/
 structure MergeRule where
@@ -41,4 +41,4 @@ def BPETokenizer.isSpecialToken (tok : BPETokenizer) (id : UInt32) : Bool :=
 def BPETokenizer.getTokenBytes (tok : BPETokenizer) (id : UInt32) : Option ByteArray :=
   tok.idToBytes[id.toNat]?
 
-end tokenizer
+end Tyr.Tokenizer

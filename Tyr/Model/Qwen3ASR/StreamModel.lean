@@ -6,7 +6,7 @@ import Tyr.Lib.Inference.StreamingConsensus
 import Tyr.Model.SileroVAD.VADProvider
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -18,8 +18,8 @@ structure StreamModel where
   device : Device
   dtype : RealFloatingDType
   model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg
-  tok : tokenizer.ByteLevelBPETokenizer
-  preprocessor : audio.LogMelConfig
+  tok : Tyr.Tokenizer.ByteLevelBPETokenizer
+  preprocessor : Audio.LogMelConfig
   /-- The preprocessor produces as many mel bins as the audio encoder consumes; checked on load. -/
   melBinsMatch : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins
   modelDir : String
@@ -34,8 +34,8 @@ structure StreamSession (cfg : Qwen3ASRConfig) (dtype : DType := .Float32) where
   asrState : ASRStreamingState := {}
   context : String := ""
   language : Option String := none
-  textConsensus : Tyr.Text.ConsensusState := {}
-  sileroVAD : Option Tyr.Text.SileroProvider := none
+  textConsensus : Tyr.Inference.ConsensusState := {}
+  sileroVAD : Option Tyr.SileroVAD.SileroProvider := none
   decodeCache : Option (StreamingDecodeCache (device := device) (dtype := dtype) cfg) := none
   promptCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none
   encoderCachedFrames : Nat := 0
@@ -57,15 +57,15 @@ def loadFromPretrained
     (device : Device)
     (revision : String := "main")
     (cacheDir : String := Hub.defaultCacheDir) : IO StreamModel := do
-  let modelDir ← hub.resolvePretrainedDir source {
+  let modelDir ← Pretrained.resolvePretrainedDir source {
     revision := revision
     cacheDir := cacheDir
     includeTokenizer := true
     includePreprocessor := true
   }
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
-  let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
-  let preprocessor ← audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
+  let preprocessor ← Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
   let ⟨melBinsMatch⟩ ← if h : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then
       pure (PLift.up h)
     else throw (IO.userError s!"Qwen3-ASR preprocessor feature_size {preprocessor.featureSize} does not match num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}")
@@ -88,7 +88,7 @@ def newSession
     : IO (StreamSession (device := m.device) (dtype := m.dtype.val) m.cfg) := do
   if chunkSec <= 0.0 || hopSec <= 0.0 then
     throw <| IO.userError "chunkSec and hopSec must be > 0"
-  let cCfg : Tyr.Text.ConsensusConfig := {
+  let cCfg : Tyr.Inference.ConsensusConfig := {
     historyWindows := historyWindows
     confirmWindows := confirmWindows
     rollbackTokens := rollbackTokens
@@ -101,7 +101,7 @@ def newSession
       if p.isEmpty then
         pure none
       else
-        pure (some (← Tyr.Text.initSileroProvider p))
+        pure (some (← Tyr.SileroVAD.initSileroProvider p))
     | none => pure none
   let asrState ← initStreamingState
     m.cfg.supportLanguages
@@ -132,10 +132,10 @@ def pushAudio
     (maxNewTokens : Nat := 128)
     : IO ((StreamSession (device := m.device) (dtype := m.dtype.val) m.cfg) × StreamStepOutput) := do
   let mut s' := s
-  let vadSignal : Tyr.Text.VADSignal ←
+  let vadSignal : Tyr.SileroVAD.VADSignal ←
     match s'.sileroVAD with
     | some p =>
-      let (p', sig) ← Tyr.Text.stepSileroProvider p pcm16k
+      let (p', sig) ← Tyr.SileroVAD.stepSileroProvider p pcm16k
       s' := { s' with sileroVAD := some p' }
       pure sig
     | none =>
@@ -156,9 +156,9 @@ def pushAudio
   if decodedSteps == 0 then
     pure (s', { didDecode := false, stableAppend := "", unstableText := "", fullText := "", mode := "streaming_step" })
   else
-    let ids := tokenizer.ByteLevelBPETokenizer.encodeText m.tok asrNext.text
-    let (cs', delta) := Tyr.Text.updateWithSignals
-      s'.textConsensus ids vadSignal.speechActive vadSignal.boundary (tokenizer.ByteLevelBPETokenizer.decodeText m.tok)
+    let ids := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText m.tok asrNext.text
+    let (cs', delta) := Tyr.Inference.updateWithSignals
+      s'.textConsensus ids vadSignal.speechActive vadSignal.boundary (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText m.tok)
     let decodedSamples := decodedSteps * asrNext.stepSizeSamples
     let s'' := {
       s' with
@@ -192,9 +192,9 @@ def flush
   if asrNext.chunkId == beforeChunkId then
     pure (s1, { didDecode := false, stableAppend := "", unstableText := "", fullText := "", mode := "streaming_step" })
   else
-    let ids := tokenizer.ByteLevelBPETokenizer.encodeText m.tok asrNext.text
-    let (cs', delta) := Tyr.Text.updateWithSignals
-      s1.textConsensus ids false true (tokenizer.ByteLevelBPETokenizer.decodeText m.tok)
+    let ids := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText m.tok asrNext.text
+    let (cs', delta) := Tyr.Inference.updateWithSignals
+      s1.textConsensus ids false true (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText m.tok)
     let s' := {
       s1 with
       textConsensus := cs'
@@ -208,4 +208,4 @@ def flush
       mode := "streaming_step"
     })
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

@@ -27,7 +27,7 @@
 -/
 import Tyr.Core.Typed.Neural
 
-namespace torch.laguna.nvfp4
+namespace Tyr.Laguna.NVFP4
 
 variable {device : Device}
 /-- E2M1 magnitude table indexed by the low 3 bits of a nibble. -/
@@ -121,4 +121,4 @@ def dequantBank {ps ss gs : Shape} {pd sd gd : DType}
     (packed.reshape #[numExperts, outFeatures, inFeatures / 2] (by subst hp; simp))
     (scales.reshape #[numExperts, outFeatures, inFeatures / 16] (by subst hs; simp)) globalB
 
-end torch.laguna.nvfp4
+end Tyr.Laguna.NVFP4

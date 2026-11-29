@@ -8,10 +8,10 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Qwen35
 import Tyr.Model.Qwen35.VLConfig
 
-namespace torch.qwen35.media
+namespace Tyr.Qwen35.Media
 
-open torch
-open torch.qwen35
+open Tyr
+open Tyr.Qwen35
 
 private def parsePatchified {patchDim : Nat} (dyn : RawTensor) : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, patchDim], dtype := .Float32 })) := do
   let shp := RawTensor.runtimeShape dyn
@@ -51,4 +51,4 @@ def loadVideoPatches
     frameStride
   parsePatchified (patchDim := VisionConfig.patchDim cfg.vision_config) dyn
 
-end torch.qwen35.media
+end Tyr.Qwen35.Media
