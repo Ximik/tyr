@@ -193,8 +193,10 @@ def loss {cfg : Config} {batch seq : Nat}
   let logits ← forward params idx training
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logits_flat := logits.reshape #[batch * seq, cfg.vocab_size]
-  let targets_flat := targets.reshape #[batch * seq]
-  IO.ofExcept (Tyr.Tensor.crossEntropy? logits_flat targets_flat)
+  let targets_flat ← IO.ofExcept (Tyr.Indices.ofTensor? (targets.reshape #[batch * seq]) cfg.vocab_size)
+  let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
+    throw (IO.userError "cross entropy over an empty batch")
+  pure (Tyr.Tensor.crossEntropy logits_flat targets_flat rows)
 
 /-- Generate tokens autoregressively from the model
     Takes initial context and generates maxNewTokens more tokens -/

@@ -1633,7 +1633,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
         pure ⟨modelCfg.vocabSize, logits⟩
 
     let lossFn : {batch seq vocab : Nat} → Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := trainDevice } →
-        Tensor { shape := #[batch, seq], dtype := .Int64, device := trainDevice } → Tensor { shape := #[batch, seq], dtype := .Float32, device := trainDevice } → Tensor { shape := #[], dtype := .Float32, device := trainDevice } :=
+        Indices #[batch, seq] vocab trainDevice → Tensor { shape := #[batch, seq], dtype := .Float32, device := trainDevice } → Tensor { shape := #[], dtype := .Float32, device := trainDevice } :=
       fun logits targets mask => maskedCrossEntropy logits targets mask
 
     -- Initialize AdamW optimizer
@@ -1817,7 +1817,8 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
       -- Compute per-token cross-entropy (NLL)
       let logitsFlat := logits.reshape #[256, modelCfg.vocabSize]
       let targetFlat := (target.to trainDevice).reshape #[256]
-      let nllFlat ← IO.ofExcept (Tensor.crossEntropyNone? logitsFlat targetFlat)
+      let targetFlat ← IO.ofExcept (Indices.ofTensor? targetFlat modelCfg.vocabSize)
+      let nllFlat := Tensor.crossEntropyNone logitsFlat targetFlat
       return nllFlat.reshape #[1, 256]
 
     -- Load GSM8K prompts from HuggingFace

@@ -16,6 +16,7 @@
   Architecture: 11 layers, 6 heads, 128 head_dim, 768 model_dim
 -/
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
@@ -583,7 +584,10 @@ def loss {cfg : Config} {batch seq : Nat}
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logitsFlat := Tensor.reshape logits #[batch * seq, cfg.vocabSize]
   let targetsFlat := Tensor.reshape targets #[batch * seq]
-  IO.ofExcept (Tensor.crossEntropy? logitsFlat targetsFlat)
+  let targetsFlat ← IO.ofExcept (Indices.ofTensor? targetsFlat cfg.vocabSize)
+  let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
+    throw (IO.userError "cross entropy over an empty batch")
+  pure (Tensor.crossEntropy logitsFlat targetsFlat rows)
 
 
 /-! Device transfers are type-directed across every model leaf. -/
