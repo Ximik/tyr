@@ -126,7 +126,7 @@ instance tensorStructEuclidean [s : TensorStruct Î±] [Tyr.FloatingTensorStruct Î
   -- Inner product: sum of all element-wise products across tensors
   inner a b :=
     let product := Tyr.FloatingTensorStruct.zipWith (fun a b => Tyr.Tensor.mul a b) a b
-    TensorStruct.fold (fun t acc => acc + Tyr.Tensor.item (Tyr.Tensor.sumAll t)) 0.0 product
+    Tyr.FloatingTensorStruct.fold (fun t acc => acc + Tyr.Tensor.item (Tyr.Tensor.sumAll t)) 0.0 product
 
 /-- Gradient descent step using exponential map / retraction.
     For Euclidean spaces: x' = x - lr * grad
