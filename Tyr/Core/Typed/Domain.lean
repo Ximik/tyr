@@ -51,4 +51,12 @@ instance {dtype : DType} [h : RealFloating dtype] : Mean dtype := by
   constructor
   cases dtype <;> first | rfl | cases h.valid
 
+instance {dtype : DType} [h : RealFloating dtype] : Ordered dtype.sumResult := by
+  constructor
+  cases dtype <;> first | rfl | cases h.valid
+
+instance {dtype : DType} [h : FloatingOrComplex dtype] : Ordered dtype.realResult.sumResult := by
+  constructor
+  cases dtype <;> first | rfl | cases h.valid
+
 end Tyr.DType
