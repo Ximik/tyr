@@ -46,7 +46,9 @@ private def alignDType {shape : Shape} {device : Device}
   let left := source.packDType
   let right := source.packDType
   let aligned ← IO.ofExcept (alignDType left right)
-  LeanTest.assertEqual (← (Tensor.mm! left.2 aligned).toFloatArray) #[7, 10, 15, 22]
+  let floating ← IO.ofExcept (DType.realFloating? left.1)
+  have := floating.down
+  LeanTest.assertEqual (← (Tensor.mm left.2 aligned).toFloatArray) #[7, 10, 15, 22]
   let different := (source.castDType .BFloat16).packDType
   LeanTest.assertTrue (left.sameDType? different).toOption.isNone
   LeanTest.assertTrue (left.atDType? .Int64).toOption.isNone

@@ -193,7 +193,7 @@ def loss {cfg : Config} {batch seq : Nat}
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logits_flat := logits.reshape #[batch * seq, cfg.vocab_size]
   let targets_flat := targets.reshape #[batch * seq]
-  pure (Tyr.Tensor.crossEntropy! logits_flat targets_flat)
+  IO.ofExcept (Tyr.Tensor.crossEntropy? logits_flat targets_flat)
 
 /-- Generate tokens autoregressively from the model
     Takes initial context and generates maxNewTokens more tokens -/

@@ -60,7 +60,7 @@ private def reflectFrame (frames : Nat) (i : Int) : Nat :=
 private def reflectPadFrames {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) (pad : Nat) :
     Tensor { shape := #[batch, channels, frames + 2 * pad], dtype := dtype.val, device := device } :=
-  let column (i : Int) := Tensor.packShape (Tensor.slice! x 2 (reflectFrame frames i) 1)
+  let column (i : Int) := Tensor.packShape (Tensor.slice x 2 (reflectFrame frames i) 1)
   let left := (Array.range pad).map fun j => column (((pad - j : Nat) : Int))
   let right := (Array.range pad).map fun j => column ((frames + j : Nat) : Int)
   Tensor.catMany! (left.push (Tensor.packShape x) ++ right) 2 #[batch, channels, frames + 2 * pad]

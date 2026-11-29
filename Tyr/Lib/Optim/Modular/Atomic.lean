@@ -32,7 +32,7 @@ Input sensitivity ν = ||W||_σ since ||Wx||₂ ≤ ||W||_σ ||x||₂.
 instance (in_dim out_dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
     NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
   norm m :=
-    let weightNorm := Tensor.spectralNorm! m.weight
+    let weightNorm := Tensor.spectralNorm m.weight
     match m.bias with
     | some b => max weightNorm (Tensor.l2Norm b)
     | none => weightNorm
@@ -43,12 +43,12 @@ instance (in_dim out_dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComp
     | some b => weightDual + Tensor.l2Norm b
     | none => weightDual
 
-  nu m := Tensor.spectralNorm! m.weight
+  nu m := Tensor.spectralNorm m.weight
 
   mu _ := 1.0  -- For well-normed modules
 
   normalize m :=
-    let σ := Tensor.spectralNorm! m.weight
+    let σ := Tensor.spectralNorm m.weight
     if σ == 0.0 then m else
     let normalizedWeight := Tensor.mulScalar m.weight (1.0 / σ)
     match m.bias with
@@ -153,26 +153,26 @@ def forward {vocabSize dim batch seq : Nat}
 end Embedding
 
 instance (vocabSize dim : Nat) [DType.FloatingOrComplex dtype] : NormedModule (Embedding vocabSize dim dtype device) where
-  norm m := Tyr.Tensor.maxRowNorm! m.weight
+  norm m := Tyr.Tensor.maxRowNorm m.weight
 
   dualNorm m :=
     -- Sum of row norms
     let norms := Tyr.Tensor.rowNorms m.weight
-    Tyr.Tensor.item! (Tyr.Tensor.sumAll norms)
+    Tyr.Tensor.item (Tyr.Tensor.sumAll norms)
 
-  nu m := Tyr.Tensor.maxRowNorm! m.weight
+  nu m := Tyr.Tensor.maxRowNorm m.weight
 
   mu _ := 1.0
 
   normalize m :=
-    let n := Tyr.Tensor.maxRowNorm! m.weight
+    let n := Tyr.Tensor.maxRowNorm m.weight
     if n == 0.0 then m else
     { weight := Tyr.Tensor.mulScalar m.weight (1.0 / n) }
 
   normalizeDual m :=
     -- Compute dual norm inline to avoid recursion
     let norms := Tyr.Tensor.rowNorms m.weight
-    let n := Tyr.Tensor.item! (Tyr.Tensor.sumAll norms)
+    let n := Tyr.Tensor.item (Tyr.Tensor.sumAll norms)
     if n == 0.0 then m else
     { weight := Tyr.Tensor.mulScalar m.weight (1.0 / n) }
 

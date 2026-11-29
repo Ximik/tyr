@@ -165,14 +165,15 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
   let expertIds ← indices.toUInt64Array
   let scales ← weights.toFloatArray
   for ht : token in [:2] do
-    let row := x.slice! 0 token 1
+    let row := x.slice 0 token 1 (_bounds := by have := ht.upper; simp at this ⊢; omega)
     let mut sum := Tensor.zeros #[1, 4]
     for slot in [:2] do
       let e := expertIds[token * 2 + slot]!.toNat
-      let gu := (gate.slice! 0 e 1).reshape #[12, 4]
-      let g := Tensor.linear row (gu.slice! 0 0 6)
-      let u := Tensor.linear row (gu.slice! 0 6 6)
-      let dw := (down.slice! 0 e 1).reshape #[4, 6]
+      let ⟨he⟩ ← if h : e < 3 then pure (PLift.up h) else throw (IO.userError s!"expert id {e} out of range")
+      let gu := (gate.slice 0 e 1 (_bounds := by simp; omega)).reshape #[12, 4]
+      let g := Tensor.linear row (gu.slice 0 0 6)
+      let u := Tensor.linear row (gu.slice 0 6 6)
+      let dw := (down.slice 0 e 1 (_bounds := by simp; omega)).reshape #[4, 6]
       sum := Tensor.add sum (Tensor.mulScalar
         (Tensor.linear (Tensor.mul (Tensor.gelu g) u) dw) scales[token * 2 + slot]!)
     expected := Tensor.sliceScatter expected 0 token sum

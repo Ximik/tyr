@@ -77,20 +77,20 @@ def MaskedDiffusionSchedule.addMasks {num_timesteps batch seq : Nat}
 
 /-- Compute masked cross-entropy loss.
     Only computes loss on positions that were masked (x_t == mask_token_id).
-    Returns the mean loss over masked positions.
+    Returns the mean loss over masked positions; fails on a target outside the vocabulary.
 -/
 def maskedCrossEntropyLoss {batch seq vocab : Nat}
     (logits : Activation #[batch, seq, vocab])   -- Model output logits
     (targets : Tokens #[batch, seq])          -- Original clean tokens (x_0)
     (x_t : Tokens #[batch, seq])              -- Masked input tokens
     (mask_token_id : UInt64)
-    : Activation #[] :=
+    : Except String (Activation #[]) := do
   -- Flatten for cross-entropy
   let logitsFlat := Tensor.reshape logits #[batch * seq, vocab]
   let targetsFlat := Tensor.reshape targets #[batch * seq]
 
   -- Compute per-token loss (reduction=none)
-  let lossPerToken := Tensor.crossEntropyNone! logitsFlat targetsFlat
+  let lossPerToken ← Tensor.crossEntropyNone? logitsFlat targetsFlat
 
   -- Get mask of which positions were masked
   let mask := Tensor.eqScalar x_t mask_token_id.toInt64  -- [batch, seq]
@@ -105,6 +105,6 @@ def maskedCrossEntropyLoss {batch seq vocab : Nat}
   -- Return mean (total / count)
   -- Add small epsilon to avoid division by zero
   let numMaskedSafe := numMasked + (1e-8 : Float)
-  totalLoss / numMaskedSafe
+  pure (totalLoss / numMaskedSafe)
 
 end Examples.Diffusion

@@ -595,21 +595,16 @@ def grad {σ : StaticSpec} [TensorStruct α]
     throw (IO.userError "TensorStruct.grad: unexpected gradient leaves")
   pure result
 
-/-- Pure first derivatives of a scalar-valued function over a tensor tree.
+/-- Pure first derivatives of a scalar-valued function over a tensor tree with
+    floating leaves, the only dtypes that take gradients.
     Fresh differentiation variables live entirely inside the native callback;
     only detached gradients escape. Identical input values in different leaves
     remain independent variables. No parameter gradient buffers are mutated. -/
-def functionalGrad! {device : Device} [TensorStruct α]
+def functionalGrad {device : Device} [TensorStruct α] [FloatingTensorStruct α]
     (f : α → Tensor { shape := #[], dtype := .Float32, device })
     (inputs : α) : α :=
   withRawLeaves inputs (RawTensor.functionalGrad! (rawLeaves inputs)
     (fun leaves => (f (withRawLeaves inputs leaves)).raw))
-
-/-- `functionalGrad!` over floating leaves, the only dtypes that take gradients. -/
-def functionalGrad {device : Device} [TensorStruct α] [FloatingTensorStruct α]
-    (f : α → Tensor { shape := #[], dtype := .Float32, device })
-    (inputs : α) : α :=
-  functionalGrad! f inputs
 
 /-- Apply a scalar multiplication to all tensors -/
 def scale [FloatingTensorStruct α] (model : α) (s : Float) : α :=

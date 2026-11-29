@@ -929,6 +929,12 @@ lean_object* lean_torch_cross_entropy_none(b_lean_obj_arg logits, b_lean_obj_arg
   return giveTensor(result_);
 }
 
+lean_object* lean_torch_cross_entropy_none_try(b_lean_obj_arg logits, b_lean_obj_arg targets) {
+  return tyr::tryCall("crossEntropyNone", [&] {
+    return lean_torch_cross_entropy_none(logits, targets);
+  });
+}
+
 lean_object *lean_torch_to_string(b_lean_obj_arg t) {
   auto tensor = borrowTensor(t);
   std::ostringstream stream;
@@ -1871,6 +1877,12 @@ lean_object* lean_torch_cross_entropy_2d(
   auto targets_ = borrowTensor(targets);
   auto result_ = torch::nn::functional::cross_entropy(logits_, targets_);
   return giveTensor(result_);
+}
+
+lean_object* lean_torch_cross_entropy_2d_try(b_lean_obj_arg logits, b_lean_obj_arg targets) {
+  return tyr::tryCall("crossEntropy", [&] {
+    return lean_torch_cross_entropy_2d(logits, targets);
+  });
 }
 
 // Scaled dot-product attention for 4D tensors

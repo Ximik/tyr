@@ -499,7 +499,8 @@ private def runGenerateCheck (device : Device) : IO Unit := do
   check (r1.1 == 11) s!"(c) [{lbl}] budget termination: outSeq={r1.1} == 11"
 
   -- 2) Forced EOS: first greedy token of run 1 as EOS → stops after 1 token.
-  let firstCol : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice! r1.2 1 5 1
+  let ⟨hLen⟩ ← if h : 6 ≤ r1.1 then pure (PLift.up h) else throw (IO.userError s!"generated {r1.1} tokens, expected at least 6")
+  let firstCol : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice r1.2 1 5 1 (_bounds := by simp; omega)
   let toks ← Tensor.toUInt64Array (firstCol)
   let t0 := toks.getD 0 0
   let r2 ← model.generate lagunaTiny ids 6 .greedy #[t0.toUInt32]
@@ -541,7 +542,8 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
     let session ← model.model.initCacheSession (batch := 1) cfg 20 device
     let capacities := session.capacities
     check (capacities == #[20, 8, 8, 8]) s!"(d) [{lbl}] sliding caches allocate only one window"
-    let promptLenIds : Tensor { shape := #[1, promptLen], dtype := .Int64, device := device } := Tensor.slice! ids 1 0 promptLen
+    let promptLenIds : Tensor { shape := #[1, promptLen], dtype := .Int64, device := device } :=
+      Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)
     let embeds := model.embedTokens promptLenIds
     let shortTables ← precomputeRotaryTables cfg 1 device
     expectRejected (model.prefillSession cfg shortTables embeds session)
@@ -552,7 +554,8 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
     let prefillDiff ← maxAbsDiff (actual) (expected)
     check (prefillDiff == 0.0) s!"(d) [{lbl}] owned prefill {promptLen} matches functional exactly"
     check (!hasGradFn actual) s!"(d) [{lbl}] inference output has no autograd graph"
-    let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice! ids 1 promptLen 1
+    let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } :=
+      Tensor.slice ids 1 promptLen 1 (_bounds := by simp at hp ⊢; omega)
     let earlier := session
     -- Keep an actual old cache tensor alive across subsequent functional calls.
     let some oldEntry := functional.kvCaches[1]? | throw <| IO.userError "missing sliding cache"

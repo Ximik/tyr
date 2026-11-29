@@ -104,7 +104,7 @@ def trainStep {modelCfg : Config} {batch seq num_timesteps : Nat}
   let logits := forward params x_t t rotaryCache
 
   -- Compute masked loss (only on masked positions)
-  let lossT := maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id
+  let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
 
   -- Backward pass
   Tensor.backwardLoss lossT
@@ -143,7 +143,7 @@ def evalLoss {modelCfg : Config} {num_timesteps : Nat}
     let t ← Tensor.randint 0 num_timesteps.toInt64 #[batchSize]
     let x_t ← schedule.addMasks x_0 t
     let logits := forward params x_t t rotaryCache
-    let lossT := maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id
+    let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
     let lossVal := Tensor.item lossT
     totalLoss := totalLoss + lossVal
   return totalLoss / numBatches.toFloat

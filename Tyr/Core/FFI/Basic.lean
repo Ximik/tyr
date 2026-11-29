@@ -163,4 +163,23 @@ instance {σ : StaticSpec} : Repr (Tensor σ) where
 
 end Tensor
 
+/-- Hide which dtype a tensor has while retaining its shape and device.
+Packaging retains the native handle; the Sigma itself is a Lean wrapper. -/
+abbrev SomeDTypeTensor (shape : Shape) (device : Device) :=
+  Sigma fun dtype : DType => Tensor ⟨shape, dtype, device⟩
+
+/-- Logical nonemptiness does not supply an allocating default for any dtype. -/
+instance {shape : Shape} {device : Device} : Nonempty (SomeDTypeTensor shape device) :=
+  ⟨⟨.Float32, Classical.choice inferInstance⟩⟩
+
+namespace SomeDTypeTensor
+
+/-- Admit a native result whose dtype is chosen at runtime: the index takes the
+result's own dtype, and shape and placement must match. -/
+def ofRaw! {shape : Shape} {device : Device} (raw : RawTensor)
+    (operation : Lean.Name := by exact decl_name%) : SomeDTypeTensor shape device :=
+  ⟨raw.dtype, Tensor.ofRaw! (σ := ⟨shape, raw.dtype, device⟩) raw operation⟩
+
+end SomeDTypeTensor
+
 end Tyr

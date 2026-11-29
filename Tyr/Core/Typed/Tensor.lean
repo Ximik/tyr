@@ -65,22 +65,7 @@ def ofDType? (dtype : DType) : Except String RealFloatingDType :=
 
 end RealFloatingDType
 
-/-- Hide which dtype a tensor has while retaining its shape and device.
-Packaging retains the native handle; the Sigma itself is a Lean wrapper. -/
-abbrev SomeDTypeTensor (shape : Shape) (device : Device) :=
-  Sigma fun dtype : DType => Tensor ⟨shape, dtype, device⟩
-
-/-- Logical nonemptiness does not supply an allocating default for any dtype. -/
-instance {shape : Shape} {device : Device} : Nonempty (SomeDTypeTensor shape device) :=
-  ⟨⟨.Float32, Classical.choice inferInstance⟩⟩
-
 namespace SomeDTypeTensor
-
-/-- Admit a native result whose dtype is chosen at runtime: the index takes the
-result's own dtype, and shape and placement must match. -/
-def ofRaw! {shape : Shape} {device : Device} (raw : RawTensor)
-    (operation : Lean.Name := by exact decl_name%) : SomeDTypeTensor shape device :=
-  ⟨raw.dtype, Tensor.ofRaw! (σ := ⟨shape, raw.dtype, device⟩) raw operation⟩
 
 /-- Compare exact existential indices before using an operation that requires
 one shared dtype. This returns equality evidence, never a dtype conversion. -/
