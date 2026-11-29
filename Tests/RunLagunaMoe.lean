@@ -13,6 +13,7 @@
 import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
+import Tyr.Core.Typed.Indices
 
 open Tyr
 

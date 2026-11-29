@@ -1,6 +1,7 @@
 import LeanTest
 import Tyr.Lib.Inference.Generation
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 
 namespace Tests.SelectionContracts
 
@@ -21,20 +22,20 @@ example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
 @[test] def testSelectionValuesAndDTypes : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 4, 2, 5, 3, 0]).reshape #[2, 3]
   let indices := Tensor.argmax x 1
-  LeanTest.assertEqual (← indices.toFloatArray) #[1, 0]
-  LeanTest.assertEqual indices.raw.dtype .Int64
+  LeanTest.assertEqual (← indices.toTensor.toFloatArray) #[1, 0]
+  LeanTest.assertEqual indices.toTensor.raw.dtype .Int64
   let (maximum, maximumIndices) := Tensor.maxLast3d (x.reshape #[1, 2, 3])
   LeanTest.assertEqual (← maximum.toFloatArray) #[4, 5]
   LeanTest.assertEqual (← maximumIndices.toFloatArray) #[1, 0]
   let (values, topIndices) := Tensor.topKLast2d x 2
   LeanTest.assertEqual (← values.toFloatArray) #[4, 2, 5, 3]
-  LeanTest.assertEqual (← topIndices.toFloatArray) #[1, 2, 0, 1]
+  LeanTest.assertEqual (← topIndices.toTensor.toFloatArray) #[1, 2, 0, 1]
   let dynamic := (x.castDType .Float64)
   let (dynamicValues, _) := Tensor.topKLast2d dynamic 2
   LeanTest.assertEqual dynamicValues.raw.dtype .Float64
   let (empty, emptyIndices) := Tensor.topKLast2d (Tensor.zeros #[2, 0]) 0
   LeanTest.assertEqual empty.runtimeShape #[2, 0]
-  LeanTest.assertEqual emptyIndices.raw.dtype .Int64
+  LeanTest.assertEqual emptyIndices.toTensor.raw.dtype .Int64
 
 @[test] def testGreedySamplingEmptyVocabularyIsRecoverable : IO Unit := do
   let failed ← try

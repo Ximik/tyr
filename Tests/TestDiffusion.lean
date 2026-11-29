@@ -30,7 +30,7 @@ def testMaskPreservesContext : IO Unit := do
   -- Create random tokens (avoiding 0 which is mask)
   let x_0 ← Tensor.randint 1 127 #[(2 : Nat), 128]
   -- High timestep = lots of masking
-  let t := Tensor.fullInt #[(2 : Nat)] 63
+  let t ← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[(2 : Nat)] 63) _)
   let x_t ← schedule.addMasks x_0 t
   -- Count total masks and check some were added
   let numMasked := Tensor.item (Tensor.sumAll ((Tensor.eqScalar x_t 0).toFloat32))

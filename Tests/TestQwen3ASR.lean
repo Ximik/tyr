@@ -655,7 +655,7 @@ def testQwen3ASRForwardFromMel : IO Unit := do
   LeanTest.assertTrue (Float.isFinite s) "logit sum should be finite"
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
-  let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs #[batch * outSeq]
+  let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs.toTensor #[batch * outSeq]
   let toks ← Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
 
@@ -729,7 +729,7 @@ def testQwen3ASRForwardFromOutputWav : IO Unit := do
   LeanTest.assertTrue (Float.isFinite s) "logit sum from WAV-derived mel should be finite"
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
-  let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := idxs.reshape #[batch * outSeq]
+  let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := idxs.toTensor.reshape #[batch * outSeq]
   let toks ← Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
 
@@ -814,7 +814,7 @@ def testQwen3ASRForwardForcedAlignerHead : IO Unit := do
   LeanTest.assertTrue (Float.isFinite s) "forced-aligner logits should be finite"
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
-  let flat : Tensor { shape := #[batch * seq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs #[batch * seq]
+  let flat : Tensor { shape := #[batch * seq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs.toTensor #[batch * seq]
   let ids ← Tensor.toUInt64Array flat
   LeanTest.assertTrue (ids.all (fun i => i.toNat < cfg.thinkerConfig.classifyNum))
     "argmax ids should be within forced-aligner classify_num range"

@@ -95,13 +95,13 @@ def trainStep {modelCfg : Config} {batch seq num_timesteps : Nat}
   TensorStruct.zeroGrads params
 
   -- Sample random timesteps for each sample in batch
-  let t ← Tensor.randint 0 num_timesteps.toInt64 #[batch]
+  let t ← Indices.randint num_timesteps #[batch]
 
   -- Add masks to get noisy input
   let x_t ← schedule.addMasks x_0 t
 
   -- Forward pass
-  let logits := forward params x_t t rotaryCache
+  let logits := forward params x_t t.toTensor rotaryCache
 
   -- Compute masked loss (only on masked positions)
   let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
@@ -140,9 +140,9 @@ def evalLoss {modelCfg : Config} {num_timesteps : Nat}
   let mut totalLoss : Float := 0.0
   for _ in [:numBatches] do
     let x_0 ← getBatch valData batchSize seqLen
-    let t ← Tensor.randint 0 num_timesteps.toInt64 #[batchSize]
+    let t ← Indices.randint num_timesteps #[batchSize]
     let x_t ← schedule.addMasks x_0 t
-    let logits := forward params x_t t rotaryCache
+    let logits := forward params x_t t.toTensor rotaryCache
     let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
     let lossVal := Tensor.item lossT
     totalLoss := totalLoss + lossVal

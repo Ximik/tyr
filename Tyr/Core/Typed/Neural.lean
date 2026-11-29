@@ -424,14 +424,6 @@ def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered 
   let (values, indices) := RawTensor.maxLast3d! input.raw 2
   (Tensor.ofRaw! values, Tensor.ofRaw! indices)
 
-/-- Select the largest `k` entries of ordered rows with sufficient width. -/
-def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d]
-    (input : Tensor ⟨#[rows, cols], d, dev⟩) (k : Nat)
-    (_range : k ≤ cols := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor ⟨#[rows, k], d, dev⟩ × Tensor ⟨#[rows, k], .Int64, dev⟩ :=
-  let (values, indices) := RawTensor.topKLast2d! input.raw k 1
-  (Tensor.ofRaw! values, Tensor.ofRaw! indices)
-
 /-- Length of the end-exclusive range from `start` to `stop` by `step`. -/
 def rangeLength (start stop step : Nat) : Nat :=
   (stop - start + step - 1) / step

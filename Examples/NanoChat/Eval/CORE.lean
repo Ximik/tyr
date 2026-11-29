@@ -18,6 +18,7 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Lib.Distributed
+import Tyr.Core.Typed.Indices
 
 namespace Examples.NanoChat.Eval.CORE
 
@@ -324,7 +325,7 @@ def evaluateLM {seq vocab : Nat}
   let predictions := Tensor.argmax logits 2 (_nonempty := by simpa using hVocab)
 
   -- Flatten to 1D for easier slicing
-  let predsFlat := Tensor.reshape predictions #[seq]
+  let predsFlat := Tensor.reshape predictions.toTensor #[seq]
   let targetFlat := Tensor.reshape targetIds #[seq]
 
   -- Compare predictions[start-1:end-1] with targets[start:end]

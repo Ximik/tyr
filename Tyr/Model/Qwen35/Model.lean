@@ -19,6 +19,7 @@ import Tyr.Lib.Attention
 import Tyr.Model.Qwen35.Config
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Inference.Generation
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Qwen35
 
@@ -178,7 +179,7 @@ def forward {tokens : Nat}
   let denom : Tensor { device := device, shape := #[tokens, 1], dtype := dtype } := by simpa using Tensor.sumDim topValsRaw 1 true
   let denom : Tensor { device := device, shape := #[tokens, cfg.num_experts_per_tok], dtype := dtype } := Tensor.broadcastTo denom #[tokens, cfg.num_experts_per_tok]
   let topVals : Tensor { device := device, shape := #[tokens, cfg.num_experts_per_tok], dtype := dtype } := by simpa using Tensor.div topValsRaw denom
-  (probs, topVals, topIdx)
+  (probs, topVals, topIdx.toTensor)
 
 end Qwen35TopKRouter
 

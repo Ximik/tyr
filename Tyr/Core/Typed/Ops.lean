@@ -638,14 +638,6 @@ def fromInt64ArrayAs? (arr : Array Int64) (shape : Shape) : Except String (Tenso
   if h : arr.size = Shape.numel shape then .ok (fromInt64ArrayShaped arr shape h)
   else .error s!"expected {Shape.numel shape} values for shape {shape}, got {arr.size}"
 
-/-- Argmax along a valid nonempty axis of an ordered tensor. -/
-def argmax {s : Shape} {d : DType} {dev : Device} [DType.Ordered d]
-    (t : Tensor ⟨s, d, dev⟩) (dim : Nat)
-    (axis : dim < s.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range"))
-    (_nonempty : 0 < s[dim]'axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor ⟨Shape.reduce s dim false, .Int64, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.argmax! t.raw dim)
-
 /-- Top-k filter over logits (entries outside the top k become -inf), spec-preserving. -/
 def topKFilter {σ : StaticSpec} (logits : Tensor σ) (k : Nat) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.topKFilter logits.raw k)
@@ -658,19 +650,6 @@ def topPFilter {σ : StaticSpec} (logits : Tensor σ) (p : Float) : Tensor σ :=
 def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩) (scalar : Int64) :
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.eqScalar t.raw scalar)
-
-def indexSelect! {n k : Nat} {d : DType} {dev : Device}
-    (data : Tensor ⟨#[n], d, dev⟩) (indices : Tensor ⟨#[k], .Int64, dev⟩) :
-    Tensor ⟨#[k], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.raw)
-
-/-- Select entries of a 1-D tensor by Int64 indices. Index values are runtime
-data, so there is no plain variant: an out-of-range index is returned as an
-error. Validation synchronizes one validity bit from the device. -/
-def indexSelect? {n k : Nat} {d : DType} {dev : Device}
-    (data : Tensor ⟨#[n], d, dev⟩) (indices : Tensor ⟨#[k], .Int64, dev⟩) :
-    Except String (Tensor ⟨#[k], d, dev⟩) := do
-  pure (Tensor.ofRaw! (← RawTensor.indexSelect? data.raw 0 indices.raw))
 
 /-- Per-element cross entropy. Fails when a target is outside `[0, c)` and is not
 the ignored label -100, the native default. -/

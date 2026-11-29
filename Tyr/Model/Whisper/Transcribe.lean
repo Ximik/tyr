@@ -16,6 +16,7 @@ import Tyr.Lib.Audio.Waveform
 import Tyr.Lib.Audio.LogMelConfig
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 import Tyr.Core.Util
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Whisper
 
@@ -613,7 +614,7 @@ private def argmaxTokenFromLogits {vocab : Nat}
     if !(isForbiddenToken rules id) then
       return id
   let indices := Tensor.argmax logits 1 (_nonempty := by simpa using hVocab)
-  let nextTokRaw : Tensor { device := device, shape := #[1], dtype := .Int64 } := indices.reshape #[1]
+  let nextTokRaw : Tensor { device := device, shape := #[1], dtype := .Int64 } := indices.toTensor.reshape #[1]
   let nextVals ← Tensor.toUInt64Array nextTokRaw
   pure (nextVals[0]?.map (·.toUInt32) |>.getD fallback)
 

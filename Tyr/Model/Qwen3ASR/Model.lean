@@ -18,6 +18,7 @@ import Tyr.Model.Qwen3ASR.Config
 import Tyr.Model.Qwen3ASR.AudioEncoder
 import Tyr.Model.Qwen3ASR.ForcedAligner
 import Tyr.Lib.Module.Init
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Qwen3ASR
 
@@ -464,7 +465,7 @@ private partial def greedyLoopCached {batch maxLen : Nat}
     return ⟨curSeq, curIds⟩
 
   let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos cfg)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.reshape #[batch])
+  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.toTensor.reshape #[batch])
   let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
@@ -676,7 +677,7 @@ private partial def greedyLoopUncached {batch : Nat}
     Tensor.reshape (Tensor.slice logits 1 lastPos 1) #[batch, 1, ThinkerLmVocabSize cfg]
   let last2 : Tensor { dtype := dtype, device := device, shape := #[batch, ThinkerLmVocabSize cfg] } := Tensor.reshape last3 #[batch, ThinkerLmVocabSize cfg]
   let indices := Tensor.argmax last2 1 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos cfg)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.reshape #[batch])
+  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.toTensor.reshape #[batch])
   let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
     match eosVector, finished with
     | some eosTok, some doneMask =>

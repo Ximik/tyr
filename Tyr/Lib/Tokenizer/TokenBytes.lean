@@ -32,7 +32,7 @@ structure TokenBytes where
 private def indexSelect1d {n k : Nat} (t : Tensor { shape := #[n], dtype := .Int64, device := device })
     (indices : Tensor { shape := #[k], dtype := .Int64, device := device }) :
     IO (Tensor { shape := #[k], dtype := .Int64, device := device }) :=
-  IO.ofExcept (Tensor.indexSelect? t indices)
+  return Tensor.indexSelect t (← IO.ofExcept (Indices.ofTensor? indices n))
 
 /-- Transfer the byte table without leaving the IO error boundary. -/
 private def bytesAt (tb : TokenBytes) (device : Device) :

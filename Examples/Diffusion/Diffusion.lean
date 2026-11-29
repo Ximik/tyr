@@ -14,6 +14,7 @@ import Tyr.Core.Torch
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Examples.Diffusion.Parameters
+import Tyr.Core.Typed.Indices
 
 namespace Examples.Diffusion
 
@@ -270,7 +271,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
       let negInf := Tensor.full #[batch, cfg.seq_len] (-1e10 : Float)
       let maskedConf := Tensor.whereSelect maskedPositions confidences negInf
       let (_, topkIdx) := Tensor.topKLast2d maskedConf 1 cfg.seqPos  -- [batch, 1]
-      let topkIdxLong := topkIdx
+      let topkIdxLong := topkIdx.toTensor
       let oneHot := Tensor.zeros #[batch, cfg.seq_len]
       let onesK := Tensor.ones #[batch, 1]
       let scattered := Tensor.scatter2d oneHot 1 topkIdxLong onesK
@@ -345,7 +346,7 @@ def sampleTopK {cfg : Config} {batch : Nat}
     -- Create selection mask using scatter: scatter 1s at topk positions
     let selectMask := Tensor.zeros #[batch, cfg.seq_len]
     let selectedOnes := Tensor.ones #[batch, k]
-    let topkIndicesLong := topkIndices  -- scatter expects int64 indices
+    let topkIndicesLong := topkIndices.toTensor
     let selectMaskScattered := Tensor.scatter2d selectMask 1 topkIndicesLong selectedOnes
     let selectMaskBool := Tensor.lt (Tensor.zeros #[batch, cfg.seq_len]) selectMaskScattered
 
