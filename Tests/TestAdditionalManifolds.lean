@@ -214,10 +214,10 @@ def testIndexedSPDMatrixFunctions : IO Unit := do
   let inverseProduct := Tensor.mm (Tensor.inv x.matrix) x.matrix
   LeanTest.assertTrue (Tensor.frobeniusNorm (Sub.sub inverseProduct identity) < 1e-10)
     "Typed inverse should recover the identity"
-  let roundtrip := Tensor.matrixExp (Tensor.matrixLog! x.matrix)
+  let roundtrip := Tensor.matrixExp (← IO.ofExcept (Tensor.matrixLog? x.matrix))
   LeanTest.assertTrue (Tensor.frobeniusNorm (Sub.sub roundtrip x.matrix) < 1e-10)
     "Real SPD logarithm/exponential should roundtrip"
-  LeanTest.assertTrue (SymmetricPositiveDefinite.distance x x < 1e-10)
+  LeanTest.assertTrue ((← IO.ofExcept (SymmetricPositiveDefinite.distance? x x)) < 1e-10)
     "SPD self-distance must be approximately zero"
   let tangent := SPDTangent.project x (Tensor.mulScalar identity 0.1)
   let y : SymmetricPositiveDefinite 2 .Float64 (.CPU) :=

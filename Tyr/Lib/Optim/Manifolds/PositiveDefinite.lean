@@ -11,6 +11,8 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 structure SymmetricPositiveDefinite (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
   matrix : Tensor ⟨#[n, n], dtype, device⟩
+  /-- A symmetric matrix whose exponential is `matrix`. -/
+  log : Tensor ⟨#[n, n], dtype, device⟩
 
 namespace SymmetricPositiveDefinite
 
@@ -19,18 +21,20 @@ private def symm {n : Nat} (A : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n
 
 /-- Project ambient matrix to SPD via `exp(sym(A))`. -/
 def project (n : Nat) (A : Tensor ⟨#[n, n], d, dev⟩) : SymmetricPositiveDefinite n d dev :=
-  ⟨Tensor.matrixExp (symm A)⟩
+  let log := symm A
+  ⟨Tensor.matrixExp log, log⟩
 
 /-- Random SPD point using exponential parameterization. -/
 def random (n : Nat) : IO (SymmetricPositiveDefinite n) := do
   let A ← Tensor.randn #[n, n]
   pure (project n A)
 
-/-- Affine-invariant inspired distance proxy using `log(inv(A) B)`. -/
-def distance [DType.RealFloating d] (A B : SymmetricPositiveDefinite n d dev) : Float :=
+/-- Affine-invariant inspired distance proxy using `log(inv(A) B)`; fails where
+    that logarithm cannot be computed. -/
+def distance? [DType.RealFloating d] (A B : SymmetricPositiveDefinite n d dev) : Except String Float := do
   let rel := Tensor.mm (Tensor.inv A.matrix) B.matrix
-  let logRel := Tensor.matrixLog! rel
-  Tensor.frobeniusNorm logRel
+  let logRel ← Tensor.matrixLog? rel
+  pure (Tensor.frobeniusNorm logRel)
 
 end SymmetricPositiveDefinite
 
@@ -61,11 +65,7 @@ instance spdManifold (n : Nat) [DType.RealFloating d] :
   scaleTangent s v := SPDTangent.smul s v
   sharp := id
   flat := id
-  exp x v :=
-    let lx := Tensor.matrixLog! x.matrix
-    SymmetricPositiveDefinite.project n (Tensor.add lx v.vec)
-  retract x v :=
-    let lx := Tensor.matrixLog! x.matrix
-    SymmetricPositiveDefinite.project n (Tensor.add lx v.vec)
+  exp x v := SymmetricPositiveDefinite.project n (Tensor.add x.log v.vec)
+  retract x v := SymmetricPositiveDefinite.project n (Tensor.add x.log v.vec)
 
 end Tyr.Optim.Manifolds
