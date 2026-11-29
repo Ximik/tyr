@@ -23,6 +23,10 @@ private def storageMax : Nat := 9223372036854775807
 def arange (n : Nat) : Indices #[n] n .CPU :=
   ⟨Tensor.arange n⟩
 
+/-- `f 0, f 1, …, f (k - 1)`. -/
+def ofFn {k n : Nat} (f : Fin k → Fin n) : Indices #[k] n .CPU :=
+  ⟨Tensor.fromInt64ArrayShaped (Array.ofFn fun i => (f i).val.toInt64) #[k] (by simp)⟩
+
 /-- Uniform samples in `Fin n`; fails when `n` is 0 or exceeds the storage range. -/
 def randint (n : Nat) (shape : Shape) (device : Device := .CPU) : IO (Indices shape n device) := do
   if n = 0 ∨ n > storageMax then
@@ -98,6 +102,40 @@ def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d]
 def indexSelect {n k : Nat} {d : DType} {dev : Device}
     (data : Tensor ⟨#[n], d, dev⟩) (indices : Indices #[k] n dev) : Tensor ⟨#[k], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.storage.raw)
+
+/-- `numSamples` columns per row of a probability matrix, drawn from the row. -/
+def multinomial {n v : Nat} {d : DType} {dev : Device}
+    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) (replacement : Bool := false) :
+    IO (Indices #[n, numSamples] v dev) := do
+  let raw ← RawTensor.multinomial probs.raw numSamples replacement
+  pure ⟨Tensor.ofRaw! raw⟩
+
+/-- The entries of `input` at `indices` along `dim`: the result has the indices' shape. -/
+def gather {s indicesShape : Shape} {d : DType} {dev : Device}
+    (input : Tensor ⟨s, d, dev⟩) (dim : Nat)
+    (indices : Indices indicesShape (s.getD dim 0) dev)
+    (_h : Shape.GatherCompatible s indicesShape dim := by
+      first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible gather shapes")) :
+    Tensor ⟨indicesShape, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.gather input.raw dim indices.storage.raw)
+
+/-- `input` with `src` written at `indices` along `dim`. -/
+def scatter2d {batch seq k : Nat} {d : DType} {dev : Device}
+    (input : Tensor ⟨#[batch, seq], d, dev⟩) (dim : Nat)
+    (indices : Indices #[batch, k] (#[batch, seq].getD dim 0) dev) (src : Tensor ⟨#[batch, k], d, dev⟩)
+    (_axis : dim = 1 ∨ (dim = 0 ∧ k ≤ seq) := by
+      first | exact of_decide_eq_true rfl | (simp <;> fail "scatter axis out of range")) :
+    Tensor ⟨#[batch, seq], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.scatter2d input.raw dim indices.storage.raw src.raw)
+
+/-- `input` with `src` added at `indices` along `dim`. -/
+def scatterAdd {s t : Shape} {d : DType} {dev : Device}
+    (input : Tensor ⟨s, d, dev⟩) (dim : Nat)
+    (indices : Indices t (s.getD dim 0) dev) (src : Tensor ⟨t, d, dev⟩)
+    (_h : Shape.ScatterAddCompatible s t dim := by
+      first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible scatter-add shapes")) :
+    Tensor ⟨s, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.scatterAdd input.raw dim indices.storage.raw src.raw)
 
 end Tensor
 

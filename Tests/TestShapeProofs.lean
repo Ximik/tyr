@@ -7,6 +7,7 @@
 -/
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 
 namespace Tests.ShapeProofs
 
@@ -213,15 +214,15 @@ example {b c s t : Nat} (x : DTensor #[b, s] .Float32) (y : DTensor #[c, t] .Flo
 def permuteGeneric {b c h w : Nat} (x : DTensor #[b, c, h, w] .Float32) :=
   x.permute #[0, 2, 3, 1]
 
-def gatherGeneric {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : DTensor #[b, k] .Int64) :
+def gatherGeneric {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : Indices #[b, k] v .CPU) :
     DTensor #[b, k] .Float32 :=
   Tensor.gather x 1 i
 
-def scatterGeneric {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : DTensor #[b, k] .Int64)
+def scatterGeneric {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : Indices #[b, k] v .CPU)
     (src : DTensor #[b, k] .Float32) : DTensor #[b, v] .Float32 :=
   Tensor.scatter2d x 1 i src
 
-def scatterRows (x : DTensor #[2, 5] .Float32) (i : DTensor #[2, 3] .Int64)
+def scatterRows (x : DTensor #[2, 5] .Float32) (i : Indices #[2, 3] 2 .CPU)
     (src : DTensor #[2, 3] .Float32) : DTensor #[2, 5] .Float32 :=
   Tensor.scatter2d x 0 i src
 
@@ -248,37 +249,37 @@ example {b c : Nat} (x : DTensor #[b, c] .Float32) : True := by
   trivial
 
 set_option linter.unusedVariables false in
-example (x : DTensor #[2, 3] .Float32) (i : DTensor #[3, 2] .Int64) : True := by
+example (x : DTensor #[2, 3] .Float32) (i : Indices #[3, 2] 3 .CPU) : True := by
   fail_if_success have := Tensor.gather x 1 i
   trivial
 
 set_option linter.unusedVariables false in
-example (x : DTensor #[2, 3] .Float32) (i : DTensor #[2] .Int64) : True := by
+example (x : DTensor #[2, 3] .Float32) (i : Indices #[2] 2 .CPU) : True := by
   fail_if_success have := Tensor.gather x 0 i
   trivial
 
 set_option linter.unusedVariables false in
-example (x : DTensor #[2, 3] .Float32) (i : DTensor #[2, 2] .Int64) : True := by
+example (x : DTensor #[2, 3] .Float32) (i : Indices #[2, 2] 0 .CPU) : True := by
   fail_if_success have := Tensor.gather x 2 i
   trivial
 
 set_option linter.unusedVariables false in
-example {b c v k : Nat} (x : DTensor #[b, v] .Float32) (i : DTensor #[c, k] .Int64) : True := by
+example {b c v k : Nat} (x : DTensor #[b, v] .Float32) (i : Indices #[c, k] v .CPU) : True := by
   fail_if_success have := Tensor.gather x 1 i
   trivial
 
 set_option linter.unusedVariables false in
-example (x : DTensor #[2, 3] .Float32) (i : DTensor #[2, 2] .Int64) (src : DTensor #[2, 2] .Float32) : True := by
+example (x : DTensor #[2, 3] .Float32) (i : Indices #[2, 2] 0 .CPU) (src : DTensor #[2, 2] .Float32) : True := by
   fail_if_success have := Tensor.scatter2d x 2 i src
   trivial
 
 set_option linter.unusedVariables false in
-example (x : DTensor #[2, 3] .Float32) (i : DTensor #[2, 4] .Int64) (src : DTensor #[2, 4] .Float32) : True := by
+example (x : DTensor #[2, 3] .Float32) (i : Indices #[2, 4] 2 .CPU) (src : DTensor #[2, 4] .Float32) : True := by
   fail_if_success have := Tensor.scatter2d x 0 i src
   trivial
 
 set_option linter.unusedVariables false in
-example {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : DTensor #[b, k] .Int64) (src : DTensor #[b, k] .Float32) : True := by
+example {b v k : Nat} (x : DTensor #[b, v] .Float32) (i : Indices #[b, k] b .CPU) (src : DTensor #[b, k] .Float32) : True := by
   fail_if_success have := Tensor.scatter2d x 0 i src
   trivial
 

@@ -56,7 +56,7 @@ def sampleFromLogits {batch vocab : Nat}
       if topP >= 1.0 then filtered
       else Tensor.topPFilter filtered topP
     let probs := Tensor.softmax filtered
-    let sampled ← Tensor.multinomial probs 1 false
+    let sampled := (← Tensor.multinomial probs 1 false).toTensor
     pure (Tensor.reshape sampled #[batch])
 
 /-! ## EOS / Finish Helpers -/

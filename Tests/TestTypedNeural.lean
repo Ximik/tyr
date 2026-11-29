@@ -1,4 +1,5 @@
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 import Tyr.Lib.Module.RMSNorm
 import LeanTest
 open Tyr.Module
@@ -18,7 +19,7 @@ open Tyr
 
 @[test] def testTypedNeuralGatherAndMasks : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[2, 3]
-  let indices := (Tensor.fromInt64Array #[2, 0, 1, 1]).reshape #[2, 2]
+  let indices ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 0, 1, 1]).reshape #[2, 2]) 3)
   let selected := Tensor.gather x 1 indices
   LeanTest.assertEqual (← selected.toFloatArray) #[3, 1, 5, 5]
     "gather along the last axis"

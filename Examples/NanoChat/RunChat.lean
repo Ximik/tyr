@@ -234,7 +234,7 @@ private def sampleNextToken {cfg : Config}
     else Tensor.mulScalar rowLogits (1.0 / temperature)
   let filtered := topK.filter scaled
   let probs := Tensor.softmax filtered
-  let sampled ← Tensor.multinomial probs 1
+  let sampled := (← Tensor.multinomial probs 1).toTensor
   pure (Tensor.itemInt (sampled.reshape #[])).toUInt64
 
 private def promptWithMarkers (markers : ChatMarkerIds) (base : Array UInt64) (prompt : Array UInt64)
