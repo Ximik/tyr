@@ -63,7 +63,7 @@ private def checkSingularValues (complex real : DType) [DType.FloatingOrComplex 
 
 private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : IO Unit := do
     let input := diagonal complex
-    let (u, values, vh) := Tensor.svdReduced! input
+    let (u, values, vh) ← IO.ofExcept (Tensor.svdReduced? input)
     LeanTest.assertEqual values.raw.dtype real
     LeanTest.assertEqual u.raw.dtype complex
     LeanTest.assertEqual vh.raw.dtype complex
@@ -80,7 +80,7 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
 
 @[test] def testRealMatrixLogRoundtrip : IO Unit := do
   let input := diagonal .Float64
-  let logarithm := Tensor.matrixLog! input
+  let logarithm ← IO.ofExcept (Tensor.matrixLog? input)
   let restored := Tensor.matrixExp logarithm
   LeanTest.assertEqual logarithm.raw.dtype .Float64
   LeanTest.assertTrue ((Tensor.frobeniusNorm (restored - input)) < 1e-10)

@@ -146,12 +146,6 @@ def matrixExp {n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.matrixExp t.raw)
 
-/-- Real matrix logarithm without checks; a matrix that has none, or whose
-eigendecomposition does not reconstruct it, aborts. -/
-def matrixLog! {n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.matrixLog! t.raw)
-
 /-- Real matrix logarithm. Whether it exists depends on the values, so there is
 no plain variant: non-finite input, a matrix with no real logarithm, and a
 defective or ill-conditioned matrix are returned as errors. -/
@@ -193,12 +187,6 @@ def qrReduced {m n : Nat} {d : DType} {dev : Device}
     Tensor ⟨#[m, n], d, dev⟩ × Tensor ⟨#[n, n], d, dev⟩ :=
   let (q, r) := RawTensor.qrReduced t.raw
   (Tensor.ofRaw! q, Tensor.ofRaw! r)
-
-def svdReduced! {m n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[m, n], d, dev⟩) :
-    Tensor ⟨#[m, n], d, dev⟩ × Tensor ⟨#[n], d.realResult, dev⟩ × Tensor ⟨#[n, n], d, dev⟩ :=
-  let (u, s, vh) := RawTensor.svd! t.raw
-  (Tensor.ofRaw! u, Tensor.ofRaw! s, Tensor.ofRaw! vh)
 
 /-- Reduced SVD of a tall or square matrix (`n ≤ m`). Singular values have
 the real component dtype; `U` and `Vh` retain the input dtype. Convergence
