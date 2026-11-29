@@ -12,12 +12,13 @@ namespace Examples.Parity.Qwen3
 open Lean Tyr Tyr.Qwen3
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
-  let inputs ← LM.Inputs.parse json device
-  let dtype ← inputs.request.realDType
+  let request : LM.Request ← IO.ofExcept (fromJson? json)
+  let dtype ← request.realDType
   unless dtype.val == .Float32 do
-    throw <| IO.userError s!"Qwen3ForCausalLM computes in float32 only; the request asks for '{inputs.request.dtype}'"
+    throw <| IO.userError s!"Qwen3ForCausalLM computes in float32 only; the request asks for '{request.dtype}'"
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
+  let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let model ← Qwen3ForCausalLM.load weights cfg {} device
   let ⟨_, generated⟩ ← model.generateGreedy inputs.prompts inputs.request.max_new_tokens
   LM.output inputs.seq generated (← model.forcedLogits inputs.prompts inputs.forced)

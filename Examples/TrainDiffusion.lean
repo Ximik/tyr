@@ -46,8 +46,8 @@ def asciiDecode (tokens : Array Int64) : String :=
     else '?'
 
 /-- Convert tensor to array for decoding -/
-def tensorToArray {n : Nat} (t : Tokens #[n]) : IO (Array Int64) := do
-  return (← t.toUInt64Array).map UInt64.toInt64
+def tensorToArray {n vocab : Nat} (t : Tokens #[n] vocab) : IO (Array Int64) := do
+  return (← t.toFinArray).map (·.val.toInt64)
 
 /-- Render mask with confidence-based background color -/
 def renderMask (conf : Float) : String :=
@@ -113,7 +113,7 @@ def sampleAnimatedMultiple {cfg : Config}
     (← IO.getStdout).flush
 
     -- Start with all masks
-    let mut x := Tensor.fullInt #[1, cfg.seq_len] cfg.mask_token_id.toInt64
+    let mut x := Indices.full #[1, cfg.seq_len] cfg.mask_token_id
 
     -- Determine context tokens for this block
     let contextTokens := if blockIdx == 0 then
@@ -124,30 +124,33 @@ def sampleAnimatedMultiple {cfg : Config}
     -- Set context tokens at the beginning (these provide continuity)
     let contextLen := min contextTokens.size cfg.seq_len
     for i in [:contextLen] do
-      let tokenTensor := Tensor.fullInt #[1, cfg.seq_len] (contextTokens[i]!)
+      let tok := (contextTokens[i]!).toInt.toNat
+      let ⟨htok⟩ ← if h : tok < cfg.vocab_size then pure (PLift.up h) else
+        throw <| IO.userError s!"context token {tok} outside the vocabulary of {cfg.vocab_size}"
+      let tokenTensor := Indices.full #[1, cfg.seq_len] (⟨tok, htok⟩ : Fin cfg.vocab_size)
       let positions := Tensor.arange cfg.seq_len
       let posMask := Tensor.eqScalar positions i.toInt64
       let posMaskBatch := Tensor.broadcastTo (Tensor.unsqueeze posMask 0) #[1, cfg.seq_len]
-      x := Tensor.whereSelect posMaskBatch tokenTensor x
+      x := Indices.whereSelect posMaskBatch tokenTensor x
 
     let mut maskedPositions := getMaskedPositions' x cfg.mask_token_id
 
     for step in [:cfg.diffusion_steps] do
       if !(Tensor.any maskedPositions) then break
 
-      let tVal := (cfg.diffusion_steps - 1 - step).max 0
-      let t := Tensor.fullInt #[1] tVal.toUInt64.toInt64
+      let tVal := cfg.diffusion_steps - 1 - step
+      let t := Indices.full #[1] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
 
       let logits := forward params x t rotaryCache
       let probs := Tensor.softmax (logits / temperature)
       let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocabPos
 
       -- Extract arrays for display
-      let tokensArr ← tensorToArray (Tensor.reshape x #[cfg.seq_len])
+      let tokensArr ← tensorToArray (x.reshape #[cfg.seq_len])
       let confArr ← (Tensor.reshape confidences #[cfg.seq_len]).toFloatArray
 
       let remaining := tokensArr.foldl (fun acc t =>
-        if t == cfg.mask_token_id.toInt64 then acc + 1 else acc) 0
+        if t == cfg.mask_token_id.val.toInt64 then acc + 1 else acc) 0
 
       let mut textChars := ""
       for i in [:textLen] do
@@ -155,7 +158,7 @@ def sampleAnimatedMultiple {cfg : Config}
         let conf := confArr[i]!
         -- Highlight context tokens differently
         let isContext := i < contextLen
-        if tok == cfg.mask_token_id.toInt64 then
+        if tok == cfg.mask_token_id.val.toInt64 then
           textChars := textChars ++ renderMask conf
         else
           let c := Char.ofNat tok.toUInt64.toNat
@@ -194,14 +197,14 @@ def sampleAnimatedMultiple {cfg : Config}
       let selectMask := Tensor.scatter2d (Tensor.zeros #[1, cfg.seq_len]) 1
                           topkIdx (Tensor.ones #[1, k])
       let finalMask := Tensor.logicalAnd (Tensor.lt (Tensor.zeros #[1, cfg.seq_len]) selectMask) maskedPositions
-      x := Tensor.whereSelect finalMask (predictedTokens) x
+      x := Indices.whereSelect finalMask predictedTokens x
       maskedPositions := getMaskedPositions' x cfg.mask_token_id
 
     IO.print ansiShowCursor
     (← IO.getStdout).flush
 
     -- Decode result
-    let genFlat := Tensor.reshape x #[cfg.seq_len]
+    let genFlat := x.reshape #[cfg.seq_len]
     let genArr ← tensorToArray genFlat
 
     -- Extract the NEW content (excluding context that came from previous block)
@@ -227,7 +230,7 @@ def sampleAnimatedMultiple {cfg : Config}
 /-- Train diffusion model with validation -/
 def runTrainingWithVal {nTrain nVal : Nat}
     (modelCfg : Config) (trainCfg : TrainConfig)
-    (trainData : Tokens #[nTrain]) (valData : Tokens #[nVal])
+    (trainData : Tokens #[nTrain] modelCfg.vocab_size) (valData : Tokens #[nVal] modelCfg.vocab_size)
     : IO (DiffusionParams modelCfg) := do
   IO.println ""
   IO.println "Initializing diffusion model..."
@@ -259,8 +262,9 @@ def runTrainingRandom (modelCfg : Config) (trainCfg : TrainConfig) : IO (Diffusi
   IO.println "Using random tokens for testing..."
   let numTokens : Nat := 50000
   -- Generate random tokens (1-127, avoiding 0 which is mask)
-  let trainData ← Tensor.randint 1 127 #[numTokens]
-  let valData ← Tensor.randint 1 127 #[numTokens / 10]
+  let vocab := modelCfg.vocab_size
+  let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens]) vocab)
+  let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens / 10]) vocab)
 
   runTrainingWithVal modelCfg trainCfg trainData valData
 
@@ -427,8 +431,8 @@ def main (args : List String) : IO Unit := do
 
     -- Split 90/10 for train/val
     let splitIdx := tokens.size * 9 / 10
-    let trainTokens := tokens.extract 0 splitIdx
-    let valTokens := tokens.extract splitIdx tokens.size
+    let trainTokens := (tokens.extract 0 splitIdx).map (·.toInt.toNat)
+    let valTokens := (tokens.extract splitIdx tokens.size).map (·.toInt.toNat)
 
     let nTrain : Nat := trainTokens.size
     let nVal : Nat := valTokens.size
@@ -437,8 +441,8 @@ def main (args : List String) : IO Unit := do
     IO.println s!"Validation set: {nVal} tokens"
 
     -- Convert to tensors
-    let trainData : Tokens #[nTrain] := Tensor.reshape (Tensor.fromInt64Array trainTokens) #[nTrain]
-    let valData : Tokens #[nVal] := Tensor.reshape (Tensor.fromInt64Array valTokens) #[nVal]
+    let trainData ← IO.ofExcept (Indices.ofArray? trainTokens modelCfg.vocab_size)
+    let valData ← IO.ofExcept (Indices.ofArray? valTokens modelCfg.vocab_size)
 
     runTrainingWithVal modelCfg trainCfg trainData valData
   else

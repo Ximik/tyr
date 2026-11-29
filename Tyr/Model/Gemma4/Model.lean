@@ -1070,22 +1070,24 @@ private def extractPerLayerInput? {batch seq : Nat}
 def embedTokens {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   Tensor.mulScalar (Tensor.embedding inputIds m.embed_tokens) (Float.sqrt cfg.hidden_size.toFloat)
 
 def computePerLayerInputs {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }) :=
   match m.embed_tokens_per_layer, m.per_layer_model_projection, m.per_layer_projection_norm with
   | some tokEmbTable, some projW, some projNorm =>
     let tokEmbFlat : Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers * cfg.hidden_size_per_layer_input], dtype := dtype } :=
-      Tensor.mulScalar
-        (Tensor.embedding inputIds tokEmbTable)
-        (Float.sqrt cfg.hidden_size_per_layer_input.toFloat)
+      if h : 0 < cfg.hidden_size_per_layer_input then
+        Tensor.mulScalar
+          (Tensor.embedding (inputIds.widen (cfg.perLayerVocab h)) tokEmbTable)
+          (Float.sqrt cfg.hidden_size_per_layer_input.toFloat)
+      else Tensor.castLike inputsEmbeds (Tensor.zeros #[batch, seq, cfg.num_hidden_layers * cfg.hidden_size_per_layer_input] false device)
     let tokEmb : Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype } :=
       Tensor.reshape tokEmbFlat #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input]
     let projScale := 1.0 / Float.sqrt cfg.hidden_size.toFloat
@@ -1186,19 +1188,19 @@ private def forwardEmbedsCore {batch seq : Nat}
   return m.norm.forward3d hidden
 
 def forward {batch seq : Nat}
-    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   let inputsEmbeds := embedTokens cfg m inputIds
   forwardEmbedsCore cfg m inputsEmbeds (computePerLayerInputs cfg m inputIds inputsEmbeds)
 
 def forwardEmbeds {batch seq : Nat}
-    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   forwardEmbedsCore cfg m inputsEmbeds (computePerLayerInputs cfg m inputIds inputsEmbeds)
 
 def forwardEmbedsWithPerLayerInputs {batch seq : Nat}
-    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (cfg : Config) (m : Gemma4Model (dtype := dtype) (device := device) cfg) (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
@@ -1208,7 +1210,7 @@ def forwardEmbedsWithPerLayerInputs {batch seq : Nat}
 def forwardWithCache {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
     (hfit : seq ≤ maxLen)
     (slidingCosAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
@@ -1244,7 +1246,7 @@ def forwardWithCache {batch seq maxLen : Nat}
 def forwardWithCacheEmbeds {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
     (hfit : seq ≤ maxLen)
@@ -1280,7 +1282,7 @@ def forwardWithCacheEmbeds {batch seq maxLen : Nat}
 def forwardWithCacheEmbedsWithPerLayerInputs {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
@@ -1317,7 +1319,7 @@ def forwardWithCacheEmbedsWithPerLayerInputs {batch seq maxLen : Nat}
 def forwardWithCacheEmbedsWithPerLayerInputsBidirectionalVision {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
@@ -1357,7 +1359,7 @@ def forwardWithCacheEmbedsWithPerLayerInputsBidirectionalVision {batch seq maxLe
 def forwardStep {batch cap len : Nat}
     (cfg : Config)
     (m : Gemma4Model (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 })
+    (inputIds : Indices #[batch, 1] cfg.vocab_size device)
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch cap len) (hlen : len < cap)
     (slidingCosAll : Tensor { device := device, shape := #[cap, cfg.half_head_dim], dtype := .Float32 })
     (slidingSinAll : Tensor { device := device, shape := #[cap, cfg.half_head_dim], dtype := .Float32 })
@@ -1407,14 +1409,14 @@ namespace Gemma4ForCausalLM
 def embedTokens {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   m.model.embedTokens cfg inputIds
 
 def forward {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.vocab_size], dtype := dtype } :=
   let hidden := m.model.forward cfg inputIds
   capLogits cfg (Tensor.linear3d hidden m.lmHead)
@@ -1422,7 +1424,7 @@ def forward {batch seq : Nat}
 def forwardEmbeds {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     : Tensor { device := device, shape := #[batch, seq, cfg.vocab_size], dtype := dtype } :=
   let hidden := m.model.forwardEmbeds cfg inputIds inputsEmbeds
@@ -1431,7 +1433,7 @@ def forwardEmbeds {batch seq : Nat}
 def forwardEmbedsWithPerLayerInputs {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     : Tensor { device := device, shape := #[batch, seq, cfg.vocab_size], dtype := dtype } :=
@@ -1441,7 +1443,7 @@ def forwardEmbedsWithPerLayerInputs {batch seq : Nat}
 def forwardEmbedsWithPerLayerInputsBidirectionalVision {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (slidingAttnMask : Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 })
@@ -1483,7 +1485,7 @@ private def precomputeDecodeRotary {maxLen : Nat}
 private def prefillCaches {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
     (hfit : seq ≤ maxLen)
     (hseq : 0 < seq)
@@ -1511,7 +1513,7 @@ private def prefillCaches {batch seq maxLen : Nat}
 private def prefillCachesFromEmbeds {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
     (hfit : seq ≤ maxLen)
@@ -1541,7 +1543,7 @@ private def prefillCachesFromEmbeds {batch seq maxLen : Nat}
 private def prefillCachesFromEmbedsWithPerLayerInputs {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
@@ -1573,7 +1575,7 @@ private def prefillCachesFromEmbedsWithPerLayerInputs {batch seq maxLen : Nat}
 private def prefillCachesFromEmbedsWithPerLayerInputsBidirectionalVision {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen 0)
@@ -1609,7 +1611,7 @@ private def prefillCachesFromEmbedsWithPerLayerInputsBidirectionalVision {batch 
 private def decodeStep {batch maxLen len : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 })
+    (inputIds : Indices #[batch, 1] cfg.vocab_size device)
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen len) (hlen : len < maxLen)
     (slidingCosAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (slidingSinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
@@ -1634,7 +1636,7 @@ private partial def decodeLoopCached {batch maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (strategy : SamplingStrategy)
-    (eosTokenIds : Array UInt32)
+    (eosTokenIds : Array (Fin cfg.vocab_size))
     (finished : Tensor { device := device, shape := #[batch], dtype := .Bool })
     (remaining : Nat)
     {curSeq : Nat}
@@ -1644,11 +1646,11 @@ private partial def decodeLoopCached {batch maxLen : Nat}
     (slidingSinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (fullCosAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (fullSinAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
-    (onStep : Option (StreamCallback (device := device) batch))
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
     (generatedSoFar : Nat)
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
+    (curIds : Indices #[batch, curSeq] cfg.vocab_size device)
     (hfit : curSeq + remaining ≤ maxLen)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
@@ -1658,18 +1660,17 @@ private partial def decodeLoopCached {batch maxLen : Nat}
       finished
     else
       Tensor.logicalOr finished (tokenInSet nextTokRaw eosTokenIds)
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
-    if eosTokenIds.isEmpty then
-      nextTokRaw
-    else
-      applyFinishedEos nextTokRaw finished (eosTokenIds.getD 0 0)
+  let nextTok : Indices #[batch] cfg.vocab_size device :=
+    match eosTokenIds[0]? with
+    | none => nextTokRaw
+    | some eos => applyFinishedEos nextTokRaw finished eos
 
   match onStep with
   | some cb => cb generatedSoFar nextTok
   | none => pure ()
 
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.vocab_size device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.vocab_size device := Indices.cat curIds nextCol 1
 
   let stop :=
     if eosTokenIds.isEmpty then
@@ -1711,14 +1712,15 @@ private partial def decodeLoopCached {batch maxLen : Nat}
 private def generateCore {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    (onStep : Option (StreamCallback (device := device) batch) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size) := none)
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
+  let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -1726,14 +1728,14 @@ private def generateCore {batch seq : Nat}
 
   let maxLen := seq + maxNewTokens
   let (slidingCosAll, slidingSinAll, fullCosAll, fullSinAll) :=
-    precomputeDecodeRotary (maxLen := maxLen) cfg inputIds.device
-  let cache := Gemma4Model.initCache cfg m.model maxLen inputIds.device (h := Nat.lt_of_lt_of_le hSeq (Nat.le_add_right _ _))
+    precomputeDecodeRotary (maxLen := maxLen) cfg device
+  let cache := Gemma4Model.initCache cfg m.model maxLen device (h := Nat.lt_of_lt_of_le hSeq (Nat.le_add_right _ _))
   let (logits, cache') ←
     prefillCaches
       (maxLen := maxLen)
       cfg m inputIds cache (Nat.le_add_right _ _) hSeq
       slidingCosAll slidingSinAll fullCosAll fullSinAll
-  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) inputIds.device
+  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached
     (maxLen := maxLen)
     cfg
@@ -1756,15 +1758,16 @@ private def generateCore {batch seq : Nat}
 private def generateFromEmbedsCore {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    (onStep : Option (StreamCallback (device := device) batch) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size) := none)
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
+  let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -1787,7 +1790,7 @@ private def generateFromEmbedsCore {batch seq : Nat}
       slidingSinAll
       fullCosAll
       fullSinAll
-  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) inputIds.device
+  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached
     (maxLen := maxLen)
     cfg
@@ -1810,17 +1813,18 @@ private def generateFromEmbedsCore {batch seq : Nat}
 private def generateFromEmbedsCoreWithPerLayerInputs {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    (onStep : Option (StreamCallback (device := device) batch) := none)
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size) := none)
     (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
+  let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -1862,7 +1866,7 @@ private def generateFromEmbedsCoreWithPerLayerInputs {batch seq : Nat}
         slidingSinAll
         fullCosAll
         fullSinAll
-  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) inputIds.device
+  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached
     (maxLen := maxLen)
     cfg
@@ -1889,7 +1893,7 @@ private partial def forcedLoopCached {batch maxLen steps : Nat}
     (slidingSinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (fullCosAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (fullSinAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     (fed : Nat)
     {curSeq : Nat}
     (cache : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen curSeq)
@@ -1899,7 +1903,7 @@ private partial def forcedLoopCached {batch maxLen steps : Nat}
     : IO (Array (Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype })) := do
   let acc := acc.push (lastLogits.reshape #[batch, 1, cfg.vocab_size])
   if h : fed + 1 < steps then
-    let tok : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.slice forced 1 fed 1
+    let tok : Indices #[batch, 1] cfg.vocab_size device := forced.slice 1 fed 1
     let (logits, cache') ← decodeStep cfg m tok cache (by omega) slidingCosAll slidingSinAll fullCosAll fullSinAll
     forcedLoopCached cfg m slidingCosAll slidingSinAll fullCosAll fullSinAll forced (fed + 1) cache' logits acc (by omega)
   else
@@ -1911,8 +1915,8 @@ Position `i` of the result scores the choice of `forced[:, i]`. -/
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
@@ -1922,8 +1926,8 @@ def forcedLogits {batch seq steps : Nat}
     throw <| IO.userError "forcedLogits requires at least one forced token"
   let maxLen := seq + steps
   let (slidingCosAll, slidingSinAll, fullCosAll, fullSinAll) :=
-    precomputeDecodeRotary (maxLen := maxLen) cfg inputIds.device
-  let cache := Gemma4Model.initCache cfg m.model maxLen inputIds.device (h := by omega)
+    precomputeDecodeRotary (maxLen := maxLen) cfg device
+  let cache := Gemma4Model.initCache cfg m.model maxLen device (h := by omega)
   let (logits, cache') ←
     prefillCaches (maxLen := maxLen) cfg m inputIds cache (by omega) hSeq
       slidingCosAll slidingSinAll fullCosAll fullSinAll
@@ -1935,10 +1939,10 @@ prompt prefilled with `prefillMasks` when given. -/
 def forcedLogitsFromEmbedsWithPerLayerInputs {batch seq steps : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let support ← dtype.acquireConstantSupport device
@@ -1965,73 +1969,73 @@ def forcedLogitsFromEmbedsWithPerLayerInputs {batch seq steps : Nat}
 def generate {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateCore cfg m inputIds maxNewTokens strategy eosTokenIds none
 
 def generateFromEmbeds {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateFromEmbedsCore cfg m inputIds inputsEmbeds maxNewTokens strategy eosTokenIds none
 
 def generateFromEmbedsWithPerLayerInputs {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateFromEmbedsCoreWithPerLayerInputs
     cfg m inputIds inputsEmbeds perLayerInputs maxNewTokens strategy eosTokenIds none prefillMasks
 
 def generateStream {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (onStep : StreamCallback (device := device) batch)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (onStep : StreamCallback (device := device) batch cfg.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateCore cfg m inputIds maxNewTokens strategy eosTokenIds (some onStep)
 
 def generateFromEmbedsStream {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    (onStep : StreamCallback (device := device) batch)
+    (onStep : StreamCallback (device := device) batch cfg.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateFromEmbedsCore cfg m inputIds inputsEmbeds maxNewTokens strategy eosTokenIds (some onStep)
 
 def generateFromEmbedsStreamWithPerLayerInputs {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
-    (onStep : StreamCallback (device := device) batch)
+    (onStep : StreamCallback (device := device) batch cfg.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateFromEmbedsCoreWithPerLayerInputs
     cfg m inputIds inputsEmbeds perLayerInputs maxNewTokens strategy eosTokenIds (some onStep) prefillMasks
 

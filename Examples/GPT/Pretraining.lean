@@ -62,8 +62,8 @@ def trainStep (cfg : Examples.GPT.Config)
     (params : GPTParams (device := device) cfg)
     (opt : GradientTransformation (GPTParams (device := device) cfg) (AdamWScheduleState (GPTParams (device := device) cfg)))
     (optState : AdamWScheduleState (GPTParams (device := device) cfg))
-    (x : Tokens (device := device) #[batchSize, seqLen])
-    (y : Tokens (device := device) #[batchSize, seqLen])
+    (x : Tokens (device := device) #[batchSize, seqLen] cfg.vocab_size)
+    (y : Tokens (device := device) #[batchSize, seqLen] cfg.vocab_size)
     : IO (GPTParams (device := device) cfg × AdamWScheduleState (GPTParams (device := device) cfg) × Float) := do
   -- Zero gradients
   TensorStruct.zeroGrads params
@@ -90,8 +90,8 @@ def trainStep (cfg : Examples.GPT.Config)
 /-- Run the main pretraining loop using simple in-memory data -/
 def runPretraining (cfg : PretrainingConfig)
     (numTokens : Nat)
-    (trainData : Tokens (device := .CPU) #[numTokens])
-    (valData : Option (Tokens (device := .CPU) #[numTokens]))
+    (trainData : Tokens (device := .CPU) #[numTokens] cfg.modelConfig.vocab_size)
+    (valData : Option (Tokens (device := .CPU) #[numTokens] cfg.modelConfig.vocab_size))
     (device : Device := .CPU)
     : IO (GPTParams (device := device) cfg.modelConfig) := do
   IO.println "Initializing model..."
@@ -121,11 +121,11 @@ def runPretraining (cfg : PretrainingConfig)
     let batchLen := cfg.deviceBatchSize * cfg.seqLen
     let ⟨hStart⟩ ← if h : startIdx + batchLen + 1 ≤ numTokens then pure (PLift.up h) else
       throw <| IO.userError s!"GPT pretraining batch start {startIdx} exceeds {maxStart}"
-    let xFlat : Tokens (device := .CPU) #[batchLen] := trainData.slice 0 startIdx batchLen
-    let yFlat : Tokens (device := .CPU) #[batchLen] := trainData.slice 0 (startIdx + 1) batchLen
+    let xFlat : Tokens (device := .CPU) #[batchLen] cfg.modelConfig.vocab_size := trainData.slice 0 startIdx batchLen
+    let yFlat : Tokens (device := .CPU) #[batchLen] cfg.modelConfig.vocab_size := trainData.slice 0 (startIdx + 1) batchLen
 
-    let x := (Tensor.reshape xFlat #[cfg.deviceBatchSize, cfg.seqLen]).to device
-    let y := (Tensor.reshape yFlat #[cfg.deviceBatchSize, cfg.seqLen]).to device
+    let x := (Indices.reshape xFlat #[cfg.deviceBatchSize, cfg.seqLen]).to device
+    let y := (Indices.reshape yFlat #[cfg.deviceBatchSize, cfg.seqLen]).to device
 
     -- Training step
     let (newParams, newOptState, loss) ←

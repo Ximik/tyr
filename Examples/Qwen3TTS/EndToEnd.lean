@@ -382,14 +382,14 @@ private def buildTalkerInputsEquivalent
   let hidden : Nat := cfg.talkerConfig.hiddenSize
 
   let roleTensor : Tensor { shape := #[1, 3], dtype := .Int64, device := device } := Tensor.reshape (idsTensor1 roleIds) #[1, 3] (by simp [hRole])
-  let roleEmbed : Tensor { shape := #[1, 3, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model roleTensor
+  let roleEmbed : Tensor { shape := #[1, 3, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model (← IO.ofExcept (Indices.ofTensor? roleTensor _))
 
   let ttsSpecialIds : Tensor { shape := #[1, 3], dtype := .Int64, device := device } := Tensor.reshape ((Tensor.fromInt64Array #[
     Int64.ofNat cfg.ttsBosTokenId.toNat,
     Int64.ofNat cfg.ttsEosTokenId.toNat,
     Int64.ofNat cfg.ttsPadTokenId.toNat
   ]).to device) #[1, 3]
-  let ttsSpecialEmb : Tensor { shape := #[1, 3, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model ttsSpecialIds
+  let ttsSpecialEmb : Tensor { shape := #[1, 3, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model (← IO.ofExcept (Indices.ofTensor? ttsSpecialIds _))
   let ttsBosEmbed : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.slice ttsSpecialEmb 1 0 1
   let ttsEosEmbed : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.slice ttsSpecialEmb 1 1 1
   let ttsPadEmbed : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.slice ttsSpecialEmb 1 2 1
@@ -431,13 +431,13 @@ private def buildTalkerInputsEquivalent
   let codecPrefillRaw : Array UInt64 := codecPrefillIds.map (·.toUInt64)
   let codecPrefillLen : Nat := codecPrefillRaw.size
   let codecPrefillTensor : Tensor { shape := #[1, codecPrefillLen], dtype := .Int64, device := device } := idsTensor1 codecPrefillRaw
-  let codecEmb0 : Tensor { shape := #[1, codecPrefillLen, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model codecPrefillTensor
+  let codecEmb0 : Tensor { shape := #[1, codecPrefillLen, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model (← IO.ofExcept (Indices.ofTensor? codecPrefillTensor _))
 
   let codecPadBosIds : Tensor { shape := #[1, 2], dtype := .Int64, device := device } := Tensor.reshape ((Tensor.fromInt64Array #[
     Int64.ofNat cfg.talkerConfig.codecPadId.toNat,
     Int64.ofNat cfg.talkerConfig.codecBosId.toNat
   ]).to device) #[1, 2]
-  let codecEmb1 : Tensor { shape := #[1, 2, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model codecPadBosIds
+  let codecEmb1 : Tensor { shape := #[1, 2, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model (← IO.ofExcept (Indices.ofTensor? codecPadBosIds _))
 
   let codecInputResult : (Sigma fun k => Tensor { shape := #[1, k + 2, hidden], dtype := dtypes.talker.val, device := device }) :=
     match speakerEmbed with
@@ -459,15 +459,15 @@ private def buildTalkerInputsEquivalent
   let partA : Tensor { shape := #[1, 3 + (codecPrefixLen + 1), hidden], dtype := dtypes.talker.val, device := device } := Tensor.cat roleEmbed scaffold 1
 
   let textMainTensor : Tensor { shape := #[1, textMainLen], dtype := .Int64, device := device } := idsTensor1 textMainIds
-  let textMainEmbed : Tensor { shape := #[1, textMainLen, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model textMainTensor
+  let textMainEmbed : Tensor { shape := #[1, textMainLen, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedText model.talker.model (← IO.ofExcept (Indices.ofTensor? textMainTensor _))
   let textPlusEos : Tensor { shape := #[1, textMainLen + 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.cat textMainEmbed ttsEosEmbed 1
   let codecPadIds : Tensor { shape := #[1, textMainLen + 1], dtype := .Int64, device := device } :=
     (Tensor.fullInt #[1, textMainLen + 1] (Int64.ofNat cfg.talkerConfig.codecPadId.toNat)).to device
-  let codecPadEmbed : Tensor { shape := #[1, textMainLen + 1, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model codecPadIds
+  let codecPadEmbed : Tensor { shape := #[1, textMainLen + 1, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model (← IO.ofExcept (Indices.ofTensor? codecPadIds _))
   let partB : Tensor { shape := #[1, textMainLen + 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.add textPlusEos codecPadEmbed
 
   let codecBosOnlyIds : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := (Tensor.fullInt #[1, 1] (Int64.ofNat cfg.talkerConfig.codecBosId.toNat)).to device
-  let codecBosEmbed : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model codecBosOnlyIds
+  let codecBosEmbed : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := TalkerModel.embedCodec model.talker.model (← IO.ofExcept (Indices.ofTensor? codecBosOnlyIds _))
   let partC : Tensor { shape := #[1, 1, hidden], dtype := dtypes.talker.val, device := device } := Tensor.add ttsPadEmbed codecBosEmbed
 
   let partABLen : Nat := (3 + (codecPrefixLen + 1)) + (textMainLen + 1)
@@ -693,7 +693,7 @@ def runEndToEnd (args : Args) : IO Unit := do
       args.subtalkerTemperaturesByGroup subtalkerTopKsByGroup args.subtalkerTopPsByGroup
     let codeLen := min (out.lengths.getD 0 maxFrames) maxFrames
 
-    let codes3 : Tensor { shape := #[1, maxFrames, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } := Tensor.slice out.codes 0 0 1
+    let codes3 : Tensor { shape := #[1, maxFrames, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } := Tensor.slice out.codes.toTensor 0 0 1
     let codes2 : Tensor { shape := #[maxFrames, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } :=
       Tensor.reshape codes3 #[maxFrames, cfg.talkerConfig.numCodeGroups]
     let trimmed : Tensor { shape := #[codeLen, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } := Tensor.slice codes2 0 0 codeLen
@@ -729,10 +729,10 @@ def runEndToEnd (args : Args) : IO Unit := do
             (by simp at hPython; simp [hPython.2])
           if args.streamingDecode then
             speechDecoder.decodeFrameMajorChunkedToWav
-              trimmed16 wavPath args.decodeChunkSize args.decodeLeftContext
+              (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath args.decodeChunkSize args.decodeLeftContext
             IO.println s!"Saved waveform to {wavPath} (Lean decoder, chunked streaming)"
           else
-            speechDecoder.decodeFrameMajorToWav trimmed16 wavPath
+            speechDecoder.decodeFrameMajorToWav (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath
             IO.println s!"Saved waveform to {wavPath} (Lean decoder)"
         catch e =>
           IO.println

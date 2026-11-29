@@ -102,8 +102,9 @@ private def expectDropoutError (action : IO α) : IO Unit := do
   -- Invalid configuration must reach an IO attention boundary instead of pure inference.
   let model ← Qwen3ASRForConditionalGeneration.init (parentCfg 2.0)
   let features := (Tensor.ones #[1, 8, 32])
-  let textIds := (Tensor.fromInt64Array #[1]).reshape #[1, 1]
-  let placeholders := (Tensor.fromInt64Array #[7, 7, 7, 7]).reshape #[1, 4]
+  let vocab := (parentCfg 2.0).thinkerConfig.textConfig.vocabSize
+  let textIds := (← IO.ofExcept (Indices.ofArray? #[1] vocab)).reshape #[1, 1]
+  let placeholders := (← IO.ofExcept (Indices.ofArray? #[7, 7, 7, 7] vocab)).reshape #[1, 4]
   let featureMask := (Tensor.fullInt #[1, 32] 1)
   expectDropoutError (model.thinker.encodeAudioIO features (by simp +zetaDelta) true)
   expectDropoutError (model.thinker.encodeAudioVarLenIO features #[32] true)
@@ -118,8 +119,9 @@ private def expectDropoutError (action : IO α) : IO Unit := do
 @[test] def testASRParentTrainingFlagControlsRNG : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init (parentCfg 0.5)
   let features := (Tensor.ones #[1, 8, 32])
-  let textIds := (Tensor.fromInt64Array #[1]).reshape #[1, 1]
-  let placeholders := (Tensor.fromInt64Array #[7, 7, 7, 7]).reshape #[1, 4]
+  let vocab := (parentCfg 0.5).thinkerConfig.textConfig.vocabSize
+  let textIds := (← IO.ofExcept (Indices.ofArray? #[1] vocab)).reshape #[1, 1]
+  let placeholders := (← IO.ofExcept (Indices.ofArray? #[7, 7, 7, 7] vocab)).reshape #[1, 4]
   let featureMask := Tensor.fullInt #[1, 32] 1
   -- Valid p distinguishes true from false; invalid p is rejected in both modes.
   -- Model initialization finishes before seeding, and these forwards have no

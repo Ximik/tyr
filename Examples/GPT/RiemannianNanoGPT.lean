@@ -92,8 +92,8 @@ def decode (tokens : Array Int64) : String :=
   String.ofList (tokens.toList.map intToChar)
 
 /-- Synthetic Shakespeare-sized token stream. -/
-def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens]) := do
-  Tensor.randint 0 cfg.modelConfig.vocab_size.toInt64 #[cfg.streamTokens]
+def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens] cfg.modelConfig.vocab_size) := do
+  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens]
 
 private def validateConfig (cfg : PrototypeConfig) : IO Unit := do
   let needed := cfg.trainConfig.batchSize * (cfg.trainConfig.blockSize + 1)
@@ -113,7 +113,7 @@ private def pullbackMetricLabel (cfg : PullbackMetricConfig) : String :=
 
 private def prototypeTrainBatch (cfg : PrototypeConfig)
     (params : GPTParams (device := cfg.trainConfig.device) cfg.modelConfig)
-    (stream : Tokens (device := .CPU) #[cfg.streamTokens])
+    (stream : Tokens (device := .CPU) #[cfg.streamTokens] cfg.modelConfig.vocab_size)
     (lr : Float)
     : IO (GPTParams (device := cfg.trainConfig.device) cfg.modelConfig × Float × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics) := do
   let (x, y) ←
@@ -286,8 +286,8 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
     (trainCfg : TrainConfig)
     (pullbackMetric : PullbackMetricConfig)
     (params : GPTParams (device := device) modelCfg)
-    (x : Tokens (device := device) #[batch, seq])
-    (y : Tokens (device := device) #[batch, seq])
+    (x : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
+    (y : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
     (lr : Float)
     : IO (GPTParams (device := device) modelCfg × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics × Float) := do
   let step ←
@@ -312,7 +312,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
 /-- Train with data of known size (legacy, no validation). -/
 def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
     (pullbackMetric : PullbackMetricConfig := { mode := .sampledFisher, fisherProbeCount := 32 })
-    (trainData : Tokens (device := .CPU) #[n]) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
+    (trainData : Tokens (device := .CPU) #[n] modelCfg.vocab_size) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
   let mut params ← GPTParams.init modelCfg trainCfg.device
@@ -352,7 +352,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
 /-- Train with validation data and checkpointing. -/
 def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
     (pullbackMetric : PullbackMetricConfig := { mode := .sampledFisher, fisherProbeCount := 32 })
-    (trainData : Tokens (device := .CPU) #[nTrain]) (valData : Tokens (device := .CPU) #[nVal])
+    (trainData : Tokens (device := .CPU) #[nTrain] modelCfg.vocab_size) (valData : Tokens (device := .CPU) #[nVal] modelCfg.vocab_size)
     (checkpointDir : Option String := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
@@ -453,11 +453,11 @@ def main (args : List String) : IO UInt32 := do
     IO.println "Found Shakespeare data..."
     let nTrain ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
     IO.println s!"Training set: {nTrain} tokens"
-    let trainData ← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin"
+    let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin") modelCfg.vocab_size)
     if valFileExists then
       let nVal ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       IO.println s!"Validation set: {nVal} tokens"
-      let valData ← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin"
+      let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin") modelCfg.vocab_size)
       IO.println "Training with validation..."
       runTrainingWithVal modelCfg trainCfg pullbackMetric trainData valData (some checkpointDir)
     else
@@ -466,7 +466,7 @@ def main (args : List String) : IO UInt32 := do
   else
     IO.println "Shakespeare data not found, using random tokens for testing..."
     let numTokens : Nat := 10000
-    let tokens ← Tensor.randint 0 modelCfg.vocab_size.toInt64 #[numTokens]
+    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens]
     runTraining modelCfg trainCfg pullbackMetric tokens
 
   IO.println ""

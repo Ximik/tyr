@@ -75,9 +75,8 @@ def streamFromTalkerInputs {seq : Nat}
     else
       pure none
 
-  let onFrame : Nat → Tensor { shape := #[1, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := device } → IO Unit := fun step frame => do
-    let frameRow : Tensor { shape := #[cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := device } := Tensor.reshape frame #[cfg.talkerConfig.numCodeGroups]
-    let rowVals ← Tensor.toUInt64Array frameRow
+  let onFrame : Nat → Indices #[1, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device → IO Unit := fun step frame => do
+    let rowVals := (← frame.toFinArray).map (·.val.toUInt64)
     let firstTok := rowVals.getD 0 cfg.talkerConfig.codecEosTokenId.toUInt64
     let keepRow := opts.emitEosFrame || firstTok != cfg.talkerConfig.codecEosTokenId.toUInt64
     if keepRow then
@@ -85,9 +84,7 @@ def streamFromTalkerInputs {seq : Nat}
       callbacks.onCodeFrame step rowVals
       match speechDecoder?, decodeStateRef? with
       | some ⟨codecDTypes, dec⟩, some (stRef, PLift.up h16) =>
-          let frame16a : Tensor { shape := #[1, 16, 1], dtype := .Int64, device := device } := Tensor.reshape frame #[1, 16, 1] (by simp [h16])
-          let frame16 : Tensor { shape := #[1, 16, 1], dtype := .Int64, device := device } :=
-            frame16a.to dec.preConvWeight.device
+          let frame16 ← IO.ofExcept (Indices.ofTensor? (frame.reshape #[1, 16, 1] (by simp [h16])).toTensor 2048)
           let st ← stRef.get
           let (st', chunks) := dec.pushDecodeStream st frame16
           stRef.set st'

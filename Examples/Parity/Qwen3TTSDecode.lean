@@ -25,8 +25,10 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   if frames == 0 then throw <| IO.userError "no codes"
   if request.codes.any (·.size != 16) then
     throw <| IO.userError "every frame needs 16 codes"
-  let flat := request.codes.flatMap (·.map Int64.ofNat)
-  let codes := (← IO.ofExcept (Tensor.fromInt64ArrayAs? flat #[frames, 16])).to device
+  let flat := request.codes.flatten
+  let ⟨hSize⟩ ← if h : flat.size = frames * 16 then pure (PLift.up h) else
+    throw <| IO.userError s!"{flat.size} codes where {frames * 16} are expected"
+  let codes := ((← IO.ofExcept (Indices.ofArray? flat 2048)).reshape #[frames, 16] (by simp [hSize])).to device
   let wave := decoder.decodeFrameMajorChunked codes
   pure {
     json := Json.mkObj []

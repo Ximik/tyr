@@ -377,7 +377,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
 
   -- a) fused op alone.
   let (evOp, wallOp) ← timeCuda 20 200 (do
-    _ ← lagunaMoeFp4Forward x1 topIdx topW
+    _ ← lagunaMoeFp4Forward x1 topIdx.toTensor topW
       block.experts.gatePacked.2 block.experts.gateScale.2 block.experts.gateGlobal.2
       block.experts.upPacked.2 block.experts.upScale.2 block.experts.upGlobal.2
       block.experts.downPacked.2 block.experts.downScale.2 block.experts.downGlobal.2
@@ -393,7 +393,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   let x56 : Tensor { shape := #[56, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[56, 3072] false device)
   let (topIdx56, topW56) ← block.router.route bigCfg (by decide) x56
   let (evP, wallP) ← timeCuda 3 20 (do
-    _ ← lagunaMoeFp4Forward x56 topIdx56 topW56
+    _ ← lagunaMoeFp4Forward x56 topIdx56.toTensor topW56
       block.experts.gatePacked.2 block.experts.gateScale.2 block.experts.gateGlobal.2
       block.experts.upPacked.2 block.experts.upScale.2 block.experts.upGlobal.2
       block.experts.downPacked.2 block.experts.downScale.2 block.experts.downGlobal.2

@@ -302,7 +302,7 @@ def trainStep {cfg : ModdedGPT.Config} {batch seq : Nat}
   TensorStruct.zeroGrads params
 
   -- Forward pass (window pattern is in cfg)
-  let lossT ← ModdedGPT.loss params yarn input target hseq true
+  let lossT ← ModdedGPT.loss params yarn (← ModdedGPT.tokenIds cfg input) (← ModdedGPT.tokenIds cfg target) hseq true
 
   -- Backward pass
   Tensor.backwardLoss lossT
@@ -398,7 +398,7 @@ def validate {cfg : ModdedGPT.Config}
     | some (input, target) =>
       let input := input.to device
       let target := target.to device
-      let lossT ← ModdedGPT.loss params yarn input target hseq false
+      let lossT ← ModdedGPT.loss params yarn (← ModdedGPT.tokenIds cfg input) (← ModdedGPT.tokenIds cfg target) hseq false
       totalLoss := totalLoss + Tensor.item lossT
       numValid := numValid + 1
     | none => break
@@ -931,7 +931,7 @@ def trainStepDistributedAccum {cfg : ModdedGPT.Config} {batch seq : Nat}
   let microCount := microBatches.size
   let mut totalLoss := 0.0
   for (input, target) in microBatches do
-    let lossT ← ModdedGPT.loss params yarn input target hseq true
+    let lossT ← ModdedGPT.loss params yarn (← ModdedGPT.tokenIds cfg input) (← ModdedGPT.tokenIds cfg target) hseq true
     let scaledLoss := Tensor.divScalar lossT microCount.toFloat
     Tensor.backwardLoss scaledLoss
     totalLoss := totalLoss + Tensor.item lossT
@@ -1456,7 +1456,7 @@ private def validateWithProvider {cfg : ModdedGPT.Config} {batch seq : Nat}
     | some (input, target) =>
       let input := input.to device
       let target := target.to device
-      let lossT ← ModdedGPT.loss params yarn input target hseq false
+      let lossT ← ModdedGPT.loss params yarn (← ModdedGPT.tokenIds cfg input) (← ModdedGPT.tokenIds cfg target) hseq false
       totalLoss := totalLoss + Tensor.item lossT
       seen := seen + 1
 

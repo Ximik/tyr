@@ -128,19 +128,6 @@ def dropout {σ : StaticSpec} (t : Tensor σ) (p : Float) (training : Bool := tr
   let raw ← RawTensor.dropout t.raw p training
   pure (Tensor.ofRaw! raw)
 
-/-- Batched embedding lookup. Tokens must be Int64 and share the weight's
-placement; libtorch checks token values against the vocabulary size. -/
-def embedding {batch seq vocab embed : Nat} {d : DType} {dev : Device}
-    (tokens : Tensor ⟨#[batch, seq], .Int64, dev⟩)
-    (weight : Tensor ⟨#[vocab, embed], d, dev⟩) : Tensor ⟨#[batch, seq, embed], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.embedding tokens.raw weight.raw)
-
-/-- Vector embedding lookup with statically integral tokens. -/
-def embedding1d {seq vocab embed : Nat} {d : DType} {dev : Device}
-    (tokens : Tensor ⟨#[seq], .Int64, dev⟩)
-    (weight : Tensor ⟨#[vocab, embed], d, dev⟩) : Tensor ⟨#[seq, embed], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.embedding tokens.raw weight.raw)
-
 /-- Matrix exponential with a checked dtype/device-preserving result. -/
 def matrixExp {n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=

@@ -127,7 +127,7 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
           LeanTest.assertEqual model.talker.codePredictor.inputProjection.actualSpec.dtype dtype
           LeanTest.assertEqual model.talker.codePredictor.inputProjectionBias.actualSpec.dtype dtype
           LeanTest.assertTrue model.speakerEncoder.isNone
-          let ids := Tensor.fullInt #[1, 2] 1
+          let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 2] 1) _)
           let prompt := model.buildTalkerInputsFromText ids
           let logits := TalkerForConditionalGeneration.forward cfg.talkerConfig model.talker prompt
           LeanTest.assertEqual logits.actualSpec.dtype dtype
@@ -136,8 +136,8 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
             let identity := (Tensor.eye 8).toFloatArray
             LeanTest.assertEqual (← model.talker.codePredictor.inputProjection.toFloatArray) (← identity)
           let generated ← model.generateCodesWithLengths prompt 2 2 1.0 1 1.0
-          LeanTest.assertEqual generated.codes.actualSpec.dtype DType.Int64
-          LeanTest.assertEqual generated.codes.runtimeShape (#[1, 2, 2] : Shape)
+          LeanTest.assertEqual generated.codes.toTensor.actualSpec.dtype DType.Int64
+          LeanTest.assertEqual generated.codes.toTensor.runtimeShape (#[1, 2, 2] : Shape)
           LeanTest.assertEqual generated.lengths (#[2] : Array Nat)
 
 @[test] def testTTSLoadingRejectsInconsistentTalkerDType : IO Unit := do

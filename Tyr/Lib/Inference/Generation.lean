@@ -4,13 +4,12 @@
   Shared generation infrastructure for causal language models:
   sampling strategies, logits filtering, and token-selection helpers.
 
-  Typed throughout: logits are Float32, sampled tokens are Int64, and the
-  EOS/finished masks are honest `Bool` tensors (`Tensor.eqScalar` returns
-  `.Bool`, matching what the runtime always produced).
+  Sampled tokens are indices below the vocabulary size.
 -/
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.Torch
 import Tyr.Core.Typed
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Inference
 
@@ -24,14 +23,8 @@ inductive SamplingStrategy where
   | multinomial (temperature : Float := 1.0) (topK : TopK := none) (topP : Float := 1.0)
   deriving Repr
 
-/-- Callback invoked on every generated token during streaming decode.
-    Tokens are Int64 vocabulary indices. -/
-abbrev StreamCallback (batch : Nat) := Nat → Tensor { device := device, shape := #[batch], dtype := .Int64 } → IO Unit
-
-/-- All-false Bool mask on the same placement as `reference`. -/
-private def falseMaskLike {n : Nat} {dev : Device}
-    (reference : Tensor ⟨#[n], .Int64, dev⟩) : Tensor ⟨#[n], .Bool, dev⟩ :=
-  Tensor.eqScalar (Tensor.zerosLike reference) 1
+/-- Callback invoked on every generated token during streaming decode. -/
+abbrev StreamCallback (batch vocab : Nat) := Nat → Indices #[batch] vocab device → IO Unit
 
 /-! ## Token Selection -/
 
@@ -39,12 +32,12 @@ private def falseMaskLike {n : Nat} {dev : Device}
 def sampleFromLogits {batch vocab : Nat}
     (logits : Tensor { device := device, shape := #[batch, vocab], dtype := .Float32 })
     (strategy : SamplingStrategy)
-    : IO (Tensor { device := device, shape := #[batch], dtype := .Int64 }) := do
+    : IO (Indices #[batch] vocab device) := do
   match strategy with
   | .greedy =>
     let ⟨_hVocab⟩ ← if h : 0 < vocab then pure (PLift.up h) else
       throw <| IO.userError "greedy sampling requires a nonempty vocabulary"
-    pure ((Tensor.argmax logits 1).toTensor.reshape #[batch])
+    pure ((Tensor.argmax logits 1).reshape #[batch])
   | .multinomial temperature topK topP =>
     if temperature <= 0.0 then
       throw <| IO.userError s!"multinomial sampling requires temperature > 0, got {temperature}"
@@ -56,31 +49,29 @@ def sampleFromLogits {batch vocab : Nat}
       if topP >= 1.0 then filtered
       else Tensor.topPFilter filtered topP
     let probs := Tensor.softmax filtered
-    let sampled := (← Tensor.multinomial probs 1 false).toTensor
-    pure (Tensor.reshape sampled #[batch])
+    pure ((← Tensor.multinomial probs 1 false).reshape #[batch])
 
 /-! ## EOS / Finish Helpers -/
 
-/-- Return a Bool mask of tokens that belong to `values`. -/
-def tokenInSet {n : Nat}
-    (tokens : Tensor { device := device, shape := #[n], dtype := .Int64 })
-    (values : Array UInt32)
-    : Tensor { device := device, shape := #[n], dtype := .Bool } :=
-  Id.run do
-    let mut mask := falseMaskLike tokens
-    for value in values do
-      let hit : Tensor { device := device, shape := #[n], dtype := .Bool } := Tensor.eqScalar tokens (Int64.ofNat value.toNat)
-      mask := Tensor.logicalOr mask hit
-    return mask
+/-- The token ids as indices below `vocab`; fails on an id outside the vocabulary. -/
+def eosIndices? (ids : Array UInt32) (vocab : Nat) : Except String (Array (Fin vocab)) :=
+  ids.mapM fun id =>
+    if h : id.toNat < vocab then .ok ⟨id.toNat, h⟩
+    else .error s!"EOS token {id} outside the vocabulary of {vocab}"
 
-/-- Replace tokens with `eosToken` wherever `finished` is true. -/
-def applyFinishedEos {n : Nat}
-    (tokens : Tensor { device := device, shape := #[n], dtype := .Int64 })
+/-- Where `tokens` is one of `values`. -/
+def tokenInSet {n vocab : Nat}
+    (tokens : Indices #[n] vocab device)
+    (values : Array (Fin vocab))
+    : Tensor { device := device, shape := #[n], dtype := .Bool } :=
+  values.foldl (fun mask value => Tensor.logicalOr mask (tokens.eq value)) (Tensor.falseMask (n := n) device)
+
+/-- `eosToken` wherever `finished` is true, `tokens` elsewhere. -/
+def applyFinishedEos {n vocab : Nat}
+    (tokens : Indices #[n] vocab device)
     (finished : Tensor { device := device, shape := #[n], dtype := .Bool })
-    (eosToken : UInt32)
-    : Tensor { device := device, shape := #[n], dtype := .Int64 } :=
-  let eos : Tensor { device := device, shape := #[n], dtype := .Int64 } :=
-    (Tensor.fullInt #[n] (Int64.ofNat eosToken.toNat)).to tokens.device
-  Tensor.whereSelect finished eos tokens
+    (eosToken : Fin vocab)
+    : Indices #[n] vocab device :=
+  Indices.whereSelect finished (Indices.full #[n] eosToken device) tokens
 
 end Tyr.Inference

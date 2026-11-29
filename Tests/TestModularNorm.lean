@@ -5,6 +5,7 @@
 -/
 import LeanTest
 import Tyr.Lib.Optim.Modular
+import Tyr.Core.Typed.Indices
 
 open LeanTest
 open Tyr.Optim.Modular
@@ -204,8 +205,7 @@ def testIndexedEmbeddingLookupGradientAndNorms : IO Unit := do
     Tyr.Tensor.onesLike (Tyr.Tensor.zerosFor _)
   let weight ← (Tyr.Tensor.mulScalar weight 2.0).setRequiresGrad true
   let emb : Embedding 3 2 .Float64 (.CPU) := ⟨weight⟩
-  let tokens : Tyr.Tensor ⟨#[2, 3], .Int64, .CPU⟩ :=
-    Tyr.Tensor.onesLike (Tyr.Tensor.zerosFor _)
+  let tokens := Tyr.Indices.full #[2, 3] (1 : Fin 3)
   let output : Tyr.Tensor ⟨#[2, 3, 2], .Float64, .CPU⟩ := emb.forward tokens
   let loss := Tyr.Tensor.sumAll output
   LeanTest.assertEqual loss.item 24.0 "Embedding should return all six selected rows"
@@ -223,7 +223,7 @@ def testIndexedEmbeddingLookupGradientAndNorms : IO Unit := do
     "Embedding normalization should produce unit max-row norm"
   LeanTest.assertTrue (Float.abs (NormedModule.dualNorm dualNormalized - 1.0) < 1e-10)
     "Embedding dual normalization should produce unit sum of row norms"
-  let vectorTokens : Tyr.Tensor ⟨#[3], .Int64, .CPU⟩ := Tyr.Tensor.zerosFor _
+  let vectorTokens := Tyr.Indices.full #[3] (0 : Fin 3)
   let vectorOutput : Tyr.Tensor ⟨#[3, 2], .Float64, .CPU⟩ :=
     Tyr.Tensor.embedding1d vectorTokens weight
   LeanTest.assertEqual (Tyr.Tensor.item (Tyr.Tensor.sumAll vectorOutput)) 12.0

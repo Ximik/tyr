@@ -194,39 +194,34 @@ private def preparePromptInputIds
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (prompt : String)
     (audioLen : Nat)
-    : IO (Sigma (fun seq => Tensor { device := .CPU, shape := #[1, seq], dtype := .Int64 })) := do
+    : IO (Sigma (fun seq => Indices #[1, seq] cfg.thinkerConfig.textConfig.vocabSize .CPU)) := do
   let processor : Qwen3ASRProcessor := {}
   let promptIds ← IO.ofExcept <|
     processor.encodeWithExpandedAudioTokenIds tok prompt #[audioLen] cfg.thinkerConfig.audioTokenId
-  let idsVals : Array Int64 := promptIds.map (fun id => Int64.ofNat id.toNat)
-
-  let seq : Nat := idsVals.size
-  if seq == 0 then
+  let promptIds := promptIds.map (·.toNat)
+  if promptIds.isEmpty then
     throw <| IO.userError "ASR prompt/input sequence is empty"
-  let inputIds : Tensor { device := .CPU, shape := #[1, seq], dtype := .Int64 } := Tensor.reshape (Tensor.fromInt64Array idsVals) #[1, seq]
-  pure ⟨seq, inputIds⟩
+  let ids ← IO.ofExcept (Indices.ofArray? promptIds cfg.thinkerConfig.textConfig.vocabSize)
+  pure ⟨promptIds.size, ids.reshape #[1, promptIds.size]⟩
 
 private def decodeGeneratedText
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
-    {seq : Nat}
+    {seq vocab : Nat}
     (outSeq : Nat)
-    (outIds : Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })
+    (outIds : Indices #[1, outSeq] vocab device)
     : IO String := do
   if hOut : outSeq ≤ seq then
     pure ""
   else
     let newSeq := outSeq - seq
-    let newOnly : Tensor { device := device, shape := #[1, newSeq], dtype := .Int64 } := Tensor.slice outIds 1 seq newSeq
-    let flat : Tensor { device := device, shape := #[newSeq], dtype := .Int64 } := Tensor.reshape newOnly #[newSeq]
-    let idsU64 ← Tensor.toUInt64Array flat
-    let ids := idsU64.map (fun x => x.toUInt32)
+    let ids := (← ((outIds.slice 1 seq newSeq).reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
     pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids)
 
 private def decodeGeneratedTextsBatch
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
-    {batch seq : Nat}
+    {batch seq vocab : Nat}
     (outSeq : Nat)
-    (outIds : Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })
+    (outIds : Indices #[batch, outSeq] vocab device)
     : IO (Array String) := do
   if batch == 0 then
     pure #[]
@@ -234,9 +229,7 @@ private def decodeGeneratedTextsBatch
     pure (Array.replicate batch "")
   else
     let newSeq := outSeq - seq
-    let newOnly : Tensor { device := device, shape := #[batch, newSeq], dtype := .Int64 } := Tensor.slice outIds 1 seq newSeq
-    let flat : Tensor { device := device, shape := #[batch * newSeq], dtype := .Int64 } := Tensor.reshape newOnly #[batch * newSeq]
-    let idsU64 ← Tensor.toUInt64Array flat
+    let idsU64 := (← ((outIds.slice 1 seq newSeq).reshape #[batch * newSeq]).toFinArray).map (·.val.toUInt64)
     let rowWidth := newSeq
     let mut out : Array String := Array.mkEmpty batch
     for b in [:batch] do
@@ -277,9 +270,8 @@ private def alignSingleWithModel
     pure none
   else
     let dev := modelDevice alignModel
-    let alignVals := alignIdsArr.map (fun id => Int64.ofNat id.toNat)
-    let inputIdsAlignCpu : Tensor { device := .CPU, shape := #[1, seqAlign], dtype := .Int64 } := Tensor.reshape (Tensor.fromInt64Array alignVals) #[1, seqAlign]
-    let inputIdsAlign : Tensor { device := device, shape := #[1, seqAlign], dtype := .Int64 } := inputIdsAlignCpu.to dev
+    let alignIds ← IO.ofExcept (Indices.ofArray? (alignIdsArr.map (·.toNat)) alignCfg.thinkerConfig.textConfig.vocabSize)
+    let inputIdsAlign := (alignIds.reshape #[1, seqAlign] (by simp [seqAlign])).to dev
     let inputFeaturesDev : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 } := frontendOut.inputFeatures.detach.to dev
     let featureAttentionMaskDev : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := frontendOut.featureAttentionMask.to dev
     let results ←
@@ -369,7 +361,7 @@ private def transcribeWithFrontend
   let promptPack ← preparePromptInputIds (cfg := cfg) tok prompt audioLen
   let dev := modelDevice model
   let seq := promptPack.1
-  let inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := promptPack.2.to dev
+  let inputIds := promptPack.2.to dev
   let inputFeaturesDev : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 } := frontendOut.inputFeatures.detach.to dev
   let featureAttentionMaskDev : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := frontendOut.featureAttentionMask.to dev
   let generated ←
@@ -466,23 +458,23 @@ private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
   | some k, hBatch => ⟨k, hBatch k rfl⟩
   | none, _ => ⟨max 1 n, by omega⟩
 
-private structure BatchedDecodeRow (seq frames melBins : Nat) where
+private structure BatchedDecodeRow (vocab seq frames melBins : Nat) where
   idx : Nat
   forceLanguage : Option String
-  inputIdsRow : Tensor { device := device, shape := #[1, seq], dtype := .Int64 }
+  inputIdsRow : Indices #[1, seq] vocab device
   inputFeaturesRow : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 }
   featureAttentionMaskRow : Tensor { device := device, shape := #[1, frames], dtype := .Int64 }
 
-private structure BatchedDecodeBucket (melBins : Nat) where
+private structure BatchedDecodeBucket (vocab melBins : Nat) where
   frames : Nat
   seq : Nat
-  rows : Array (BatchedDecodeRow (device := device) seq frames melBins) := #[]
+  rows : Array (BatchedDecodeRow (device := device) vocab seq frames melBins) := #[]
 
-private def addRowToBuckets {melBins : Nat}
-    (buckets : Array (BatchedDecodeBucket (device := device) melBins))
+private def addRowToBuckets {vocab melBins : Nat}
+    (buckets : Array (BatchedDecodeBucket (device := device) vocab melBins))
     (frames seq : Nat)
-    (row : BatchedDecodeRow (device := device) seq frames melBins)
-    : Array (BatchedDecodeBucket (device := device) melBins) :=
+    (row : BatchedDecodeRow (device := device) vocab seq frames melBins)
+    : Array (BatchedDecodeBucket (device := device) vocab melBins) :=
   match buckets.findIdx? (fun b => b.frames == frames && b.seq == seq) with
   | some i => buckets.modify i fun b =>
       if h : b.seq = seq ∧ b.frames = frames then
@@ -515,7 +507,7 @@ private def tryTranscribeWaveformsBatchedChunk
       s!"Internal batch collation mismatch: audio={n}, context={contexts.size}, language={languages.size}"
 
   let maxChunkSec := maxAsrInputSeconds
-  let mut buckets : Array (BatchedDecodeBucket (device := device) preprocessor.featureSize) := #[]
+  let mut buckets : Array (BatchedDecodeBucket (device := device) cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize) := #[]
   for i in [:n] do
     let searchExpandSec : Float := 1.0
     let chunks :=
@@ -541,7 +533,7 @@ private def tryTranscribeWaveformsBatchedChunk
     let audioLen ← extractAudioLenFromFeatureMask (cfg := cfg) (frames := frames) frontendOut.featureAttentionMask
     let promptPack ← preparePromptInputIds (cfg := cfg) tok prompt audioLen
     let seq := promptPack.1
-    let inputIdsRowDyn : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := Tensor.reshape (promptPack.2.to device) #[1, seq]
+    let inputIdsRowDyn := promptPack.2.to device
     let inputFeaturesRowDyn : Tensor { device := device, shape := #[1, preprocessor.featureSize, frames], dtype := .Float32 } :=
       Tensor.reshape frontendOut.inputFeatures #[1, preprocessor.featureSize, frames]
     let featureAttentionMaskRowDyn : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := Tensor.reshape frontendOut.featureAttentionMask #[1, frames]
@@ -561,10 +553,10 @@ private def tryTranscribeWaveformsBatchedChunk
       let batch := bucket.rows.size
       let seq := bucket.seq
       let frames := bucket.frames
-      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) seq frames preprocessor.featureSize → α) :
+      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) cfg.thinkerConfig.textConfig.vocabSize seq frames preprocessor.featureSize → α) :
           Vector α batch := ⟨bucket.rows.map f, by simp [batch]⟩
-      let inputIdsCpu : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } :=
-        Tensor.reshape (Tensor.catVector (rowsOf (·.inputIdsRow)) 0 (by simp; omega)) #[batch, seq] (by simp)
+      let inputIdsCpu : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device :=
+        Indices.reshape (Indices.catVector (rowsOf (·.inputIdsRow)) 0 (by simp; omega)) #[batch, seq] (by simp)
       let inputFeaturesCpu : Tensor { device := device, shape := #[batch, preprocessor.featureSize, frames], dtype := .Float32 } :=
         Tensor.reshape (Tensor.catVector (rowsOf (·.inputFeaturesRow)) 0 (by simp; omega)) #[batch, preprocessor.featureSize, frames] (by simp)
       let featureAttentionMaskCpu : Tensor { device := device, shape := #[batch, frames], dtype := .Int64 } :=

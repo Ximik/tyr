@@ -67,7 +67,7 @@ def testQwenTypedSingleAndShardedLoading : IO Unit := do
             LeanTest.assertEqual model.lmHead.actualSpec.dtype DType.Float32
             LeanTest.assertEqual model.model.embed_tokens.actualSpec.dtype DType.Float32
             LeanTest.assertEqual (← model.lmHead.toFloatArray) (Array.replicate 64 1.0)
-            let ids := (Tensor.fromInt64Array #[1, 2]).reshape #[1, 2]
+            let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2]).reshape #[1, 2]) _)
             let logits := model.forward ids
             LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
               "Loaded checkpoint must execute with finite logits"

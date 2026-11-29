@@ -27,7 +27,7 @@ private def rowToken (vals : Array UInt64) (seq : Nat) (row col : Nat) : UInt64 
 @[test]
 def testQwen3InitAndForward : IO Unit := do
   let model ← Qwen3ForCausalLM.init tinyCfg
-  let ids : Tensor { shape := #[1, 4], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[1, 2, 3, 4]) #[1, 4]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[1, 2, 3, 4]) #[1, 4]) _)
   let logits := model.forward ids
   LeanTest.assertEqual logits.runtimeShape #[1, 4, tinyCfg.vocab_size]
     "forward should return [batch, seq, vocab]"
@@ -35,7 +35,7 @@ def testQwen3InitAndForward : IO Unit := do
 @[test]
 def testQwen3GreedyCachedUncachedParity : IO Unit := do
   let model ← Qwen3ForCausalLM.init tinyCfg
-  let ids : Tensor { shape := #[1, 3], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[3, 2, 1]) #[1, 3]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[3, 2, 1]) #[1, 3]) _)
 
   let ⟨outSeqCached, outCached⟩ ← model.generateGreedy ids 4 #[]
   let ⟨outSeqUncached, outUncached⟩ ← model.generateGreedyUncached ids 4 #[]
@@ -45,8 +45,8 @@ def testQwen3GreedyCachedUncachedParity : IO Unit := do
   LeanTest.assertEqual outSeqUncached (3 + 4)
     "uncached generation should append maxNewTokens"
 
-  let cachedFlat : Tensor { shape := #[outSeqCached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outCached) #[outSeqCached]
-  let uncachedFlat : Tensor { shape := #[outSeqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outUncached) #[outSeqUncached]
+  let cachedFlat : Tensor { shape := #[outSeqCached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outCached.toTensor) #[outSeqCached]
+  let uncachedFlat : Tensor { shape := #[outSeqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outUncached.toTensor) #[outSeqUncached]
   let cachedIds ← Tensor.toUInt64Array cachedFlat
   let uncachedIds ← Tensor.toUInt64Array uncachedFlat
 
@@ -85,7 +85,7 @@ def testQwen3ConfigLoadRejectsInvalidInvariants : IO Unit := do
 @[test]
 def testQwen3GreedyUncachedEmptyPromptThrows : IO Unit := do
   let model ← Qwen3ForCausalLM.init tinyCfg
-  let ids : Tensor { shape := #[1, 0], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[]) #[1, 0]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[]) #[1, 0]) _)
   let threw ←
     try
       let _ ← model.generateGreedyUncached ids 1 #[]
@@ -97,7 +97,7 @@ def testQwen3GreedyUncachedEmptyPromptThrows : IO Unit := do
 @[test]
 def testQwen3GreedyCachedEmptyPromptThrows : IO Unit := do
   let model ← Qwen3ForCausalLM.init tinyCfg
-  let ids : Tensor { shape := #[1, 0], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[]) #[1, 0]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[]) #[1, 0]) _)
   let rejected ←
     try
       let _ ← model.generateGreedy ids 1 #[]
@@ -126,13 +126,13 @@ example (layer : Qwen.QwenLayer (device := .CPU) 8 2 1 4 16 .Float32)
 @[test]
 def testQwen3GreedyZeroNewTokensIdentity : IO Unit := do
   let model ← Qwen3ForCausalLM.init tinyCfg
-  let ids : Tensor { shape := #[1, 3], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[4, 5, 6]) #[1, 3]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[4, 5, 6]) #[1, 3]) _)
   let ⟨seqCached, outCached⟩ ← model.generateGreedy ids 0 #[]
   let ⟨seqUncached, outUncached⟩ ← model.generateGreedyUncached ids 0 #[]
   LeanTest.assertEqual seqCached 3 "cached generation with maxNewTokens=0 should preserve prompt length"
   LeanTest.assertEqual seqUncached 3 "uncached generation with maxNewTokens=0 should preserve prompt length"
-  let flatCached : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape outCached #[seqCached]
-  let flatUncached : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape outUncached #[seqUncached]
+  let flatCached : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape outCached.toTensor #[seqCached]
+  let flatUncached : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape outUncached.toTensor #[seqUncached]
   let gotCached ← Tensor.toUInt64Array flatCached
   let gotUncached ← Tensor.toUInt64Array flatUncached
   LeanTest.assertEqual gotCached #[4, 5, 6] "cached generation should return identity sequence when no new tokens requested"
@@ -158,8 +158,8 @@ def testQwen3BatchedEosIsRowAware : IO Unit := do
           let row0 := promptRows.getD i #[1, 2, 3]
           let row1 := promptRows.getD j #[3, 2, 1]
           let ids : Tensor { shape := #[2, 3], dtype := .Int64, device := .CPU } := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (row0 ++ row1) #[2, 3]))
-          let ⟨seqBase, outBase⟩ ← model.generateGreedy ids 2 #[]
-          let baseVals ← flattenIds outBase
+          let ⟨seqBase, outBase⟩ ← model.generateGreedy (← IO.ofExcept (Indices.ofTensor? ids _)) 2 #[]
+          let baseVals ← flattenIds outBase.toTensor
           let row0Step1 := rowToken baseVals seqBase 0 3
           let row0Step2 := rowToken baseVals seqBase 0 4
           let row1Step1 := rowToken baseVals seqBase 1 3
@@ -171,13 +171,13 @@ def testQwen3BatchedEosIsRowAware : IO Unit := do
     LeanTest.assertTrue false
       "failed to find a deterministic prompt pair for batched row-aware EOS validation"
   | some (ids, eosTok) =>
-    let ⟨seqCached, outCached⟩ ← model.generateGreedy ids 4 #[eosTok.toUInt32]
-    let ⟨seqUncached, outUncached⟩ ← model.generateGreedyUncached ids 4 #[eosTok.toUInt32]
+    let ⟨seqCached, outCached⟩ ← model.generateGreedy (← IO.ofExcept (Indices.ofTensor? ids _)) 4 #[eosTok.toUInt32]
+    let ⟨seqUncached, outUncached⟩ ← model.generateGreedyUncached (← IO.ofExcept (Indices.ofTensor? ids _)) 4 #[eosTok.toUInt32]
     LeanTest.assertEqual seqCached seqUncached
       "cached and uncached EOS-aware decode should stop at same sequence length"
 
-    let cachedVals ← flattenIds outCached
-    let uncachedVals ← flattenIds outUncached
+    let cachedVals ← flattenIds outCached.toTensor
+    let uncachedVals ← flattenIds outUncached.toTensor
     LeanTest.assertEqual cachedVals uncachedVals
       "cached and uncached EOS-aware decode should match token-by-token"
 

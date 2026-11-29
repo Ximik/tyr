@@ -1156,7 +1156,7 @@ def evalBaseModel (cfg : NanoChatConfig) : PipelineM Unit := runOnMaster do
       let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
       let inputTyped := input.to evalDevice
-      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
+      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn (← ModdedGPT.tokenIds modelCfg inputTyped) hseq
       pure logits
 
     -- Evaluate on CORE tasks
@@ -1525,7 +1525,7 @@ def evalChat (cfg : NanoChatConfig) (checkpoint : String) : PipelineM Unit := ru
       let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
       let inputTyped := input.to evalDevice
-      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn inputTyped hseq
+      let logits ← ModdedGPT.forward (batch := batch) (seq := seq) ckpt.params yarn (← ModdedGPT.tokenIds modelCfg inputTyped) hseq
       pure logits
 
     -- Evaluate on multiple task categories
@@ -1629,7 +1629,7 @@ def supervisedFineTune (cfg : NanoChatConfig) : PipelineM Unit := do
       fun params {batch seq} input => do
         let ⟨hseq⟩ ← if h : seq ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
           throw <| IO.userError s!"sequence of {seq} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-        let logits ← ModdedGPT.forward (batch := batch) (seq := seq) params yarn (input.to trainDevice) hseq
+        let logits ← ModdedGPT.forward (batch := batch) (seq := seq) params yarn (← ModdedGPT.tokenIds modelCfg (input.to trainDevice)) hseq
         pure ⟨modelCfg.vocabSize, logits⟩
 
     let lossFn : {batch seq vocab : Nat} → Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := trainDevice } →
@@ -1795,7 +1795,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
       let inputReshaped := (inputTensor.reshape #[1, context.size]).to trainDevice
       let ⟨hseq⟩ ← if h : context.size ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"context of {context.size} tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-      let logits ← ModdedGPT.forward params yarn inputReshaped hseq
+      let logits ← ModdedGPT.forward params yarn (← ModdedGPT.tokenIds modelCfg inputReshaped) hseq
       let ⟨hCtx⟩ ← if h : 0 < context.size then pure (PLift.up h) else
         throw <| IO.userError "generation requires a non-empty context"
       let lastLogits := logits.slice 1 (context.size - 1) 1
@@ -1813,7 +1813,7 @@ def reinforcementLearning (cfg : NanoChatConfig) : PipelineM Unit := do
     let forwardFn := fun (params : ModdedGPTParams (device := trainDevice) modelCfg) (input : Tensor { shape := #[1, 256], dtype := .Int64, device := trainDevice }) (target : Tensor { shape := #[1, 256], dtype := .Int64, device := trainDevice }) => do
       let ⟨hseq⟩ ← if h : 256 ≤ modelCfg.maxSeqLen then pure (PLift.up h) else
         throw <| IO.userError s!"policy sequence of 256 tokens exceeds maxSeqLen {modelCfg.maxSeqLen}"
-      let logits ← ModdedGPT.forward params yarn (input.to trainDevice) hseq
+      let logits ← ModdedGPT.forward params yarn (← ModdedGPT.tokenIds modelCfg (input.to trainDevice)) hseq
       -- Compute per-token cross-entropy (NLL)
       let logitsFlat := logits.reshape #[256, modelCfg.vocabSize]
       let targetFlat := (target.to trainDevice).reshape #[256]

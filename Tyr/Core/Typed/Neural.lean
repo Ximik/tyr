@@ -407,14 +407,6 @@ def loadU16Bin (count : Nat) (path : String) : IO (Tensor { shape := #[count], d
 def linspace (start stop : Float) (count : Nat) : Tensor { shape := #[count], dtype := .Float32, device := .CPU } :=
   Tensor.ofRaw! (RawTensor.linspace start stop count false)
 
-/-- Reduce a nonempty last axis of an ordered tensor. -/
-def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered d]
-    (input : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
-    (_nonempty : 0 < vocab := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor ⟨#[batch, seq], d, dev⟩ × Tensor ⟨#[batch, seq], .Int64, dev⟩ :=
-  let (values, indices) := RawTensor.maxLast3d! input.raw 2
-  (Tensor.ofRaw! values, Tensor.ofRaw! indices)
-
 /-- Length of the end-exclusive range from `start` to `stop` by `step`. -/
 def rangeLength (start stop step : Nat) : Nat :=
   (stop - start + step - 1) / step

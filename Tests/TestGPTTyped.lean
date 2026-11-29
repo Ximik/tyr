@@ -22,7 +22,7 @@ example (n : Nat) (params : BlockParams (device := .CPU) n) (scale : Float) : IO
   return { params with mlp_proj := ← Tensor.parameter (projection * scale) }
 
 example (params : GPTParams (device := .CPU) Config.tiny_shakespeare)
-    (wrongTokens : Tokens (device := .CPU) #[1, 3]) (wrongDtype : Activation (device := .CPU) #[1, 2]) : True := by
+    (wrongTokens : Tokens (device := .CPU) #[1, 3] Config.tiny_shakespeare.vocab_size) (wrongDtype : Activation (device := .CPU) #[1, 2]) : True := by
   fail_if_success
     have _ := forward (batch := 1) (seq := 2) params wrongTokens
   fail_if_success
@@ -32,9 +32,12 @@ example (params : GPTParams (device := .CPU) Config.tiny_shakespeare)
 private def config : Config :=
   { vocab_size := 8, block_size := 4, n_embd := 4, n_head := 2, n_layer := 1 }
 
+private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat) := do
+  return (← ix.toFinArray).map (·.val)
+
 @[test] def typedGPTTraining : IO Unit := do
   let params ← GPTParams.init config
-  let tokens := Tensor.fullInt #[1, 2] 1
+  let tokens := Indices.full #[1, 2] (1 : Fin 8)
   let logits ← forward params tokens false
   unless logits.raw.runtimeShape == #[1, 2, 8] do
     throw (IO.userError "incorrect GPT output shape")
@@ -60,10 +63,10 @@ private def config : Config :=
   unless generated.size == 2 do throw (IO.userError "GPT generation failed")
 
 @[test] def typedGPTBatchAndAccumulatedTraining : IO Unit := do
-  let stream := Tensor.fromInt64Array #[0, 1, 2, 3, 4, 5]
+  let stream ← IO.ofExcept (Indices.ofArray? #[0, 1, 2, 3, 4, 5] config.vocab_size)
   let (x, y) ← Train.getBatch stream 2 2
-  LeanTest.assertEqual (← x.toUInt64Array) #[0, 1, 3, 4]
-  LeanTest.assertEqual (← y.toUInt64Array) #[1, 2, 4, 5]
+  LeanTest.assertEqual (← values x) #[0, 1, 3, 4]
+  LeanTest.assertEqual (← values y) #[1, 2, 4, 5]
   for (batch, seq) in #[(0, 2), (2, 0), (3, 2)] do
     let rejected ← try
       let _ ← Train.getBatch stream batch seq
@@ -107,9 +110,9 @@ private def config : Config :=
   let cfg : Examples.GPT.Pretraining.PretrainingConfig := {
     modelConfig := config, deviceBatchSize := 2, seqLen := 2, totalSteps := 1
   }
-  let stream := Tensor.fromInt64Array #[0, 1, 2, 3, 4]
+  let stream ← IO.ofExcept (Indices.ofArray? #[0, 1, 2, 3, 4] config.vocab_size)
   let trained ← Examples.GPT.Pretraining.runPretraining cfg 5 stream none
-  let logits ← forward trained (Tensor.fullInt #[1, 2] 1) false
+  let logits ← forward trained (Indices.full #[1, 2] (1 : Fin 8)) false
   LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
 
 end Tests.TestGPTTyped

@@ -14,6 +14,7 @@ import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
+import Tyr.Core.Typed.Indices
 open Tyr.Module
 
 namespace Tyr.Qwen
@@ -61,7 +62,7 @@ def init (cfg : QwenConfig) (dtype : DType := .Float32) (device : Device := .CPU
     Rewritten in functional style to avoid Id.run issues with FFI shape tracking. -/
 def forwardWithHiddenStates {batch seq : Nat} (cfg : QwenConfig)
     (model : Qwen3Model (device := device) cfg dtype)
-    (input_ids : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     : Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }) :=
@@ -81,7 +82,7 @@ def forwardWithHiddenStates {batch seq : Nat} (cfg : QwenConfig)
 def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
     {maskDtype : DType}
     (model : Qwen3Model (device := device) cfg dtype)
-    (input_ids : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (attn_mask : Tensor ⟨#[batch, seq], maskDtype, device⟩)
@@ -105,7 +106,7 @@ def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
     Rewritten in functional style to avoid Id.run issues with FFI shape tracking. -/
 def forward {batch seq : Nat} (cfg : QwenConfig)
     (model : Qwen3Model (device := device) cfg dtype)
-    (input_ids : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
@@ -121,7 +122,7 @@ def forward {batch seq : Nat} (cfg : QwenConfig)
 def forwardMasked {batch seq : Nat} (cfg : QwenConfig)
     {maskDtype : DType}
     (model : Qwen3Model (device := device) cfg dtype)
-    (input_ids : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (attn_mask : Tensor ⟨#[batch, seq], maskDtype, device⟩)

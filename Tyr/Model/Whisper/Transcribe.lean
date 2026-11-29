@@ -468,13 +468,12 @@ private def isNoSpeechChunk (opts : WhisperDecodeOptions) (cand : WhisperDecodeC
   cand.noSpeechProb > opts.noSpeechThreshold &&
     cand.avgLogprob < opts.logprobThreshold
 
-private def buildSingleTokenOnDevice
+private def buildSingleTokenOnDevice {cfg : WhisperConfig}
     (id : UInt32)
     (device : Device)
-    : Tensor { device := device, shape := #[1, 1], dtype := .Int64 } :=
-  let idsVals : Array Int64 := #[Int64.ofNat id.toNat]
-  let inputIdsCpu : Tensor { device := .CPU, shape := #[1, 1], dtype := .Int64 } := Tensor.reshape (Tensor.fromInt64Array idsVals) #[1, 1]
-  inputIdsCpu.to device
+    : IO (Indices #[1, 1] cfg.vocabSize device) := do
+  let ids ← IO.ofExcept (Indices.ofArray? #[id.toNat] cfg.vocabSize)
+  pure ((ids.reshape #[1, 1]).to device)
 
 private def isForbiddenToken (rules : DecodeTokenRules) (id : UInt32) : Bool :=
   rules.forbidden.contains id
@@ -651,7 +650,7 @@ private def prefillPromptCaches
     throw <| IO.userError "Whisper cached decode prompt is empty"
   let rec go (i : Nat) (hi : i < promptIds.size) (caches : WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions i)
       : IO (Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] } × WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions promptIds.size) := do
-    let tok := buildSingleTokenOnDevice promptIds[i] device
+    let tok ← buildSingleTokenOnDevice (cfg := cfg) promptIds[i] device
     let (logits, caches') ←
       model.decodeStepWithCache (encSeq := encSeq) tok crossCaches caches (by omega) (Nat.le_refl _)
     if hNext : i + 1 < promptIds.size then
@@ -726,7 +725,7 @@ private partial def decodeLoopCached
     if nextId == eosTokenId then
       pure state'
     else
-      let tokenIds := buildSingleTokenOnDevice nextId lastLogits.device
+      let tokenIds ← buildSingleTokenOnDevice (cfg := cfg) nextId device
       let (nextLogits, caches') ←
         model.decodeStepWithCache (encSeq := encSeq) tokenIds crossCaches caches (by omega) (Nat.le_refl _)
       decodeLoopCached
@@ -821,7 +820,7 @@ private def expandBeamCached
             fits := beam.fits
           }
         else
-          let tokenIds := buildSingleTokenOnDevice nextId last.device
+          let tokenIds ← buildSingleTokenOnDevice (cfg := cfg) nextId device
           let (nextLogits, caches') ←
             model.decodeStepWithCache (encSeq := encSeq) tokenIds crossCaches beam.caches
               (by have := beam.fits; omega) (Nat.le_refl _)

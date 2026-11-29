@@ -4,6 +4,7 @@
   Shared CLI parsing, batching, decoding, and streaming utilities for
   model RunHF examples.
 -/
+import Tyr.Core.Typed.Indices
 import Tyr.Core.Torch
 import Tyr.IO.Hub
 import Tyr.Lib.Inference.Generation
@@ -52,10 +53,11 @@ def loadPrompts (promptFile : Option String) (defaultPrompt : String) : IO (Arra
 /-! ## Tensor batching -/
 
 def buildBatchInputWithEncoder
+    (vocab : Nat)
     (padToken : UInt64)
     (prompts : Array String)
     (encode : String → IO (Array UInt64))
-    : IO (Sigma (fun batch => Sigma (fun seq => Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } × Array Nat))) := do
+    : IO (Sigma (fun batch => Sigma (fun seq => Indices #[batch, seq] vocab .CPU × Array Nat))) := do
   let mut encoded : Array (Array UInt64) := #[]
   for prompt in prompts do
     encoded := encoded.push (← encode prompt)
@@ -68,38 +70,39 @@ def buildBatchInputWithEncoder
     throw <| IO.userError "Prompt tokenization produced empty input."
   let seq := maxLenNat
 
-  let mut flat : Array Int64 := #[]
+  let mut flat : Array Nat := #[]
   let mut promptLens : Array Nat := #[]
   for ids in encoded do
     promptLens := promptLens.push ids.size
-    let mut row : Array Int64 := ids.map (fun x => x.toInt64)
+    let mut row : Array Nat := ids.map (·.toNat)
     while row.size < maxLenNat do
-      row := row.push padToken.toInt64
+      row := row.push padToken.toNat
     flat := flat ++ row
 
-  let inputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := (← IO.ofExcept (Tensor.fromInt64ArrayAs? flat #[batch, seq]))
-  pure ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩
+  let ids ← IO.ofExcept (Indices.ofArray? flat vocab)
+  let ⟨hSize⟩ ← if h : flat.size = batch * seq then pure (PLift.up h) else
+    throw <| IO.userError s!"{flat.size} prompt tokens where {batch * seq} are expected"
+  pure ⟨batch, ⟨seq, (ids.reshape #[batch, seq] (by simp [hSize]), promptLens)⟩⟩
 
 def buildBatchInput
+    (vocab : Nat)
     (padToken : UInt64)
     (prompts : Array String)
     (encode : String → Array UInt64)
-    : IO (Sigma (fun batch => Sigma (fun seq => Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } × Array Nat))) := do
-  buildBatchInputWithEncoder padToken prompts (fun s => pure (encode s))
+    : IO (Sigma (fun batch => Sigma (fun seq => Indices #[batch, seq] vocab .CPU × Array Nat))) := do
+  buildBatchInputWithEncoder vocab padToken prompts (fun s => pure (encode s))
 
 /-! ## Generation output formatting -/
 
 def generatedIdsFromBatch
     (promptLens : Array Nat)
-    {batch outSeq : Nat}
-    (ids : Tensor { shape := #[batch, outSeq], dtype := .Int64, device := device })
+    {batch outSeq vocab : Nat}
+    (ids : Indices #[batch, outSeq] vocab device)
     : IO (Array (Array UInt64)) := do
+  let flat := (← ids.toFinArray).map (·.val.toUInt64)
   let mut out : Array (Array UInt64) := #[]
-  for h : i in [:batch] do
-    let row2 : Tensor { shape := #[1, outSeq], dtype := .Int64, device := device } :=
-      ids.slice 0 i 1 (_bounds := by have := h.upper; simp at this ⊢; omega)
-    let row1 : Tensor { shape := #[outSeq], dtype := .Int64, device := device } := Tensor.reshape row2 #[outSeq]
-    let vals ← Tensor.toUInt64Array row1
+  for i in [:batch] do
+    let vals := flat.extract (i * outSeq) ((i + 1) * outSeq)
     let promptLen := promptLens.getD i 0
     let gen :=
       if vals.size <= promptLen then
@@ -139,8 +142,8 @@ def printGeneratedIds
 
 def decodeGeneratedBatch
     (promptLens : Array Nat)
-    {batch outSeq : Nat}
-    (ids : Tensor { shape := #[batch, outSeq], dtype := .Int64, device := device })
+    {batch outSeq vocab : Nat}
+    (ids : Indices #[batch, outSeq] vocab device)
     (decodeText : Array UInt32 → String)
     : IO (Array String) := do
   let generatedIds ← generatedIdsFromBatch promptLens ids
@@ -150,11 +153,10 @@ def decodeGeneratedBatch
 
 def makeStreamCallback
     (decodeOne : UInt32 → String)
-    {batch : Nat}
+    {batch vocab : Nat}
     (chunkStart : Nat)
-    : StreamCallback (device := device) batch := fun _step nextTok => do
-  let flat : Tensor { shape := #[batch], dtype := .Int64, device := device } := Tensor.reshape nextTok #[batch]
-  let vals ← Tensor.toUInt64Array flat
+    : StreamCallback (device := device) batch vocab := fun _step nextTok => do
+  let vals := (← nextTok.toFinArray).map (·.val.toUInt64)
   if batch == 1 then
     match vals[0]? with
     | some v => IO.print (decodeOne v.toUInt32)
@@ -166,18 +168,18 @@ def makeStreamCallback
 
 /-! ## Runner orchestration -/
 
-def runGenerationBatches
+def runGenerationBatches {vocab : Nat}
     (prompts : Array String)
     (batchSize : Nat)
     (_maxNewTokens : Nat)
     (stream : Bool)
     (debugIds : Bool)
     (singleOnly : Bool)
-    (buildBatch : Array String → IO (Sigma (fun b => Sigma (fun s => Tensor { shape := #[b, s], dtype := .Int64, device := device } × Array Nat))))
-    (runGenerate : (b : Nat) → {s : Nat} → Tensor { shape := #[b, s], dtype := .Int64, device := device } → IO (Sigma (fun os => Tensor { shape := #[b, os], dtype := .Int64, device := device })))
-    (runGenerateStream : (b : Nat) → {s : Nat} → Tensor { shape := #[b, s], dtype := .Int64, device := device } → StreamCallback (device := device) b → IO (Sigma (fun os => Tensor { shape := #[b, os], dtype := .Int64, device := device })))
-    (decodeBatch : Array Nat → {b os : Nat} → Tensor { shape := #[b, os], dtype := .Int64, device := device } → IO (Array String))
-    (makeStreamCallback : {b : Nat} → Nat → StreamCallback (device := device) b)
+    (buildBatch : Array String → IO (Sigma (fun b => Sigma (fun s => Indices #[b, s] vocab device × Array Nat))))
+    (runGenerate : (b : Nat) → {s : Nat} → Indices #[b, s] vocab device → IO (Sigma (fun os => Indices #[b, os] vocab device)))
+    (runGenerateStream : (b : Nat) → {s : Nat} → Indices #[b, s] vocab device → StreamCallback (device := device) b vocab → IO (Sigma (fun os => Indices #[b, os] vocab device)))
+    (decodeBatch : Array Nat → {b os : Nat} → Indices #[b, os] vocab device → IO (Array String))
+    (makeStreamCallback : {b : Nat} → Nat → StreamCallback (device := device) b vocab)
     : IO Unit := do
   let chunkSize := Nat.max 1 batchSize
   let mut start : Nat := 0
@@ -201,14 +203,14 @@ def runGenerationBatches
     start := stop
 
 /-- Greedy generation without streaming support (for models that only expose generateGreedy). -/
-def runGreedyBatches
+def runGreedyBatches {vocab : Nat}
     (prompts : Array String)
     (batchSize : Nat)
     (_maxNewTokens : Nat)
     (singleOnly : Bool)
-    (buildBatch : Array String → IO (Sigma (fun b => Sigma (fun s => Tensor { shape := #[b, s], dtype := .Int64, device := device } × Array Nat))))
-    (runGenerate : (b : Nat) → {s : Nat} → Tensor { shape := #[b, s], dtype := .Int64, device := device } → IO (Sigma (fun os => Tensor { shape := #[b, os], dtype := .Int64, device := device })))
-    (decodeBatch : Array Nat → {b os : Nat} → Tensor { shape := #[b, os], dtype := .Int64, device := device } → IO (Array String))
+    (buildBatch : Array String → IO (Sigma (fun b => Sigma (fun s => Indices #[b, s] vocab device × Array Nat))))
+    (runGenerate : (b : Nat) → {s : Nat} → Indices #[b, s] vocab device → IO (Sigma (fun os => Indices #[b, os] vocab device)))
+    (decodeBatch : Array Nat → {b os : Nat} → Indices #[b, os] vocab device → IO (Array String))
     : IO Unit := do
   let chunkSize := Nat.max 1 batchSize
   let mut start : Nat := 0

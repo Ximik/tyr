@@ -50,8 +50,8 @@ def getLr (cfg : TrainConfig) (iterNum : Nat) : Float :=
 /-- Get a random batch of data from token array.
     For diffusion, we just need contiguous sequences (no shifting).
     Returns tokens of shape [batchSize, seqLen] -/
-def getBatch {n : Nat} (trainData : Tokens #[n]) (batchSize seqLen : Nat)
-    : IO (Tokens #[batchSize, seqLen]) := do
+def getBatch {n vocab : Nat} (trainData : Tokens #[n] vocab) (batchSize seqLen : Nat)
+    : IO (Tokens #[batchSize, seqLen] vocab) := do
   let required := batchSize * seqLen
   if batchSize == 0 || seqLen == 0 || required > n then
     throw <| IO.userError "Diffusion batch requires positive dimensions and enough tokens"
@@ -82,12 +82,12 @@ def clipDiffusionGrads {cfg : Config} (params : DiffusionParams cfg) (maxNorm : 
   let _ ← Tensor.clipGradNorm params.output_head maxNorm
 
 /-- Single diffusion training step -/
-def trainStep {modelCfg : Config} {batch seq num_timesteps : Nat}
+def trainStep {modelCfg : Config} {batch seq : Nat}
     (trainCfg : TrainConfig)
     (params : DiffusionParams modelCfg)
     (optState : Optim.AdamWState (DiffusionParams modelCfg))
-    (schedule : MaskedDiffusionSchedule num_timesteps)
-    (x_0 : Tokens #[batch, seq])  -- Clean tokens
+    (schedule : MaskedDiffusionSchedule modelCfg.diffusion_steps modelCfg.vocab_size)
+    (x_0 : Tokens #[batch, seq] modelCfg.vocab_size)  -- Clean tokens
     (rotaryCache : RotaryCache seq modelCfg.half_head_dim)
     (lr : Float)
     : IO (DiffusionParams modelCfg × Optim.AdamWState (DiffusionParams modelCfg) × Float) := do
@@ -95,16 +95,16 @@ def trainStep {modelCfg : Config} {batch seq num_timesteps : Nat}
   TensorStruct.zeroGrads params
 
   -- Sample random timesteps for each sample in batch
-  let t ← Indices.randint num_timesteps #[batch]
+  let t ← Indices.randint modelCfg.diffusion_steps #[batch]
 
   -- Add masks to get noisy input
   let x_t ← schedule.addMasks x_0 t
 
   -- Forward pass
-  let logits := forward params x_t t.toTensor rotaryCache
+  let logits := forward params x_t t rotaryCache
 
   -- Compute masked loss (only on masked positions)
-  let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
+  let lossT ← pure (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
 
   -- Backward pass
   Tensor.backwardLoss lossT
@@ -127,10 +127,10 @@ def trainStep {modelCfg : Config} {batch seq num_timesteps : Nat}
 
 /-- Evaluate model on validation data.
     Uses detached parameters to avoid building computation graphs. -/
-def evalLoss {modelCfg : Config} {num_timesteps : Nat}
+def evalLoss {modelCfg : Config}
     (params : DiffusionParams modelCfg)
-    (schedule : MaskedDiffusionSchedule num_timesteps)
-    (valData : Tokens #[n])
+    (schedule : MaskedDiffusionSchedule modelCfg.diffusion_steps modelCfg.vocab_size)
+    (valData : Tokens #[n] modelCfg.vocab_size)
     (batchSize seqLen : Nat)
     (rotaryCache : RotaryCache seqLen modelCfg.half_head_dim)
     (numBatches : Nat)
@@ -140,22 +140,22 @@ def evalLoss {modelCfg : Config} {num_timesteps : Nat}
   let mut totalLoss : Float := 0.0
   for _ in [:numBatches] do
     let x_0 ← getBatch valData batchSize seqLen
-    let t ← Indices.randint num_timesteps #[batchSize]
+    let t ← Indices.randint modelCfg.diffusion_steps #[batchSize]
     let x_t ← schedule.addMasks x_0 t
-    let logits := forward params x_t t.toTensor rotaryCache
-    let lossT ← IO.ofExcept (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
+    let logits := forward params x_t t rotaryCache
+    let lossT ← pure (maskedCrossEntropyLoss logits x_0 x_t schedule.mask_token_id)
     let lossVal := Tensor.item lossT
     totalLoss := totalLoss + lossVal
   return totalLoss / numBatches.toFloat
 
 /-- Main diffusion training loop with validation -/
-def trainLoop {modelCfg : Config} {num_timesteps : Nat}
+def trainLoop {modelCfg : Config}
     (trainCfg : TrainConfig)
     (initParams : DiffusionParams modelCfg)
     (initOptState : Optim.AdamWState (DiffusionParams modelCfg))
-    (schedule : MaskedDiffusionSchedule num_timesteps)
-    (trainData : Tokens #[nTrain])
-    (valData : Tokens #[nVal])
+    (schedule : MaskedDiffusionSchedule modelCfg.diffusion_steps modelCfg.vocab_size)
+    (trainData : Tokens #[nTrain] modelCfg.vocab_size)
+    (valData : Tokens #[nVal] modelCfg.vocab_size)
     (rotaryCache : RotaryCache modelCfg.seq_len modelCfg.half_head_dim)
     (evalBatches : Nat := 10)
     : IO (DiffusionParams modelCfg × Float) := do
@@ -167,7 +167,7 @@ def trainLoop {modelCfg : Config} {num_timesteps : Nat}
   IO.println s!"Starting diffusion training for {trainCfg.maxIters} iterations..."
   IO.println s!"  batch_size={trainCfg.batchSize}, seq_len={modelCfg.seq_len}"
   IO.println s!"  lr={trainCfg.learningRate}, warmup={trainCfg.warmupIters}"
-  IO.println s!"  diffusion_steps={num_timesteps}, context_len={schedule.context_len}"
+  IO.println s!"  diffusion_steps={modelCfg.diffusion_steps}, context_len={schedule.context_len}"
   (← IO.getStdout).flush
 
   for iterNum in [:trainCfg.maxIters] do

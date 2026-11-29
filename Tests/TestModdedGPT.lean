@@ -220,7 +220,7 @@ def testModdedGPTForward : IO Unit := do
   -- Create input
   let batchSize : Nat := 2
   let seqLen : Nat := 32
-  let input ← Tensor.randint 0 cfg.vocabSize.toInt64 #[batchSize, seqLen]
+  let input ← Indices.randint cfg.vocabSize #[batchSize, seqLen]
 
   -- Forward pass (window pattern is in cfg)
   let logits ← forward params yarn input (by decide)
@@ -254,8 +254,8 @@ def testLoss : IO Unit := do
   -- Create input and targets
   let batchSize : Nat := 2
   let seqLen : Nat := 32
-  let input ← Tensor.randint 0 cfg.vocabSize.toInt64 #[batchSize, seqLen]
-  let targets ← Tensor.randint 0 cfg.vocabSize.toInt64 #[batchSize, seqLen]
+  let input ← Indices.randint cfg.vocabSize #[batchSize, seqLen]
+  let targets ← Indices.randint cfg.vocabSize #[batchSize, seqLen]
 
   -- Compute loss (window pattern is now in cfg)
   let lossT ← Examples.NanoChat.ModdedGPT.loss params yarn input targets (by decide)

@@ -489,7 +489,7 @@ def ModdedGPTParams.init (cfg : Config) (device : Device := .CPU) : IO (ModdedGP
 def forward {cfg : Config} {batch seq : Nat}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
-    (inputSeq : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (inputSeq : Indices #[batch, seq] cfg.vocabSize device)
     (hseq : seq ≤ cfg.maxSeqLen)
     (_training : Bool := true)
     : IO (Tensor { shape := #[batch, seq, cfg.vocabSize], dtype := .Float32, device := device }) := do
@@ -571,20 +571,24 @@ def forward {cfg : Config} {batch seq : Nat}
 
   return logitsCapped
 
+/-- Token ids read from data, checked against the vocabulary. -/
+def tokenIds (cfg : Config) {s : Shape} {dev : Device} (t : Tensor ⟨s, .Int64, dev⟩) :
+    IO (Indices s cfg.vocabSize dev) :=
+  IO.ofExcept (Indices.ofTensor? t cfg.vocabSize)
+
 /-- Compute cross-entropy loss -/
 def loss {cfg : Config} {batch seq : Nat}
     (params : ModdedGPTParams (device := device) cfg)
     (yarn : YarnRotary (device := device) cfg.halfHeadDim cfg.maxSeqLen)
-    (inputSeq : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
-    (targets : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (inputSeq : Indices #[batch, seq] cfg.vocabSize device)
+    (targets : Indices #[batch, seq] cfg.vocabSize device)
     (hseq : seq ≤ cfg.maxSeqLen)
     (training : Bool := true)
     : IO (Tensor { shape := #[], dtype := .Float32, device := device }) := do
   let logits ← forward params yarn inputSeq hseq training
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logitsFlat := Tensor.reshape logits #[batch * seq, cfg.vocabSize]
-  let targetsFlat := Tensor.reshape targets #[batch * seq]
-  let targetsFlat ← IO.ofExcept (Indices.ofTensor? targetsFlat cfg.vocabSize)
+  let targetsFlat := targets.reshape #[batch * seq]
   let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
     throw (IO.userError "cross entropy over an empty batch")
   pure (Tensor.crossEntropy logitsFlat targetsFlat rows)

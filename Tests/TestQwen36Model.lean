@@ -37,7 +37,7 @@ private def tinyCfg : Config := {
 @[test]
 def testQwen36InitAndForward : IO Unit := do
   let model ← Qwen36ForCausalLM.init tinyCfg false
-  let ids : Tensor { shape := #[1, 4], dtype := .Int64, device := .CPU } := (Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]
+  let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]) _)
   let logits := model.forward tinyCfg ids
   LeanTest.assertEqual logits.runtimeShape #[1, 4, tinyCfg.vocab_size]
     "Qwen3.6 forward should return [batch, seq, vocab]"

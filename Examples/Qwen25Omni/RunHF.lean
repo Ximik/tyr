@@ -82,11 +82,11 @@ private def runBatches
   let eos : Array UInt32 := #[]
   let buildBatch chunk := do
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-      buildBatchInput tok.padToken.toUInt64 chunk (encodePromptToIds tok)
+      buildBatchInput cfg.vocab_size tok.padToken.toUInt64 chunk (encodePromptToIds tok)
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
-  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
+  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.vocab_size device) : IO (Array String) :=
     decodeGeneratedBatch promptLens ids (fun xs => Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok xs)
-  let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
+  let runGen (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.vocab_size device) :=
     model.generateGreedy ids args.maxNewTokens eos
   runGreedyBatches prompts args.batchSize args.maxNewTokens (prompts.size == 1)
     buildBatch runGen decodeBatch

@@ -56,7 +56,7 @@ def extractSpeakerEmbedding {batch frames : Nat} {inputDType : DType}
     Prepends codec BOS embedding. -/
 def buildTalkerInputsFromText {batch textSeq : Nat}
     (m : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device })
+    (textIds : Indices #[batch, textSeq] cfg.talkerConfig.textVocabSize device)
     : Tensor { shape := #[batch, 1 + textSeq, cfg.talkerConfig.hiddenSize], dtype := dtypes.talker.val, device := device } :=
   TalkerModel.buildInputsFromText cfg.talkerConfig m.talker.model textIds
 
@@ -64,8 +64,8 @@ def buildTalkerInputsFromText {batch textSeq : Nat}
     Prepends codec BOS embedding. -/
 def buildTalkerInputsFromInstructText {batch instructSeq textSeq : Nat}
     (m : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
-    (instructIds : Tensor { shape := #[batch, instructSeq], dtype := .Int64, device := device })
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device })
+    (instructIds : Indices #[batch, instructSeq] cfg.talkerConfig.textVocabSize device)
+    (textIds : Indices #[batch, textSeq] cfg.talkerConfig.textVocabSize device)
     : Tensor { shape := #[batch, 1 + (instructSeq + textSeq), cfg.talkerConfig.hiddenSize], dtype := dtypes.talker.val, device := device } :=
   TalkerModel.buildInputsFromInstructText cfg.talkerConfig m.talker.model instructIds textIds
 
@@ -78,7 +78,7 @@ def generateFrame {batch seq : Nat}
     (temperature : Float := 0.9)
     (topK : TopK := none)
     (topP : Float := 1.0)
-    : IO (Tensor { shape := #[batch, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := device }) :=
+    : IO (Indices #[batch, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device) :=
   return (← TalkerForConditionalGeneration.generateFrame
     cfg.talkerConfig m.talker talkerInputs attnMask
     none true temperature topK topP).codes
@@ -93,7 +93,7 @@ def generateCodes {batch seq : Nat}
     (temperature : Float := 0.9)
     (topK : TopK := none)
     (topP : Float := 1.0)
-    : IO (Tensor { shape := #[batch, maxFrames, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := device }) :=
+    : IO (Indices #[batch, maxFrames, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device) :=
   TalkerForConditionalGeneration.generateCodes
     cfg.talkerConfig m.talker talkerInputs maxFrames minNewTokens temperature topK topP
 
@@ -108,7 +108,7 @@ def generateCodesWithLengths {batch seq : Nat}
     (temperature : Float := 0.9)
     (topK : TopK := none)
     (topP : Float := 1.0)
-    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups) :=
+    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) :=
   TalkerForConditionalGeneration.generateCodesWithLengths
     cfg.talkerConfig m.talker talkerInputs maxFrames minNewTokens temperature topK topP
 
@@ -116,13 +116,13 @@ def generateCodesWithLengths {batch seq : Nat}
     Internally builds talker inputs and runs EOS-aware codec generation. -/
 def generateFromText {batch textSeq : Nat}
     (m : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device })
+    (textIds : Indices #[batch, textSeq] cfg.talkerConfig.textVocabSize device)
     (maxFrames : Nat := 256)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
     (topP : Float := 1.0)
-    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups) := do
+    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) := do
   let talkerInputs := buildTalkerInputsFromText m textIds
   generateCodesWithLengths m talkerInputs maxFrames minNewTokens temperature topK topP
 
@@ -130,14 +130,14 @@ def generateFromText {batch textSeq : Nat}
     Internally builds talker inputs and runs EOS-aware codec generation. -/
 def generateFromInstructText {batch instructSeq textSeq : Nat}
     (m : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
-    (instructIds : Tensor { shape := #[batch, instructSeq], dtype := .Int64, device := device })
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device })
+    (instructIds : Indices #[batch, instructSeq] cfg.talkerConfig.textVocabSize device)
+    (textIds : Indices #[batch, textSeq] cfg.talkerConfig.textVocabSize device)
     (maxFrames : Nat := 256)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
     (topP : Float := 1.0)
-    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups) := do
+    : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) := do
   let talkerInputs := buildTalkerInputsFromInstructText m instructIds textIds
   generateCodesWithLengths m talkerInputs maxFrames minNewTokens temperature topK topP
 

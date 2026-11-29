@@ -53,8 +53,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     (ttsPadEmbed := some (pad.castDType dtypes.talker.val))
   let groups := cfg.talkerConfig.numCodeGroups
   let frames := out.lengths.getD 0 0
-  let codes ← out.codes.toUInt64Array
-  let rows := (Array.range frames).map fun f => (codes.extract (groups * f) (groups * f + groups)).map (·.toNat)
+  let codes := (← out.codes.toFinArray).map (·.val)
+  let rows := (Array.range frames).map fun f => codes.extract (groups * f) (groups * f + groups)
   pure { json := Json.mkObj [("codes", toJson rows)] }
 
 end Examples.Parity.Qwen3TTSTalker

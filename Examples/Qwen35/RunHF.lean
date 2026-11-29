@@ -141,13 +141,13 @@ private def runTextBatches [DType.RealFloating dtype]
   let eos := eosFromCfg cfg
   let buildBatch chunk := do
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder tok.padToken.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
+      buildBatchInputWithEncoder cfg.vocab_size tok.padToken.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
-  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
+  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.vocab_size device) : IO (Array String) :=
     decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)
-  let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
+  let runGen (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.vocab_size device) :=
     model.generate cfg ids args.maxNewTokens .greedy eos
-  let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
+  let runGenStream (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.vocab_size device) (cb : StreamCallback (device := device) b cfg.vocab_size) :=
     model.generateStream cfg ids cb args.maxNewTokens .greedy eos
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
@@ -167,13 +167,13 @@ private def runMultimodalBatches [DType.RealFloating dtype]
   let buildBatch chunk := do
     let enc := encodePromptToIdsMultimodal tok args.enableThinking cfg imageTokenCount videoTokenCount
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder tok.padToken.toUInt64 chunk (fun p => pure (enc p))
+      buildBatchInputWithEncoder cfg.text_config.vocab_size tok.padToken.toUInt64 chunk (fun p => pure (enc p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
-  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
+  let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.text_config.vocab_size device) : IO (Array String) :=
     decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)
-  let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
+  let runGen (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.text_config.vocab_size device) :=
     model.generate cfg ids args.maxNewTokens .greedy eos imageFeatures videoFeatures
-  let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
+  let runGenStream (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.text_config.vocab_size device) (cb : StreamCallback (device := device) b cfg.text_config.vocab_size) :=
     model.generateStream cfg ids cb args.maxNewTokens .greedy eos imageFeatures videoFeatures
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch

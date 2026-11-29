@@ -58,11 +58,11 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let promptIds ← IO.ofExcept <| ({} : Qwen3ASRProcessor).encodeWithExpandedAudioTokenIds tok
     (buildTextPrompt "" (some language)) #[audioTokens] cfg.thinkerConfig.audioTokenId
   let promptIds := promptIds.map (·.toNat)
-  let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size device
-  let forced ← LM.tokenMatrix #[request.forced] 1 request.forced.size device
+  let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
+  let forced ← LM.tokenMatrix #[request.forced] 1 request.forced.size cfg.thinkerConfig.textConfig.vocabSize device
   let ⟨outSeq, generated⟩ ← model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[]
-  let flat ← generated.toUInt64Array
-  let tokens := (flat.extract promptIds.size outSeq).map (·.toNat)
+  let flat := (← generated.toFinArray).map (·.val)
+  let tokens := flat.extract promptIds.size outSeq
   let logits ← model.thinker.forcedLogits prompt (some mel) (some mask) forced
   pure {
     json := Json.mkObj [("prompt", toJson promptIds), ("tokens", toJson #[tokens])]

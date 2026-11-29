@@ -32,7 +32,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     cfg := loaded.cfg, device := loaded.device, model := loaded.model, vocab, modelDir := dir,
     source := dir, revision := "", cacheDir := "" }
   let ids := bundle.inputIdsFromPhonemes request.phonemes
-  let inputIds := (Tensor.reshape (Tensor.fromInt64Array (ids.map (·.toInt64))) #[1, ids.size]).to bundle.device
+  let ids := ids.map (·.toNat)
+  let inputIds := ((← IO.ofExcept (Indices.ofArray? ids bundle.cfg.nToken)).reshape #[1, ids.size]).to bundle.device
   let style ← bundle.loadVoiceStyle request.voice request.phonemes.length
   Tyr.manualSeed request.seed.toUInt64
   let out ← bundle.model.debugSynthesizeIds inputIds style request.speed

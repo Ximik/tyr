@@ -150,17 +150,17 @@ def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
 def testQwen3TTSBFloat16Generation : IO Unit := do
   let cfg := tinyCfg.talkerConfig
   let talker ← TalkerForConditionalGeneration.init cfg (dtype := ⟨.BFloat16, by decide⟩)
-  let ids : Tensor { shape := #[1, 3], dtype := .Int64, device := .CPU } := Tensor.fullInt #[1, 3] 1
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 3] 1) _)
   let prompt := TalkerModel.buildInputsFromText cfg talker.model ids
   LeanTest.assertEqual prompt.actualSpec.dtype DType.BFloat16 "Text conditioning follows BF16 weights"
   -- Both main Talker and the residual-code predictor decode repeatedly. Omitting
   -- ttsPadEmbed exercises the default padding after each generated codec frame.
   let out ← TalkerForConditionalGeneration.generateCodesWithLengths cfg talker prompt
     3 3 1.0 1 1.0 1.0 1 1.0 1.0 0
-  LeanTest.assertEqual out.codes.runtimeShape #[1, 3, cfg.numCodeGroups]
+  LeanTest.assertEqual out.codes.toTensor.runtimeShape #[1, 3, cfg.numCodeGroups]
     "BF16 generation completes the requested frames and code groups"
   LeanTest.assertEqual out.lengths #[3] "EOS is suppressed for all requested frames"
-  let codes ← Tensor.toUInt64Array out.codes
+  let codes ← Tensor.toUInt64Array out.codes.toTensor
   LeanTest.assertEqual codes.size (3 * cfg.numCodeGroups) "Every generated code materializes"
   for i in [:codes.size] do
     let upper := if i % cfg.numCodeGroups == 0 then cfg.vocabSize else cfg.codePredictorConfig.vocabSize
@@ -173,11 +173,11 @@ def testQwen3TTSGreedyCodesRegression : IO Unit := do
   Tyr.manualSeed 4242
   let cfg := tinyCfg.talkerConfig
   let talker ← TalkerForConditionalGeneration.init cfg
-  let ids : Tensor { shape := #[1, 3], dtype := .Int64, device := .CPU } := (Tensor.fromInt64Array #[3, 1, 2]).reshape #[1, 3]
+  let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[3, 1, 2]).reshape #[1, 3]) _)
   let prompt := TalkerModel.buildInputsFromText cfg talker.model ids
   let out ← TalkerForConditionalGeneration.generateCodesWithLengths cfg talker prompt
     5 5 1.0 1 1.0 1.0 1 1.0 1.2 0
-  LeanTest.assertEqual (← Tensor.toUInt64Array out.codes)
+  LeanTest.assertEqual (← Tensor.toUInt64Array out.codes.toTensor)
     #[85, 63, 9, 39, 99, 24, 27, 21, 115, 55, 9, 21, 18, 10, 9, 21, 77, 4, 9, 39]
 
 @[test]
@@ -190,12 +190,12 @@ def testQwen3TTSGenerateFromText : IO Unit := do
   let maxFrames : Nat := 5
 
   let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
-  let out ← model.generateFromText textIds maxFrames
+  let out ← model.generateFromText (← IO.ofExcept (Indices.ofTensor? textIds _)) maxFrames
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
 
   -- Verify padded output shape by materializing first codebook and flattening.
-  let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes 2 0 1
+  let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes.toTensor 2 0 1
   let firstBook2 : Tensor { shape := #[batch, maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook3 #[batch, maxFrames]
   let flat : Tensor { shape := #[batch * maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook2 #[batch * maxFrames]
   let toks ← Tensor.toUInt64Array flat
@@ -216,11 +216,11 @@ def testQwen3TTSGenerateFromInstructText : IO Unit := do
 
   let instructIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, instructSeq]
   let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
-  let out ← model.generateFromInstructText instructIds textIds maxFrames
+  let out ← model.generateFromInstructText (← IO.ofExcept (Indices.ofTensor? instructIds _)) (← IO.ofExcept (Indices.ofTensor? textIds _)) maxFrames
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
 
-  let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes 2 0 1
+  let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes.toTensor 2 0 1
   let firstBook2 : Tensor { shape := #[batch, maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook3 #[batch, maxFrames]
   let flat : Tensor { shape := #[batch * maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook2 #[batch * maxFrames]
   let toks ← Tensor.toUInt64Array flat
@@ -237,13 +237,13 @@ def testQwen3TTSGenerateFromTextZeroFrames : IO Unit := do
   let batch : Nat := 2
   let textSeq : Nat := 5
   let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
-  let out ← model.generateFromText textIds 0
+  let out ← model.generateFromText (← IO.ofExcept (Indices.ofTensor? textIds _)) 0
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
   for len in out.lengths do
     LeanTest.assertEqual len 0 "maxFrames=0 should produce zero generated length"
 
-  LeanTest.assertEqual out.codes.runtimeShape #[batch, 0, cfg.talkerConfig.numCodeGroups]
+  LeanTest.assertEqual out.codes.toTensor.runtimeShape #[batch, 0, cfg.talkerConfig.numCodeGroups]
     "maxFrames=0 should produce an empty frame dimension"
 
 @[test]
@@ -254,7 +254,7 @@ def testQwen3TTSRejectsNonPositiveTemperature : IO Unit := do
 
   Tests.assertThrows
     (do
-      let _ ← model.generateFromText textIds 2 1 0.0
+      let _ ← model.generateFromText (← IO.ofExcept (Indices.ofTensor? textIds _)) 2 1 0.0
       pure ())
     (some "temperature > 0")
 
@@ -326,7 +326,7 @@ def testQwen3TTSStreamingApi : IO Unit := do
   let cfg := tinyCfg
   let model ← Qwen3TTSForConditionalGeneration.init cfg
   let textIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[1, 5]
-  let talkerInputs : Tensor { shape := #[1, 6, cfg.talkerConfig.hiddenSize], dtype := .Float32, device := .CPU } := model.buildTalkerInputsFromText textIds
+  let talkerInputs : Tensor { shape := #[1, 6, cfg.talkerConfig.hiddenSize], dtype := .Float32, device := .CPU } := model.buildTalkerInputsFromText (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let callbacksSeenRef ← IO.mkRef (0 : Nat)
   let callbacks : Qwen3TTSForConditionalGeneration.StreamingCallbacks := {
@@ -348,10 +348,10 @@ def testQwen3TTSStreamingApi : IO Unit := do
 @[test] def testQwen3TTSEmptyGenerationKeepsIntegerCodes : IO Unit := do
   let cfg := tinyCfg.talkerConfig
   let model ← TalkerForConditionalGeneration.init cfg
-  let prompt := TalkerModel.buildInputsFromText cfg model.model (Tensor.fullInt #[1, 2] 1)
+  let prompt := TalkerModel.buildInputsFromText cfg model.model (← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 2] 1) _))
   let empty ← TalkerForConditionalGeneration.generateCodesWithLengths cfg model prompt 0
-  LeanTest.assertEqual empty.codes.runtimeShape #[1, 0, cfg.numCodeGroups]
-  LeanTest.assertEqual empty.codes.actualSpec.dtype DType.Int64
+  LeanTest.assertEqual empty.codes.toTensor.runtimeShape #[1, 0, cfg.numCodeGroups]
+  LeanTest.assertEqual empty.codes.toTensor.actualSpec.dtype DType.Int64
   LeanTest.assertEqual empty.lengths #[0]
 
 @[test] def testQwen3TTSConfigRejectsZeroCodeGroups : IO Unit := IO.FS.withTempDir fun dir => do

@@ -8,6 +8,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.LayerNorm
 import Tyr.Model.Whisper.Config
 import Tyr.Lib.Module.Init
+import Tyr.Core.Typed.Indices
 open Tyr.Module
 
 namespace Tyr.Whisper
@@ -373,7 +374,7 @@ def encode {batch frames : Nat} {featureDType : DType}
 
 def decode {batch seq encSeq : Nat}
     (m : WhisperModel (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocabSize device)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[batch, encSeq, cfg.dModel] })
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] }) := do
   let ⟨hSeq⟩ ← if h : seq ≤ cfg.maxTargetPositions then pure (PLift.up h) else
@@ -420,7 +421,7 @@ def encode {batch frames : Nat} {featureDType : DType}
 
 def decode {batch seq encSeq : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocabSize device)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[batch, encSeq, cfg.dModel] })
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.vocabSize] }) := do
   let hidden ← m.model.decode inputIds encoderHidden
@@ -460,7 +461,7 @@ def precomputeCrossCaches {batch encSeq : Nat}
 /-- Decode one token step using static self KV caches and precomputed cross K/V. -/
 def decodeStepWithCache {batch encSeq cap len : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tokenIds : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 })
+    (tokenIds : Indices #[batch, 1] cfg.vocabSize device)
     (crossCaches : Array (LayerCrossCache (device := device) (dtype := dtype) cfg batch encSeq))
     (selfCaches : SelfKVCaches (device := device) (dtype := dtype) cfg batch cap len)
     (hlen : len < cap) (hcap : cap ≤ cfg.maxTargetPositions)

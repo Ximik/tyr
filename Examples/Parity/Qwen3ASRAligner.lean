@@ -55,7 +55,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let promptIds ← IO.ofExcept <| ({} : Qwen3ASRProcessor).encodeWithExpandedAudioTokenIds tok text
     #[audioTokens] cfg.thinkerConfig.audioTokenId
   let promptIds := promptIds.map (·.toNat)
-  let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size device
+  let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
   let logits ← model.forward prompt (some mel) (some features.featureAttentionMask)
 
   let predicted ← (Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)).toTensor.toUInt64Array

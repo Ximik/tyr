@@ -46,7 +46,7 @@ def encodeText (dir : String) (device : Device) (request : Request) (contextDim 
     throw <| IO.userError
       s!"text encoder emits {embedder.outputLayers.size * cfg.hidden_size} features, Flux expects {contextDim}"
   let embeddings := embedder.encodeMasked (batch := 1) (seq := maxSeqLen) cfg maxSeqLen
-    (ids.to device) (mask.to device)
+    ((← IO.ofExcept (Indices.ofTensor? ids cfg.vocab_size)).to device) (mask.to device)
   pure (embeddings.reshape #[1, maxSeqLen, contextDim] (by simp [h]))
 
 set_option synthInstance.maxSize 512 in

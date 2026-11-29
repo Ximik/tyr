@@ -27,11 +27,12 @@ structure Images where
 
 set_option synthInstance.maxSize 1024 in
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
-  let inputs ← LM.Inputs.parse json device
+  let request : LM.Request ← IO.ofExcept (fromJson? json)
   let images : Images ← IO.ofExcept (fromJson? json)
-  let dtype ← inputs.request.realDType
+  let dtype ← request.realDType
   let weights := args.weights.toString
   let cfg ← VLConfig.loadFromPretrainedDir weights
+  let inputs ← LM.Inputs.parse json device cfg.text_config.vocab_size
   let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
   let model ← TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
   let src ← SafeTensors.Source.open images.tensors

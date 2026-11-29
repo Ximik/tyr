@@ -8,7 +8,7 @@ namespace Tests.LagunaDTypes
 
 example {device : Device} {cfg : Config} {batch seq : Nat}
     (model : LagunaForCausalLM (device := device) cfg .BFloat16)
-    (ids : Tensor ⟨#[batch, seq], .Int64, device⟩) :
+    (ids : Indices #[batch, seq] cfg.vocab_size device) :
     IO (Tensor ⟨#[batch, seq, cfg.vocab_size], .BFloat16, device⟩) :=
   model.forward cfg ids
 
@@ -58,7 +58,7 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         LeanTest.assertEqual model.model.norm.1 .Float32
         LeanTest.assertEqual (← model.model.norm.2.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
         LeanTest.assertEqual model.tieWordEmbeddings (mode == 3)
-        let ids := (Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]
+        let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
         let logits ← model.forward cfg ids
         LeanTest.assertEqual logits.actualSpec.dtype .BFloat16
         LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
