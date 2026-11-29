@@ -47,8 +47,8 @@ def extractSpeakerEmbedding {batch frames : Nat} {inputDType : DType}
       -- Mel features are an explicit preprocessing boundary. Conversion changes
       -- their dtype, while all speaker weights and activations share one index.
       let mel := mel.castDType dtypes.speaker.val
-      let ⟨hf⟩ ← if h : 0 < frames then pure (PLift.up h) else
-        throw (IO.userError "Speaker embedding needs at least one mel frame")
+      let ⟨hf⟩ ← if h : 1 < frames then pure (PLift.up h) else
+        throw (IO.userError "Speaker embedding needs at least two mel frames")
       pure (enc.forward hf mel)
   | none => throw (IO.userError "Speaker encoder is unavailable for this Qwen3-TTS model type")
 

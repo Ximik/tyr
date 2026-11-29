@@ -335,19 +335,20 @@ def forward {batch frames channels kernel stride padding outputPadding dilation 
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvTransposeValid frames kernel stride padding outputPadding dilation :=
       by first | exact of_decide_eq_true rfl | (refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> omega))
-    : Tensor { shape := #[batch, channels, Shape.convTransposeLength frames kernel stride padding outputPadding dilation], dtype := .Float32, device := device } := Id.run do
+    : Tensor { shape := #[batch, channels, Shape.convTransposeLength frames kernel stride padding outputPadding dilation], dtype := .Float32, device := device } :=
   let outFrames := Shape.convTransposeLength frames kernel stride padding outputPadding dilation
-  let weight : Tensor { shape := #[channels, 1, kernel], dtype := .Float32, device := device } := applyWeightNormTransConv1d m.weightV m.weightG
-  let mut parts : Array (ShapePackedTensor .Float32 device) := #[]
-  for hc : ci in [:channels] do
-    let xc : Tensor { shape := #[batch, 1, frames], dtype := .Float32, device := device } := Tensor.slice x 1 ci 1 (_bounds := by have := hc.upper; simp at this ⊢; omega)
-    let wc : Tensor { shape := #[1, 1, kernel], dtype := .Float32, device := device } := Tensor.slice weight 0 ci 1 (_bounds := by have := hc.upper; simp at this ⊢; omega)
-    let bc : Tensor { shape := #[1], dtype := .Float32, device := device } := Tensor.slice m.bias 0 ci 1 (_bounds := by have := hc.upper; simp at this ⊢; omega)
-    let yc : Tensor { shape := #[batch, 1, outFrames], dtype := .Float32, device := device } :=
-      Tensor.reshape (Tensor.convTranspose1d xc wc bc stride padding outputPadding dilation valid) #[batch, 1, outFrames]
-        (by simp [outFrames])
-    parts := parts.push (Tensor.packShape yc)
-  Tensor.catMany! parts 1 #[batch, channels, outFrames]
+  if hc0 : channels = 0 then
+    Tensor.reshape x #[batch, channels, outFrames] (by simp [hc0])
+  else
+    let weight : Tensor { shape := #[channels, 1, kernel], dtype := .Float32, device := device } := applyWeightNormTransConv1d m.weightV m.weightG
+    let parts : Vector (Tensor { shape := #[batch, 1, outFrames], dtype := .Float32, device := device }) channels :=
+      Vector.ofFn fun ⟨ci, hc⟩ =>
+        let xc : Tensor { shape := #[batch, 1, frames], dtype := .Float32, device := device } := Tensor.slice x 1 ci 1 (_bounds := by simp; omega)
+        let wc : Tensor { shape := #[1, 1, kernel], dtype := .Float32, device := device } := Tensor.slice weight 0 ci 1 (_bounds := by simp; omega)
+        let bc : Tensor { shape := #[1], dtype := .Float32, device := device } := Tensor.slice m.bias 0 ci 1 (_bounds := by simp; omega)
+        Tensor.reshape (Tensor.convTranspose1d xc wc bc stride padding outputPadding dilation valid) #[batch, 1, outFrames]
+          (by simp [outFrames])
+    Tensor.reshape (Tensor.catVector parts 1 (by simp; omega)) #[batch, channels, outFrames] (by simp)
 
 end WNDepthwiseTransConv1dParams
 
@@ -411,22 +412,24 @@ private def runDirection {seq input hidden : Nat}
     (wh : Tensor { shape := #[4 * hidden, hidden], dtype := .Float32, device := device })
     (bih bhh : Tensor { shape := #[4 * hidden], dtype := .Float32, device := device })
     (reverse : Bool := false)
-    : Tensor { shape := #[1, seq, hidden], dtype := .Float32, device := device } := Id.run do
-  let mut h : Tensor { shape := #[1, hidden], dtype := .Float32, device := device } := Tensor.zeros #[1, hidden] false x.device
-  let mut c : Tensor { shape := #[1, hidden], dtype := .Float32, device := device } := Tensor.zeros #[1, hidden] false x.device
-  let mut outs : Array (ShapePackedTensor .Float32 device) := #[]
-  for ht : t in [:seq] do
-    let idx := if reverse then seq - 1 - t else t
-    let xt3 : Tensor { shape := #[1, 1, input], dtype := .Float32, device := device } :=
-      Tensor.slice x 1 idx 1 (_bounds := by have := ht.upper; simp only [idx]; split <;> simp at this ⊢ <;> omega)
-    let xt : Tensor { shape := #[1, input], dtype := .Float32, device := device } := Tensor.reshape xt3 #[1, input]
-    let (hNext, cNext) := step xt h c wx wh bih bhh
-    h := hNext
-    c := cNext
-    let pushed : Tensor { shape := #[1, 1, hidden], dtype := .Float32, device := device } := Tensor.reshape hNext #[1, 1, hidden]
-    outs := outs.push (Tensor.packShape pushed)
-  let ordered := if reverse then outs.reverse else outs
-  Tensor.catMany! ordered 1 #[1, seq, hidden]
+    : Tensor { shape := #[1, seq, hidden], dtype := .Float32, device := device } :=
+  if hs : seq = 0 then
+    Tensor.reshape x #[1, seq, hidden] (by simp [hs])
+  else
+    let h0 : Tensor { shape := #[1, hidden], dtype := .Float32, device := device } := Tensor.zeros #[1, hidden] false x.device
+    let c0 : Tensor { shape := #[1, hidden], dtype := .Float32, device := device } := Tensor.zeros #[1, hidden] false x.device
+    let outs : Vector (Tensor { shape := #[1, 1, hidden], dtype := .Float32, device := device }) seq :=
+      (Vector.ofFnM (m := StateM _) fun ⟨t, ht⟩ => do
+        let (h, c) ← get
+        let idx := if reverse then seq - 1 - t else t
+        let xt3 : Tensor { shape := #[1, 1, input], dtype := .Float32, device := device } :=
+          Tensor.slice x 1 idx 1 (_bounds := by simp only [idx]; split <;> simp <;> omega)
+        let xt : Tensor { shape := #[1, input], dtype := .Float32, device := device } := Tensor.reshape xt3 #[1, input]
+        let (hNext, cNext) := step xt h c wx wh bih bhh
+        set (hNext, cNext)
+        pure (Tensor.reshape hNext #[1, 1, hidden])).run' (h0, c0)
+    let ordered := if reverse then outs.reverse else outs
+    Tensor.reshape (Tensor.catVector ordered 1 (by simp; omega)) #[1, seq, hidden] (by simp)
 
 def forward {seq input hidden : Nat}
     (m : BiLSTM (device := device) input hidden)

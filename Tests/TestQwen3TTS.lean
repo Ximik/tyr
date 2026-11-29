@@ -140,7 +140,7 @@ def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
       "Later decode leaves the functional V snapshot unchanged"
     LeanTest.assertEqual (Tensor.item (Tensor.sumAll fresh.kStore)) 0.0 "Fresh K snapshot remains empty"
     LeanTest.assertEqual (Tensor.item (Tensor.sumAll fresh.vStore)) 0.0 "Fresh V snapshot remains empty"
-    let stepped : Tensor { shape := #[1, 5, 8], dtype, device := .CPU } := Tensor.catMany! outputs 1 #[1, 5, 8]
+    let stepped : Tensor { shape := #[1, 5, 8], dtype, device := .CPU } ← IO.ofExcept (Tensor.catMany? outputs 1 #[1, 5, 8])
     let error := Tensor.item (Tensor.maxAll (Tensor.abs (Tensor.sub (Tensor.toFloat32 stepped) (Tensor.toFloat32 full))))
     let tolerance := if bf16 then 0.0078125 else 0.00001
     LeanTest.assertTrue (Float.isFinite error && error <= tolerance)

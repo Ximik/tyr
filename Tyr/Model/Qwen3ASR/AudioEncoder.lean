@@ -278,66 +278,25 @@ def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := 
     convOutWeight, layers, lnPost, proj1Weight, proj1Bias, proj2Weight, proj2Bias
   }
 
-/-- Port of reference chunk planner used before convolutional downsampling.
-    For each feature length `L`, emits `ceil(L / (2*n_window))` chunk lengths where
-    all chunks are `2*n_window` except the last chunk (`L % (2*n_window)` or full). -/
-def buildChunkLengths (cfg : AudioEncoderConfig) (featureLens : Array Nat) : Array Nat :=
-  let step := cfg.nWindow * 2
-  Id.run do
-    let mut out : Array Nat := #[]
-    for len in featureLens do
-      if len == 0 then
-        pure ()
-      else
-        let chunkNum := (len + step - 1) / step
-        for j in [:chunkNum] do
-          if j + 1 == chunkNum then
-            let tail := len % step
-            out := out.push (if tail == 0 then step else tail)
-          else
-            out := out.push step
-    out
+/-- Lengths of consecutive windows of `w` frames covering `n` frames; the last is
+    shorter when `w ∤ n`. -/
+def windowLengths (n w : Nat) : List Nat :=
+  List.replicate (n / w) w ++ (if n % w = 0 then [] else [n % w])
 
-/-- Per-chunk length transform through `_get_feat_extract_output_lengths`. -/
-def chunkLengthsAfterCnn (_cfg : AudioEncoderConfig) (chunkLens : Array Nat) : Array Nat :=
-  chunkLens.map AudioEncoderConfig.featExtractOutputLength
+theorem windowLengths_sum (n w : Nat) : (windowLengths n w).sum = n := by
+  have := Nat.div_add_mod' n w
+  unfold windowLengths
+  split <;> simp_all [List.sum_replicate_nat]
 
-/-- Port of `cu_chunk_lens` creation in reference audio encoder forward.
-    Returns inclusive prefix-sum source with initial `0`. -/
-def buildCuChunkLensCumsum
-    (cfg : AudioEncoderConfig)
-    (afterCnnLens : Array Nat)
-    (paddedAfterCnnWidth : Nat)
-    : Array Nat :=
-  let windowAfterCnn0 := paddedAfterCnnWidth * (cfg.nWindowInfer / (cfg.nWindow * 2))
-  let windowAfterCnn := if windowAfterCnn0 == 0 then 1 else windowAfterCnn0
-  Id.run do
-    let mut segs : Array Nat := #[0]
-    for cnnLen in afterCnnLens do
-      let full := cnnLen / windowAfterCnn
-      for _ in [:full] do
-        segs := segs.push windowAfterCnn
-      let rem := cnnLen % windowAfterCnn
-      if rem != 0 then
-        segs := segs.push rem
-    let mut csum : Nat := 0
-    let mut out : Array Nat := #[]
-    for s in segs do
-      csum := csum + s
-      out := out.push csum
-    out
+/-- Attention window, in frames after the convolutions, for chunks padded to
+    `paddedAfterCnnWidth` frames. -/
+def attentionWindow (cfg : AudioEncoderConfig) (paddedAfterCnnWidth : Nat) : Nat :=
+  max 1 (paddedAfterCnnWidth * (cfg.nWindowInfer / (cfg.nWindow * 2)))
 
-private def chunkLensFromCumsum (cs : Array Nat) : Array Nat :=
-  Id.run do
-    let mut out : Array Nat := #[]
-    let mut prev : Nat := 0
-    for cur in cs do
-      if cur >= prev then
-        let d := cur - prev
-        if d != 0 then
-          out := out.push d
-        prev := cur
-    out
+private theorem le_foldl_max (l : List Nat) (a : Nat) : a ≤ l.foldl max a := by
+  induction l generalizing a with
+  | nil => exact Nat.le_refl a
+  | cons x xs ih => exact Nat.le_trans (Nat.le_max_left a x) (ih (max a x))
 
 theorem convExtent_downsampleOnce {n : Nat} (h : 0 < n) :
     Shape.convLength n 3 2 1 1 = AudioEncoderConfig.downsampleOnce n := by
@@ -394,27 +353,27 @@ private abbrev LayerForward (M : Type → Type) (cfg : AudioEncoderConfig) (devi
     Option (Tensor { dtype := .Int64, device := device, shape := #[batch, seq] }) →
     M (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] })
 
+/-- Run the layers on consecutive windows of `window` frames, each window attending
+    only within itself. -/
 private def runLayersChunkLocalWith {M : Type → Type} [Monad M] {seq : Nat}
     (layerForward : LayerForward M cfg device dtype)
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (hidden : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] })
-    (chunkLens : Array Nat)
-    : M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) := do
-  if seq == 0 then
-    return hidden
-  let mut parts : Array (Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape })) := #[]
-  let mut start : Nat := 0
-  for len in chunkLens do
-    if h : len != 0 ∧ start + len ≤ seq then
+    (window : Nat)
+    : M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :=
+  go 0 (windowLengths seq window) (by simp [windowLengths_sum]) hidden
+where
+  go (start : Nat) (lens : List Nat) (h : start + lens.sum = seq)
+      (out : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :
+      M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :=
+    match lens with
+    | [] => pure out
+    | len :: rest => do
+      have hLen : start + len ≤ seq := by simp at h; omega
       let seg : Tensor { dtype := dtype, device := device, shape := #[1, len, cfg.dModel] } :=
-        Tensor.slice hidden 1 start len
+        Tensor.slice hidden 1 start len (_bounds := by simp; omega)
       let segOut ← m.layers.foldlM (fun h layer => layerForward layer h none) seg
-      parts := parts.push (Tensor.packShape segOut)
-      start := start + len
-  return if parts.isEmpty then
-    Tensor.castLike hidden ((Tensor.zeros #[1, seq, cfg.dModel] false hidden.device))
-  else
-    Tensor.catMany! parts 1 #[1, seq, cfg.dModel]
+      go (start + len) rest (by simp at h; omega) (Tensor.sliceScatter out 1 start segOut (_bound := by simp; omega))
 
 private def encodeOneSampleVarLenWith {M : Type → Type} [Monad M] {frames : Nat}
     (layerForward : LayerForward M cfg device dtype)
@@ -427,57 +386,47 @@ private def encodeOneSampleVarLenWith {M : Type → Type} [Monad M] {frames : Na
   if featureLen == 0 then
     return Tensor.castLike sample ((Tensor.zeros #[1, outSeq, cfg.outputDim] false sample.device))
   else
-    let chunkLens := buildChunkLengths cfg #[featureLen]
+    let chunkLens := windowLengths featureLen (cfg.nWindow * 2)
     let maxChunkLen := chunkLens.foldl max 1
-    have hT : 0 < maxChunkLen := Nat.lt_of_lt_of_le Nat.one_pos <|
-      Array.foldl_induction (motive := fun _ acc => 1 ≤ acc) (Nat.le_refl _)
-        (fun _ _ h => Nat.le_trans h (Nat.le_max_left _ _))
+    have hT : 0 < maxChunkLen := Nat.lt_of_lt_of_le Nat.one_pos (le_foldl_max chunkLens 1)
     let tChunk := AudioEncoderConfig.framesAfterConv3 cfg maxChunkLen
-    let chunkLensAfterCnn := chunkLengthsAfterCnn cfg chunkLens
+    let chunkLensAfterCnn := chunkLens.map AudioEncoderConfig.featExtractOutputLength
     let maxChunkAfterCnn := chunkLensAfterCnn.foldl max tChunk
     let pos : Tensor { dtype := .Float32, device := device, shape := #[tChunk, cfg.dModel] } :=
       sinusoidPosition (seq := tChunk) (dim := cfg.dModel) cfg.dModelEven (device := sample.device)
     let posBatch : Tensor { dtype := .Float32, device := device, shape := #[1, tChunk, cfg.dModel] } := Tensor.reshape pos #[1, tChunk, cfg.dModel]
-
-    let hiddenParts : Array (Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape })) := Id.run do
-      let mut out : Array (Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape })) := #[]
-      let mut start : Nat := 0
-      for i in [:chunkLens.size] do
-        let len := chunkLens.getD i 0
-        if h : len != 0 ∧ start + len ≤ frames then
-          let desiredLen := chunkLensAfterCnn.getD i 0
-          let chunk : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, len] } :=
-            Tensor.slice sample 2 start len
-          let padded : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, maxChunkLen] } :=
-            padRightFrames (cfg := cfg) (frames := len) (maxFrames := maxChunkLen) chunk
-          let emb : Tensor { dtype := dtype, device := device, shape := #[1, tChunk, cfg.dModel] } := encodePaddedChunk m padded hT
-          let embPos := Tensor.add emb (Tensor.castLike emb posBatch)
-          let availLen := if desiredLen <= tChunk then desiredLen else tChunk
-          let seg0 : Tensor { dtype := dtype, device := device, shape := #[1, availLen, cfg.dModel] } := Tensor.slice embPos 1 0 availLen
-            (_bounds := by simp only [availLen]; split <;> simp <;> omega)
-          let segDyn : Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape }) :=
-            if hFits : desiredLen <= availLen then
-              Tensor.packShape seg0
-            else
-              let extraLen := desiredLen - availLen
-              let extra : Tensor { dtype := dtype, device := device, shape := #[1, extraLen, cfg.dModel] } :=
-                Tensor.castLike seg0 ((Tensor.zeros #[1, extraLen, cfg.dModel] false seg0.device))
-              Tensor.packShape (Tensor.reshape (Tensor.cat seg0 extra 1) #[1, desiredLen, cfg.dModel]
-                (by simp [extraLen, Nat.add_sub_cancel' (by omega : availLen ≤ desiredLen)]))
-          out := out.push segDyn
-          start := start + len
-      out
-
     let totalValid := chunkLensAfterCnn.sum
-    let hiddenValid : Tensor { dtype := dtype, device := device, shape := #[1, totalValid, cfg.dModel] } :=
-      if hiddenParts.isEmpty then
-        Tensor.castLike sample ((Tensor.zeros #[1, totalValid, cfg.dModel] false sample.device))
-      else
-        Tensor.catMany! hiddenParts 1 #[1, totalValid, cfg.dModel]
-
-    let cuCumsum := buildCuChunkLensCumsum cfg #[totalValid] maxChunkAfterCnn
-    let attnChunkLens := chunkLensFromCumsum cuCumsum
-    let hiddenChunked ← runLayersChunkLocalWith layerForward m hiddenValid attnChunkLens
+    -- Each chunk is encoded padded to `maxChunkLen` frames and written at its offset.
+    let rec fill (start outStart : Nat) (lens : List Nat) (hIn : start + lens.sum ≤ frames)
+        (hOut : outStart + (lens.map AudioEncoderConfig.featExtractOutputLength).sum = totalValid)
+        (out : Tensor { dtype := dtype, device := device, shape := #[1, totalValid, cfg.dModel] }) :
+        Tensor { dtype := dtype, device := device, shape := #[1, totalValid, cfg.dModel] } :=
+      match lens with
+      | [] => out
+      | len :: rest =>
+        let desiredLen := AudioEncoderConfig.featExtractOutputLength len
+        let chunk : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, len] } :=
+          Tensor.slice sample 2 start len (_bounds := by simp at hIn ⊢; omega)
+        let padded : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, maxChunkLen] } :=
+          padRightFrames (cfg := cfg) (frames := len) (maxFrames := maxChunkLen) chunk
+        let emb : Tensor { dtype := dtype, device := device, shape := #[1, tChunk, cfg.dModel] } := encodePaddedChunk m padded hT
+        let embPos := Tensor.add emb (Tensor.castLike emb posBatch)
+        let seg : Tensor { dtype := dtype, device := device, shape := #[1, desiredLen, cfg.dModel] } :=
+          if hFits : desiredLen ≤ tChunk then
+            Tensor.slice embPos 1 0 desiredLen (_bounds := by simp; omega)
+          else
+            let extra : Tensor { dtype := dtype, device := device, shape := #[1, desiredLen - tChunk, cfg.dModel] } :=
+              Tensor.castLike embPos ((Tensor.zeros #[1, desiredLen - tChunk, cfg.dModel] false embPos.device))
+            Tensor.reshape (Tensor.cat embPos extra 1) #[1, desiredLen, cfg.dModel]
+              (by simp [Nat.add_sub_cancel' (by omega : tChunk ≤ desiredLen)])
+        fill (start + len) (outStart + desiredLen) rest (by simp at hIn ⊢; omega) (by simp at hOut ⊢; omega)
+          (Tensor.sliceScatter out 1 outStart seg (_bound := by simp at hOut ⊢; omega))
+    let zeros : Tensor { dtype := dtype, device := device, shape := #[1, totalValid, cfg.dModel] } :=
+      Tensor.castLike sample ((Tensor.zeros #[1, totalValid, cfg.dModel] false sample.device))
+    let hiddenValid := fill 0 0 chunkLens
+      (by simp only [chunkLens, windowLengths_sum, Nat.zero_add]; exact Nat.min_le_right _ _)
+      (by simp [totalValid, chunkLensAfterCnn]) zeros
+    let hiddenChunked ← runLayersChunkLocalWith layerForward m hiddenValid (attentionWindow cfg maxChunkAfterCnn)
 
     let hidden := m.lnPost.forward3d hiddenChunked
     let hidden : Tensor { dtype := dtype, device := device, shape := #[1, totalValid, cfg.dModel] } := Tensor.affine3d hidden m.proj1Weight m.proj1Bias
@@ -501,16 +450,14 @@ private def forwardVarLenWith {M : Type → Type} [Monad M] {batch frames : Nat}
     : M (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.outputDim] }) := do
   let inputFeatures := alignFeatures m inputFeatures
   let outSeq := AudioEncoderConfig.featExtractOutputLength frames
-  if batch == 0 then
+  if hb0 : batch = 0 then
     return Tensor.castLike inputFeatures ((Tensor.zeros #[batch, outSeq, cfg.outputDim] false inputFeatures.device))
-  let mut rows : Array (Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape })) := #[]
-  for hb : b in [:batch] do
-    let sample : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, frames] } :=
-      Tensor.slice inputFeatures 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
-    let len := featureLens.getD b frames
-    let row ← encodeOneSampleVarLenWith layerForward m sample len
-    rows := rows.push (Tensor.packShape row)
-  return Tensor.catMany! rows 0 #[batch, outSeq, cfg.outputDim]
+  else
+    let rows ← Vector.ofFnM (n := batch) fun ⟨b, hb⟩ => do
+      let sample : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, frames] } :=
+        Tensor.slice inputFeatures 0 b 1 (_bounds := by simp; omega)
+      encodeOneSampleVarLenWith layerForward m sample (featureLens.getD b frames)
+    return Tensor.reshape (Tensor.catVector rows 0 (by simp; omega)) #[batch, outSeq, cfg.outputDim] (by simp [outSeq])
 
 /-- Deterministic chunk-local inference. Each row holds its windowed output
 (`featExtractOutputLength` of its feature length) followed by zeros up to the

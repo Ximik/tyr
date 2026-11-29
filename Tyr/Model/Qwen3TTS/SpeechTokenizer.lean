@@ -661,7 +661,9 @@ def decodeChunked {batch frames : Nat}
     Id.run do
       let chunkSize := if chunkSize == 0 then 1 else chunkSize
       let mut start : Nat := 0
-      let mut chunks : Array (Sigma (fun shape => Tensor { shape := shape, dtype := dtypes.compute.val, device := device })) := #[]
+      -- Each decoded chunk, without its left context, is written at its offset.
+      let mut out : Tensor { shape := #[batch, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
+        Tensor.castLike m.finalConvWeight (Tensor.zeros #[batch, 1, frames * 1920] false codes.device)
       while start < frames do
         if hStart : start < frames then
           let remaining := frames - start
@@ -677,14 +679,16 @@ def decodeChunked {batch frames : Nat}
             let keepStart : Nat := context * 1920
             let keepSamples : Nat := curChunk * 1920
             let wavKeep : Tensor { shape := #[batch, 1, keepSamples], dtype := dtypes.compute.val, device := device } := Tensor.slice wavChunk 2 keepStart keepSamples
-            chunks := chunks.push wavKeep.packShape
+            have hFit : start + curChunk ≤ frames := by
+              simp only [curChunk, remaining]; split <;> omega
+            out := Tensor.sliceScatter out 2 (start * 1920) wavKeep
+              (_bound := by simp only [keepSamples]; simp; rw [← Nat.add_mul]; exact Nat.mul_le_mul_right _ hFit)
             start := start + curChunk
           else
             start := frames
         else
           break
-      let wavDyn := Tensor.catMany! chunks 2 #[batch, 1, frames * 1920]
-      Tensor.reshape wavDyn #[batch, 1, frames * 1920]
+      out
 
 /-- Streaming decoder state for incremental 12Hz codec-frame ingestion. -/
 structure DecodeStreamState (batch : Nat) where

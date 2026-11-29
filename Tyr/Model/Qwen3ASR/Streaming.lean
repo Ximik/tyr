@@ -261,16 +261,24 @@ private def buildInputIdsWithPromptDeviceCache
       match devCache.suffixIdsDevDyn with
       | some dyn => parts := parts.push ⟨devCache.suffixLen, dyn⟩
       | none => pure ()
-    let seqFromParts := parts.foldl (fun acc p => acc + p.1) 0
+    let seqFromParts := (parts.toList.map (·.1)).sum
+    let rec place (start : Nat) (ps : List (Sigma (fun n => Tensor { device := device, shape := #[n], dtype := .Int64 })))
+        (h : start + (ps.map (·.1)).sum = seqFromParts)
+        (out : Tensor { device := device, shape := #[seqFromParts], dtype := .Int64 }) :
+        Tensor { device := device, shape := #[seqFromParts], dtype := .Int64 } :=
+      match ps with
+      | [] => out
+      | ⟨n, t⟩ :: rest =>
+        place (start + n) rest (by simp at h ⊢; omega) (Tensor.sliceScatter out 0 start t (_bound := by simp at h ⊢; omega))
+    let ids1d := place 0 parts.toList (by simp [seqFromParts]) ((Tensor.fullInt #[seqFromParts] 0).to device)
     let seqFromPrompt := promptIds.size
-    if seqFromParts != seqFromPrompt then
+    let ⟨hLen⟩ ← if h : seqFromParts = seqFromPrompt then pure (PLift.up h) else
       throw <| IO.userError
         s!"prompt device cache length mismatch: from_parts={seqFromParts}, from_prompt={seqFromPrompt}"
     if seqFromPrompt == 0 then
       throw <| IO.userError "decodeStreamingChunkWithModel produced empty prompt/input sequence"
-    let dynParts := parts.map (fun p => p.2.packShape)
-    let ids1d := Tensor.catMany! dynParts 0 #[seqFromPrompt]
-    let inputIds : Tensor { device := device, shape := #[1, seqFromPrompt], dtype := .Int64 } := Tensor.reshape ids1d #[1, seqFromPrompt]
+    let inputIds : Tensor { device := device, shape := #[1, seqFromPrompt], dtype := .Int64 } :=
+      Tensor.reshape ids1d #[1, seqFromPrompt] (by simp [hLen])
     pure (⟨seqFromPrompt, inputIds⟩, some devCache)
   | none =>
     let idsVals : Array Int64 := promptIds.map (fun id => Int64.ofNat id.toNat)

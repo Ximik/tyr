@@ -38,7 +38,7 @@ open Tyr
   let result := Tensor.conv2dBias x kernel (Tensor.full #[1] 0.5)
   LeanTest.assertEqual result.runtimeShape #[1, 1, 2, 2]
   LeanTest.assertEqual (← result.toFloatArray) #[12.5, 16.5, 24.5, 28.5]
-  let joined := Tensor.catMany!
+  let joined ← IO.ofExcept <| Tensor.catMany?
     #[(Tensor.fromFloatArray #[1, 2]).packShape, (Tensor.fromFloatArray #[3]).packShape] 0 #[3]
   LeanTest.assertEqual (← joined.toFloatArray) #[1, 2, 3]
 

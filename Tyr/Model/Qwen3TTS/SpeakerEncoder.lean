@@ -56,14 +56,30 @@ private def reflectFrame (frames : Nat) (i : Int) : Nat :=
     let r := (i % (period : Int)).toNat
     if r < frames then r else period - r
 
+private theorem reflectFrame_lt {frames : Nat} (hf : 1 < frames) (i : Int) :
+    reflectFrame frames i < frames := by
+  unfold reflectFrame
+  have hP : (0 : Int) < (2 * (frames - 1) : Nat) := by omega
+  have h1 := Int.emod_lt_of_pos i hP
+  have h2 := Int.emod_nonneg i (Int.ne_of_gt hP)
+  have h3 := Int.toNat_of_nonneg h2
+  simp only [show ¬frames ≤ 1 by omega, if_false]
+  split <;> omega
+
 /-- `F.pad(x, (pad, pad), mode="reflect")` along the frame axis. -/
 private def reflectPadFrames {batch channels frames : Nat}
-    (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) (pad : Nat) :
+    (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) (pad : Nat)
+    (hf : 1 < frames) :
     Tensor { shape := #[batch, channels, frames + 2 * pad], dtype := dtype.val, device := device } :=
-  let column (i : Int) := Tensor.packShape (Tensor.slice x 2 (reflectFrame frames i) 1)
-  let left := (Array.range pad).map fun j => column (((pad - j : Nat) : Int))
-  let right := (Array.range pad).map fun j => column ((frames + j : Nat) : Int)
-  Tensor.catMany! (left.push (Tensor.packShape x) ++ right) 2 #[batch, channels, frames + 2 * pad]
+  if hp : pad = 0 then
+    Tensor.reshape x #[batch, channels, frames + 2 * pad] (by simp [hp])
+  else
+    let column (i : Int) : Tensor { shape := #[batch, channels, 1], dtype := dtype.val, device := device } :=
+      Tensor.slice x 2 (reflectFrame frames i) 1 (_bounds := by have := reflectFrame_lt hf i; simp; omega)
+    let left := Tensor.catVector (Vector.ofFn (n := pad) fun ⟨j, _⟩ => column ((pad - j : Nat) : Int)) 2 (by simp; omega)
+    let right := Tensor.catVector (Vector.ofFn (n := pad) fun ⟨j, _⟩ => column ((frames + j : Nat) : Int)) 2 (by simp; omega)
+    Tensor.reshape (Tensor.cat (Tensor.cat left x 2) right 2) #[batch, channels, frames + 2 * pad]
+      (by simp; congr 1; omega)
 
 private def addBias3d {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device })
@@ -88,7 +104,7 @@ def init (inChannels outChannels kernelSize dilation : Nat) (device : Device := 
 
 def forward {batch frames inChannels outChannels kernelSize dilation : Nat}
     (m : TimeDelayNetBlock (dtype := dtype) (device := device) inChannels outChannels kernelSize dilation)
-    (hSame : SameConv kernelSize dilation) (hf : 0 < frames)
+    (hSame : SameConv kernelSize dilation) (hf : 1 < frames)
     (x : Tensor { shape := #[batch, inChannels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
   have hPad : 2 * samePadding kernelSize dilation = dilation * (kernelSize - 1) := by
     obtain ⟨m, hm⟩ := hSame.2.2
@@ -99,7 +115,7 @@ def forward {batch frames inChannels outChannels kernelSize dilation : Nat}
       = frames := by
     unfold Shape.convLength; omega
   let y : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
-    Tensor.reshape (Tensor.conv1d (reflectPadFrames x (samePadding kernelSize dilation)) m.weight 1 0 dilation
+    Tensor.reshape (Tensor.conv1d (reflectPadFrames x (samePadding kernelSize dilation) hf) m.weight 1 0 dilation
         ⟨by decide, hSame.2.1, hSame.1, by omega⟩)
       #[batch, outChannels, frames] (by rw [hlen])
   Tensor.relu (addBias3d y m.bias)
@@ -154,36 +170,34 @@ def init (channels scale kernelSize dilation : Nat) (device : Device := .CPU) (d
 
 def forward {batch frames channels scale kernelSize dilation : Nat}
     (m : Res2NetBlock (dtype := dtype) (device := device) channels scale kernelSize dilation)
-    (hSame : SameConv kernelSize dilation) (hf : 0 < frames)
+    (hSame : SameConv kernelSize dilation) (hf : 1 < frames) (hDiv : scale ∣ channels)
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device } :=
   if hScale : scale ≤ 1 then
     x
   else
     Id.run do
       let partChannels := channels / scale
-      let parts : Array (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) :=
-        Array.ofFn (n := scale) fun i =>
+      let parts : Vector (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) scale :=
+        Vector.ofFn fun i =>
           have hFit : i.val * partChannels + partChannels ≤ channels := by
             have := Nat.le_trans (Nat.mul_le_mul_left partChannels (Nat.succ_le_of_lt i.isLt))
               (Nat.div_mul_le_self channels scale)
             simpa [partChannels, Nat.mul_succ, Nat.mul_comm] using this
           Tensor.slice x 1 (i.val * partChannels) partChannels
-      have hParts : parts.size = scale := by simp [parts]
       let first := parts[0]'(by omega)
-      let mut outputs : Array (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) := #[first]
-      let mut prev := first
-
-      for h : i in [1:scale] do
-        have hi : 1 ≤ i ∧ i < scale := ⟨h.lower, h.upper⟩
-        let part := parts[i]'(by omega)
-        let block := m.blocks.get ⟨i - 1, by omega⟩
-        let input := if i == 1 then part else Tensor.add part prev
-        let out := TimeDelayNetBlock.forward block hSame hf input
-        outputs := outputs.push out
-        prev := out
-
-      let merged : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device } := Tensor.catMany! (outputs.map Tensor.packShape) 1 #[batch, channels, frames]
-      merged
+      -- Part `j + 1` goes through block `j`, after adding the previous block's output for `j > 0`.
+      let rest : Vector (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) (scale - 1) :=
+        (Vector.ofFnM (m := StateM _) fun ⟨j, hj⟩ => do
+          let prev ← get
+          let part := parts[j + 1]'(by omega)
+          let input := if j == 0 then part else Tensor.add part prev
+          let out := TimeDelayNetBlock.forward (m.blocks.get ⟨j, hj⟩) hSame hf input
+          set out
+          pure out).run' first
+      let outputs : Vector (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) scale :=
+        (#v[first] ++ rest).cast (by omega)
+      Tensor.reshape (Tensor.catVector outputs 1 (by simp; omega)) #[batch, channels, frames]
+        (by simp [partChannels, Nat.mul_div_cancel' hDiv])
 
 end Res2NetBlock
 
@@ -208,12 +222,13 @@ def init (inChannels outChannels res2netScale seChannels kernelSize dilation : N
 
 def forward {batch frames inChannels outChannels res2netScale seChannels kernelSize dilation : Nat}
     (m : SqueezeExcitationRes2NetBlock (dtype := dtype) (device := device) inChannels outChannels res2netScale seChannels kernelSize dilation)
-    (hChannels : inChannels = outChannels) (hSame : SameConv kernelSize dilation) (hf : 0 < frames)
+    (hChannels : inChannels = outChannels) (hSame : SameConv kernelSize dilation) (hf : 1 < frames)
+    (hDiv : res2netScale ∣ outChannels)
     (x : Tensor { shape := #[batch, inChannels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
   let residual : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
     Tensor.reshape x #[batch, outChannels, frames] (by simp [hChannels])
   let h1 := TimeDelayNetBlock.forward m.tdnn1 (by decide) hf x
-  let h2 := Res2NetBlock.forward m.res2net hSame hf h1
+  let h2 := Res2NetBlock.forward m.res2net hSame hf hDiv h1
   let h3 := TimeDelayNetBlock.forward m.tdnn2 (by decide) hf h2
   let h4 := SqueezeExcitationBlock.forward m.seBlock h3
   Tensor.add h4 residual
@@ -239,7 +254,7 @@ def init (channels attentionChannels : Nat) (device : Device := .CPU) (dtype : R
 
 def forward {batch frames channels attentionChannels : Nat}
     (m : AttentiveStatisticsPooling (dtype := dtype) (device := device) channels attentionChannels)
-    (hf : 0 < frames)
+    (hf : 1 < frames)
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, channels * 2, 1], dtype := dtype.val, device := device } :=
   let mean : Tensor { shape := #[batch, channels], dtype := dtype.val, device := device } := Tensor.reshape (Tensor.meanDim x 2 false) #[batch, channels]
   let mean1 : Tensor { shape := #[batch, channels, 1], dtype := dtype.val, device := device } := Tensor.reshape mean #[batch, channels, 1]
@@ -312,15 +327,16 @@ def init (cfg : SpeakerEncoderConfig) (device : Device := .CPU) (dtype : RealFlo
   pure { tdnn0, block1, block2, block3, mfa, asp, fcWeight, fcBias }
 
 def forward {batch frames : Nat}
-    (m : SpeakerEncoder (dtype := dtype) (device := device) cfg) (hf : 0 < frames)
+    (m : SpeakerEncoder (dtype := dtype) (device := device) cfg) (hf : 1 < frames)
     (mel : Tensor { shape := #[batch, frames, cfg.melDim], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, cfg.encDim], dtype := dtype.val, device := device } :=
   let x0 : Tensor { shape := #[batch, cfg.melDim, frames], dtype := dtype.val, device := device } := Tensor.reshape (Tensor.transpose mel 1 2) #[batch, cfg.melDim, frames]
   let ⟨e0, e1, e2, e3, e4⟩ := cfg.sameConvs
   let ⟨r01, r12, r23⟩ := cfg.residualChannels
+  have hDiv0 : cfg.encRes2NetScale ∣ c0 cfg := cfg.res2NetScale.2
   let x1 := TimeDelayNetBlock.forward m.tdnn0 e0 hf x0
-  let x2 := SqueezeExcitationRes2NetBlock.forward m.block1 r01 e1 hf x1
-  let x3 := SqueezeExcitationRes2NetBlock.forward m.block2 r12 e2 hf x2
-  let x4 := SqueezeExcitationRes2NetBlock.forward m.block3 r23 e3 hf x3
+  let x2 := SqueezeExcitationRes2NetBlock.forward m.block1 r01 e1 hf (by unfold c1; rw [← r01]; exact hDiv0) x1
+  let x3 := SqueezeExcitationRes2NetBlock.forward m.block2 r12 e2 hf (by unfold c2; rw [← r12, ← r01]; exact hDiv0) x2
+  let x4 := SqueezeExcitationRes2NetBlock.forward m.block3 r23 e3 hf (by unfold c3; rw [← r23, ← r12, ← r01]; exact hDiv0) x3
 
   let agg12 : Tensor { shape := #[batch, c1 cfg + c2 cfg, frames], dtype := dtype.val, device := device } := Tensor.reshape (Tensor.cat x2 x3 1) #[batch, c1 cfg + c2 cfg, frames]
   let agg123 : Tensor { shape := #[batch, mfaInChannels cfg, frames], dtype := dtype.val, device := device } := Tensor.reshape (Tensor.cat agg12 x4 1) #[batch, mfaInChannels cfg, frames] (by simp [mfaInChannels])
