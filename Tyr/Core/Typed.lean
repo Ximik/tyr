@@ -3,6 +3,7 @@ import Tyr.Core.Typed.Spec
 import Tyr.Core.Typed.Device
 import Tyr.Core.Typed.Tensor
 import Tyr.Core.Typed.Ops
+import Tyr.Core.Typed.Indices
 
 /-!
 # Tyr.Core.Typed

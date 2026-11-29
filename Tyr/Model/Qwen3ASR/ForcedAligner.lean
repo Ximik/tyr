@@ -299,6 +299,6 @@ def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype
     (timestampSegmentTime : Float := 1.0)
     : IO (Array ForcedAlignResult) := do
   let indices := Tensor.argmax logits 2 (_nonempty := by simpa using hVocab)
-  alignFromOutputIds inputIds (indices.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
+  alignFromOutputIds inputIds (indices.toTensor.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
 
 end Tyr.Qwen3ASR

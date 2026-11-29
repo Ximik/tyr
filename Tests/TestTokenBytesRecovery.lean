@@ -11,23 +11,23 @@ private def mapping : TokenBytes :=
   { vocabSize := 4, bytes := Tensor.fromInt64Array #[0, 1, 3, 5] }
 
 @[test] def testInvalidArrayTokenIdsAreRecoverable : IO Unit := do
-  Tests.assertThrows (mapping.totalBytes #[4]) (some "indexSelect")
-  Tests.assertThrows (mapping.totalBytes #[4294967295]) (some "indexSelect")
+  Tests.assertThrows (mapping.totalBytes #[4]) (some "outside [0, 4)")
+  Tests.assertThrows (mapping.totalBytes #[4294967295]) (some "outside [0, 4)")
 
 @[test] def testInvalidTensorTokenIdsAreRecoverable : IO Unit := do
   Tests.assertThrows (mapping.totalBytesFromTensor (Tensor.fromInt64Array #[-1]))
-    (some "indexSelect")
+    (some "outside [0, 4)")
   Tests.assertThrows (mapping.totalBytesFromTensor (Tensor.fromInt64Array #[4]))
-    (some "indexSelect")
+    (some "outside [0, 4)")
 
 @[test] def testInvalidMaskedTokenIdsAreRecoverable : IO Unit := do
   let ids := (Tensor.fromInt64Array #[1, 4]).reshape #[1, 2]
   -- Masking out an invalid token must not make an out-of-bounds lookup legal.
   let mask := (Tensor.fromFloatArray #[1, 0]).reshape #[1, 2]
-  Tests.assertThrows (mapping.totalBytesWithMask ids mask) (some "indexSelect")
-  Tests.assertThrows (mapping.totalBytesWithMask' ids mask) (some "indexSelect")
+  Tests.assertThrows (mapping.totalBytesWithMask ids mask) (some "outside [0, 4)")
+  Tests.assertThrows (mapping.totalBytesWithMask' ids mask) (some "outside [0, 4)")
   let negative := (Tensor.fromInt64Array #[-1, 1]).reshape #[1, 2]
-  Tests.assertThrows (mapping.totalBytesWithMask negative mask) (some "indexSelect")
+  Tests.assertThrows (mapping.totalBytesWithMask negative mask) (some "outside [0, 4)")
 
 @[test] def testTokenByteTotalsAndEmptyInputs : IO Unit := do
   LeanTest.assertEqual (← mapping.totalBytes #[0, 1, 3, 2, 1]) 10
@@ -49,10 +49,10 @@ private def checkDevice (device : Device) : IO Unit := do
   LeanTest.assertEqual (← mapping.totalBytesFromTensor ids) 9
   let invalid ← TensorStruct.castTo (Tensor ⟨#[1], .Int64, device⟩)
     (Tensor.fromInt64Array #[4])
-  Tests.assertThrows (mapping.totalBytesFromTensor invalid) (some "indexSelect")
+  Tests.assertThrows (mapping.totalBytesFromTensor invalid) (some "outside [0, 4)")
   let negative ← TensorStruct.castTo (Tensor ⟨#[1], .Int64, device⟩)
     (Tensor.fromInt64Array #[-1])
-  Tests.assertThrows (mapping.totalBytesFromTensor negative) (some "indexSelect")
+  Tests.assertThrows (mapping.totalBytesFromTensor negative) (some "outside [0, 4)")
   -- Invalid GPU indexing must leave the device usable for the next operation.
   LeanTest.assertEqual (← mapping.totalBytesFromTensor ids) 9
   let matrixIds ← TensorStruct.castTo (Tensor ⟨#[1, 3], .Int64, device⟩)

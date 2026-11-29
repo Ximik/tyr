@@ -199,7 +199,7 @@ private partial def greedyLoopCached {batch maxLen : Nat}
     return ⟨curSeq, curIds⟩
 
   let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using cfg.vocabPos)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.reshape #[batch]
+  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.toTensor.reshape #[batch]
   let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
@@ -248,7 +248,7 @@ private partial def greedyLoopUncached {batch : Nat}
     Tensor.reshape (Tensor.slice logits 1 lastPos 1) #[batch, 1, cfg.vocab_size]
   let last2 : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := .Float32 } := Tensor.reshape last3 #[batch, cfg.vocab_size]
   let indices := Tensor.argmax last2 1 (_nonempty := by simpa using cfg.vocabPos)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.reshape #[batch]
+  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.toTensor.reshape #[batch]
   let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
     match eosVector, finished with
     | some eosTok, some doneMask =>

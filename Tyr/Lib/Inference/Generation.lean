@@ -44,7 +44,7 @@ def sampleFromLogits {batch vocab : Nat}
   | .greedy =>
     let ⟨_hVocab⟩ ← if h : 0 < vocab then pure (PLift.up h) else
       throw <| IO.userError "greedy sampling requires a nonempty vocabulary"
-    pure ((Tensor.argmax logits 1).reshape #[batch])
+    pure ((Tensor.argmax logits 1).toTensor.reshape #[batch])
   | .multinomial temperature topK topP =>
     if temperature <= 0.0 then
       throw <| IO.userError s!"multinomial sampling requires temperature > 0, got {temperature}"

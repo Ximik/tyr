@@ -47,6 +47,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.NvFp4
 import Tyr.Model.Laguna.Fused
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Laguna
 
@@ -81,7 +82,8 @@ def route {tokens : Nat}
   let selectionScores := match r.eScoreCorrectionBias with
     | some bias => Tensor.add scores (Tensor.broadcastTo (Tensor.toFloat32 bias.2) #[tokens, cfg.num_experts])
     | none => scores
-  let (_, topIdx) := Tensor.topKLast2d selectionScores cfg.num_experts_per_tok (cfg.expertsValid (of_decide_eq_true hMoE)).2
+  let (_, topIdxIx) := Tensor.topKLast2d selectionScores cfg.num_experts_per_tok (cfg.expertsValid (of_decide_eq_true hMoE)).2
+  let topIdx := topIdxIx.toTensor
   let weights := Tensor.gather scores 1 topIdx
   let weights := if cfg.norm_topk_prob then
       Tensor.div weights (Tensor.broadcastTo (Tensor.sumDim weights 1 true) #[tokens, cfg.num_experts_per_tok])
@@ -313,9 +315,9 @@ def forward2d {tokens : Nat}
       -- Per-pair token row ids: [0..tokens) repeated k times each.
       -- NOTE: `arange` always allocates on CPU; move to the model device so
       -- `masked_select`/`embedding1d` see input and mask/index on one device.
-      let tokIdsFlat :=
-        Tensor.reshape (Tensor.broadcastTo (Tensor.reshape ((Tensor.arange tokens).to device) #[tokens, 1]) #[tokens, k]) #[tokens * k]
-      let pairIds := (Tensor.arange (tokens * k)).to device
+      let tokIdsFlat : Indices #[tokens * k] tokens device :=
+        ((((Indices.arange tokens).to device).reshape #[tokens, 1]).broadcastTo #[tokens, k]).reshape #[tokens * k]
+      let pairIds := (Indices.arange (tokens * k)).to device
       -- Accumulator in the model dtype (HF: torch.zeros_like(hidden_states)).
       let mut acc : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] } := Tensor.castLike x (Tensor.zeros #[tokens, cfg.hidden_size] false device)
       -- Per-unique-expert dispatch: materialize each hit expert once per forward.
@@ -331,12 +333,12 @@ def forward2d {tokens : Nat}
             seen := seen.push id
         pure (seen.qsort (· < ·))
       for e in hitExperts do
-        let ⟨nE, pairsE⟩ := Tensor.maskedSelect pairIds (Tensor.eqScalar flatIdx e.val.toInt64)
-        let tokE := Tensor.indexSelect! tokIdsFlat pairsE
-        let wE := Tensor.indexSelect! flatW pairsE
+        let ⟨nE, pairsE⟩ := pairIds.maskedSelect (Tensor.eqScalar flatIdx e.val.toInt64)
+        let tokE := Indices.indexSelect tokIdsFlat pairsE
+        let wE := Tensor.indexSelect flatW pairsE
         let (gateW, upW, downW) ← expertWeights cfg m e
         -- SwiGLU expert MLP in BF16.
-        let xE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.embedding1d tokE x
+        let xE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.embedding1d tokE.toTensor x
         let hid : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.moe_intermediate_size] } :=
           Tensor.mul (Tensor.silu (Tensor.linear xE gateW)) (Tensor.linear xE upW)
         let outE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.linear hid downW
@@ -344,7 +346,7 @@ def forward2d {tokens : Nat}
         let wCol := wE.reshape #[nE, 1]
         let outEW : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.mul (Tensor.broadcastTo wCol #[nE, cfg.hidden_size]) outE
         let idxRows : Tensor { device := device, shape := #[nE, cfg.hidden_size], dtype := .Int64 } :=
-          Tensor.reshape (Tensor.broadcastTo (Tensor.reshape tokE #[nE, 1]) #[nE, cfg.hidden_size]) #[nE, cfg.hidden_size]
+          Tensor.reshape (Tensor.broadcastTo (Tensor.reshape tokE.toTensor #[nE, 1]) #[nE, cfg.hidden_size]) #[nE, cfg.hidden_size]
         acc := scatterAdd acc 0 idxRows outEW
       -- Dense shared expert (SwiGLU MLP, no gating score).
       let sharedH : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.shared_expert_intermediate_size] } :=

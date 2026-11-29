@@ -15,6 +15,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Attention
 import Tyr.Model.Gemma4.Config
 import Tyr.Lib.Inference.Generation
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Gemma4
 
@@ -150,11 +151,10 @@ def forward {tokens : Nat}
   let denom : Tensor { device := device, shape := #[tokens, 1], dtype := .Float32 } := Tensor.sumDim topValsRaw 1 true
   let denom : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Float32 } := Tensor.broadcastTo denom #[tokens, cfg.top_k_experts]
   let topVals : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Float32 } := Tensor.div topValsRaw denom
-  let flatIdx : Tensor { device := device, shape := #[tokens * cfg.top_k_experts], dtype := .Int64 } := Tensor.reshape topIdx #[tokens * cfg.top_k_experts]
   let scalesFlat : Tensor { device := device, shape := #[tokens * cfg.top_k_experts], dtype := .Float32 } :=
-    Tensor.indexSelect! m.per_expert_scale flatIdx
+    Tensor.indexSelect m.per_expert_scale (topIdx.reshape #[tokens * cfg.top_k_experts])
   let scales : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Float32 } := Tensor.reshape scalesFlat #[tokens, cfg.top_k_experts]
-  (probs, Tensor.mul topVals scales, topIdx)
+  (probs, Tensor.mul topVals scales, topIdx.toTensor)
 
 end Gemma4TextRouter
 

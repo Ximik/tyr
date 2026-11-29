@@ -7,6 +7,7 @@
   - Context tokens (first context_len) are never masked
 -/
 import Examples.Diffusion.Parameters
+import Tyr.Core.Typed.Indices
 
 namespace Examples.Diffusion
 
@@ -40,12 +41,12 @@ def MaskedDiffusionSchedule.init (num_timesteps : Nat) (mask_token_id : UInt64) 
 def MaskedDiffusionSchedule.addMasks {num_timesteps batch seq : Nat}
     (schedule : MaskedDiffusionSchedule num_timesteps)
     (x_0 : Tokens #[batch, seq])     -- Clean tokens
-    (t : Tokens #[batch])            -- Timestep per sample (int64)
+    (t : Indices #[batch] num_timesteps .CPU)  -- Timestep per sample
     : IO (Tokens #[batch, seq]) := do
   -- Get mask probability for each sample based on timestep
   -- mask_probs[t] gives the probability of masking at timestep t
   -- Higher t = more masking (linear schedule from 1/T to 1.0)
-  let maskProbPerSample : Activation #[batch] := Tensor.indexSelect! schedule.mask_probs t  -- [batch]
+  let maskProbPerSample : Activation #[batch] := Tensor.indexSelect schedule.mask_probs t  -- [batch]
 
   -- Expand to [batch, seq] for comparison
   let maskProbExpanded := Tensor.unsqueeze maskProbPerSample 1  -- [batch, 1]
