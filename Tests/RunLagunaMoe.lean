@@ -136,7 +136,7 @@ private def runCase (path : String) (device : Device) : IO Unit := do
   -- Router unit check: selected expert SETS match (order-insensitive via
   -- descending sort), routing-weight multisets match within tolerance.
   let (idx, w) ← block.router.route testCfg (by decide) xD
-  let (sortedGot, _) := Tensor.topKLast2d idx 2
+  let (sortedGot, _) := Tensor.topKLast2d idx.toTensor 2
   have := (← IO.ofExcept (DType.ordered? idxExp.1)).down
   let (sortedExp, _) := Tensor.topKLast2d (idxExp.2.to device) 2
   let gotIds ← Tensor.toUInt64Array sortedGot.toInt64

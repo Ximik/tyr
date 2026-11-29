@@ -512,7 +512,7 @@ private def codebookEmbedding (cb : (EncoderCodebook (device := device) (dtypes 
 private def quantizeWithCodebook {batch frames : Nat}
     (cb : (EncoderCodebook (device := device) (dtypes := dtypes)))
     (x : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device })
-    : Tensor { shape := #[batch, frames], dtype := .Int64, device := device } × Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
+    : Indices #[batch, frames] 2048 device × Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
   let embed : Tensor { shape := #[2048, 256], dtype := dtypes.compute.val, device := device } := codebookEmbedding cb
   let xFlat : Tensor { shape := #[batch * frames, 256], dtype := dtypes.compute.val, device := device } :=
     Tensor.reshape (Tensor.transpose x 1 2) #[batch * frames, 256]
@@ -525,30 +525,30 @@ private def quantizeWithCodebook {batch frames : Nat}
   let e2e : Tensor { shape := #[batch * frames, 2048], dtype := dtypes.compute.val, device := device } := Tensor.broadcastTo e2Row #[batch * frames, 2048]
   let dist : Tensor { shape := #[batch * frames, 2048], dtype := dtypes.compute.val, device := device } := Tensor.sub (Tensor.add x2e e2e) (Tensor.mulScalar dot 2.0)
 
-  let idxFlat : Tensor { shape := #[batch * frames], dtype := .Int64, device := device } := Tensor.reshape (Tensor.argmax (Tensor.mulScalar dist (-1.0)) 1).toTensor #[batch * frames]
+  let idxFlat : Indices #[batch * frames] 2048 device := Indices.reshape (Tensor.argmax (Tensor.mulScalar dist (-1.0)) 1) #[batch * frames]
   let quantFlat : Tensor { shape := #[batch * frames, 256], dtype := dtypes.compute.val, device := device } := Tensor.embedding1d idxFlat embed
   let quant : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
     Tensor.reshape (Tensor.transpose (Tensor.reshape quantFlat #[batch, frames, 256]) 1 2) #[batch, 256, frames]
-  let idx : Tensor { shape := #[batch, frames], dtype := .Int64, device := device } := Tensor.reshape idxFlat #[batch, frames]
+  let idx : Indices #[batch, frames] 2048 device := Indices.reshape idxFlat #[batch, frames]
   (idx, quant)
 
 /-- Quantize residually through `cbs`, stacking one index row per codebook. -/
 private def rvqStack {batch frames : Nat}
     (residual : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device }) :
     (cbs : List (EncoderCodebook (device := device) (dtypes := dtypes))) →
-    Tensor { shape := #[cbs.length, batch, frames], dtype := .Int64, device := device }
-  | [] => (Tensor.fullInt #[0, batch, frames] 0).to residual.device
+    Indices #[cbs.length, batch, frames] 2048 device
+  | [] => Indices.full #[0, batch, frames] (0 : Fin 2048) device
   | cb :: rest =>
     let (idx, quantized) := quantizeWithCodebook cb residual
     let tail := rvqStack (Tensor.sub residual quantized) rest
-    Tensor.reshape (Tensor.cat (Tensor.unsqueeze idx 0) tail 0) #[rest.length + 1, batch, frames]
+    Indices.reshape (Indices.cat (idx.reshape #[1, batch, frames]) tail 0) #[rest.length + 1, batch, frames]
       (by simp [Nat.add_comm])
 
 private def rvqEncode {batch frames : Nat}
     (rvq : (EncodeRVQ (device := device) (dtypes := dtypes)))
     (embeddings : Tensor { shape := #[batch, 512, frames], dtype := dtypes.compute.val, device := device })
     (numLayers : Nat) (hf : 0 < frames)
-    : Tensor { shape := #[(rvq.codebooks.toList.take numLayers).length, batch, frames], dtype := .Int64, device := device } :=
+    : Indices #[(rvq.codebooks.toList.take numLayers).length, batch, frames] 2048 device :=
   let residual : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
     Tensor.reshape (Tensor.conv1d embeddings rvq.inputProj 1 0 1) #[batch, 256, frames]
       (by simp [Shape.convLength, Nat.sub_add_cancel hf])
@@ -562,7 +562,7 @@ def encodeWithRoPEOffset {batch samples : Nat}
     (hs : 0 < samples)
     (hBooks : 1 ≤ m.semanticRVQ.codebooks.size ∧ 15 ≤ m.acousticRVQ.codebooks.size)
     (ropeStartPos : Nat := 0)
-    : Tensor { shape := #[batch, 16, encodedFrames samples], dtype := .Int64, device := device } :=
+    : Indices #[batch, 16, encodedFrames samples] 2048 device :=
   let t1 := framesAfterDown1 samples
   let t2 := framesAfterDown2 samples
   let t3 := framesAfterDown3 samples
@@ -608,12 +608,12 @@ def encodeWithRoPEOffset {batch samples : Nat}
 
   let x3 : Tensor { shape := #[batch, 512, t5], dtype := dtypes.compute.val, device := device } := causalConvReplicate x2 m.downsampleWeight none 2 1 ht4 (by decide) rfl
 
-  let semanticCodes : Tensor { shape := #[1, batch, t5], dtype := .Int64, device := device } :=
-    Tensor.reshape (rvqEncode m.semanticRVQ x3 1 ht5) #[1, batch, t5] (by simp [Nat.min_eq_left hBooks.1])
-  let acousticCodes : Tensor { shape := #[15, batch, t5], dtype := .Int64, device := device } :=
-    Tensor.reshape (rvqEncode m.acousticRVQ x3 15 ht5) #[15, batch, t5] (by simp [Nat.min_eq_left hBooks.2])
-  let codes : Tensor { shape := #[16, batch, t5], dtype := .Int64, device := device } := Tensor.reshape (Tensor.cat semanticCodes acousticCodes 0) #[16, batch, t5]
-  Tensor.reshape (Tensor.transpose codes 0 1) #[batch, 16, t5]
+  let semanticCodes : Indices #[1, batch, t5] 2048 device :=
+    Indices.reshape (rvqEncode m.semanticRVQ x3 1 ht5) #[1, batch, t5] (by simp [Nat.min_eq_left hBooks.1])
+  let acousticCodes : Indices #[15, batch, t5] 2048 device :=
+    Indices.reshape (rvqEncode m.acousticRVQ x3 15 ht5) #[15, batch, t5] (by simp [Nat.min_eq_left hBooks.2])
+  let codes : Indices #[16, batch, t5] 2048 device := Indices.reshape (Indices.cat semanticCodes acousticCodes 0) #[16, batch, t5]
+  Indices.reshape (Indices.transpose codes 0 1) #[batch, 16, t5]
 
 /-- Encode waveform `[batch,1,samples]` to tokenizer-configured codec IDs
     `[batch,codeGroups,encodedFrames(samples)]`.
@@ -623,7 +623,7 @@ def encodeWithRoPEOffsetDynamic {batch samples : Nat}
     (audio : Tensor { shape := #[batch, 1, samples], dtype := dtypes.compute.val, device := device })
     (hs : 0 < samples)
     (ropeStartPos : Nat := 0)
-    : Sigma (fun codeGroups => Tensor { shape := #[batch, codeGroups, encodedFrames samples], dtype := .Int64, device := device }) :=
+    : Sigma (fun codeGroups => Indices #[batch, codeGroups, encodedFrames samples] 2048 device) :=
   let t1 := framesAfterDown1 samples
   let t2 := framesAfterDown2 samples
   let t3 := framesAfterDown3 samples
@@ -673,12 +673,12 @@ def encodeWithRoPEOffsetDynamic {batch samples : Nat}
   let acLayers : Nat := m.acousticRVQ.codebooks.size
   let semK : Nat := semLayers
   let acK : Nat := acLayers
-  let semanticCodes : Tensor { shape := #[semK, batch, t5], dtype := .Int64, device := device } :=
-    Tensor.reshape (rvqEncode m.semanticRVQ x3 semLayers ht5) #[semK, batch, t5] (by simp [semK, semLayers])
-  let acousticCodes : Tensor { shape := #[acK, batch, t5], dtype := .Int64, device := device } :=
-    Tensor.reshape (rvqEncode m.acousticRVQ x3 acLayers ht5) #[acK, batch, t5] (by simp [acK, acLayers])
-  let codes : Tensor { shape := #[semK + acK, batch, t5], dtype := .Int64, device := device } := Tensor.reshape (Tensor.cat semanticCodes acousticCodes 0) #[semK + acK, batch, t5]
-  let out : Tensor { shape := #[batch, semK + acK, t5], dtype := .Int64, device := device } := Tensor.reshape (Tensor.transpose codes 0 1) #[batch, semK + acK, t5]
+  let semanticCodes : Indices #[semK, batch, t5] 2048 device :=
+    Indices.reshape (rvqEncode m.semanticRVQ x3 semLayers ht5) #[semK, batch, t5] (by simp [semK, semLayers])
+  let acousticCodes : Indices #[acK, batch, t5] 2048 device :=
+    Indices.reshape (rvqEncode m.acousticRVQ x3 acLayers ht5) #[acK, batch, t5] (by simp [acK, acLayers])
+  let codes : Indices #[semK + acK, batch, t5] 2048 device := Indices.reshape (Indices.cat semanticCodes acousticCodes 0) #[semK + acK, batch, t5]
+  let out : Indices #[batch, semK + acK, t5] 2048 device := Indices.reshape (Indices.transpose codes 0 1) #[batch, semK + acK, t5]
   ⟨semK + acK, out⟩
 
 /-- Convenience encode for mono waveform `[samples]` into frame-major `[frames,16]`.
@@ -689,11 +689,11 @@ def encodeMonoFrameMajorWithRoPEOffset {samples : Nat}
     (hs : 0 < samples)
     (hBooks : 1 ≤ m.semanticRVQ.codebooks.size ∧ 15 ≤ m.acousticRVQ.codebooks.size)
     (ropeStartPos : Nat := 0)
-    : Tensor { shape := #[encodedFrames samples, 16], dtype := .Int64, device := device } :=
+    : Indices #[encodedFrames samples, 16] 2048 device :=
   let x0 : Tensor { shape := #[1, 1, samples], dtype := dtypes.compute.val, device := device } := Tensor.reshape audio #[1, 1, samples]
-  let codes : Tensor { shape := #[1, 16, encodedFrames samples], dtype := .Int64, device := device } := encodeWithRoPEOffset m x0 hs hBooks ropeStartPos
-  let c0 : Tensor { shape := #[1, encodedFrames samples, 16], dtype := .Int64, device := device } := Tensor.reshape (Tensor.transpose codes 1 2) #[1, encodedFrames samples, 16]
-  Tensor.reshape c0 #[encodedFrames samples, 16]
+  let codes : Indices #[1, 16, encodedFrames samples] 2048 device := encodeWithRoPEOffset m x0 hs hBooks ropeStartPos
+  let c0 : Indices #[1, encodedFrames samples, 16] 2048 device := Indices.reshape (Indices.transpose codes 1 2) #[1, encodedFrames samples, 16]
+  Indices.reshape c0 #[encodedFrames samples, 16]
 
 /-- Convenience encode for mono waveform `[samples]` into frame-major
     `[frames,codeGroups]` with tokenizer-configured code-group count.
@@ -703,12 +703,12 @@ def encodeMonoFrameMajorWithRoPEOffsetDynamic {samples : Nat}
     (audio : Tensor { shape := #[samples], dtype := dtypes.compute.val, device := device })
     (hs : 0 < samples)
     (ropeStartPos : Nat := 0)
-    : Sigma (fun codeGroups => Tensor { shape := #[encodedFrames samples, codeGroups], dtype := .Int64, device := device }) :=
+    : Sigma (fun codeGroups => Indices #[encodedFrames samples, codeGroups] 2048 device) :=
   let x0 : Tensor { shape := #[1, 1, samples], dtype := dtypes.compute.val, device := device } := Tensor.reshape audio #[1, 1, samples]
   let ⟨codeGroups, codes⟩ := encodeWithRoPEOffsetDynamic m x0 hs ropeStartPos
-  let c0 : Tensor { shape := #[1, encodedFrames samples, codeGroups], dtype := .Int64, device := device } :=
-    Tensor.reshape (Tensor.transpose codes 1 2) #[1, encodedFrames samples, codeGroups]
-  ⟨codeGroups, Tensor.reshape c0 #[encodedFrames samples, codeGroups]⟩
+  let c0 : Indices #[1, encodedFrames samples, codeGroups] 2048 device :=
+    Indices.reshape (Indices.transpose codes 1 2) #[1, encodedFrames samples, codeGroups]
+  ⟨codeGroups, Indices.reshape c0 #[encodedFrames samples, codeGroups]⟩
 
 /-- Convenience encode for mono waveform `[samples]` into frame-major `[frames,16]`. -/
 def encodeMonoFrameMajor {samples : Nat}
@@ -716,7 +716,7 @@ def encodeMonoFrameMajor {samples : Nat}
     (audio : Tensor { shape := #[samples], dtype := dtypes.compute.val, device := device })
     (hs : 0 < samples)
     (hBooks : 1 ≤ m.semanticRVQ.codebooks.size ∧ 15 ≤ m.acousticRVQ.codebooks.size) :
-    Tensor { shape := #[encodedFrames samples, 16], dtype := .Int64, device := device } :=
+    Indices #[encodedFrames samples, 16] 2048 device :=
   encodeMonoFrameMajorWithRoPEOffset m audio hs hBooks 0
 
 /-- Stateful streaming encode state for incremental waveform -> codec conversion. -/
@@ -753,8 +753,8 @@ def pushEncodeStreamDynamic
   let ⟨hChunk⟩ ← if h : 0 < chunkSamplesU64 then pure (PLift.up h) else
     throw <| IO.userError "speech tokenizer stream chunk is empty"
   let ⟨codeGroups, codesChunk⟩ := encodeMonoFrameMajorWithRoPEOffsetDynamic m audioChunk hChunk ropeStartPos
-  let flatChunk : Tensor { shape := #[framesChunk * codeGroups], dtype := .Int64, device := device } := Tensor.reshape codesChunk #[framesChunk * codeGroups]
-  let valsChunk ← Tensor.toUInt64Array flatChunk
+  let flatChunk : Indices #[framesChunk * codeGroups] 2048 device := Indices.reshape codesChunk #[framesChunk * codeGroups]
+  let valsChunk ← Tensor.toUInt64Array flatChunk.toTensor
 
   let groupsNat : Nat := codeGroups
   let dropRows : Nat := (encodedFrames st.history.size)

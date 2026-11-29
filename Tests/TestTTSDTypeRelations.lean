@@ -55,7 +55,7 @@ private def tinyConfig : Qwen3TTSConfig := {
   let model ← Qwen3TTSForConditionalGeneration.init cfg (dtypes := layout)
   let modelTalker := TensorStruct.detach model.talker
   let prompt : Tensor ⟨#[1, 3, cfg.talkerConfig.hiddenSize], .BFloat16, .CPU⟩ :=
-    TalkerModel.buildInputsFromText cfg.talkerConfig modelTalker.model (Tensor.fullInt #[1, 2] 1)
+    TalkerModel.buildInputsFromText cfg.talkerConfig modelTalker.model (← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 2] 1) _))
   LeanTest.assertEqual prompt.raw.dtype .BFloat16
   let hidden : Tensor ⟨#[1, 3, cfg.talkerConfig.hiddenSize], .BFloat16, .CPU⟩ :=
     TalkerModel.forwardEmbeds cfg.talkerConfig modelTalker.model prompt
@@ -65,8 +65,8 @@ private def tinyConfig : Qwen3TTSConfig := {
   LeanTest.assertEqual projected.raw.dtype .BFloat16
   let codes ← TalkerForConditionalGeneration.generateCodesWithLengths cfg.talkerConfig modelTalker prompt
     2 2 1.0 1 1.0 1.0 1 1.0 1.0 0
-  LeanTest.assertEqual codes.codes.raw.dtype .Int64
-  LeanTest.assertEqual codes.codes.runtimeShape #[1, 2, cfg.talkerConfig.numCodeGroups]
+  LeanTest.assertEqual codes.codes.toTensor.raw.dtype .Int64
+  LeanTest.assertEqual codes.codes.toTensor.runtimeShape #[1, 2, cfg.talkerConfig.numCodeGroups]
   LeanTest.assertEqual codes.lengths #[2]
   let some encoder := model.speakerEncoder
     | throw (IO.userError "Expected the independent speaker encoder")
@@ -89,7 +89,7 @@ private def tinyConfig : Qwen3TTSConfig := {
   let cfg := tinyConfig.talkerConfig
   let model ← TalkerModel.init cfg (dtype := bf16)
   let model := TensorStruct.detach model
-  let input := TalkerModel.embedCodec model (Tensor.fullInt #[1, 1] 1)
+  let input := TalkerModel.embedCodec model (← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 1] 1) _))
   let (cos, sin) := Tensor.rotaryFreqs 1 cfg.halfHeadDim cfg.ropeTheta
   let cache : Attention.GroupedQueryAttention.KVCache (device := .CPU) 1 cfg.numKeyValueHeads cfg.headDim 3 0 .BFloat16 :=
     Attention.GroupedQueryAttention.initKVCache 3 (dtype := .BFloat16)

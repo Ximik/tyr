@@ -38,7 +38,7 @@ def decode (tokens : Array Int64) : String :=
 
 /-- Train with data of known size (legacy, no validation) -/
 def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
-    (trainData : Tokens (device := .CPU) #[n]) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
+    (trainData : Tokens (device := .CPU) #[n] modelCfg.vocab_size) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
   -- Create model directly on target device
@@ -58,7 +58,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
 
 /-- Train with validation data and checkpointing -/
 def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
-    (trainData : Tokens (device := .CPU) #[nTrain]) (valData : Tokens (device := .CPU) #[nVal])
+    (trainData : Tokens (device := .CPU) #[nTrain] modelCfg.vocab_size) (valData : Tokens (device := .CPU) #[nVal] modelCfg.vocab_size)
     (checkpointDir : Option String := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
@@ -146,13 +146,13 @@ def main (args : List String) : IO UInt32 := do
     -- Load training data
     let nTrain ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
     IO.println s!"Training set: {nTrain} tokens"
-    let trainData ← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin"
+    let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin") modelCfg.vocab_size)
 
     -- Use validation if available
     if valFileExists then
       let nVal ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       IO.println s!"Validation set: {nVal} tokens"
-      let valData ← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin"
+      let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin") modelCfg.vocab_size)
       IO.println "Training with validation..."
       runTrainingWithVal modelCfg trainCfg trainData valData (some "checkpoints/gpt")
     else
@@ -161,7 +161,7 @@ def main (args : List String) : IO UInt32 := do
   else
     IO.println "Shakespeare data not found, using random tokens for testing..."
     let numTokens : Nat := 10000
-    let tokens ← Tensor.randint 0 modelCfg.vocab_size.toInt64 #[numTokens]
+    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens]
     runTraining modelCfg trainCfg tokens
 
   -- Generate some text

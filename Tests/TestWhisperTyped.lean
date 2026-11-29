@@ -16,7 +16,8 @@ private def cfg : WhisperConfig := {
 
 private def features : Tensor { shape := #[1, 4, 5], dtype := .Float32, device := .CPU } :=
   (Tensor.fromFloatArray (Array.ofFn (n := 20) fun i => Float.sin (i.val.toFloat * 0.3))).reshape #[1, 4, 5]
-private def tokens : Tensor { shape := #[1, 4], dtype := .Int64, device := .CPU } := (Tensor.fromInt64Array #[1, 3, 5, 7]).reshape #[1, 4]
+private def tokens : Indices #[1, 4] cfg.vocabSize .CPU :=
+  (Indices.ofFn fun i => (#v[1, 3, 5, 7] : Vector (Fin 16) 4).get i).reshape #[1, 4]
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-4) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
@@ -58,7 +59,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 set_option linter.unusedVariables false in
 example (model : WhisperForConditionalGeneration (device := .CPU) cfg)
-    (tok : Tensor { shape := #[1, 1], dtype := .Int64, device := .CPU })
+    (tok : Indices #[1, 1] cfg.vocabSize .CPU)
     (cross : Array (WhisperForConditionalGeneration.LayerCrossCache (device := .CPU) cfg 1 3))
     (fresh : WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 0)
     (full : WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 2) : True := by
@@ -120,7 +121,7 @@ example : True := by
   LeanTest.assertTrue tooLong
   let encoded ← model.encode features (by decide)
   let decoderTooLong ← try
-    let _ ← model.decode (Tensor.fullInt #[1, 9] 1) encoded
+    let _ ← model.decode (← IO.ofExcept (Indices.ofTensor? (Tensor.fullInt #[1, 9] 1) _)) encoded
     pure false
   catch e => pure ((toString e).contains "max_target_positions")
   LeanTest.assertTrue decoderTooLong

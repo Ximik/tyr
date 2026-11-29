@@ -13,6 +13,7 @@
 import Tyr.Lib.Optim.Modular.Norm
 import Tyr.Lib.Module.Linear
 import Tyr.Lib.Module.LayerNorm
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Optim.Modular
 
@@ -147,7 +148,7 @@ def init (vocabSize dim : Nat) : IO (Embedding vocabSize dim) := do
 /-- Lookup embeddings for a batch of token indices -/
 def forward {vocabSize dim batch seq : Nat}
     (emb : Embedding vocabSize dim dtype device)
-    (indices : Tyr.Tensor ⟨#[batch, seq], .Int64, device⟩) : Tyr.Tensor ⟨#[batch, seq, dim], dtype, device⟩ :=
+    (indices : Tyr.Indices #[batch, seq] vocabSize device) : Tyr.Tensor ⟨#[batch, seq, dim], dtype, device⟩ :=
   Tyr.Tensor.embedding indices emb.weight
 
 end Embedding

@@ -92,20 +92,20 @@ structure StreamingFrontendCache (cfg : Qwen3ASRConfig) where
   featureAttentionMaskDevDyn : Option (Tensor { device := device, shape := #[1, frames], dtype := .Int64 }) := none
 
 /-- Cached device-side prompt token segments for streaming input-id assembly. -/
-structure StreamingPromptDeviceCache where
+structure StreamingPromptDeviceCache (vocab : Nat) where
   beforeLen : Nat
-  beforeIdsDevDyn : Tensor { device := device, shape := #[beforeLen], dtype := .Int64 }
+  beforeIdsDevDyn : Indices #[beforeLen] vocab device
   afterLen : Nat
-  afterIdsDevDyn : Tensor { device := device, shape := #[afterLen], dtype := .Int64 }
+  afterIdsDevDyn : Indices #[afterLen] vocab device
   lastSuffix : String := ""
   suffixLen : Nat := 0
-  suffixIdsDevDyn : Option (Tensor { device := device, shape := #[suffixLen], dtype := .Int64 }) := none
+  suffixIdsDevDyn : Option (Indices #[suffixLen] vocab device) := none
 
 /-- Full decode cache state carried across streaming decode hops. -/
 structure StreamingDecodeCache (cfg : Qwen3ASRConfig) (dtype : DType := .Float32) where
   promptCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none
   promptTokenCache : Option StreamingPromptTokenCache := none
-  promptDeviceCache : Option (StreamingPromptDeviceCache (device := device)) := none
+  promptDeviceCache : Option (StreamingPromptDeviceCache (device := device) cfg.thinkerConfig.textConfig.vocabSize) := none
   audioEncoderCache : Option (StreamingAudioEncoderCache (device := device) (dtype := dtype) cfg) := none
   frontendCache : Option (StreamingFrontendCache (device := device) cfg) := none
 
@@ -181,28 +181,22 @@ private def encodePromptIdsWithCache
     let ids ← IO.ofExcept (processor.encodeWithExpandedAudioTokenIds tok prompt #[audioLen] audioTokenId)
     pure (ids, none)
 
-private def idsToDyn1dOnDevice (ids : Array UInt32) (device : Device) : IO (Sigma (fun n => Tensor { device := device, shape := #[n], dtype := .Int64 })) := do
-  let n : Nat := ids.size
-  let vals : Array Int64 := ids.map (fun id => Int64.ofNat id.toNat)
-  let tCpu : Tensor { device := .CPU, shape := #[n], dtype := .Int64 } := Tensor.reshape (Tensor.fromInt64Array vals) #[n]
-  let tDev : Tensor { device := device, shape := #[n], dtype := .Int64 } := tCpu.to device
-  pure ⟨n, tDev⟩
+private def idsToDyn1dOnDevice (ids : Array UInt32) (vocab : Nat) (device : Device) : IO (Sigma (fun n => Indices #[n] vocab device)) := do
+  let ix ← IO.ofExcept (Indices.ofArray? (ids.map (·.toNat)) vocab)
+  pure ⟨_, ix.to device⟩
 
-private def repeatedTokenDynOnDevice (tokId : UInt32) (n : Nat) (device : Device) : Tensor { device := device, shape := #[n], dtype := .Int64 } :=
-  (Tensor.fullInt #[n] (Int64.ofNat tokId.toNat)).to device
-
-private def mkPromptDeviceCache
+private def mkPromptDeviceCache {vocab : Nat}
     (tokenCache : StreamingPromptTokenCache)
     (device : Device)
-    : IO (StreamingPromptDeviceCache (device := device)) := do
-  let ⟨beforeLen, beforeDyn⟩ ← idsToDyn1dOnDevice tokenCache.beforeAudioIds device
-  let ⟨afterLen, afterDyn⟩ ← idsToDyn1dOnDevice tokenCache.afterAudioIds device
-  let suffixPack : Sigma (fun n => Option (Tensor { device := device, shape := #[n], dtype := .Int64 })) ←
+    : IO (StreamingPromptDeviceCache (device := device) vocab) := do
+  let ⟨beforeLen, beforeDyn⟩ ← idsToDyn1dOnDevice tokenCache.beforeAudioIds vocab device
+  let ⟨afterLen, afterDyn⟩ ← idsToDyn1dOnDevice tokenCache.afterAudioIds vocab device
+  let suffixPack : Sigma (fun n => Option (Indices #[n] vocab device)) ←
     if tokenCache.lastSuffixIds.isEmpty then
-      pure (⟨0, none⟩ : Sigma (fun n => Option (Tensor { device := device, shape := #[n], dtype := .Int64 })))
+      pure (⟨0, none⟩ : Sigma (fun n => Option (Indices #[n] vocab device)))
     else
-      let ⟨n, dyn⟩ ← idsToDyn1dOnDevice tokenCache.lastSuffixIds device
-      pure (⟨n, some dyn⟩ : Sigma (fun n => Option (Tensor { device := device, shape := #[n], dtype := .Int64 })))
+      let ⟨n, dyn⟩ ← idsToDyn1dOnDevice tokenCache.lastSuffixIds vocab device
+      pure (⟨n, some dyn⟩ : Sigma (fun n => Option (Indices #[n] vocab device)))
   pure {
     beforeLen := beforeLen
     beforeIdsDevDyn := beforeDyn
@@ -213,16 +207,16 @@ private def mkPromptDeviceCache
     suffixIdsDevDyn := suffixPack.2
   }
 
-private def updatePromptDeviceCacheSuffix
-    (cache : (StreamingPromptDeviceCache (device := device)))
+private def updatePromptDeviceCacheSuffix {vocab : Nat}
+    (cache : (StreamingPromptDeviceCache (device := device) vocab))
     (tokenCache : StreamingPromptTokenCache)
-    : IO (StreamingPromptDeviceCache (device := device)) := do
+    : IO (StreamingPromptDeviceCache (device := device) vocab) := do
   if cache.lastSuffix == tokenCache.lastSuffix then
     pure cache
   else if tokenCache.lastSuffixIds.isEmpty then
     pure { cache with lastSuffix := tokenCache.lastSuffix, suffixLen := 0, suffixIdsDevDyn := none }
   else
-    let ⟨n, dyn⟩ ← idsToDyn1dOnDevice tokenCache.lastSuffixIds device
+    let ⟨n, dyn⟩ ← idsToDyn1dOnDevice tokenCache.lastSuffixIds vocab device
     pure {
       cache with
         lastSuffix := tokenCache.lastSuffix
@@ -230,13 +224,13 @@ private def updatePromptDeviceCacheSuffix
         suffixIdsDevDyn := some dyn
     }
 
-private def buildInputIdsWithPromptDeviceCache
+private def buildInputIdsWithPromptDeviceCache {vocab : Nat}
     (promptIds : Array UInt32)
     (promptTokenCache : Option StreamingPromptTokenCache)
-    (promptDeviceCache : Option (StreamingPromptDeviceCache (device := device)))
+    (promptDeviceCache : Option (StreamingPromptDeviceCache (device := device) vocab))
     (audioLen : Nat)
-    (audioTokenId : UInt32)
-    : IO ((Sigma (fun seq => Tensor { device := device, shape := #[1, seq], dtype := .Int64 })) × Option (StreamingPromptDeviceCache (device := device))) := do
+    (audioTokenId : Fin vocab)
+    : IO ((Sigma (fun seq => Indices #[1, seq] vocab device)) × Option (StreamingPromptDeviceCache (device := device) vocab)) := do
   match promptTokenCache with
   | some ptc =>
     let devCache ←
@@ -249,8 +243,8 @@ private def buildInputIdsWithPromptDeviceCache
           mkPromptDeviceCache ptc device
       | none =>
         mkPromptDeviceCache ptc device
-    let audioDyn := repeatedTokenDynOnDevice audioTokenId audioLen device
-    let mut parts : Array (Sigma (fun n => Tensor { device := device, shape := #[n], dtype := .Int64 })) := #[]
+    let audioDyn := Indices.full #[audioLen] audioTokenId device
+    let mut parts : Array (Sigma (fun n => Indices #[n] vocab device)) := #[]
     if devCache.beforeLen > 0 then
       parts := parts.push ⟨devCache.beforeLen, devCache.beforeIdsDevDyn⟩
     if audioLen > 0 then
@@ -261,33 +255,24 @@ private def buildInputIdsWithPromptDeviceCache
       match devCache.suffixIdsDevDyn with
       | some dyn => parts := parts.push ⟨devCache.suffixLen, dyn⟩
       | none => pure ()
-    let seqFromParts := (parts.toList.map (·.1)).sum
-    let rec place (start : Nat) (ps : List (Sigma (fun n => Tensor { device := device, shape := #[n], dtype := .Int64 })))
-        (h : start + (ps.map (·.1)).sum = seqFromParts)
-        (out : Tensor { device := device, shape := #[seqFromParts], dtype := .Int64 }) :
-        Tensor { device := device, shape := #[seqFromParts], dtype := .Int64 } :=
-      match ps with
-      | [] => out
-      | ⟨n, t⟩ :: rest =>
-        place (start + n) rest (by simp at h ⊢; omega) (Tensor.sliceScatter out 0 start t (_bound := by simp at h ⊢; omega))
-    let ids1d := place 0 parts.toList (by simp [seqFromParts]) ((Tensor.fullInt #[seqFromParts] 0).to device)
+    let ⟨seqFromParts, ids1d⟩ := parts.foldl
+      (fun (acc : Sigma (fun n => Indices #[n] vocab device)) part =>
+        ⟨acc.1 + part.1, (Indices.cat acc.2 part.2 0).reshape #[acc.1 + part.1]⟩)
+      (⟨0, Indices.full #[0] audioTokenId device⟩ : Sigma (fun n => Indices #[n] vocab device))
     let seqFromPrompt := promptIds.size
     let ⟨hLen⟩ ← if h : seqFromParts = seqFromPrompt then pure (PLift.up h) else
       throw <| IO.userError
         s!"prompt device cache length mismatch: from_parts={seqFromParts}, from_prompt={seqFromPrompt}"
     if seqFromPrompt == 0 then
       throw <| IO.userError "decodeStreamingChunkWithModel produced empty prompt/input sequence"
-    let inputIds : Tensor { device := device, shape := #[1, seqFromPrompt], dtype := .Int64 } :=
-      Tensor.reshape ids1d #[1, seqFromPrompt] (by simp [hLen])
+    let inputIds : Indices #[1, seqFromPrompt] vocab device :=
+      ids1d.reshape #[1, seqFromPrompt] (by simp [hLen])
     pure (⟨seqFromPrompt, inputIds⟩, some devCache)
   | none =>
-    let idsVals : Array Int64 := promptIds.map (fun id => Int64.ofNat id.toNat)
-    let seq : Nat := idsVals.size
+    let ⟨seq, ids⟩ ← idsToDyn1dOnDevice promptIds vocab device
     if seq == 0 then
       throw <| IO.userError "decodeStreamingChunkWithModel produced empty prompt/input sequence"
-    let inputIdsCpu : Tensor { device := .CPU, shape := #[1, seq], dtype := .Int64 } := Tensor.reshape (Tensor.fromInt64Array idsVals) #[1, seq]
-    let inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := inputIdsCpu.to device
-    pure (⟨seq, inputIds⟩, none)
+    pure (⟨seq, ids.reshape #[1, seq]⟩, none)
 
 private def findSingleContiguousAudioSpanStart
     (promptIds : Array UInt32)
@@ -849,7 +834,7 @@ def decodeStreamingChunkWithModelStateCached
           promptTokenCache'
           cache0.promptDeviceCache
           audioLen
-          cfg.thinkerConfig.audioTokenId
+          ⟨cfg.thinkerConfig.audioTokenId.toNat, cfg.thinkerConfig.audioTokenInVocab⟩
       let seq := inputIdsPack.1
       let inputIds := inputIdsPack.2
       let mkFrontendCacheWithDev
@@ -1085,10 +1070,8 @@ def decodeStreamingChunkWithModelStateCached
         pure ("", some nextCache)
       else
         let newSeq := outSeq - seq
-        let newOnly : Tensor { device := device, shape := #[1, newSeq], dtype := .Int64 } := Tensor.slice outIds 1 seq newSeq
-        let flat : Tensor { device := device, shape := #[newSeq], dtype := .Int64 } := Tensor.reshape newOnly #[newSeq]
-        let idsU64 ← Tensor.toUInt64Array flat
-        let ids := idsU64.map (fun x => x.toUInt32)
+        let newOnly := outIds.slice 1 seq newSeq
+        let ids := (← (newOnly.reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
         pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids, some nextCache)
 
 /-- Lean decode helper that runs one model generation from `(prompt, audio)` pair

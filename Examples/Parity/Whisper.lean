@@ -46,8 +46,7 @@ private partial def run [DType.RealFloating dtype] {cap len : Nat}
   | token :: rest =>
     let ⟨hlen⟩ ← if h : len < cap then pure (PLift.up h) else
       throw <| IO.userError s!"decoder cache of {cap} positions is full"
-    let ids : Tensor { device := device, shape := #[1, 1], dtype := .Int64 } :=
-      (Tensor.fromInt64ArrayShaped #[Int64.ofNat token] #[1, 1] (by simp)).to device
+    let ids := ((← IO.ofExcept (Indices.ofArray? #[token] cfg.vocabSize)).reshape #[1, 1]).to device
     let (step, caches') ← m.decodeStepWithCache ids cross caches hlen hcap
     if !rest.isEmpty then
       run m cross hcap caches' rest steps choose tokens logits

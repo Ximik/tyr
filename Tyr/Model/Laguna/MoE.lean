@@ -67,10 +67,10 @@ namespace LagunaTopKRouter
 
 /-- Route tokens to experts.
     Returns `(selectedExperts, routingWeights)`, both `[tokens, num_experts_per_tok]`;
-    `selectedExperts` is int64, `routingWeights` has `x`'s dtype. -/
+    `routingWeights` has `x`'s dtype. -/
 def route {tokens : Nat}
     (cfg : Config) (hMoE : cfg.isMoE) (r : LagunaTopKRouter (device := device) cfg) (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
-    : IO (Tensor { device := device, shape := #[tokens, cfg.num_experts_per_tok], dtype := .Int64 } × Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.num_experts_per_tok] }) := do
+    : IO (Indices #[tokens, cfg.num_experts_per_tok] cfg.num_experts device × Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.num_experts_per_tok] }) := do
   let logits0 : Tensor { dtype := .Float32, device := device, shape := #[tokens, cfg.num_experts] } :=
     Tensor.linear (Tensor.toFloat32 x) (Tensor.toFloat32 r.weight.2)
   let logits :=
@@ -83,12 +83,11 @@ def route {tokens : Nat}
     | some bias => Tensor.add scores (Tensor.broadcastTo (Tensor.toFloat32 bias.2) #[tokens, cfg.num_experts])
     | none => scores
   let (_, topIdxIx) := Tensor.topKLast2d selectionScores cfg.num_experts_per_tok (cfg.expertsValid (of_decide_eq_true hMoE)).2
-  let topIdx := topIdxIx.toTensor
   let weights := Tensor.gather scores 1 topIdxIx
   let weights := if cfg.norm_topk_prob then
       Tensor.div weights (Tensor.broadcastTo (Tensor.sumDim weights 1 true) #[tokens, cfg.num_experts_per_tok])
     else weights
-  pure (topIdx, Tensor.castLike x weights)
+  pure (topIdxIx, Tensor.castLike x weights)
 
 end LagunaTopKRouter
 
@@ -199,7 +198,7 @@ private def forwardDecode1
     (cfg : Config)
     (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg)
     (x : Tensor { dtype := dtype, device := device, shape := #[1, cfg.hidden_size] })
-    (flatIdx : Tensor { device := device, shape := #[cfg.num_experts_per_tok], dtype := .Int64 })
+    (flatIdx : Indices #[cfg.num_experts_per_tok] cfg.num_experts device)
     (flatW : Tensor { dtype := dtype, device := device, shape := #[cfg.num_experts_per_tok] })
     (useFused : Bool := true)
     : IO (Tensor { dtype := dtype, device := device, shape := #[1, cfg.hidden_size] }) := do
@@ -212,14 +211,14 @@ private def forwardDecode1
     (match x.device.kind with | .CUDA _ => true | _ => false) &&
     dtype == .BFloat16 &&
     -- Only real NVFP4 storage uses the fused path. Random-init stand-ins
-    -- retain their independent Int64 bytes and Float32 scale indices.
-    m.experts.gatePacked.2.actualSpec.dtype == .UInt8 && m.experts.upPacked.2.actualSpec.dtype == .UInt8 &&
-    m.experts.downPacked.2.actualSpec.dtype == .UInt8
+    -- have Float32 scales.
+    m.experts.gateScale.2.actualSpec.dtype == .Float8E4M3FN && m.experts.upScale.2.actualSpec.dtype == .Float8E4M3FN &&
+    m.experts.downScale.2.actualSpec.dtype == .Float8E4M3FN
   let acc : Tensor { dtype := dtype, device := device, shape := #[1, h] } ←
     if useFusedKernel then do
       -- Fused NVFP4 kernel: routed[t] = Σ_p w[t,p] · expert_{idx[t,p]}(x[t]).
       let xE := x
-      let topIdx2d := Tensor.reshape flatIdx #[1, k]
+      let topIdx2d := (flatIdx.reshape #[1, k]).toTensor
       let topW2d := Tensor.reshape flatW #[1, k]
       let fused ← lagunaMoeFp4Forward xE topIdx2d topW2d
         m.experts.gatePacked.2 m.experts.gateScale.2 m.experts.gateGlobal.2
@@ -228,7 +227,7 @@ private def forwardDecode1
         E mi h
       pure (fused.castDType dtype)
     else do
-      let hitT : Tensor { device := device, shape := #[k], dtype := .Int64 } := Tensor.reshape flatIdx #[k]
+      let hitT : Indices #[k] E device := flatIdx
       let (gateW, upW, downW) ← do
         match m.denseExperts with
         | some de =>
@@ -278,7 +277,7 @@ def forward2d {tokens : Nat}
   let k := cfg.num_experts_per_tok
   let (topIdx, weights) ← m.router.route cfg hMoE x
   -- Flattened dispatch views: pair p = token * k + slot.
-  let flatIdx : Tensor { device := device, shape := #[tokens * k], dtype := .Int64 } := Tensor.reshape topIdx #[tokens * k]
+  let flatIdx : Indices #[tokens * k] cfg.num_experts device := topIdx.reshape #[tokens * k]
   let flatW : Tensor { dtype := dtype, device := device, shape := #[tokens * k] } := Tensor.reshape weights #[tokens * k]
   let device := x.device
   if hOne : tokens = 1 then
@@ -293,12 +292,12 @@ def forward2d {tokens : Nat}
       useFused && m.denseExperts.isNone && h % 32 == 0 && mi % 32 == 0 &&
       (match device.kind with | .CUDA _ => true | _ => false) &&
       dtype == .BFloat16 &&
-      m.experts.gatePacked.2.actualSpec.dtype == .UInt8 && m.experts.upPacked.2.actualSpec.dtype == .UInt8 &&
-      m.experts.downPacked.2.actualSpec.dtype == .UInt8
+      m.experts.gateScale.2.actualSpec.dtype == .Float8E4M3FN && m.experts.upScale.2.actualSpec.dtype == .Float8E4M3FN &&
+      m.experts.downScale.2.actualSpec.dtype == .Float8E4M3FN
     if fusedAvailable then do
       -- Multi-token fused path: the kernel grids over pairs = tokens*k.
       let xE := x
-      let topIdx2d := Tensor.reshape flatIdx #[tokens, k]
+      let topIdx2d := (flatIdx.reshape #[tokens, k]).toTensor
       let topW2d := Tensor.reshape flatW #[tokens, k]
       let routedBF16 ← lagunaMoeFp4Forward xE topIdx2d topW2d
         m.experts.gatePacked.2 m.experts.gateScale.2 m.experts.gateGlobal.2
@@ -325,7 +324,7 @@ def forward2d {tokens : Nat}
       -- instead of scanning all num_experts with a GPU mask + host sync per
       -- expert (that is ~256 syncs/layer, fatal at decode). Iteration stays in
       -- ascending expert order, matching the HF `expert_hit` accumulation order.
-      let flatIdxHost ← Tensor.toFinArray cfg.num_experts (Tensor.reshape (Tensor.toInt64 flatIdx) #[tokens * k])
+      let flatIdxHost ← flatIdx.toFinArray
       let hitExperts : Array (Fin cfg.num_experts) := Id.run do
         let mut seen : Array (Fin cfg.num_experts) := #[]
         for id in flatIdxHost do
@@ -333,12 +332,12 @@ def forward2d {tokens : Nat}
             seen := seen.push id
         pure (seen.qsort (· < ·))
       for e in hitExperts do
-        let ⟨nE, pairsE⟩ := pairIds.maskedSelect (Tensor.eqScalar flatIdx e.val.toInt64)
+        let ⟨nE, pairsE⟩ := pairIds.maskedSelect (flatIdx.eq e)
         let tokE := Indices.indexSelect tokIdsFlat pairsE
         let wE := Tensor.indexSelect flatW pairsE
         let (gateW, upW, downW) ← expertWeights cfg m e
         -- SwiGLU expert MLP in BF16.
-        let xE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.embedding1d tokE.toTensor x
+        let xE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.embedding1d tokE x
         let hid : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.moe_intermediate_size] } :=
           Tensor.mul (Tensor.silu (Tensor.linear xE gateW)) (Tensor.linear xE upW)
         let outE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.linear hid downW

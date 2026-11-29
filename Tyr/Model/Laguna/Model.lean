@@ -61,6 +61,7 @@ import Tyr.Model.Laguna.Rope
 import Tyr.Model.Laguna.MoE
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Inference.Generation
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Laguna
 
@@ -482,18 +483,17 @@ structure LagunaLayer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Nat
 namespace LagunaLayer
 
 /-- Random-init NVFP4 expert bank stand-in for fresh (non-checkpoint) models.
-    `packed` banks are int64 tensors with values in `[0, 256)` standing in for
-    U8 byte pairs (dequant only applies `data.toLong`), and `scale` banks are
-    F32 (dequant's `toFloat32` is a no-op). Checkpoint loading replaces these
+    `packed` banks are random U8 byte pairs and `scale` banks are F32
+    (dequant's `toFloat32` is a no-op). Checkpoint loading replaces these
     with real U8 / F8_E4M3 tensors of the same runtime shapes. -/
 private def initPackedExperts (cfg : Config) (device : Device := .CPU) : IO (LagunaPackedExperts (device := device) cfg) := do
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
   let h := cfg.hidden_size
   let scaleVal := 0.05
-  let gatePacked ← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)
-  let upPacked ← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)
-  let downPacked ← Tensor.randint 0 256 #[e, h, mi / 2] (device := device)
+  let gatePacked := (← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)).castDType .UInt8
+  let upPacked := (← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)).castDType .UInt8
+  let downPacked := (← Tensor.randint 0 256 #[e, h, mi / 2] (device := device)).castDType .UInt8
   let gateScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, mi, h / 16]) scaleVal
   let upScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, mi, h / 16]) scaleVal
   let downScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, h, mi / 16]) scaleVal
@@ -687,7 +687,7 @@ def initCache {batch : Nat}
 def forward {batch seq : Nat}
     (cfg : Config)
     (m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) := do
   let x0 : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } := Tensor.embedding inputIds m.embed_tokens
   let tables ← precomputeRotaryTables cfg seq x0.device
@@ -805,7 +805,7 @@ def init (cfg : Config) (tieWordEmbeddings : Bool := false) (device : Device := 
 
 def embedTokens {batch seq : Nat}
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
   Tensor.embedding inputIds m.model.embed_tokens
 
@@ -813,7 +813,7 @@ def embedTokens {batch seq : Nat}
 def forward {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.vocab_size] }) := do
   let hidden ← m.model.forward cfg inputIds
   pure (Tensor.linear3d hidden m.lmHead)
@@ -870,17 +870,17 @@ private partial def decodeLoopCached {batch : Nat}
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
     (strategy : SamplingStrategy)
-    (eosTokenIds : Array UInt32)
+    (eosTokenIds : Array (Fin cfg.vocab_size))
     (finished : Tensor { device := device, shape := #[batch], dtype := .Bool })
     (remaining : Nat)
     {maxLen curSeq : Nat}
     (cache : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen curSeq)
     (lastLogits : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] })
-    (onStep : Option (StreamCallback (device := device) batch))
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
     (generatedSoFar : Nat)
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
+    (curIds : Indices #[batch, curSeq] cfg.vocab_size device)
     (hfit : curSeq + remaining ≤ maxLen)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
@@ -890,18 +890,17 @@ private partial def decodeLoopCached {batch : Nat}
       finished
     else
       Tensor.logicalOr finished (tokenInSet nextTokRaw eosTokenIds)
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
-    if eosTokenIds.isEmpty then
-      nextTokRaw
-    else
-      applyFinishedEos nextTokRaw finished (eosTokenIds.getD 0 0)
+  let nextTok : Indices #[batch] cfg.vocab_size device :=
+    match eosTokenIds[0]? with
+    | none => nextTokRaw
+    | some eos => applyFinishedEos nextTokRaw finished eos
 
   match onStep with
   | some cb => cb generatedSoFar nextTok
   | none => pure ()
 
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.vocab_size device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.vocab_size device := Indices.cat curIds nextCol 1
 
   let stop :=
     if eosTokenIds.isEmpty then
@@ -923,13 +922,14 @@ private partial def decodeLoopCached {batch : Nat}
 private def generateCore {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat)
     (strategy : SamplingStrategy)
     (eosTokenIds : Array UInt32)
-    (onStep : Option (StreamCallback (device := device) batch))
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let m := TensorStruct.detach m
+  let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   if seq == 0 then
     throw <| IO.userError "generate requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -941,7 +941,7 @@ private def generateCore {batch seq : Nat}
   let tables ← precomputeRotaryTables cfg maxLen inputsEmbeds.device
   let cache ← LagunaModel.initCacheSession cfg m.model maxLen inputsEmbeds.device
   let (logits, cache) ← prefillSession cfg m tables inputsEmbeds cache
-  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) inputIds.device
+  let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached cfg m tables strategy eosTokenIds finished0 maxNewTokens
     cache logits onStep 0 inputIds (Nat.le_refl _)
 
@@ -949,7 +949,7 @@ private partial def forcedLoopSession {batch maxLen steps : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     (fed : Nat)
     {pos : Nat}
     (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen pos)
@@ -959,7 +959,7 @@ private partial def forcedLoopSession {batch maxLen steps : Nat}
     : IO (Array (Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] })) := do
   let acc := acc.push (lastLogits.reshape #[batch, 1, cfg.vocab_size])
   if h : fed + 1 < steps then
-    let tok : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.slice forced 1 fed 1
+    let tok : Indices #[batch, 1] cfg.vocab_size device := forced.slice 1 fed 1
     let (logits, session') ← decodeSession cfg m tables (m.embedTokens tok) session (by omega)
     forcedLoopSession cfg m tables forced (fed + 1) session' logits acc (by omega)
   else
@@ -971,8 +971,8 @@ session. Position `i` of the result scores the choice of `forced[:, i]`. -/
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, cfg.vocab_size] }) := do
   let m := TensorStruct.detach m
   if seq == 0 || steps == 0 then
@@ -991,33 +991,33 @@ def forcedLogits {batch seq steps : Nat}
 def generate {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := cfg.eos_token_ids)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateCore cfg m inputIds maxNewTokens strategy eosTokenIds none
 
 /-- `generate` with a per-step token callback (streaming). -/
 def generateStream {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (onStep : StreamCallback (device := device) batch)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (onStep : StreamCallback (device := device) batch cfg.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := cfg.eos_token_ids)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generateCore cfg m inputIds maxNewTokens strategy eosTokenIds (some onStep)
 
 /-- Convenience wrapper for greedy generation. -/
 def generateGreedy {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 256)
     (eosTokenIds : Array UInt32 := cfg.eos_token_ids)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   generate cfg m inputIds maxNewTokens .greedy eosTokenIds
 
 end LagunaForCausalLM

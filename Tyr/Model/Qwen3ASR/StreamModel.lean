@@ -130,6 +130,7 @@ def pushAudio
     (s : StreamSession (device := m.device) (dtype := m.dtype.val) m.cfg)
     (pcm16k : Array Float)
     (maxNewTokens : Nat := 128)
+    (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ((StreamSession (device := m.device) (dtype := m.dtype.val) m.cfg) × StreamStepOutput) := do
   let mut s' := s
   let vadSignal : Tyr.SileroVAD.VADSignal ←
@@ -150,6 +151,7 @@ def pushAudio
     s'.asrState
     (cache := s'.decodeCache)
     (maxNewTokens := maxNewTokens)
+    (eosTokenIds := eosTokenIds)
   let promptCacheNext := decodeCacheNext.bind (fun c => c.promptCache)
   s' := { s' with asrState := asrNext, decodeCache := decodeCacheNext, promptCache := promptCacheNext }
   let decodedSteps := asrNext.chunkId - beforeChunkId

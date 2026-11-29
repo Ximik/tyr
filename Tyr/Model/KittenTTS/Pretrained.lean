@@ -207,7 +207,7 @@ def synthesizePhonemes (bundle : PretrainedBundle) (phonemes : String) (voice : 
     : IO (KittenTTSOutput (device := bundle.device)) := do
   let ids := bundle.inputIdsFromPhonemes phonemes
   let seq := ids.size
-  let inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := bundle.device } := (Tensor.reshape (Tensor.fromInt64Array (ids.map (·.toInt64))) #[1, seq]).to bundle.device
+  let inputIds := ((← IO.ofExcept (Indices.ofArray? (ids.map (·.toNat)) bundle.cfg.nToken)).reshape #[1, seq] (by simp [seq])).to bundle.device
   let refStyle ← bundle.loadVoiceStyle voice phonemes.length
   bundle.model.synthesizeIds inputIds refStyle speed
 

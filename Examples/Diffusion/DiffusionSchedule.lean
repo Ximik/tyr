@@ -14,15 +14,15 @@ namespace Examples.Diffusion
 open Tyr
 
 /-- Masked diffusion schedule for training -/
-structure MaskedDiffusionSchedule (num_timesteps : Nat) where
-  mask_token_id : UInt64
+structure MaskedDiffusionSchedule (num_timesteps vocab : Nat) where
+  mask_token_id : Fin vocab
   context_len : Nat
   /-- mask_probs[t] = probability of masking at timestep t -/
   mask_probs : Activation #[num_timesteps]
 
 /-- Initialize a linear mask schedule -/
-def MaskedDiffusionSchedule.init (num_timesteps : Nat) (mask_token_id : UInt64) (context_len : Nat)
-    : MaskedDiffusionSchedule num_timesteps :=
+def MaskedDiffusionSchedule.init {vocab : Nat} (num_timesteps : Nat) (mask_token_id : Fin vocab) (context_len : Nat)
+    : MaskedDiffusionSchedule num_timesteps vocab :=
   let start := 1.0 / num_timesteps.toFloat
   let stop := 1.0
   {
@@ -38,11 +38,11 @@ def MaskedDiffusionSchedule.init (num_timesteps : Nat) (mask_token_id : UInt64) 
     NOTE: Context tokens (first context_len positions) are never masked.
     The mask probability is timestep-dependent: higher timesteps = more masking.
 -/
-def MaskedDiffusionSchedule.addMasks {num_timesteps batch seq : Nat}
-    (schedule : MaskedDiffusionSchedule num_timesteps)
-    (x_0 : Tokens #[batch, seq])     -- Clean tokens
-    (t : Indices #[batch] num_timesteps .CPU)  -- Timestep per sample
-    : IO (Tokens #[batch, seq]) := do
+def MaskedDiffusionSchedule.addMasks {num_timesteps vocab batch seq : Nat}
+    (schedule : MaskedDiffusionSchedule num_timesteps vocab)
+    (x_0 : Tokens #[batch, seq] vocab)     -- Clean tokens
+    (t : Tokens #[batch] num_timesteps)  -- Timestep per sample
+    : IO (Tokens #[batch, seq] vocab) := do
   -- Get mask probability for each sample based on timestep
   -- mask_probs[t] gives the probability of masking at timestep t
   -- Higher t = more masking (linear schedule from 1/T to 1.0)
@@ -71,30 +71,28 @@ def MaskedDiffusionSchedule.addMasks {num_timesteps batch seq : Nat}
   let finalMask := Tensor.logicalAnd shouldMask notContext
 
   -- Apply mask: where finalMask is true, use mask_token_id, else original
-  let maskTokens := Tensor.fullInt #[batch, seq] schedule.mask_token_id.toInt64
-  let x_t := Tensor.whereSelect finalMask maskTokens x_0
+  let x_t := Indices.whereSelect finalMask (Indices.full #[batch, seq] schedule.mask_token_id) x_0
 
   return x_t
 
 /-- Compute masked cross-entropy loss.
     Only computes loss on positions that were masked (x_t == mask_token_id).
-    Returns the mean loss over masked positions; fails on a target outside the vocabulary.
+    Returns the mean loss over masked positions.
 -/
 def maskedCrossEntropyLoss {batch seq vocab : Nat}
     (logits : Activation #[batch, seq, vocab])   -- Model output logits
-    (targets : Tokens #[batch, seq])          -- Original clean tokens (x_0)
-    (x_t : Tokens #[batch, seq])              -- Masked input tokens
-    (mask_token_id : UInt64)
-    : Except String (Activation #[]) := do
+    (targets : Tokens #[batch, seq] vocab)       -- Original clean tokens (x_0)
+    (x_t : Tokens #[batch, seq] vocab)           -- Masked input tokens
+    (mask_token_id : Fin vocab)
+    : Activation #[] :=
   -- Flatten for cross-entropy
   let logitsFlat := Tensor.reshape logits #[batch * seq, vocab]
-  let targetsFlat := Tensor.reshape targets #[batch * seq]
 
   -- Compute per-token loss (reduction=none)
-  let lossPerToken := Tensor.crossEntropyNone logitsFlat (← Indices.ofTensor? targetsFlat vocab)
+  let lossPerToken := Tensor.crossEntropyNone logitsFlat (targets.reshape #[batch * seq])
 
   -- Get mask of which positions were masked
-  let mask := Tensor.eqScalar x_t mask_token_id.toInt64  -- [batch, seq]
+  let mask := x_t.eq mask_token_id  -- [batch, seq]
   let maskFlat := Tensor.reshape mask #[batch * seq]
   let maskFloat := maskFlat.toFloat32  -- Convert bool to float for multiplication
 
@@ -106,6 +104,6 @@ def maskedCrossEntropyLoss {batch seq vocab : Nat}
   -- Return mean (total / count)
   -- Add small epsilon to avoid division by zero
   let numMaskedSafe := numMasked + (1e-8 : Float)
-  pure (totalLoss / numMaskedSafe)
+  totalLoss / numMaskedSafe
 
 end Examples.Diffusion

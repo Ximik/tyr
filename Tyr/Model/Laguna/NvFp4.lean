@@ -26,6 +26,7 @@
     bitwise-identical to a PyTorch F32 dequant followed by `.to(bfloat16)`.
 -/
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Laguna.NVFP4
 
@@ -55,9 +56,9 @@ private def e2m1LutHi : Tensor { device := .CPU, shape := #[256], dtype := .Floa
       (i.e. one global scale per leading slice)
 
     Returns BF16 tensor of runtime shape `[lead, out, in]`. -/
-private def dequantCore {pd sd : DType}
+private def dequantCore {sd : DType}
     (lead outFeatures inFeatures : Nat)
-    (packed : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 2], dtype := pd })
+    (packed : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 2], dtype := .UInt8 })
     (scales : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 16], dtype := sd })
     (globalB : Tensor { device := device, shape := #[lead, 1, 1, 1], dtype := .Float32 })
     : IO (Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := .BFloat16 }) := do
@@ -70,7 +71,7 @@ private def dequantCore {pd sd : DType}
   let device := packed.device
   let lutLo := (e2m1LutLo.to device).reshape #[256, 1]
   let lutHi := (e2m1LutHi.to device).reshape #[256, 1]
-  let idx := (packed.reshape #[numPacked]).toInt64
+  let idx := Indices.ofBytes (packed.reshape #[numPacked])
   let lo := (Tensor.embedding1d idx lutLo).reshape #[numPacked, 1]
   let hi := (Tensor.embedding1d idx lutHi).reshape #[numPacked, 1]
   let pairs := Tensor.cat lo hi 1
@@ -91,14 +92,21 @@ private def checkShape {s : Shape} {d : DType}
   if h : s = expected then pure ⟨h⟩ else
     throw <| IO.userError s!"nvfp4: {name} must have shape {expected}, got {s}"
 
+private def checkBytes {s : Shape} {d : DType} (_packed : Tensor { device := device, shape := s, dtype := d }) :
+    IO (PLift (d = .UInt8)) :=
+  if h : d = .UInt8 then pure (PLift.up h) else
+    throw <| IO.userError s!"nvfp4: packed values must be UInt8, got {d}"
+
 /-- Dequantize an NVFP4 matrix into a shape- and BF16-indexed result.
-Packed bytes and float8 scales retain their actual checkpoint dtype; their
-shapes are validated before any reshape. Global scale must contain one value. -/
+Packed values must be UInt8; float8 scales retain their actual checkpoint dtype.
+Shapes are validated before any reshape. Global scale must contain one value. -/
 def dequantMatrix {ps ss gs : Shape} {pd sd gd : DType}
     (packed : Tensor { device := device, shape := ps, dtype := pd }) (scales : Tensor { device := device, shape := ss, dtype := sd }) (globalScale : Tensor { device := device, shape := gs, dtype := gd })
     (outFeatures inFeatures : Nat)
     : IO (Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := .BFloat16 }) := do
   let ⟨hp⟩ ← checkShape "packed" packed #[outFeatures, inFeatures / 2]
+  let ⟨hpd⟩ ← checkBytes packed
+  let packed : Tensor { device := device, shape := ps, dtype := .UInt8 } := hpd ▸ packed
   let ⟨hs⟩ ← checkShape "scales" scales #[outFeatures, inFeatures / 16]
   let ⟨hg⟩ ← if h : gs = #[] ∨ gs = #[1] then pure (PLift.up h) else
     throw <| IO.userError s!"nvfp4: global scale must be scalar or [1], got {gs}"
@@ -114,6 +122,8 @@ def dequantBank {ps ss gs : Shape} {pd sd gd : DType}
     (numExperts outFeatures inFeatures : Nat)
     : IO (Tensor { device := device, shape := #[numExperts, outFeatures, inFeatures], dtype := .BFloat16 }) := do
   let ⟨hp⟩ ← checkShape "packed" packed #[numExperts, outFeatures, inFeatures / 2]
+  let ⟨hpd⟩ ← checkBytes packed
+  let packed : Tensor { device := device, shape := ps, dtype := .UInt8 } := hpd ▸ packed
   let ⟨hs⟩ ← checkShape "scales" scales #[numExperts, outFeatures, inFeatures / 16]
   let ⟨hg⟩ ← checkShape "global scale" globalScale #[numExperts]
   let globalB := globalScale.toFloat32.reshape #[numExperts, 1, 1, 1] (by subst hg; simp)

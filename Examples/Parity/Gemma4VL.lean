@@ -42,11 +42,12 @@ def gridSize (positions : Array (Array Int)) : IO (Nat × Nat) := do
 
 set_option synthInstance.maxSize 4096 in
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
-  let inputs ← LM.Inputs.parse json device
+  let request : LM.Request ← IO.ofExcept (fromJson? json)
   let images : Images ← IO.ofExcept (fromJson? json)
-  let dtype ← inputs.request.realDType
+  let dtype ← request.realDType
   let weights := args.weights.toString
   let cfg ← VLConfig.loadFromPretrainedDir weights
+  let inputs ← LM.Inputs.parse json device cfg.text_config.vocab_size
   let ⟨textDType, _, _, model⟩ ← Gemma4ForConditionalGeneration.load weights cfg (device := device) (textDType? := some dtype)
   let ⟨hText⟩ ← if h : textDType.val = dtype.val then pure (PLift.up h) else
     throw <| IO.userError s!"the text model loaded as {textDType.val}, not {dtype.val}"
@@ -68,7 +69,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     Tensor.slice flat 0 0 (rows * cols) (_bounds := by simpa using hGrid)
   let grid : Tensor { device := device, shape := #[rows, cols, patchDim], dtype := .Float32 } :=
     Tensor.reshape valid #[rows, cols, patchDim]
-  let features := model.getImageFeatures cfg (grid.castDType dtype.val)
+  let ⟨hFits⟩ ← Gemma4ForConditionalGeneration.gridFits cfg rows cols
+  let features := model.getImageFeatures cfg (grid.castDType dtype.val) hFits
   let imageFeatures := some ⟨_, features⟩
   let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] imageFeatures
   LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced imageFeatures)

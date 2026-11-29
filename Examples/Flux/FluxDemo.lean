@@ -175,7 +175,7 @@ def runDemo (cfg : DemoConfig) (prompt : String) : IO Unit := do
   -- Step 1: Tokenize and encode text
   IO.println "  [1/4] Encoding text..."
   let (tokens, attnMask, tokenCount) ← promptTokens cfg prompt
-  let txtEmb := qwen.encodeMasked (batch := 1) (seq := maxSeqLen) (maskDtype := .Int64) qwenCfg maxSeqLen tokens attnMask
+  let txtEmb := qwen.encodeMasked (batch := 1) (seq := maxSeqLen) (maskDtype := .Int64) qwenCfg maxSeqLen (← IO.ofExcept (Indices.ofTensor? tokens qwenCfg.vocab_size)) attnMask
   let txtEmb : Tensor { shape := #[1, maxSeqLen, fluxCfg.context_in_dim], dtype := .Float32, device := .CPU } :=
     (txtEmb.reshape #[1, maxSeqLen, fluxCfg.context_in_dim] (by simp [hContext]))
   IO.println s!"    Text token count: {tokenCount}"

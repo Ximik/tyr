@@ -19,6 +19,7 @@ import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
 import Tyr.Model.Qwen3TTS.Config
 import Tyr.Lib.Module.Init
+import Tyr.Core.Typed.Indices
 open Tyr.Module
 
 namespace Tyr.Qwen3TTS
@@ -78,17 +79,13 @@ def init (cfg : TalkerConfig) (device : Device := .CPU) (dtype : RealFloatingDTy
 
 /-- Embed codec token ids with talker codec embedding table. -/
 def embedCodec {batch seq : Nat} (m : TalkerModel (dtype := dtype) (device := device) cfg)
-    (codecIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
-  let ids : Tensor { shape := #[batch, seq], dtype := .Int64, device := device } :=
-    codecIds.to m.codecEmbedding.device
-  Tensor.embedding ids m.codecEmbedding
+    (codecIds : Indices #[batch, seq] cfg.vocabSize device) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
+  Tensor.embedding codecIds m.codecEmbedding
 
 /-- Embed text token ids and project to talker hidden size. -/
 def embedText {batch seq : Nat} (m : TalkerModel (dtype := dtype) (device := device) cfg)
-    (textIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
-  let ids : Tensor { shape := #[batch, seq], dtype := .Int64, device := device } :=
-    textIds.to m.textEmbedding.device
-  let t := Tensor.embedding ids m.textEmbedding
+    (textIds : Indices #[batch, seq] cfg.textVocabSize device) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
+  let t := Tensor.embedding textIds m.textEmbedding
   let h := Tensor.affine3d t m.textProjectionFc1 m.textProjectionFc1Bias
   let h := Tensor.silu h
   Tensor.affine3d h m.textProjectionFc2 m.textProjectionFc2Bias
@@ -96,20 +93,20 @@ def embedText {batch seq : Nat} (m : TalkerModel (dtype := dtype) (device := dev
 /-- Prepend codec BOS embedding to a text-conditioning embedding sequence. -/
 def prependCodecBos {batch seq : Nat} (cfg : TalkerConfig) (m : TalkerModel (dtype := dtype) (device := device) cfg)
     (textEmbeds : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, 1 + seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
-  let bosIds0 : Tensor { shape := #[batch, 1], dtype := .Int64, device := .CPU } := Tensor.fullInt #[batch, 1] (Int64.ofNat cfg.codecBosId.toNat)
-  let bosIds : Tensor { shape := #[batch, 1], dtype := .Int64, device := device } := bosIds0.to textEmbeds.device
+  let bosIds : Indices #[batch, 1] cfg.vocabSize device :=
+    Indices.full #[batch, 1] ⟨cfg.codecBosId.toNat, cfg.codecIdsInVocab.2.2.2.2.2.2⟩ device
   let bosEmb : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } := embedCodec m bosIds
   Tensor.cat bosEmb textEmbeds 1
 
 /-- Build talker input embeddings from text token IDs. -/
 def buildInputsFromText {batch textSeq : Nat} (cfg : TalkerConfig) (m : TalkerModel (dtype := dtype) (device := device) cfg)
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device }) : Tensor { shape := #[batch, 1 + textSeq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
+    (textIds : Indices #[batch, textSeq] cfg.textVocabSize device) : Tensor { shape := #[batch, 1 + textSeq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
   prependCodecBos cfg m (embedText m textIds)
 
 /-- Build talker input embeddings from instruct + text token IDs. -/
 def buildInputsFromInstructText {batch instructSeq textSeq : Nat} (cfg : TalkerConfig) (m : TalkerModel (dtype := dtype) (device := device) cfg)
-    (instructIds : Tensor { shape := #[batch, instructSeq], dtype := .Int64, device := device })
-    (textIds : Tensor { shape := #[batch, textSeq], dtype := .Int64, device := device })
+    (instructIds : Indices #[batch, instructSeq] cfg.textVocabSize device)
+    (textIds : Indices #[batch, textSeq] cfg.textVocabSize device)
     : Tensor { shape := #[batch, 1 + (instructSeq + textSeq), cfg.hiddenSize], dtype := dtype.val, device := device } :=
   let instructEmb := embedText m instructIds
   let textEmb := embedText m textIds
@@ -141,7 +138,7 @@ def forwardEmbeds {batch seq : Nat} (cfg : TalkerConfig)
 /-- Convenience forward from codec token ids. -/
 def forwardCodecIds {batch seq : Nat} (cfg : TalkerConfig)
     (m : TalkerModel (dtype := dtype) (device := device) cfg)
-    (codecIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (codecIds : Indices #[batch, seq] cfg.vocabSize device)
     (attnMask : Option (Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) := none)
     : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
   forwardEmbeds cfg m (embedCodec m codecIds) attnMask
@@ -199,7 +196,7 @@ def init (cfg : TalkerConfig) (device : Device := .CPU) (dtype : RealFloatingDTy
 
 /-- Embed tokens for a specific residual codebook group. -/
 def embedGroupTokens {batch seq : Nat} (m : TalkerCodePredictor (dtype := dtype) (device := device) cfg)
-    (groupIdx : Fin (cfg.numCodeGroups - 1)) (tokenIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
+    (groupIdx : Fin (cfg.numCodeGroups - 1)) (tokenIds : Indices #[batch, seq] cfg.codePredictorConfig.vocabSize device) : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device } :=
   let emb := m.inputEmbeddings.get groupIdx
   Tensor.embedding tokenIds emb
 
@@ -243,6 +240,11 @@ def logitsForGroup {batch seq : Nat} (m : TalkerCodePredictor (dtype := dtype) (
 
 end TalkerCodePredictor
 
+/-- The bound of codec frame entries: the first column of a frame is a talker
+codec id, the others are residual codebook ids. -/
+def _root_.Tyr.Qwen3TTS.TalkerConfig.codeBound (cfg : TalkerConfig) : Nat :=
+  max cfg.vocabSize cfg.codePredictorConfig.vocabSize
+
 /-- Talker + sub-talker generation heads. -/
 structure TalkerForConditionalGeneration (cfg : TalkerConfig) (dtype : RealFloatingDType := float32DType) where
   model : TalkerModel (dtype := dtype) (device := device) cfg
@@ -252,12 +254,13 @@ structure TalkerForConditionalGeneration (cfg : TalkerConfig) (dtype : RealFloat
 
 namespace TalkerForConditionalGeneration
 
-structure CodeGenerationOutput (batch maxFrames numCodeGroups : Nat) where
-  codes : Tensor { shape := #[batch, maxFrames, numCodeGroups], dtype := .Int64, device := device }
+structure CodeGenerationOutput (batch maxFrames numCodeGroups codeBound : Nat) where
+  codes : Indices #[batch, maxFrames, numCodeGroups] codeBound device
   lengths : Array Nat
 
-structure FrameGenerationOutput (batch numCodeGroups hiddenSize : Nat) (dtype : RealFloatingDType := float32DType) where
-  codes : Tensor { shape := #[batch, numCodeGroups], dtype := .Int64, device := device }
+structure FrameGenerationOutput (batch numCodeGroups hiddenSize vocab codeBound : Nat) (dtype : RealFloatingDType := float32DType) where
+  codes : Indices #[batch, numCodeGroups] codeBound device
+  firstCode : Indices #[batch, 1] vocab device
   summedEmbedding : Tensor { shape := #[batch, 1, hiddenSize], dtype := dtype.val, device := device }
 
 structure CodePredictorRoPECache (cfg : TalkerConfig) where
@@ -284,7 +287,7 @@ private def applySampling {batch vocab : Nat}
     (temperature : Float)
     (topK : TopK)
     (topP : Float)
-    : IO (Tensor { shape := #[batch], dtype := .Int64, device := device }) := do
+    : IO (Indices #[batch] vocab device) := do
   if temperature <= 0.0 then
     throw <| IO.userError s!"sampling requires temperature > 0, got {temperature}"
   let scaled :=
@@ -295,8 +298,7 @@ private def applySampling {batch vocab : Nat}
     if topP >= 1.0 then filtered
     else Tensor.topPFilter filtered topP
   let probs := Tensor.softmax filtered
-  let sampled ← Tensor.multinomial probs 1 false
-  pure (Tensor.reshape sampled.toTensor #[batch])
+  pure ((← Tensor.multinomial probs 1 false).reshape #[batch])
 
 private def applySuppressTail {batch vocab : Nat}
     (logits : Tensor { shape := #[batch, vocab], dtype := dtype.val, device := device })
@@ -369,7 +371,7 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
     (subtalkerTopPsByGroup : Option (Array Float) := none)
     (cpRoPECache : Option (CodePredictorRoPECache (device := device) cfg) := none)
-    : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize) := do
+    : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize cfg.vocabSize cfg.codeBound) := do
   let firstLogits3 := Tensor.linear3d lastHidden m.codecHead
   let firstLogits0 : Tensor { shape := #[batch, cfg.vocabSize], dtype := dtype.val, device := device } := Tensor.reshape firstLogits3 #[batch, cfg.vocabSize]
   let firstLogits1 := applySuppressTail firstLogits0 suppressTail cfg.codecEosTokenId
@@ -380,7 +382,7 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     | some ⟨_, hist⟩ => applyRepetitionPenalty firstLogits2 hist repetitionPenalty
     | none => firstLogits2
   let firstCode ← applySampling firstLogits temperature topK topP
-  let firstCode2d : Tensor { shape := #[batch, 1], dtype := .Int64, device := device } := Tensor.reshape firstCode #[batch, 1]
+  let firstCode2d : Indices #[batch, 1] cfg.vocabSize device := firstCode.reshape #[batch, 1]
 
 
   -- Build autoregressive sub-talker context from (past hidden + codec embeddings).
@@ -445,9 +447,9 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
   let rec residual (g : Nat) (hg : g < residualGroups)
       (cpHidden : Tensor { shape := #[batch, 1, cpCfg.hiddenSize], dtype := dtype.val, device := device })
       (caches : Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (g + 2) dtype.val))
-      (tokenCols : Vector (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }) (g + 1))
+      (tokenCols : Vector (Indices #[batch, 1] cfg.codeBound device) (g + 1))
       (summedEmb : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device })
-      : IO (Vector (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }) (residualGroups + 1) ×
+      : IO (Vector (Indices #[batch, 1] cfg.codeBound device) (residualGroups + 1) ×
           Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) := do
     let cpLogits3 := TalkerCodePredictor.logitsForGroup m.codePredictor ⟨g, hg⟩ cpHidden
     let cpLogits : Tensor { shape := #[batch, cpCfg.vocabSize], dtype := dtype.val, device := device } := Tensor.reshape cpLogits3 #[batch, cpCfg.vocabSize]
@@ -456,8 +458,8 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     let gTopK : TopK := optAtOr subtalkerTopKsByGroup g subtalkerTopK
     let gTopP : Float := optAtOr subtalkerTopPsByGroup g subtalkerTopP
     let nextCode ← applySampling cpLogits gTemp gTopK gTopP
-    let nextCode2d : Tensor { shape := #[batch, 1], dtype := .Int64, device := device } := Tensor.reshape nextCode #[batch, 1]
-    let tokenCols := tokenCols.push nextCode2d
+    let nextCode2d : Indices #[batch, 1] cpCfg.vocabSize device := nextCode.reshape #[batch, 1]
+    let tokenCols := tokenCols.push (nextCode2d.widen (Nat.le_max_right _ _))
 
     let nextEmb := TalkerCodePredictor.embedGroupTokens m.codePredictor ⟨g, hg⟩ nextCode2d
     let summedEmb := Tensor.add summedEmb nextEmb
@@ -471,14 +473,15 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
 
   let (_, cpCaches1) ← cpStep lastHidden cpCachesInit (by omega)
   let (cpHidden0, cpCaches2) ← cpStep firstEmb cpCaches1 (by omega)
-  let (tokenCols, summedEmb) ← residual 0 hr cpHidden0 cpCaches2 #v[firstCode2d] firstEmb
+  let (tokenCols, summedEmb) ← residual 0 hr cpHidden0 cpCaches2 #v[firstCode2d.widen (Nat.le_max_left _ _)] firstEmb
 
-  let frameDyn : Tensor { shape := #[batch, cfg.numCodeGroups], dtype := .Int64, device := device } :=
-    Tensor.reshape (Tensor.catVector tokenCols 1 (by simp)) #[batch, cfg.numCodeGroups]
+  let frameDyn : Indices #[batch, cfg.numCodeGroups] cfg.codeBound device :=
+    Indices.reshape (Indices.catVector tokenCols 1 (by simp)) #[batch, cfg.numCodeGroups]
       (by have : residualGroups + 1 = cfg.numCodeGroups := by omega
           simp [this])
   pure {
     codes := frameDyn
+    firstCode := firstCode2d
     summedEmbedding := summedEmb
   }
 
@@ -501,7 +504,7 @@ def generateFrame {batch seq : Nat} (cfg : TalkerConfig)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
     (subtalkerTopPsByGroup : Option (Array Float) := none)
-    : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize) := do
+    : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize cfg.vocabSize cfg.codeBound) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generateFrame requires non-empty talker inputs"
   let hidden := TalkerModel.forwardEmbeds cfg m.model talkerInputs attnMask
@@ -533,21 +536,21 @@ def generateCodesWithLengths {batch seq : Nat} (cfg : TalkerConfig)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
     (subtalkerTopPsByGroup : Option (Array Float) := none)
-    : IO (CodeGenerationOutput (device := device) batch maxFrames cfg.numCodeGroups) := do
+    : IO (CodeGenerationOutput (device := device) batch maxFrames cfg.numCodeGroups cfg.codeBound) := do
+  let pad : Fin cfg.codeBound :=
+    ⟨cfg.codecPadId.toNat, Nat.lt_of_lt_of_le cfg.codecIdsInVocab.2.2.2.2.2.1 (Nat.le_max_left _ _)⟩
   if maxFrames == 0 then
     return {
-      codes := (Tensor.fullInt #[batch, maxFrames, cfg.numCodeGroups] 0).to talkerInputs.device
+      codes := Indices.full #[batch, maxFrames, cfg.numCodeGroups] pad device
       lengths := Array.replicate batch 0
     }
 
-  let padFrame : Tensor { shape := #[batch, 1, cfg.numCodeGroups], dtype := .Int64, device := device } :=
-    let x0 : Tensor { shape := #[batch, 1, cfg.numCodeGroups], dtype := .Int64, device := .CPU } :=
-      Tensor.fullInt #[batch, 1, cfg.numCodeGroups] (Int64.ofNat cfg.codecPadId.toNat)
-    x0.to talkerInputs.device
+  let padFrame : Indices #[batch, 1, cfg.numCodeGroups] cfg.codeBound device :=
+    Indices.full #[batch, 1, cfg.numCodeGroups] pad device
 
-  let frameDynRef ← IO.mkRef (#[] : Array (Tensor { shape := #[batch, 1, cfg.numCodeGroups], dtype := .Int64, device := device }))
-  let onFrame : Nat → Tensor { shape := #[batch, cfg.numCodeGroups], dtype := .Int64, device := device } → IO Unit := fun _ frame => do
-    let frame3 : Tensor { shape := #[batch, 1, cfg.numCodeGroups], dtype := .Int64, device := device } := Tensor.reshape frame #[batch, 1, cfg.numCodeGroups]
+  let frameDynRef ← IO.mkRef (#[] : Array (Indices #[batch, 1, cfg.numCodeGroups] cfg.codeBound device))
+  let onFrame : Nat → Indices #[batch, cfg.numCodeGroups] cfg.codeBound device → IO Unit := fun _ frame => do
+    let frame3 : Indices #[batch, 1, cfg.numCodeGroups] cfg.codeBound device := frame.reshape #[batch, 1, cfg.numCodeGroups]
     frameDynRef.modify (fun xs => xs.push frame3)
 
   let lengths ← streamCodes cfg m talkerInputs onFrame maxFrames minNewTokens
@@ -559,13 +562,13 @@ def generateCodesWithLengths {batch seq : Nat} (cfg : TalkerConfig)
 
   let generated ← frameDynRef.get
   -- The first `maxFrames` generated frames, padded with `padFrame`.
-  let framesV : Vector (Tensor { shape := #[batch, 1, cfg.numCodeGroups], dtype := .Int64, device := device }) maxFrames :=
+  let framesV : Vector (Indices #[batch, 1, cfg.numCodeGroups] cfg.codeBound device) maxFrames :=
     Vector.ofFn fun ⟨i, _⟩ => generated.getD i padFrame
-  let codes : Tensor { shape := #[batch, maxFrames, cfg.numCodeGroups], dtype := .Int64, device := device } :=
+  let codes : Indices #[batch, maxFrames, cfg.numCodeGroups] cfg.codeBound device :=
     if hm : maxFrames = 0 then
-      Tensor.reshape (Tensor.slice padFrame 1 0 0) #[batch, maxFrames, cfg.numCodeGroups] (by simp [hm])
+      Indices.reshape (padFrame.slice 1 0 0) #[batch, maxFrames, cfg.numCodeGroups] (by simp [hm])
     else
-      Tensor.reshape (Tensor.catVector framesV 1 (by simp; omega)) #[batch, maxFrames, cfg.numCodeGroups] (by simp)
+      Indices.reshape (Indices.catVector framesV 1 (by simp; omega)) #[batch, maxFrames, cfg.numCodeGroups] (by simp)
   pure { codes, lengths }
 
 /-- Stream codec frames one step at a time.
@@ -574,7 +577,7 @@ def generateCodesWithLengths {batch seq : Nat} (cfg : TalkerConfig)
 def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
     (m : TalkerForConditionalGeneration (dtype := dtype) (device := device) cfg)
     (talkerInputs : Tensor { shape := #[batch, seq, cfg.hiddenSize], dtype := dtype.val, device := device })
-    (onFrame : Nat → Tensor { shape := #[batch, cfg.numCodeGroups], dtype := .Int64, device := device } → IO Unit)
+    (onFrame : Nat → Indices #[batch, cfg.numCodeGroups] cfg.codeBound device → IO Unit)
     (maxFrames : Nat := 256)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
@@ -663,7 +666,7 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
 
     let rec frames (step : Nat) (hstep : step ≤ maxFrames) (caches : Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (seq + step) dtype.val))
         (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) (done : Array Bool) (lengths : Array Nat)
-        (historyCols : Array (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }))
+        (historyCols : Array (Indices #[batch, 1] cfg.vocabSize device))
         : IO (Array Nat) := do
       let ⟨_hMore⟩ ← if h : step < maxFrames then pure (PLift.up h) else return lengths
       let mut done := done
@@ -673,18 +676,15 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       if allDone then
         return lengths
 
-      let historyOpt :=
+      let historyIx :=
         if hEmpty : historyCols.size = 0 then
           none
         else
           let histLen : Nat := historyCols.size
-          let hist : Tensor { shape := #[batch, histLen], dtype := .Int64, device := device } :=
-            Tensor.reshape (Tensor.catVector (n := histLen) ⟨historyCols, rfl⟩ 1 (by simp; omega)) #[batch, histLen] (by simp)
-          some (⟨histLen, hist⟩ : Sigma fun n => Tensor { shape := #[batch, n], dtype := .Int64, device := device })
+          let hist : Indices #[batch, histLen] cfg.vocabSize device :=
+            Indices.reshape (Indices.catVector (k := histLen) ⟨historyCols, rfl⟩ 1 (by simp; omega)) #[batch, histLen] (by simp)
+          some (⟨histLen, hist⟩ : Sigma fun n => Indices #[batch, n] cfg.vocabSize device)
       let allowEos := step >= minNewTokens
-      let historyIx ← match historyOpt with
-        | none => pure none
-        | some ⟨histLen, hist⟩ => pure (some ⟨histLen, ← IO.ofExcept (Indices.ofTensor? hist cfg.vocabSize)⟩)
       let frameOut ← generateFrameFromLastHidden cfg m lastHidden historyIx
         allowEos temperature topK topP repetitionPenalty suppressTail
         subtalkerTemperature subtalkerTopK subtalkerTopP
@@ -693,14 +693,13 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       let frame := frameOut.codes
       onFrame step frame
 
-      let firstCode : Tensor { shape := #[batch, 1], dtype := .Int64, device := device } := Tensor.slice frame 1 0 1 (_bounds := by have := cfg.residualCodeGroups; simp; omega)
+      let firstCode := frameOut.firstCode
       historyCols := historyCols.push firstCode
-      let firstCode1d : Tensor { shape := #[batch], dtype := .Int64, device := device } := Tensor.reshape firstCode #[batch]
-      let firstCodes ← Tensor.toUInt64Array firstCode1d
+      let firstCodes ← (firstCode.reshape #[batch]).toFinArray
       for i in [:batch] do
         let isDone := done.getD i false
-        let tok := firstCodes.getD i cfg.codecEosTokenId.toUInt64
-        if !isDone && allowEos && tok == cfg.codecEosTokenId.toUInt64 then
+        let tok := (firstCodes[i]?.map (·.val)).getD cfg.codecEosTokenId.toNat
+        if !isDone && allowEos && tok == cfg.codecEosTokenId.toNat then
           done := done.set! i true
           lengths := lengths.set! i step
 
@@ -741,7 +740,7 @@ def generateCodes {batch seq : Nat} (cfg : TalkerConfig)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
     (subtalkerTopPsByGroup : Option (Array Float) := none)
-    : IO (Tensor { shape := #[batch, maxFrames, cfg.numCodeGroups], dtype := .Int64, device := device }) := do
+    : IO (Indices #[batch, maxFrames, cfg.numCodeGroups] cfg.codeBound device) := do
   let out ← generateCodesWithLengths cfg m talkerInputs maxFrames minNewTokens
     temperature topK topP
     subtalkerTemperature subtalkerTopK subtalkerTopP

@@ -14,6 +14,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Qwen.Model
 import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
+import Tyr.Lib.Inference.Generation
 import Tyr.Model.Qwen3ASR.Config
 import Tyr.Model.Qwen3ASR.AudioEncoder
 import Tyr.Model.Qwen3ASR.ForcedAligner
@@ -32,27 +33,16 @@ abbrev TextQwenConfig (cfg : ThinkerConfig) : Qwen.QwenConfig :=
 abbrev ThinkerLmVocabSize (cfg : ThinkerConfig) : Nat :=
   ThinkerConfig.lmHeadOutDim cfg
 
-private def tokenInSetMask {batch : Nat}
-    (tokens : Tensor { device := device, shape := #[batch], dtype := .Int64 })
-    (allow : Array UInt32)
-    : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
-  Id.run do
-    let mut out : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.eqScalar tokens (-1)
-    for tok in allow do
-      let isTok : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.eqScalar tokens (Int64.ofNat tok.toNat)
-      out := Tensor.logicalOr out isTok
-    out
-
-private def eosVectorOnDevice {batch : Nat}
-    (eosTokenIds : Array UInt32)
+private def eosVectorOnDevice {batch vocab : Nat}
+    (eosTokenIds : Array (Fin vocab))
     (device : Device)
-    : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }) :=
-  match eosTokenIds[0]? with
-  | none => none
-  | some eosTok =>
-    let eosCpu : Tensor { device := .CPU, shape := #[batch], dtype := .Int64 } := Tensor.fullInt #[batch] (Int64.ofNat eosTok.toNat)
-    let eosDev : Tensor { device := device, shape := #[batch], dtype := .Int64 } := eosCpu.to device
-    some eosDev
+    : Option (Indices #[batch] vocab device) :=
+  eosTokenIds[0]?.map (Indices.full #[batch] · device)
+
+/-- Whether the LM head scores text tokens, which greedy text generation feeds back. -/
+private def textHead (cfg : ThinkerConfig) : IO (PLift (ThinkerLmVocabSize cfg ≤ cfg.textConfig.vocabSize)) :=
+  if h : ThinkerLmVocabSize cfg ≤ cfg.textConfig.vocabSize then pure (PLift.up h) else
+    throw <| IO.userError "greedy text generation needs the text LM head, not the forced-aligner classifier"
 
 private def buildLengthMask {batch maxLen : Nat} (lengths : Array Nat) : Tensor { device := device, shape := #[batch, maxLen], dtype := .Int64 } :=
   let vals : Array Int64 := Array.ofFn (n := batch * maxLen) fun k =>
@@ -137,7 +127,7 @@ def init (cfg : ThinkerConfig) (device : Device := .CPU) (dtype : DType := .Floa
 
 def embedText {batch textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     : Tensor { dtype := dtype, device := device, shape := #[batch, textSeq, cfg.textConfig.hiddenSize] } :=
   Tensor.embedding textIds m.textModel.embed_tokens
 
@@ -149,14 +139,14 @@ def projectAudio {batch audioSeq : Nat}
 
 def buildInputsFromText {batch textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     : Tensor { dtype := dtype, device := device, shape := #[batch, textSeq, cfg.textConfig.hiddenSize] } :=
   embedText m textIds
 
 def buildInputsFromAudioAndText {batch audioSeq textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (audioFeatures : Tensor { dtype := dtype, device := device, shape := #[batch, audioSeq, cfg.audioConfig.outputDim] })
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     : Tensor { dtype := dtype, device := device, shape := #[batch, audioSeq + textSeq, cfg.textConfig.hiddenSize] } :=
   let audioEmb := projectAudio m audioFeatures
   let textEmb := embedText m textIds
@@ -222,7 +212,7 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
 
 def forwardText {batch textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, textSeq, ThinkerLmVocabSize cfg] } :=
   forwardEmbeds m (buildInputsFromText m textIds) attnMask
@@ -230,7 +220,7 @@ def forwardText {batch textSeq : Nat}
 def forwardAudioText {batch audioSeq textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (audioFeatures : Tensor { dtype := dtype, device := device, shape := #[batch, audioSeq, cfg.audioConfig.outputDim] })
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, audioSeq + textSeq], dtype := .Int64 }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, audioSeq + textSeq, ThinkerLmVocabSize cfg] } :=
   forwardEmbeds m (buildInputsFromAudioAndText m audioFeatures textIds) attnMask
@@ -278,12 +268,12 @@ private def featureLengthsFromFeatureMask (cfg : ThinkerConfig) {batch featureSe
   pure <| featureLensRaw.map (min · featureSeq)
 
 private def getPlaceholderMask2d (cfg : ThinkerConfig) {batch seq : Nat}
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } :=
-  Tensor.eqScalar inputIds (Int64.ofNat cfg.audioTokenId.toNat)
+  inputIds.eq ⟨cfg.audioTokenId.toNat, cfg.audioTokenInVocab⟩
 
 private def getPlaceholderMask (cfg : ThinkerConfig) {batch seq : Nat}
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     : Tensor { device := device, shape := #[batch, seq, cfg.textConfig.hiddenSize], dtype := .Bool } :=
   let mask2d := getPlaceholderMask2d cfg inputIds
   Tensor.broadcastTo (Tensor.reshape mask2d #[batch, seq, 1]) #[batch, seq, cfg.textConfig.hiddenSize]
@@ -299,7 +289,7 @@ private def audioValidMaskFromFeatureMask (cfg : ThinkerConfig) {batch featureSe
 
 private def buildInputsEmbeds {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (training : Bool := false)
@@ -445,40 +435,41 @@ private partial def prefillCachesFromEmbeds {batch seq maxLen len : Nat}
 
 private partial def greedyLoopCached {batch maxLen : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
+    (hHead : ThinkerLmVocabSize cfg ≤ cfg.textConfig.vocabSize)
     (cosAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
-    (eosTokenIds : Array UInt32)
-    (eosVector : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }))
+    (eosTokenIds : Array (Fin cfg.textConfig.vocabSize))
+    (eosVector : Option (Indices #[batch] cfg.textConfig.vocabSize device))
     (remaining : Nat)
     {curSeq : Nat}
     (caches : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch maxLen curSeq))
     (lastLogits : Tensor { dtype := dtype, device := device, shape := #[batch, ThinkerLmVocabSize cfg] })
     (finished : Option (Tensor { device := device, shape := #[batch], dtype := .Bool }))
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
+    (curIds : Indices #[batch, curSeq] cfg.textConfig.vocabSize device)
     (hfit : curSeq + remaining ≤ maxLen)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.textConfig.vocabSize device)) := do
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
   let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos cfg)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.toTensor.reshape #[batch])
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
+  let nextTokRaw : Indices #[batch] cfg.textConfig.vocabSize device ← pure ((indices.reshape #[batch]).widen hHead)
+  let nextTok : Indices #[batch] cfg.textConfig.vocabSize device :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
       let activeMask : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.logicalNot doneMask
-      Tensor.whereSelect activeMask nextTokRaw eosTok
+      Indices.whereSelect activeMask nextTokRaw eosTok
     | _, _ => nextTokRaw
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.textConfig.vocabSize device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.textConfig.vocabSize device := Indices.cat curIds nextCol 1
 
   match eosVector with
   | none =>
     let nextEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.textConfig.hiddenSize] } := m.embedText nextCol
     let (nextLogits, caches') ←
       decodeStepFromEmbedWithCache m cosAll sinAll nextEmb caches (by omega)
-    greedyLoopCached m cosAll sinAll eosTokenIds none (remaining - 1) caches' nextLogits none appended (by omega)
+    greedyLoopCached m hHead cosAll sinAll eosTokenIds none (remaining - 1) caches' nextLogits none appended (by omega)
   | some _ =>
-    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := tokenInSetMask nextTok eosTokenIds
+    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := Inference.tokenInSet nextTok eosTokenIds
     let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
       match finished with
       | some doneMask => Tensor.logicalOr doneMask reachedEos
@@ -490,7 +481,7 @@ private partial def greedyLoopCached {batch maxLen : Nat}
       let nextEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.textConfig.hiddenSize] } := m.embedText nextCol
       let (nextLogits, caches') ←
         decodeStepFromEmbedWithCache m cosAll sinAll nextEmb caches (by omega)
-      greedyLoopCached m cosAll sinAll eosTokenIds eosVector (remaining - 1) caches' nextLogits (some finished') appended (by omega)
+      greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector (remaining - 1) caches' nextLogits (some finished') appended (by omega)
 
 /-- Reusable streaming prompt prefill state for batch=1 greedy decode.
     Carries text-model KV/cos/sin state for the current prompt prefix. -/
@@ -596,7 +587,7 @@ private def streamingPromptCacheFor {seq : Nat}
 /-- Text embeddings with audio placeholder replacement. `training` controls audio attention dropout. -/
 def forwardWithAux {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
@@ -630,7 +621,7 @@ def forwardWithAux {batch seq frames : Nat}
 
 def forward {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
@@ -640,15 +631,16 @@ def forward {batch seq frames : Nat}
 
 private partial def greedyLoopUncached {batch : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
+    (hHead : ThinkerLmVocabSize cfg ≤ cfg.textConfig.vocabSize)
     {promptSeq : Nat}
     (promptEmbeds : Tensor { dtype := dtype, device := device, shape := #[batch, promptSeq, cfg.textConfig.hiddenSize] })
-    (eosTokenIds : Array UInt32)
-    (eosVector : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }))
+    (eosTokenIds : Array (Fin cfg.textConfig.vocabSize))
+    (eosVector : Option (Indices #[batch] cfg.textConfig.vocabSize device))
     (remaining : Nat)
     (finished : Option (Tensor { device := device, shape := #[batch], dtype := .Bool }))
     {curSeq : Nat}
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    (curIds : Indices #[batch, curSeq] cfg.textConfig.vocabSize device)
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.textConfig.vocabSize device)) := do
   if remaining == 0 then
     return ⟨curSeq, curIds⟩
   let ⟨hSeq⟩ ← if h : 0 < curSeq then pure (PLift.up h) else
@@ -662,7 +654,7 @@ private partial def greedyLoopUncached {batch : Nat}
       by simpa [h] using promptEmbeds
     else
       let suffixSeq := curSeq - promptSeq
-      let suffixIds : Tensor { device := device, shape := #[batch, suffixSeq], dtype := .Int64 } := Tensor.slice curIds 1 promptSeq suffixSeq
+      let suffixIds : Indices #[batch, suffixSeq] cfg.textConfig.vocabSize device := curIds.slice 1 promptSeq suffixSeq
       let suffixEmbeds : Tensor { dtype := dtype, device := device, shape := #[batch, suffixSeq, cfg.textConfig.hiddenSize] } := m.embedText suffixIds
       (Tensor.cat promptEmbeds suffixEmbeds 1).reshape #[batch, curSeq, cfg.textConfig.hiddenSize]
         (by have : promptSeq + suffixSeq = curSeq := by omega
@@ -673,23 +665,23 @@ private partial def greedyLoopUncached {batch : Nat}
     Tensor.reshape (Tensor.slice logits 1 lastPos 1) #[batch, 1, ThinkerLmVocabSize cfg]
   let last2 : Tensor { dtype := dtype, device := device, shape := #[batch, ThinkerLmVocabSize cfg] } := Tensor.reshape last3 #[batch, ThinkerLmVocabSize cfg]
   let indices := Tensor.argmax last2 1 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos cfg)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } ← pure (indices.toTensor.reshape #[batch])
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
+  let nextTokRaw : Indices #[batch] cfg.textConfig.vocabSize device ← pure ((indices.reshape #[batch]).widen hHead)
+  let nextTok : Indices #[batch] cfg.textConfig.vocabSize device :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
       let activeMask : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.logicalNot doneMask
-      Tensor.whereSelect activeMask nextTokRaw eosTok
+      Indices.whereSelect activeMask nextTokRaw eosTok
     | _, _ => nextTokRaw
 
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.textConfig.vocabSize device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.textConfig.vocabSize device := Indices.cat curIds nextCol 1
 
   match eosVector with
   | none =>
     greedyLoopUncached
-      m promptEmbeds eosTokenIds none (remaining - 1) none appended
+      m hHead promptEmbeds eosTokenIds none (remaining - 1) none appended
   | some _ =>
-    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := tokenInSetMask nextTok eosTokenIds
+    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := Inference.tokenInSet nextTok eosTokenIds
     let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
       match finished with
       | some doneMask => Tensor.logicalOr doneMask reachedEos
@@ -699,7 +691,7 @@ private partial def greedyLoopUncached {batch : Nat}
       return ⟨curSeq + 1, appended⟩
     else
       greedyLoopUncached
-        m
+        m hHead
         promptEmbeds
         eosTokenIds
         eosVector
@@ -711,20 +703,22 @@ private partial def greedyLoopUncached {batch : Nat}
     Useful for parity checks against the cached generation path. -/
 def generateGreedyUncached {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.textConfig.vocabSize device)) := do
+  let ⟨hHead⟩ ← textHead cfg
+  let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.textConfig.vocabSize)
   if seq == 0 then
     throw <| IO.userError "generateGreedy requires non-empty prompt sequence"
   if maxNewTokens == 0 then
     return ⟨seq, inputIds⟩
   let promptEmbeds ← buildInputsEmbeds m inputIds inputFeatures featureAttentionMask
-  let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds inputIds.device
+  let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds device
   greedyLoopUncached
-    m
+    m hHead
     promptEmbeds
     eosTokenIds
     eosVector
@@ -736,12 +730,14 @@ def generateGreedyUncached {batch seq frames : Nat}
     Returns generated full sequence `[prompt || new_tokens]` with dynamic output length. -/
 def generateGreedy {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.textConfig.vocabSize device)) := do
+  let ⟨hHead⟩ ← textHead cfg
+  let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.textConfig.vocabSize)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generateGreedy requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -759,13 +755,13 @@ def generateGreedy {batch seq frames : Nat}
   let (logits0, caches1) ← decodeStepFromEmbedWithCache m cosAll sinAll tok0 caches0 (Nat.lt_of_lt_of_le hSeq (Nat.le_add_right _ _))
   let (lastLogits, cachesPrefill) ←
     prefillCachesFromEmbeds m cosAll sinAll inputsEmbeds caches1 logits0 hSeq (Nat.le_add_right _ _)
-  greedyLoopCached m cosAll sinAll eosTokenIds eosVector maxNewTokens cachesPrefill lastLogits none inputIds (Nat.le_refl _)
+  greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector maxNewTokens cachesPrefill lastLogits none inputIds (Nat.le_refl _)
 
 private partial def forcedLoopCached {batch maxLen steps : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (cosAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.textConfig.vocabSize device)
     (fed : Nat)
     {curSeq : Nat}
     (caches : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch maxLen curSeq))
@@ -775,7 +771,7 @@ private partial def forcedLoopCached {batch maxLen steps : Nat}
     : IO (Array (Tensor { dtype := dtype, device := device, shape := #[batch, 1, ThinkerLmVocabSize cfg] })) := do
   let acc := acc.push (lastLogits.reshape #[batch, 1, ThinkerLmVocabSize cfg])
   if h : fed + 1 < steps then
-    let tok : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.slice forced 1 fed 1
+    let tok : Indices #[batch, 1] cfg.textConfig.vocabSize device := forced.slice 1 fed 1
     let (logits, caches') ← decodeStepFromEmbedWithCache m cosAll sinAll (embedText m tok) caches (by omega)
     forcedLoopCached m cosAll sinAll forced (fed + 1) caches' logits acc (by omega)
   else
@@ -787,10 +783,10 @@ last, fed one at a time through the cache. Position `i` of the result scores the
 choice of `forced[:, i]`. -/
 def forcedLogits {batch seq frames steps : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }))
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }))
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.textConfig.vocabSize device)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, ThinkerLmVocabSize cfg] }) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
@@ -814,13 +810,15 @@ def forcedLogits {batch seq frames steps : Nat}
     previously accepted text prefixes. -/
 def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 })
+    (inputIds : Indices #[1, seq] cfg.textConfig.vocabSize device)
     (inputsEmbeds : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] })
     (promptTokenIds : Array UInt32)
     (prefixCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO ((Sigma (fun outSeq => Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })) × StreamingPromptCache (device := device) (dtype := dtype) cfg) := do
+    : IO ((Sigma (fun outSeq => Indices #[1, outSeq] cfg.textConfig.vocabSize device)) × StreamingPromptCache (device := device) (dtype := dtype) cfg) := do
+  let ⟨hHead⟩ ← textHead cfg
+  let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.textConfig.vocabSize)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generateGreedyWithPromptCache requires non-empty prompt sequence"
   if promptTokenIds.size != seq then
@@ -833,11 +831,11 @@ def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
   else
     let generated ←
       greedyLoopCached
-        m
+        m hHead
         cache.cosAll
         cache.sinAll
         eosTokenIds
-        (eosVectorOnDevice (batch := 1) eosTokenIds inputIds.device)
+        (eosVectorOnDevice (batch := 1) eosTokenIds device)
         maxNewTokens
         cache.kvCaches
         cache.lastLogits
@@ -851,14 +849,14 @@ def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
     previously accepted text prefixes. -/
 def generateGreedyWithPromptCache {seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 })
+    (inputIds : Indices #[1, seq] cfg.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[1, cfg.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[1, frames], dtype := .Int64 }) := none)
     (promptTokenIds : Array UInt32)
     (prefixCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO ((Sigma (fun outSeq => Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })) × StreamingPromptCache (device := device) (dtype := dtype) cfg) := do
+    : IO ((Sigma (fun outSeq => Indices #[1, outSeq] cfg.textConfig.vocabSize device)) × StreamingPromptCache (device := device) (dtype := dtype) cfg) := do
   let inputsEmbeds ← buildInputsEmbeds m inputIds inputFeatures featureAttentionMask
   m.generateGreedyFromInputsEmbedsWithPromptCache
     inputIds
@@ -873,7 +871,7 @@ def forwardFromMel {batch frames textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] })
     (hf : 0 < frames)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.audioConfig frames + textSeq], dtype := .Int64 }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.audioConfig frames + textSeq, ThinkerLmVocabSize cfg] } :=
   let audio := m.encodeAudio inputFeatures hf
@@ -885,7 +883,7 @@ def forwardFromMelIO {batch frames textSeq : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] })
     (hf : 0 < frames)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.textConfig.vocabSize device)
     (training : Bool)
     (attnMask : Option (Tensor { device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.audioConfig frames + textSeq], dtype := .Int64 }) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.audioConfig frames + textSeq, ThinkerLmVocabSize cfg] }) := do
@@ -911,7 +909,7 @@ def getSupportedLanguages (m : Qwen3ASRForConditionalGeneration (device := devic
 
 def forwardText {batch textSeq : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.thinkerConfig.textConfig.vocabSize device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, textSeq, ThinkerLmVocabSize cfg.thinkerConfig] } :=
   m.thinker.forwardText textIds attnMask
@@ -921,7 +919,7 @@ def forwardFromMel {batch frames textSeq : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] })
     (hf : 0 < frames)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.thinkerConfig.textConfig.vocabSize device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq], dtype := .Int64 }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq, ThinkerLmVocabSize cfg.thinkerConfig] } :=
   m.thinker.forwardFromMel inputFeatures hf textIds attnMask
@@ -932,7 +930,7 @@ def forwardFromMelIO {batch frames textSeq : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] })
     (hf : 0 < frames)
-    (textIds : Tensor { device := device, shape := #[batch, textSeq], dtype := .Int64 })
+    (textIds : Indices #[batch, textSeq] cfg.thinkerConfig.textConfig.vocabSize device)
     (training : Bool)
     (attnMask : Option (Tensor { device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq], dtype := .Int64 }) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq, ThinkerLmVocabSize cfg.thinkerConfig] }) :=
@@ -940,7 +938,7 @@ def forwardFromMelIO {batch frames textSeq : Nat}
 
 def forwardWithAux {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
@@ -950,7 +948,7 @@ def forwardWithAux {batch seq frames : Nat}
 
 def forward {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
@@ -960,12 +958,12 @@ def forward {batch seq frames : Nat}
 
 def generateGreedy {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) :=
   m.thinker.generateGreedy inputIds inputFeatures featureAttentionMask maxNewTokens eosTokenIds
 
 abbrev StreamingPromptCache (cfg : Qwen3ASRConfig) (dtype : DType := .Float32) :=
@@ -974,14 +972,14 @@ abbrev StreamingPromptCache (cfg : Qwen3ASRConfig) (dtype : DType := .Float32) :
 /-- Greedy generation with reusable batch=1 streaming prompt cache. -/
 def generateGreedyWithPromptCache {seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 })
+    (inputIds : Indices #[1, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[1, frames], dtype := .Int64 }) := none)
     (promptTokenIds : Array UInt32)
     (prefixCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO ((Sigma (fun outSeq => Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })) × StreamingPromptCache (device := device) (dtype := dtype) cfg) :=
+    : IO ((Sigma (fun outSeq => Indices #[1, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) × StreamingPromptCache (device := device) (dtype := dtype) cfg) :=
   m.thinker.generateGreedyWithPromptCache
     inputIds
     inputFeatures
@@ -995,13 +993,13 @@ def generateGreedyWithPromptCache {seq frames : Nat}
     batch=1 streaming prompt cache. -/
 def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[1, seq], dtype := .Int64 })
+    (inputIds : Indices #[1, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputsEmbeds : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.thinkerConfig.textConfig.hiddenSize] })
     (promptTokenIds : Array UInt32)
     (prefixCache : Option (StreamingPromptCache (device := device) (dtype := dtype) cfg) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO ((Sigma (fun outSeq => Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })) × StreamingPromptCache (device := device) (dtype := dtype) cfg) :=
+    : IO ((Sigma (fun outSeq => Indices #[1, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) × StreamingPromptCache (device := device) (dtype := dtype) cfg) :=
   m.thinker.generateGreedyFromInputsEmbedsWithPromptCache
     inputIds
     inputsEmbeds
@@ -1012,38 +1010,38 @@ def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
 
 def generateGreedyUncached {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) :=
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) :=
   m.thinker.generateGreedyUncached inputIds inputFeatures featureAttentionMask maxNewTokens eosTokenIds
 
 def alignFromOutputIds {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (wordLists : Array (Array String))
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
     : IO (Array ForcedAlignResult) :=
-  Tyr.Qwen3ASR.alignFromOutputIds inputIds outputIds wordLists timestampTokenId timestampSegmentTime
+  Tyr.Qwen3ASR.alignFromOutputIds inputIds.toTensor outputIds wordLists timestampTokenId timestampSegmentTime
 
 def alignFromLogits {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (logits : Tensor { dtype := dtype, device := device, shape := #[batch, seq, ThinkerLmVocabSize cfg.thinkerConfig] })
     (wordLists : Array (Array String))
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
     : IO (Array ForcedAlignResult) :=
-  Tyr.Qwen3ASR.alignFromLogits inputIds logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
+  Tyr.Qwen3ASR.alignFromLogits inputIds.toTensor logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
     timestampTokenId timestampSegmentTime
 
 def alignPrepared {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (wordLists : Array (Array String))
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)

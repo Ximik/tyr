@@ -20,6 +20,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Lib.RoPE
 import Tyr.IO.ConfigJson
+import Tyr.Core.Typed.Indices
 open Tyr.Module
 
 namespace Tyr.Qwen3TTS
@@ -406,7 +407,7 @@ def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : 
 
 private def decodeCodebook {batch frames : Nat}
     (cb : (QuantizerCodebook (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[batch, frames], dtype := .Int64, device := device }) : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
+    (codes : Indices #[batch, frames] 2048 device) : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } :=
   let usage : Tensor { shape := #[2048], dtype := dtypes.usage, device := device } := clampMin1d cb.clusterUsage 1e-5
   let usage2d : Tensor { shape := #[2048, 256], dtype := dtypes.usage, device := device } := Tensor.broadcastTo (Tensor.reshape usage #[2048, 1]) #[2048, 256]
   let embedding : Tensor { shape := #[2048, 256], dtype := dtypes.compute.val, device := device } := dtypes.divideCodebook cb.embeddingSum usage2d
@@ -415,15 +416,15 @@ private def decodeCodebook {batch frames : Nat}
 
 private def decodeRVQSlice {batch groups frames count : Nat}
     (rvq : RVQDecode (device := device) (dtypes := dtypes) (count := count))
-    (codes : Tensor { shape := #[batch, groups, frames], dtype := .Int64, device := device })
+    (codes : Indices #[batch, groups, frames] 2048 device)
     (start : Nat) (hf : 0 < frames) (hfit : start + count ≤ groups := by omega)
     : Tensor { shape := #[batch, 512, frames], dtype := dtypes.compute.val, device := device } :=
   Id.run do
-    let mut quantized : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } := Tensor.castLike rvq.outputProj (Tensor.zeros #[batch, 256, frames] false codes.device)
+    let mut quantized : Tensor { shape := #[batch, 256, frames], dtype := dtypes.compute.val, device := device } := Tensor.castLike rvq.outputProj (Tensor.zeros #[batch, 256, frames] false device)
     for h : k in [:count] do
-      let code3 : Tensor { shape := #[batch, 1, frames], dtype := .Int64, device := device } :=
-        Tensor.slice codes 1 (start + k) 1 (_bounds := by have := h.upper; simp at this ⊢; omega)
-      let code2 : Tensor { shape := #[batch, frames], dtype := .Int64, device := device } := Tensor.reshape code3 #[batch, frames]
+      let code3 : Indices #[batch, 1, frames] 2048 device :=
+        Indices.slice codes 1 (start + k) 1 (_bounds := by have := h.upper; simp at this ⊢; omega)
+      let code2 : Indices #[batch, frames] 2048 device := Indices.reshape code3 #[batch, frames]
       let q := decodeCodebook (rvq.codebooks.get ⟨k, by have := h.upper; simpa using this⟩) code2
       quantized := Tensor.add quantized q
     let out : Tensor { shape := #[batch, 512, frames], dtype := dtypes.compute.val, device := device } :=
@@ -433,7 +434,7 @@ private def decodeRVQSlice {batch groups frames count : Nat}
 
 private def decodeSplitRVQ {batch frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[batch, 16, frames], dtype := .Int64, device := device }) (hf : 0 < frames) :
+    (codes : Indices #[batch, 16, frames] 2048 device) (hf : 0 < frames) :
     Tensor { shape := #[batch, 512, frames], dtype := dtypes.compute.val, device := device } :=
   let first := decodeRVQSlice m.rvqFirst codes 0 hf
   let rest := decodeRVQSlice m.rvqRest codes 1 hf
@@ -619,7 +620,7 @@ private def forwardUpsampleStage {batch frames : Nat}
 /-- Decode quantizer codes `[batch, 16, frames]` to waveform `[batch, 1, frames*1920]`. -/
 def decode {batch frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[batch, 16, frames], dtype := .Int64, device := device })
+    (codes : Indices #[batch, 16, frames] 2048 device)
     (hf : 0 < frames) : Tensor { shape := #[batch, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
   let q : Tensor { shape := #[batch, 512, frames], dtype := dtypes.compute.val, device := device } := decodeSplitRVQ m codes hf
   let h0 : Tensor { shape := #[batch, 1024, frames], dtype := dtypes.compute.val, device := device } := causalConv1d q hf m.preConvWeight m.preConvBias
@@ -650,12 +651,12 @@ def decode {batch frames : Nat}
     - drop context samples from each chunk output before concatenation -/
 def decodeChunked {batch frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[batch, 16, frames], dtype := .Int64, device := device })
+    (codes : Indices #[batch, 16, frames] 2048 device)
     (chunkSize : Nat := 300)
     (leftContextSize : Nat := 25)
     : Tensor { shape := #[batch, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
   if hZero : frames = 0 then
-    Tensor.reshape (Tensor.castLike m.finalConvWeight (Tensor.zeros #[batch, 1, 0] false codes.device)) #[batch, 1, frames * 1920]
+    Tensor.reshape (Tensor.castLike m.finalConvWeight (Tensor.zeros #[batch, 1, 0] false device)) #[batch, 1, frames * 1920]
       (by simp [hZero])
   else
     Id.run do
@@ -663,7 +664,7 @@ def decodeChunked {batch frames : Nat}
       let mut start : Nat := 0
       -- Each decoded chunk, without its left context, is written at its offset.
       let mut out : Tensor { shape := #[batch, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
-        Tensor.castLike m.finalConvWeight (Tensor.zeros #[batch, 1, frames * 1920] false codes.device)
+        Tensor.castLike m.finalConvWeight (Tensor.zeros #[batch, 1, frames * 1920] false device)
       while start < frames do
         if hStart : start < frames then
           let remaining := frames - start
@@ -671,7 +672,7 @@ def decodeChunked {batch frames : Nat}
           let context := if start < leftContextSize then start else leftContextSize
           let chunkStart := start - context
           let chunkFrames := context + curChunk
-          let codesChunk : Tensor { shape := #[batch, 16, chunkFrames], dtype := .Int64, device := device } := Tensor.slice codes 2 chunkStart chunkFrames
+          let codesChunk : Indices #[batch, 16, chunkFrames] 2048 device := Indices.slice codes 2 chunkStart chunkFrames
             (_bounds := by simp only [chunkFrames, chunkStart, context, curChunk, remaining]; split <;> split <;> simp <;> omega)
           -- `start < frames` and `chunkSize > 0` make the chunk nonempty.
           if hChunk : 0 < chunkFrames then
@@ -693,7 +694,7 @@ def decodeChunked {batch frames : Nat}
 /-- Streaming decoder state for incremental 12Hz codec-frame ingestion. -/
 structure DecodeStreamState (batch : Nat) where
   totalFrames : Nat := 0
-  codesDyn : Tensor { shape := #[batch, 16, totalFrames], dtype := .Int64, device := device }
+  codesDyn : Indices #[batch, 16, totalFrames] 2048 device
   emittedFrames : Nat := 0
   chunkSize : Nat := 1
   leftContextSize : Nat := 25
@@ -704,8 +705,7 @@ def initDecodeStreamState {batch : Nat}
     (leftContextSize : Nat := 25)
     (device : Device := Device.CPU)
     : DecodeStreamState (device := device) batch :=
-  let emptyCodes0 : Tensor { shape := #[batch, 16, 0], dtype := .Int64, device := .CPU } := Tensor.fullInt #[batch, 16, 0] 0
-  let emptyCodes : Tensor { shape := #[batch, 16, 0], dtype := .Int64, device := device } := emptyCodes0.to device
+  let emptyCodes : Indices #[batch, 16, 0] 2048 device := Indices.full #[batch, 16, 0] (0 : Fin 2048) device
   {
     codesDyn := emptyCodes
     totalFrames := 0
@@ -730,8 +730,8 @@ private def decodeOneStreamingChunk {batch : Nat}
     let context := if start < st.leftContextSize then start else st.leftContextSize
     let chunkStart := start - context
     let chunkFrames := context + curChunk
-    let allCodes : Tensor { shape := #[batch, 16, st.totalFrames], dtype := .Int64, device := device } := Tensor.reshape st.codesDyn #[batch, 16, st.totalFrames]
-    let codesChunk : Tensor { shape := #[batch, 16, chunkFrames], dtype := .Int64, device := device } := Tensor.slice allCodes 2 chunkStart chunkFrames
+    let allCodes : Indices #[batch, 16, st.totalFrames] 2048 device := Indices.reshape st.codesDyn #[batch, 16, st.totalFrames]
+    let codesChunk : Indices #[batch, 16, chunkFrames] 2048 device := Indices.slice allCodes 2 chunkStart chunkFrames
       (_bounds := by simp only [chunkFrames, chunkStart, context, curChunk, start, remaining] at hRem ⊢; split <;> split <;> simp <;> omega)
     if hChunk : 0 < chunkFrames then
       let wavChunk : Tensor { shape := #[batch, 1, chunkFrames * 1920], dtype := dtypes.compute.val, device := device } := decode m codesChunk hChunk
@@ -748,11 +748,11 @@ private def decodeOneStreamingChunk {batch : Nat}
 def pushDecodeStream {batch newFrames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
     (st : DecodeStreamState (device := device) batch)
-    (newCodes : Tensor { shape := #[batch, 16, newFrames], dtype := .Int64, device := device })
+    (newCodes : Indices #[batch, 16, newFrames] 2048 device)
     : DecodeStreamState (device := device) batch × Array (Sigma fun samples => Tensor { shape := #[batch, 1, samples], dtype := dtypes.compute.val, device := device }) :=
   Id.run do
-    let curCodes : Tensor { shape := #[batch, 16, st.totalFrames], dtype := .Int64, device := device } := Tensor.reshape st.codesDyn #[batch, 16, st.totalFrames]
-    let allCodes : Tensor { shape := #[batch, 16, st.totalFrames + newFrames], dtype := .Int64, device := device } := Tensor.cat curCodes newCodes 2
+    let curCodes : Indices #[batch, 16, st.totalFrames] 2048 device := Indices.reshape st.codesDyn #[batch, 16, st.totalFrames]
+    let allCodes : Indices #[batch, 16, st.totalFrames + newFrames] 2048 device := Indices.cat curCodes newCodes 2
     let mut st : DecodeStreamState (device := device) batch := {
       st with
       codesDyn := allCodes
@@ -788,27 +788,27 @@ def flushDecodeStream {batch : Nat}
 /-- Convenience decode for frame-major codec tensor `[frames, 16]`. -/
 def decodeFrameMajor {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[frames, 16], dtype := .Int64, device := device })
+    (codes : Indices #[frames, 16] 2048 device)
     (hf : 0 < frames) : Tensor { shape := #[1, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
-  let c0 : Tensor { shape := #[1, frames, 16], dtype := .Int64, device := device } := Tensor.reshape codes #[1, frames, 16]
-  let c1 : Tensor { shape := #[1, 16, frames], dtype := .Int64, device := device } := Tensor.reshape (Tensor.transpose c0 1 2) #[1, 16, frames]
+  let c0 : Indices #[1, frames, 16] 2048 device := Indices.reshape codes #[1, frames, 16]
+  let c1 : Indices #[1, 16, frames] 2048 device := Indices.reshape (Indices.transpose c0 1 2) #[1, 16, frames]
   decode m c1 hf
 
 /-- Chunked convenience decode for frame-major codec tensor `[frames, 16]`. -/
 def decodeFrameMajorChunked {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[frames, 16], dtype := .Int64, device := device })
+    (codes : Indices #[frames, 16] 2048 device)
     (chunkSize : Nat := 300)
     (leftContextSize : Nat := 25)
     : Tensor { shape := #[1, 1, frames * 1920], dtype := dtypes.compute.val, device := device } :=
-  let c0 : Tensor { shape := #[1, frames, 16], dtype := .Int64, device := device } := Tensor.reshape codes #[1, frames, 16]
-  let c1 : Tensor { shape := #[1, 16, frames], dtype := .Int64, device := device } := Tensor.reshape (Tensor.transpose c0 1 2) #[1, 16, frames]
+  let c0 : Indices #[1, frames, 16] 2048 device := Indices.reshape codes #[1, frames, 16]
+  let c1 : Indices #[1, 16, frames] 2048 device := Indices.reshape (Indices.transpose c0 1 2) #[1, 16, frames]
   decodeChunked m c1 chunkSize leftContextSize
 
 /-- Decode `[frames,16]` codec tensor and write mono WAV. -/
 def decodeFrameMajorToWav {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[frames, 16], dtype := .Int64, device := device })
+    (codes : Indices #[frames, 16] 2048 device)
     (wavPath : String)
     : IO Unit := do
   let ⟨hf⟩ ← if hf : 0 < frames then pure (PLift.up hf) else
@@ -819,7 +819,7 @@ def decodeFrameMajorToWav {frames : Nat}
 /-- Chunked decode `[frames,16]` codec tensor and write mono WAV. -/
 def decodeFrameMajorChunkedToWav {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
-    (codes : Tensor { shape := #[frames, 16], dtype := .Int64, device := device })
+    (codes : Indices #[frames, 16] 2048 device)
     (wavPath : String)
     (chunkSize : Nat := 300)
     (leftContextSize : Nat := 25)

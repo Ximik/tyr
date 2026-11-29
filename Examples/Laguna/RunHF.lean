@@ -92,7 +92,7 @@ private def runBench
     (cfg : Config)
     (model : LagunaForCausalLM (device := device) cfg dtype)
     {b seq : Nat}
-    (inputIds : Tensor { shape := #[b, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[b, seq] cfg.vocab_size device)
     (promptLen : Nat)
     (maxNewTokens : Nat)
     (eos : Array UInt32)
@@ -100,7 +100,7 @@ private def runBench
   let firstMsRef ← IO.mkRef 0
   let tokenCount ← IO.mkRef 0
   let startMs ← IO.monoMsNow
-  let cb : StreamCallback (device := device) b := fun _step _ids => do
+  let cb : StreamCallback (device := device) b cfg.vocab_size := fun _step _ids => do
     let n ← tokenCount.get
     tokenCount.set (n + 1)
     if n == 0 then
@@ -131,8 +131,8 @@ private def runTextBatches
     -- Bench mode: single prompt, timed generation with throughput report.
     let prompt := prompts[0]?.getD args.prompt
     let ⟨batch, ⟨seq, (inputIds0, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder Tyr.Laguna.Tokenizer.padTokenId.toUInt64 #[prompt] (fun p => pure (encodePromptToIds tok args.enableThinking p))
-    let inputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device } := inputIds0.to device
+      buildBatchInputWithEncoder cfg.vocab_size Tyr.Laguna.Tokenizer.padTokenId.toUInt64 #[prompt] (fun p => pure (encodePromptToIds tok args.enableThinking p))
+    let inputIds : Indices #[batch, seq] cfg.vocab_size device := inputIds0.to device
     let promptLen := (promptLens[0]?.getD 0)
     -- warmup (also builds rope tables / caches), then measured run
     IO.println "Warming up..."
@@ -142,13 +142,13 @@ private def runTextBatches
   else
     let buildBatch chunk := do
       let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-        buildBatchInputWithEncoder Tyr.Laguna.Tokenizer.padTokenId.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
+        buildBatchInputWithEncoder cfg.vocab_size Tyr.Laguna.Tokenizer.padTokenId.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
       pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
-    let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
+    let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.vocab_size device) : IO (Array String) :=
       decodeGeneratedBatch promptLens ids (fun xs => Tyr.Laguna.Tokenizer.decodeTokens tok xs)
-    let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
+    let runGen (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.vocab_size device) :=
       model.generate cfg ids args.maxNewTokens .greedy eos
-    let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
+    let runGenStream (b : Nat) {s : Nat} (ids : Indices #[b, s] cfg.vocab_size device) (cb : StreamCallback (device := device) b cfg.vocab_size) :=
       model.generateStream cfg ids cb args.maxNewTokens .greedy eos
     runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
       (prompts.size == 1) buildBatch runGen runGenStream decodeBatch

@@ -13,6 +13,7 @@ import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.KittenTTS.Config
 import Tyr.Lib.Module.Init
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.KittenTTS
 
@@ -462,11 +463,12 @@ def init (nToken : Nat) (cfg : AlbertConfig) (device : Device := .CPU) : IO (Alb
 
 def forward {seq nToken : Nat}
     (m : AlbertEmbeddings (device := device) nToken cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] nToken device)
+    (hPos : seq ≤ cfg.maxPositionEmbeddings)
     : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } :=
-  let tokTypes : Tensor { shape := #[1, seq], dtype := .Int64, device := device } := (Tensor.fullInt #[1, seq] 0).to device
-  let posIds1d : Tensor { shape := #[seq], dtype := .Int64, device := device } := (Tensor.arange seq).to device
-  let posIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device } := Tensor.reshape posIds1d #[1, seq]
+  let tokTypes : Indices #[1, seq] cfg.typeVocabSize device := Indices.full #[1, seq] ⟨0, cfg.typeVocabPos⟩ device
+  let posIds : Indices #[1, seq] cfg.maxPositionEmbeddings device :=
+    (((Indices.arange seq).to device).widen hPos).reshape #[1, seq]
   let word : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } := Tensor.embedding inputIds m.wordEmbeddings
   let pos : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } := Tensor.embedding posIds m.positionEmbeddings
   let typ : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } := Tensor.embedding tokTypes m.tokenTypeEmbeddings
@@ -616,10 +618,11 @@ def init (nToken : Nat) (cfg : AlbertConfig) (device : Device := .CPU) : IO (Kit
 
 def forward {seq nToken : Nat}
     (m : KittenAlbert (device := device) nToken cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] nToken device)
+    (hPos : seq ≤ cfg.maxPositionEmbeddings)
     (hseq : 0 < seq := by omega)
     : Tensor { shape := #[1, seq, cfg.hiddenSize], dtype := .Float32, device := device } × Tensor { shape := #[1, cfg.hiddenSize], dtype := .Float32, device := device } :=
-  let emb := m.embeddings.forward inputIds
+  let emb := m.embeddings.forward inputIds hPos
   let h := m.encoder.forward emb
   let cls3 : Tensor { shape := #[1, 1, cfg.hiddenSize], dtype := .Float32, device := device } := Tensor.slice h 1 0 1
   let cls2 : Tensor { shape := #[1, cfg.hiddenSize], dtype := .Float32, device := device } := Tensor.reshape cls3 #[1, cfg.hiddenSize]
@@ -675,7 +678,7 @@ def init (cfg : KittenTTSConfig) (device : Device := .CPU) : IO (TextEncoder (de
 
 def forward {seq : Nat}
     (m : TextEncoder (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (hs : 0 < seq)
     : Tensor { shape := #[1, cfg.hiddenDim, seq], dtype := .Float32, device := device } := Id.run do
   let emb : Tensor { shape := #[1, seq, cfg.hiddenDim], dtype := .Float32, device := device } := Tensor.embedding inputIds m.embedding
@@ -1686,14 +1689,16 @@ private structure PreparedSynthesis (cfg : KittenTTSConfig) where
   nCurve : Tensor { shape := #[1, 1, 2 * alignmentFrames], dtype := .Float32, device := device }
   predDurations : Array Nat
 
+private def positionsFit {cfg : KittenTTSConfig} (seq : Nat) : IO (PLift (seq ≤ cfg.plbert.maxPositionEmbeddings)) :=
+  if h : seq ≤ cfg.plbert.maxPositionEmbeddings then pure (PLift.up h) else
+    throw <| IO.userError s!"{seq} input tokens exceed the {cfg.plbert.maxPositionEmbeddings} positions of the text encoder"
+
 private def prepareInputs {seq : Nat}
     (m : Model (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
-    : Tensor { shape := #[1, seq], dtype := .Int64, device := device } × Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device } :=
+    : Indices #[1, seq] cfg.nToken device × Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device } :=
   let device := modelDevice m
-  let inputIds :=
-    if inputIds.device == device then inputIds else inputIds.to device
   let refStyle :=
     if refStyle.device == device then refStyle else refStyle.to device
   (inputIds, refStyle)
@@ -1708,11 +1713,12 @@ def init (cfg : KittenTTSConfig) (device : Device := .CPU) : IO (Model (device :
 
 def predictDurations {seq : Nat}
     (m : Model (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
     (speed : Float := 1.0)
     : IO KittenTTSDurationPrediction := do
   let (inputIds, refStyle) := prepareInputs m inputIds refStyle
+  let ⟨hPos⟩ ← positionsFit (cfg := cfg) seq
   if hSeq : seq = 0 then
     pure {
       durVals := #[]
@@ -1720,7 +1726,7 @@ def predictDurations {seq : Nat}
       alignmentFrames := 0
     }
   else
-    let (bertOut, _pooled) := m.bert.forward inputIds
+    let (bertOut, _pooled) := m.bert.forward inputIds hPos
     let dEnSeq : Tensor { shape := #[1, seq, cfg.hiddenDim], dtype := .Float32, device := device } := m.bertEncoder.forward3d bertOut
     let dEn : Tensor { shape := #[1, cfg.hiddenDim, seq], dtype := .Float32, device := device } := seqToCF dEnSeq
 
@@ -1743,11 +1749,12 @@ def predictDurations {seq : Nat}
 
 private def prepareSynthesis {seq : Nat}
     (m : Model (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
     (speed : Float := 1.0)
     : IO (Option (PreparedSynthesis (device := device) cfg)) := do
   let (inputIds, refStyle) := prepareInputs m inputIds refStyle
+  let ⟨hPos⟩ ← positionsFit (cfg := cfg) seq
   let durPred ← predictDurations m inputIds refStyle speed
   let frames := durPred.alignmentFrames
   if hEmpty : seq = 0 ∨ frames = 0 then
@@ -1757,12 +1764,12 @@ private def prepareSynthesis {seq : Nat}
     have hFrames : 0 < frames := by omega
     let decoderStyle : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device } := Tensor.slice refStyle 1 0 cfg.styleDim (_bounds := by simp [KittenTTSConfig.fullStyleDim]; omega)
     let predictorStyle : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device } := Tensor.slice refStyle 1 cfg.styleDim cfg.styleDim (_bounds := by simp [KittenTTSConfig.fullStyleDim]; omega)
-    let (bertOut, _pooled) := m.bert.forward inputIds
+    let (bertOut, _pooled) := m.bert.forward inputIds hPos
     let dEnSeq : Tensor { shape := #[1, seq, cfg.hiddenDim], dtype := .Float32, device := device } := m.bertEncoder.forward3d bertOut
     let dEn : Tensor { shape := #[1, cfg.hiddenDim, seq], dtype := .Float32, device := device } := seqToCF dEnSeq
     let durEnc : Tensor { shape := #[1, cfg.hiddenDim + cfg.styleDim, seq], dtype := .Float32, device := device } :=
       m.predictor.durationEncoding dEn predictorStyle
-    let align : Tensor { shape := #[1, seq, frames], dtype := .Float32, device := device } := buildAlignment durPred.predDurations inputIds.device
+    let align : Tensor { shape := #[1, seq, frames], dtype := .Float32, device := device } := buildAlignment durPred.predDurations device
     let prosodyFrames : Tensor { shape := #[1, cfg.hiddenDim + cfg.styleDim, frames], dtype := .Float32, device := device } := bmm durEnc align
     let (f0Curve, nCurve) := m.predictor.forwardF0N prosodyFrames predictorStyle hFrames
     let textEnc : Tensor { shape := #[1, cfg.hiddenDim, seq], dtype := .Float32, device := device } := m.textEncoder.forward inputIds hSeq
@@ -1776,7 +1783,7 @@ private def prepareSynthesis {seq : Nat}
 
 def synthesizeIds {seq : Nat}
     (m : Model (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
     (speed : Float := 1.0)
     : IO (KittenTTSOutput (device := device)) := do
@@ -1797,7 +1804,7 @@ def synthesizeIds {seq : Nat}
 
 def debugSynthesizeIds {seq : Nat}
     (m : Model (device := device) cfg)
-    (inputIds : Tensor { shape := #[1, seq], dtype := .Int64, device := device })
+    (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
     (speed : Float := 1.0)
     : IO (KittenTTSDebugOutput (device := device) cfg) := do

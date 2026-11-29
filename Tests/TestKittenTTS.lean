@@ -47,9 +47,9 @@ def testKittenTTSInitAndForward : IO Unit := do
   let inputIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.nToken.toInt64 #[1, 5]
   let refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := .CPU } ← Tensor.randn #[1, KittenTTSConfig.fullStyleDim cfg]
   Tyr.manualSeed 12345
-  let out ← model.synthesizeIds inputIds refStyle
+  let out ← model.synthesizeIds (← IO.ofExcept (Indices.ofTensor? inputIds _)) refStyle
   Tyr.manualSeed 12345
-  let debugOut ← model.debugSynthesizeIds inputIds refStyle
+  let debugOut ← model.debugSynthesizeIds (← IO.ofExcept (Indices.ofTensor? inputIds _)) refStyle
 
   LeanTest.assertEqual out.predDurations.size 5 "predicted durations should align with the input token count"
   LeanTest.assertTrue (out.alignmentFrames >= 5) "each token should contribute at least one frame"
@@ -99,7 +99,7 @@ def testKittenTTSIndexedCheckpointRoundTrip : IO Unit := IO.FS.withTempDir fun d
   let model ← Model.init tinyCfg
   let template ← Model.init tinyCfg
   let loaded ← roundTripParams model template dir.toString
-  let inputIds := (Tensor.fromInt64Array #[1, 2, 3]).reshape #[1, 3]
+  let inputIds ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2, 3]).reshape #[1, 3]) _)
   let style : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim tinyCfg], dtype := .Float32, device := .CPU } := Tensor.zeros _
   Tyr.manualSeed 42
   let expected ← model.synthesizeIds inputIds style

@@ -13,10 +13,11 @@ namespace Examples.Parity.Qwen35
 open Lean Tyr Tyr.Qwen35
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
-  let inputs ← LM.Inputs.parse json device
-  let dtype ← inputs.request.realDType
+  let request : LM.Request ← IO.ofExcept (fromJson? json)
+  let dtype ← request.realDType
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
+  let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let ⟨dtype, model⟩ ← Qwen35ForCausalLM.load weights cfg device {} (some dtype)
   have : DType.RealFloating dtype.val := inferInstance
   let ⟨_, generated⟩ ← model.generateGreedy cfg inputs.prompts inputs.request.max_new_tokens

@@ -224,7 +224,7 @@ private def sampleNextToken {cfg : Config}
   have hWindowPos : 0 < window.size := by have := cfg.maxSeqLenPos; omega
   let inputTensor := Tensor.fromInt64Array (window.map (·.toInt64))
   let inputReshaped := (inputTensor.reshape #[1, window.size]).to device
-  let logits ← ModdedGPT.forward params yarn inputReshaped hseq false
+  let logits ← ModdedGPT.forward params yarn (← ModdedGPT.tokenIds cfg inputReshaped) hseq false
 
   -- Keep the final time step, then view its logits as one sampling row.
   let lastLogits := Tensor.slice logits 1 (window.size - 1) 1

@@ -217,14 +217,14 @@ private def prepareCrossEntropyStep
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
-    (targets : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (targets : Indices #[batch, seq] vocab device)
     : IO (Params × Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device } × Tensor { shape := #[], dtype := .Float32, device := device } ×
         Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }) := do
   let paramsReq ← TensorStruct.makeLeafParams params
   let predictionReq ← forward paramsReq
   let logitsFlat : Tensor { shape := #[batch * seq, vocab], dtype := .Float32, device := device } :=
     Tensor.reshape predictionReq #[batch * seq, vocab]
-  let targetsFlat ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape targets #[batch * seq]) vocab)
+  let targetsFlat := targets.reshape #[batch * seq]
   let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
     throw (IO.userError "cross entropy over an empty batch")
   let lossT := Tensor.crossEntropy logitsFlat targetsFlat rows
@@ -276,7 +276,7 @@ def stepCrossEntropy
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
-    (targets : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (targets : Indices #[batch, seq] vocab device)
     (lr : Float)
     (gradClip : Float := 0.0)
     : IO (StepResult (device := device) Params #[batch, seq, vocab]) := do
@@ -322,7 +322,7 @@ def stepCrossEntropySampledFisher
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
-    (targets : Tensor { shape := #[batch, seq], dtype := .Int64, device := device })
+    (targets : Indices #[batch, seq] vocab device)
     (probeCount : Nat)
     (lr : Float)
     (gradClip : Float := 0.0)

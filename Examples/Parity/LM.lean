@@ -10,6 +10,7 @@
 -/
 import Examples.Parity.Common
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 
 namespace Examples.Parity.LM
 
@@ -28,26 +29,29 @@ def Request.realDType (request : Request) : IO RealFloatingDType := do
     | throw <| IO.userError s!"unknown dtype '{request.dtype}'"
   IO.ofExcept (RealFloatingDType.ofDType? dtype)
 
-/-- `batch` rows of `width` tokens as one tensor on `device`. -/
-def tokenMatrix (rows : Array (Array Nat)) (batch width : Nat) (device : Device) :
-    IO (Tensor { device := device, shape := #[batch, width], dtype := .Int64 }) := do
+/-- `batch` rows of `width` tokens below `vocab` as indices on `device`. -/
+def tokenMatrix (rows : Array (Array Nat)) (batch width vocab : Nat) (device : Device) :
+    IO (Indices #[batch, width] vocab device) := do
   if rows.size != batch then
     throw <| IO.userError s!"{rows.size} rows where {batch} are expected"
   if let some row := rows.find? (·.size != width) then
     throw <| IO.userError s!"rows of different lengths ({row.size} and {width}) need a padding mask, which cached decoding does not take"
-  let flat := rows.flatMap (·.map Int64.ofNat)
-  pure ((← IO.ofExcept (Tensor.fromInt64ArrayAs? flat #[batch, width])).to device)
+  let flat := rows.flatten
+  let ids ← IO.ofExcept (Indices.ofArray? flat vocab)
+  let ⟨hSize⟩ ← if h : flat.size = batch * width then pure (PLift.up h) else
+    throw <| IO.userError s!"{flat.size} tokens where {batch * width} are expected"
+  pure ((ids.reshape #[batch, width] (by simp [hSize])).to device)
 
 /-- The parsed request with its prompts and forced tokens as tensors. -/
-structure Inputs (device : Device) where
+structure Inputs (device : Device) (vocab : Nat) where
   request : Request
   batch : Nat
   seq : Nat
   steps : Nat
-  prompts : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }
-  forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 }
+  prompts : Indices #[batch, seq] vocab device
+  forced : Indices #[batch, steps] vocab device
 
-def Inputs.parse (json : Json) (device : Device) : IO (Inputs device) := do
+def Inputs.parse (json : Json) (device : Device) (vocab : Nat) : IO (Inputs device vocab) := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let some first := request.prompts[0]?
     | throw <| IO.userError "request has no prompts"
@@ -56,19 +60,19 @@ def Inputs.parse (json : Json) (device : Device) : IO (Inputs device) := do
   let steps := request.forced[0]?.map (·.size) |>.getD 0
   pure {
     request, batch, seq, steps
-    prompts := ← tokenMatrix request.prompts batch seq device
-    forced := ← tokenMatrix request.forced batch steps device
+    prompts := ← tokenMatrix request.prompts batch seq vocab device
+    forced := ← tokenMatrix request.forced batch steps vocab device
   }
 
 /-- The result for generated ids `[batch, outSeq]` that start with the `seq`
 prompt tokens, and the forced-run logits. -/
 def output {batch outSeq steps vocab : Nat} {dtype : DType} {device : Device} (seq : Nat)
-    (generated : Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })
+    {bound : Nat} (generated : Indices #[batch, outSeq] bound device)
     (logits : Tensor { device := device, shape := #[batch, steps, vocab], dtype := dtype }) :
     IO Output := do
-  let flat ← generated.toUInt64Array
+  let flat := (← generated.toFinArray).map (·.val)
   let tokens := (Array.range batch).map fun row =>
-    (flat.extract (row * outSeq + seq) ((row + 1) * outSeq)).map (·.toNat)
+    flat.extract (row * outSeq + seq) ((row + 1) * outSeq)
   pure {
     json := Json.mkObj [("tokens", toJson tokens)]
     tensors := #[("logits", Tensor.toTensor (Tensor.castDType logits .Float32))]

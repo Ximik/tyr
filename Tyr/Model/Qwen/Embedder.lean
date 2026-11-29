@@ -4,7 +4,7 @@
   Flux text embedder using Qwen3.
   Extracts hidden states from specific layers and concatenates them.
 
-  Fully typed: token ids are Int64, hidden states Float32.
+  Fully typed: token ids are indices below the vocabulary size, hidden states Float32.
 -/
 import Tyr.Core.Torch
 import Tyr.Core.Typed
@@ -58,7 +58,7 @@ private def catAlong {s : Shape} {d : DType} {dev : Device}
 def encodeMasked {batch seq : Nat} (cfg : QwenConfig) (max_seq : Nat)
     {maskDtype : DType}
     (embedder : QwenFluxEmbedder (device := device) cfg max_seq)
-    (input_ids : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (attn_mask : Tensor ⟨#[batch, seq], maskDtype, device⟩)
     (hseq : seq ≤ max_seq := by omega)
     : Tensor { device := device, shape := #[batch, seq, embedder.outputLayers.size * cfg.hidden_size], dtype := .Float32 } :=

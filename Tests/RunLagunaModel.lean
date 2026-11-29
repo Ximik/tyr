@@ -309,19 +309,19 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let ids : Tensor { shape := #[1, seq], dtype := .Int64, device := device } := mkIds baseIds device
 
   -- Single full-sequence forward (uncached path).
-  let logitsAll ← model.forward cfg ids
+  let logitsAll ← model.forward cfg (← IO.ofExcept (Indices.ofTensor? ids _))
 
   let tables ← precomputeRotaryTables cfg seq device
 
   -- Cached prefill over the SAME 20 tokens: all positions must match.
   let cache0 := LagunaModel.initCache (batch := 1) cfg model.model seq device
-  let (hiddenPre, _) ← model.model.forwardWithCache cfg (model.embedTokens ids) tables cache0 (Nat.le_refl _)
+  let (hiddenPre, _) ← model.model.forwardWithCache cfg (model.embedTokens (← IO.ofExcept (Indices.ofTensor? ids _))) tables cache0 (Nat.le_refl _)
   let logitsPre : Tensor { shape := #[1, seq, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenPre model.lmHead
   let dPrefill ← maxAbsDiff (logitsPre) (logitsAll)
 
   -- Prefill 12 tokens, then decode positions 12..19 one token at a time.
   let prefillLen : Nat := 12
-  let idsPre : Tensor { shape := #[1, prefillLen], dtype := .Int64, device := device } := Tensor.slice ids 1 0 prefillLen
+  let idsPre ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 prefillLen) _)
   let cacheP0 := LagunaModel.initCache (batch := 1) cfg model.model seq device
   let (hiddenP, cacheP1) ←
     model.model.forwardWithCache cfg (model.embedTokens idsPre) tables cacheP0 (by decide)
@@ -337,7 +337,7 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let rec decodeFrom (pos : Nat) (cache : LagunaCache (device := device) (dtype := dtype) cfg 1 20 pos)
       (worst : Float) : IO Float := do
     if h : pos < 20 then
-      let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice ids 1 pos 1
+      let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
       let (hiddenStep, cache') ← model.model.forwardStep cfg (model.embedTokens tok) tables cache h
       let logitsStep : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenStep model.lmHead
       let logitsRef : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.slice logitsAll 1 pos 1
@@ -409,7 +409,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
     (model : LagunaForCausalLM (device := device) cfg .BFloat16) : IO Unit := do
   let support ← DType.BFloat16.acquireConstantSupport device
   let _ := support.down
-  let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
+  let ids ← IO.ofExcept (Indices.ofTensor? (mkIds baseIds device) _)
   let tables ← precomputeRotaryTables cfg 20 device
   let inputs0 : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := model.embedTokens ids
   let fresh := model.model.initCache (batch := 1) cfg 20 device
@@ -463,9 +463,9 @@ private def runSlidingWindowCheck (device : Device) : IO Unit := do
   let idsB' : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds idsB device
   let idsC' : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds idsC device
 
-  let logitsA ← mSlide.forward cfgSlidingOnly idsA'
-  let logitsB ← mSlide.forward cfgSlidingOnly idsB'
-  let logitsC ← mSlide.forward cfgSlidingOnly idsC'
+  let logitsA ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
+  let logitsB ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
+  let logitsC ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsC' _))
 
   -- Window edge: position 7 attends to token 0 (7-0 < 8); position 8 does not.
   let dAt7 ← maxAbsDiff ((Tensor.slice logitsA 1 7 1)) ((Tensor.slice logitsB 1 7 1))
@@ -479,8 +479,8 @@ private def runSlidingWindowCheck (device : Device) : IO Unit := do
   check (dInside > 1e-3) s!"(b) [{lbl}] token 15 affects position 19 (inside window, Δ={dInside})"
 
   -- Full-attention control: token 0 DOES change position 19.
-  let logitsFA ← mFull.forward cfgFullOnly idsA'
-  let logitsFB ← mFull.forward cfgFullOnly idsB'
+  let logitsFA ← mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
+  let logitsFB ← mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
   let dFull ← maxAbsDiff ((Tensor.slice logitsFA 1 19 1)) ((Tensor.slice logitsFB 1 19 1))
   IO.println s!"  [{lbl}] full 1L: Δ@19(tok0)={dFull}"
   check (dFull > 1e-3) s!"(b) [{lbl}] full-attention layer: token 0 affects position 19 (Δ={dFull})"
@@ -492,7 +492,7 @@ private def runGenerateCheck (device : Device) : IO Unit := do
   Tyr.manualSeed 77
   let model : LagunaForCausalLM (device := device) lagunaTiny .BFloat16 ← moveModel (← LagunaForCausalLM.init lagunaTiny) device true
   let prompt : Array Int64 := #[100, 200, 300, 400, 500]
-  let ids : Tensor { shape := #[1, 5], dtype := .Int64, device := device } := mkIds prompt device
+  let ids ← IO.ofExcept (Indices.ofTensor? (mkIds prompt device) _)
 
   -- 1) Budget termination with EOS disabled: exactly 5 + 6 tokens.
   let r1 ← model.generate lagunaTiny ids 6 .greedy #[]
@@ -500,7 +500,7 @@ private def runGenerateCheck (device : Device) : IO Unit := do
 
   -- 2) Forced EOS: first greedy token of run 1 as EOS → stops after 1 token.
   let ⟨hLen⟩ ← if h : 6 ≤ r1.1 then pure (PLift.up h) else throw (IO.userError s!"generated {r1.1} tokens, expected at least 6")
-  let firstCol : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice r1.2 1 5 1 (_bounds := by simp; omega)
+  let firstCol : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := r1.2.toTensor.slice 1 5 1 (_bounds := by simp; omega)
   let toks ← Tensor.toUInt64Array (firstCol)
   let t0 := toks.getD 0 0
   let r2 ← model.generate lagunaTiny ids 6 .greedy #[t0.toUInt32]
@@ -508,7 +508,7 @@ private def runGenerateCheck (device : Device) : IO Unit := do
 
   -- 3) Streaming callback fires once per generated token.
   let counter ← IO.mkRef 0
-  let onStep : StreamCallback 1 := fun _ _ => counter.modify (· + 1)
+  let onStep : StreamCallback 1 _ := fun _ _ => counter.modify (· + 1)
   let r3 ← model.generateStream lagunaTiny ids onStep 6 .greedy #[]
   let ncb ← counter.get
   check (r3.1 == 11) s!"(c) [{lbl}] stream run outSeq={r3.1} == 11"
@@ -542,8 +542,7 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
     let session ← model.model.initCacheSession (batch := 1) cfg 20 device
     let capacities := session.capacities
     check (capacities == #[20, 8, 8, 8]) s!"(d) [{lbl}] sliding caches allocate only one window"
-    let promptLenIds : Tensor { shape := #[1, promptLen], dtype := .Int64, device := device } :=
-      Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)
+    let promptLenIds ← IO.ofExcept (Indices.ofTensor? ( Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)) _)
     let embeds := model.embedTokens promptLenIds
     let shortTables ← precomputeRotaryTables cfg 1 device
     expectRejected (model.prefillSession cfg shortTables embeds session)
@@ -569,7 +568,7 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
         (maxDiff : Float) :
         IO (Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) }) × Float) := do
       if h : pos < 20 then
-        let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice ids 1 pos 1
+        let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
         let emb := model.embedTokens tok
         let (expected, next) ← model.decodeStep cfg tables emb functional h
         let (actual, session') ← model.decodeSession cfg tables emb session h
@@ -583,7 +582,7 @@ private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Uni
     check ((← maxAbsDiff oldK oldKCopy) == 0.0) "functional decode preserves earlier cache snapshots"
     -- The ring has wrapped repeatedly. Had the decodes written into the earlier
     -- value's buffers, it would read overwritten prompt slots here.
-    let (earlierLogits, _) ← model.decodeSession cfg tables (model.embedTokens tok) earlier (by simp at hp; omega)
+    let (earlierLogits, _) ← model.decodeSession cfg tables (model.embedTokens (← IO.ofExcept (Indices.ofTensor? tok _))) earlier (by simp at hp; omega)
     let some first := firstLogits | throw <| IO.userError "missing first decode output"
     check ((← maxAbsDiff (earlierLogits) (first)) == 0.0)
       s!"(d) [{lbl}] an earlier session value keeps its cache after ring wrap"
@@ -623,7 +622,7 @@ private def runCacheBenchmark (device : Device) : IO Unit := do
     moveModel (← LagunaForCausalLM.init cfg) device false
   let model := TensorStruct.detach model
   let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
-  let prompt : Tensor { shape := #[1, 12], dtype := .Int64, device := device } := Tensor.slice ids 1 0 12
+  let prompt ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 12) _)
   let synchronize : IO Unit := if device == .CPU then pure () else Tyr.cuda_synchronize
   for hc : capacity in #[(128 : Nat), 8192] do
     let tables ← precomputeRotaryTables cfg capacity device
@@ -636,7 +635,7 @@ private def runCacheBenchmark (device : Device) : IO Unit := do
       let rec decodeFrom (pos : Nat) (cache : LagunaCache (device := device) (dtype := .Float32) cfg 1 capacity pos) : IO Unit := do
         if h : pos < 20 then
           let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice ids 1 pos 1
-          let (_, next) ← model.decodeStep cfg tables (model.embedTokens tok) cache
+          let (_, next) ← model.decodeStep cfg tables (model.embedTokens (← IO.ofExcept (Indices.ofTensor? tok _))) cache
             (by simp at hc; omega)
           decodeFrom (pos + 1) next
       termination_by 20 - pos
@@ -651,7 +650,7 @@ private def runCacheBenchmark (device : Device) : IO Unit := do
       let rec decodeSessionFrom (pos : Nat)
           (session : LagunaCacheSession (device := device) (dtype := .Float32) cfg 1 capacity pos) : IO Unit := do
         if h : pos < 20 then
-          let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice ids 1 pos 1
+          let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
           let (_, next) ← model.decodeSession cfg tables (model.embedTokens tok) session
             (by simp at hc; omega)
           decodeSessionFrom (pos + 1) next

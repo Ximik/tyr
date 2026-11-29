@@ -161,13 +161,14 @@ def blockForward {n_embd n_head batch seq : Nat}
 /-- Full GPT forward pass with dropout -/
 def forward {cfg : Config} {batch seq : Nat}
     (params : GPTParams (device := device) cfg)
-    (idx : Tokens (device := device) #[batch, seq])
+    (idx : Tokens (device := device) #[batch, seq] cfg.vocab_size)
     (training : Bool := true) : IO (Activation (device := device) #[batch, seq, cfg.vocab_size]) := do
+  let ⟨hPos⟩ ← if h : seq ≤ cfg.block_size then pure (PLift.up h) else
+    throw <| IO.userError s!"GPT input of {seq} tokens exceeds block_size {cfg.block_size}"
   -- Token embeddings: [batch, seq] -> [batch, seq, n_embd]
   let tok_emb := Tyr.Tensor.embedding idx params.wte
-  -- Position embeddings (create position indices): [seq] -> [seq, n_embd]
-  -- Move positions to the same device as the embedding weights
-  let positions := (Tyr.Tensor.arange seq).to params.wpe.device
+  -- Position embeddings: [seq] -> [seq, n_embd]
+  let positions := ((Tyr.Indices.arange seq).to device).widen hPos
   let pos_emb := Tyr.Tensor.embedding1d positions params.wpe
   -- Expand pos_emb to match batch: [seq, n_embd] -> [batch, seq, n_embd]
   let pos_emb_expanded := Tyr.Tensor.broadcastTo pos_emb #[batch, seq, cfg.n_embd]
@@ -187,13 +188,13 @@ def forward {cfg : Config} {batch seq : Nat}
 /-- Compute cross-entropy loss (training=true enables dropout) -/
 def loss {cfg : Config} {batch seq : Nat}
     (params : GPTParams (device := device) cfg)
-    (idx : Tokens (device := device) #[batch, seq])
-    (targets : Tokens (device := device) #[batch, seq])
+    (idx : Tokens (device := device) #[batch, seq] cfg.vocab_size)
+    (targets : Tokens (device := device) #[batch, seq] cfg.vocab_size)
     (training : Bool := true) : IO (Activation (device := device) #[]) := do
   let logits ← forward params idx training
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logits_flat := logits.reshape #[batch * seq, cfg.vocab_size]
-  let targets_flat ← IO.ofExcept (Tyr.Indices.ofTensor? (targets.reshape #[batch * seq]) cfg.vocab_size)
+  let targets_flat := targets.reshape #[batch * seq]
   let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
     throw (IO.userError "cross entropy over an empty batch")
   pure (Tyr.Tensor.crossEntropy logits_flat targets_flat rows)
@@ -219,8 +220,9 @@ def generate {cfg : Config}
     let ctx := tokens[startIdx:].toArray
 
     -- Create input tensor [1, seq] from token array and move to model's device
-    let seq : Nat := ctxLen
-    let inputTensor := (← IO.ofExcept (Tyr.Tensor.fromInt64ArrayAs? ctx #[1, seq])).to params.wte.device
+    let ctxIds := ctx.map (·.toInt.toNat)
+    let seq : Nat := ctxIds.size
+    let inputTensor := ((← IO.ofExcept (Tyr.Indices.ofArray? ctxIds cfg.vocab_size)).reshape #[1, seq]).to device
 
     -- Forward pass to get logits [1, seq, vocab] (training=false disables dropout)
     let logits ← forward params inputTensor false

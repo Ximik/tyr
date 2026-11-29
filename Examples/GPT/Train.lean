@@ -49,7 +49,7 @@ def getLr (cfg : TrainConfig) (iterNum : Nat) : Float :=
 /-- Get a random batch of data from token array
     Returns (x, y) where y = x shifted by 1 position
     Uses a random starting position with batchSize consecutive sequences -/
-def getBatch (trainData : Tokens (device := .CPU) #[n]) (batchSize blockSize : Nat) (device : Device := Device.CPU) : IO (Tokens (device := device) #[batchSize, blockSize] × Tokens (device := device) #[batchSize, blockSize]) := do
+def getBatch {vocab : Nat} (trainData : Tokens (device := .CPU) #[n] vocab) (batchSize blockSize : Nat) (device : Device := Device.CPU) : IO (Tokens (device := device) #[batchSize, blockSize] vocab × Tokens (device := device) #[batchSize, blockSize] vocab) := do
   let required := batchSize * (blockSize + 1)
   if batchSize == 0 || blockSize == 0 || required > n then
     throw <| IO.userError "GPT batch requires positive dimensions and enough tokens"
@@ -95,8 +95,8 @@ def trainStep {modelCfg : Config} {batch seq : Nat}
     (trainCfg : TrainConfig)
     (params : GPTParams (device := device) modelCfg)
     (optState : Optim.AdamWState (GPTParams (device := device) modelCfg))
-    (x : Tokens (device := device) #[batch, seq])
-    (y : Tokens (device := device) #[batch, seq])
+    (x : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
+    (y : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
     (lr : Float)
     : IO (GPTParams (device := device) modelCfg × Optim.AdamWState (GPTParams (device := device) modelCfg) × Float) := do
   -- Zero gradients BEFORE forward/backward to prevent gradient accumulation
@@ -135,7 +135,7 @@ def trainStepWithAccum {modelCfg : Config} {batch seq : Nat}
     (trainCfg : TrainConfig)
     (params : GPTParams (device := device) modelCfg)
     (optState : Optim.AdamWState (GPTParams (device := device) modelCfg))
-    (getBatchFn : IO (Tokens (device := device) #[batch, seq] × Tokens (device := device) #[batch, seq]))
+    (getBatchFn : IO (Tokens (device := device) #[batch, seq] modelCfg.vocab_size × Tokens (device := device) #[batch, seq] modelCfg.vocab_size))
     (lr : Float)
     : IO (GPTParams (device := device) modelCfg × Optim.AdamWState (GPTParams (device := device) modelCfg) × Float) := do
   let accumSteps := trainCfg.gradAccumSteps
@@ -183,7 +183,7 @@ def perplexity (loss : Float) : Float := Float.exp loss
     Uses detached parameters to avoid building computation graphs. -/
 def evalLoss {modelCfg : Config}
     (params : GPTParams (device := device) modelCfg)
-    (valData : Tokens (device := .CPU) #[n])
+    (valData : Tokens (device := .CPU) #[n] modelCfg.vocab_size)
     (batchSize blockSize : Nat)
     (numBatches : Nat)
     : IO Float := do
@@ -202,7 +202,7 @@ def trainLoop {modelCfg : Config}
     (trainCfg : TrainConfig)
     (initParams : GPTParams (device := trainCfg.device) modelCfg)
     (initOptState : Optim.AdamWState (GPTParams (device := trainCfg.device) modelCfg))
-    (trainData : Tokens (device := .CPU) #[n])
+    (trainData : Tokens (device := .CPU) #[n] modelCfg.vocab_size)
     : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   let device := trainCfg.device
   -- Parameters and optimizer buffers already carry the configured device index.
@@ -250,8 +250,8 @@ def trainLoopWithVal {modelCfg : Config}
     (trainCfg : TrainConfig)
     (initParams : GPTParams (device := trainCfg.device) modelCfg)
     (initOptState : Optim.AdamWState (GPTParams (device := trainCfg.device) modelCfg))
-    (trainData : Tokens (device := .CPU) #[nTrain])
-    (valData : Tokens (device := .CPU) #[nVal])
+    (trainData : Tokens (device := .CPU) #[nTrain] modelCfg.vocab_size)
+    (valData : Tokens (device := .CPU) #[nVal] modelCfg.vocab_size)
     (evalBatches : Nat := 10)
     : IO (GPTParams (device := trainCfg.device) modelCfg × Float) := do
   let device := trainCfg.device

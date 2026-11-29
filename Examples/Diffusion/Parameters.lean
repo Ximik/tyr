@@ -1,5 +1,6 @@
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 
@@ -13,7 +14,7 @@ namespace Examples.Diffusion
 open Tyr
 
 abbrev Activation (s : Shape) := Tensor { shape := s, dtype := .Float32, device := .CPU }
-abbrev Tokens (s : Shape) := Tensor { shape := s, dtype := .Int64, device := .CPU }
+abbrev Tokens (s : Shape) (vocab : Nat) := Indices s vocab .CPU
 abbrev Mask (s : Shape) := Tensor { shape := s, dtype := .Bool, device := .CPU }
 
 structure RotaryCache (seq_len half : Nat) where

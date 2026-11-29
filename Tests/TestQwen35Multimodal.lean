@@ -89,7 +89,7 @@ def testQwen35MultimodalConfigLoad : IO Unit := do
 def testQwen35MultimodalForwardWithImagePatches : IO Unit := do
   let model ← Qwen35ForConditionalGeneration.init tinyVLCfg
 
-  let ids : Tensor { shape := #[1, 6], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[2, 50, 50, 50, 50, 3]) #[1, 6]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[2, 50, 50, 50, 50, 3]) #[1, 6]) _)
   let patches ← randnDynamic #[4, VisionConfig.patchDim tinyVLCfg.vision_config]
   let logits ← model.forwardWithImagePatches tinyVLCfg ids patches #[(2, 2)]
 
@@ -101,7 +101,7 @@ def testQwen35MultimodalPlaceholderCountMismatch : IO Unit := do
   let model ← Qwen35ForConditionalGeneration.init tinyVLCfg
 
   -- only 3 image placeholders in ids but 4 visual tokens from patches
-  let ids : Tensor { shape := #[1, 6], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[2, 50, 50, 50, 4, 3]) #[1, 6]
+  let ids ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape (Tensor.fromInt64Array #[2, 50, 50, 50, 4, 3]) #[1, 6]) _)
   let patches ← randnDynamic #[4, VisionConfig.patchDim tinyVLCfg.vision_config]
 
   let didThrow ←
@@ -117,12 +117,11 @@ def testQwen35MultimodalPlaceholderCountMismatch : IO Unit := do
 @[test]
 def testQwen35MultimodalGenerateStreamBatched : IO Unit := do
   let model ← Qwen35ForConditionalGeneration.init tinyVLCfg
-  let ids : Tensor { shape := #[2, 4], dtype := .Int64, device := .CPU } :=
-    Tensor.reshape (Tensor.fromInt64Array #[2, 5, 6, 7, 2, 8, 9, 10]) #[2, 4]
+  let ids ← IO.ofExcept (Indices.ofTensor? ( Tensor.reshape (Tensor.fromInt64Array #[2, 5, 6, 7, 2, 8, 9, 10]) #[2, 4]) _)
 
   let callbacksRef ← IO.mkRef (0 : Nat)
-  let onStep : StreamCallback 2 := fun _ nextTok => do
-    let flat : Tensor { shape := #[2], dtype := .Int64, device := .CPU } := Tensor.reshape (id nextTok) #[2]
+  let onStep : StreamCallback 2 _ := fun _ nextTok => do
+    let flat : Tensor { shape := #[2], dtype := .Int64, device := .CPU } := nextTok.toTensor
     let vals ← Tensor.toUInt64Array flat
     if vals.size == 2 then
       callbacksRef.modify (fun n => n + 1)
@@ -140,7 +139,7 @@ def testQwen35MultimodalGenerateStreamBatched : IO Unit := do
 
   LeanTest.assertEqual outSeq 7
     "batched streaming generation should append maxNewTokens"
-  LeanTest.assertEqual outIds.runtimeShape #[2, outSeq]
+  LeanTest.assertEqual outIds.toTensor.runtimeShape #[2, outSeq]
     "batched streaming output should have shape [batch, seq]"
 
   let nCallbacks ← callbacksRef.get
@@ -159,8 +158,8 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
     randnDynamic #[3, tinyVLCfg.vision_config.out_hidden_size]
 
   let callbacksRef ← IO.mkRef (0 : Nat)
-  let onStep : StreamCallback 1 := fun _ nextTok => do
-    let flat : Tensor { shape := #[1], dtype := .Int64, device := .CPU } := Tensor.reshape (id nextTok) #[1]
+  let onStep : StreamCallback 1 _ := fun _ nextTok => do
+    let flat : Tensor { shape := #[1], dtype := .Int64, device := .CPU } := nextTok.toTensor
     let vals ← Tensor.toUInt64Array flat
     if vals.size == 1 then
       callbacksRef.modify (fun n => n + 1)
@@ -168,7 +167,7 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   let ⟨seqStream, outStream⟩ ←
     model.generateStream
       tinyVLCfg
-      ids
+      (← IO.ofExcept (Indices.ofTensor? ids _))
       onStep
       3
       .greedy
@@ -179,7 +178,7 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   let ⟨seqPlain, outPlain⟩ ←
     model.generate
       tinyVLCfg
-      ids
+      (← IO.ofExcept (Indices.ofTensor? ids _))
       3
       .greedy
       #[]
@@ -189,8 +188,8 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   LeanTest.assertEqual seqStream seqPlain
     "multimodal streaming and non-streaming generation should have equal output length"
 
-  let streamFlat : Tensor { shape := #[seqStream], dtype := .Int64, device := .CPU } := Tensor.reshape (id outStream) #[seqStream]
-  let plainFlat : Tensor { shape := #[seqPlain], dtype := .Int64, device := .CPU } := Tensor.reshape (id outPlain) #[seqPlain]
+  let streamFlat : Tensor { shape := #[seqStream], dtype := .Int64, device := .CPU } := Tensor.reshape (id outStream.toTensor) #[seqStream]
+  let plainFlat : Tensor { shape := #[seqPlain], dtype := .Int64, device := .CPU } := Tensor.reshape (id outPlain.toTensor) #[seqPlain]
   let streamIds ← Tensor.toUInt64Array streamFlat
   let plainIds ← Tensor.toUInt64Array plainFlat
   LeanTest.assertEqual streamIds plainIds

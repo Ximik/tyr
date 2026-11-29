@@ -60,8 +60,8 @@ private def textModel (c : Config) (dtype : DType := .Float32) : Gemma4ForCausal
       layers, norm := norm c.hidden_size dtype }
     lmHead := weight #[c.vocab_size, c.hidden_size] 1.6 dtype }
 
-private def ids : Tensor { shape := #[1, 7], dtype := .Int64, device := .CPU } :=
-  (Tensor.fromInt64Array #[2, 4, 7, 3, 9, 5, 11]).reshape #[1, 7]
+private def ids : Indices #[1, 7] cfg.vocab_size .CPU :=
+  (Indices.ofFn fun i => (#v[2, 4, 7, 3, 9, 5, 11] : Vector (Fin 16) 7).get i).reshape #[1, 7]
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-4) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
@@ -103,10 +103,10 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let plain ← m.generate cfg ids 3 .greedy #[]
     let steps ← IO.mkRef (#[] : Array UInt64)
     let streamed ← m.generateStream cfg ids (fun _ tok => do
-      LeanTest.assertEqual tok.actualSpec.dtype .Int64
-      steps.modify (· ++ (← tok.toUInt64Array))) 3 .greedy #[]
+      LeanTest.assertEqual tok.toTensor.actualSpec.dtype .Int64
+      steps.modify (· ++ (← tok.toTensor.toUInt64Array))) 3 .greedy #[]
     LeanTest.assertEqual plain.1 10
-    LeanTest.assertEqual (← plain.2.toUInt64Array) (← streamed.2.toUInt64Array)
+    LeanTest.assertEqual (← plain.2.toTensor.toUInt64Array) (← streamed.2.toTensor.toUInt64Array)
     LeanTest.assertEqual (← steps.get).size 3
 
 @[test] def testGemma4EmptyPromptAndEmptyForward : IO Unit := do
@@ -114,17 +114,17 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
   let empty : Tensor { shape := #[1, 0], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array #[]) #[1, 0]
   let rejected ←
     try
-      let _ ← m.generate cfg empty 1 .greedy #[]
+      let _ ← m.generate cfg (← IO.ofExcept (Indices.ofTensor? empty _)) 1 .greedy #[]
       pure false
     catch e => pure ((toString e).contains "non-empty prompt")
   LeanTest.assertTrue rejected "cached generate should reject an empty prompt before sizing its cache"
   -- Shared-KV layers have no source K/V to share in an empty sequence.
-  LeanTest.assertEqual (m.forward cfg empty).runtimeShape #[1, 0, cfg.vocab_size]
-  let embeds := m.embedTokens cfg empty
-  let perLayer := m.model.computePerLayerInputs cfg empty embeds
+  LeanTest.assertEqual (m.forward cfg (← IO.ofExcept (Indices.ofTensor? empty _))).runtimeShape #[1, 0, cfg.vocab_size]
+  let embeds := m.embedTokens cfg (← IO.ofExcept (Indices.ofTensor? empty _))
+  let perLayer := m.model.computePerLayerInputs cfg (← IO.ofExcept (Indices.ofTensor? empty _)) embeds
   let noMask : Tensor { shape := #[1, 0, 0], dtype := .Int64, device := .CPU } := Tensor.fullInt #[1, 0, 0] 0
   LeanTest.assertEqual
-    (m.forwardEmbedsWithPerLayerInputsBidirectionalVision cfg empty embeds perLayer noMask noMask).runtimeShape
+    (m.forwardEmbedsWithPerLayerInputsBidirectionalVision cfg (← IO.ofExcept (Indices.ofTensor? empty _)) embeds perLayer noMask noMask).runtimeShape
     #[1, 0, cfg.vocab_size]
 
 @[noinline, nospecialize]
@@ -239,7 +239,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     let m := multimodalModel dtype
     let features := m.getImageFeatures vlCfg (weight #[4, 4, 12] 0.1)
     LeanTest.assertEqual features.actualSpec.dtype (if bf16 then .BFloat16 else .Float32)
-    let prompt := (Tensor.fromInt64Array #[2, 15, 15, 15, 15, 3, 4]).reshape #[1, 7]
+    let prompt ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 15, 15, 15, 15, 3, 4]).reshape #[1, 7]) _)
     let out ← m.forwardWithImageFeatures vlCfg prompt features
     LeanTest.assertEqual out.runtimeShape #[1, 7, 16]
     for value in (← out.toFloatArray) do LeanTest.assertTrue value.isFinite
@@ -247,7 +247,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "placeholder token count mismatch")
     let generated ← m.generate vlCfg prompt 2 .greedy #[] (some ⟨4, features⟩)
     LeanTest.assertEqual generated.1 9
-    LeanTest.assertEqual generated.2.actualSpec.dtype .Int64
+    LeanTest.assertEqual generated.2.toTensor.actualSpec.dtype .Int64
 
 @[test] def testGemma4MediaIndexedPatchGrid : IO Unit := IO.FS.withTempDir fun dir => do
   let path := dir / "pixels.png"
@@ -265,7 +265,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
 
 @[test] def testGemma4VisionResidualIsFloat32 : IO Unit := do
   let vision := (multimodalModel .BFloat16).vision_tower
-  let features := vision.forward vlCfg (weight #[4, 4, 12] 0.1)
+  let features := vision.forward vlCfg (weight #[4, 4, 12] 0.1) (by decide)
   LeanTest.assertEqual features.actualSpec.dtype .Float32
   LeanTest.assertEqual vision.patch_embedder.input_proj.weight.actualSpec.dtype .BFloat16
   LeanTest.assertTrue ((← features.toFloatArray).all Float.isFinite)

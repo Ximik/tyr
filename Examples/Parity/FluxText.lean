@@ -36,7 +36,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let cfg ← Qwen3.Config.loadFromPretrainedDir s!"{dir}/text_encoder"
   let embedder ← loadQwenFluxEmbedder s!"{dir}/text_encoder" cfg maxSeqLen (device := device)
   let embeddings := embedder.encodeMasked (batch := 1) (seq := maxSeqLen) cfg maxSeqLen
-    (ids.to device) (mask.to device)
+    ((← IO.ofExcept (Indices.ofTensor? ids cfg.vocab_size)).to device) (mask.to device)
   pure {
     json := Json.mkObj [
       ("input_ids", toJson ((Tyr.Tokenizer.toInt64Array ownIds).map (·.toInt))),

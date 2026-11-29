@@ -13,10 +13,11 @@ namespace Examples.Parity.Gemma4
 open Lean Tyr Tyr.Gemma4
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
-  let inputs ← LM.Inputs.parse json device
-  let dtype ← inputs.request.realDType
+  let request : LM.Request ← IO.ofExcept (fromJson? json)
+  let dtype ← request.realDType
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
+  let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let ⟨dtype, model⟩ ← Gemma4ForCausalLM.load weights cfg {} device (some dtype)
   have : DType.RealFloating dtype.val := inferInstance
   let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy

@@ -15,6 +15,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Qwen
 import Tyr.Model.Qwen3.Config
 import Tyr.Lib.Module.Init
+import Tyr.Lib.Inference.Generation
 
 namespace Tyr.Qwen3
 
@@ -22,27 +23,11 @@ variable {device : Device}
 open Tyr
 open Tyr.Module
 
-private def tokenInSetMask {batch : Nat}
-    (tokens : Tensor { device := device, shape := #[batch], dtype := .Int64 })
-    (allow : Array UInt32)
-    : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
-  Id.run do
-    let mut out : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.eqScalar tokens (-1)
-    for tok in allow do
-      let isTok : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.eqScalar tokens (Int64.ofNat tok.toNat)
-      out := Tensor.logicalOr out isTok
-    out
-
-private def eosVectorOnDevice {batch : Nat}
-    (eosTokenIds : Array UInt32)
+private def eosVectorOnDevice {batch vocab : Nat}
+    (eosTokenIds : Array (Fin vocab))
     (device : Device)
-    : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }) :=
-  match eosTokenIds[0]? with
-  | none => none
-  | some eosTok =>
-    let eosCpu : Tensor { device := .CPU, shape := #[batch], dtype := .Int64 } := Tensor.fullInt #[batch] (Int64.ofNat eosTok.toNat)
-    let eosDev : Tensor { device := device, shape := #[batch], dtype := .Int64 } := eosCpu.to device
-    some eosDev
+    : Option (Indices #[batch] vocab device) :=
+  eosTokenIds[0]?.map (Indices.full #[batch] · device)
 
 /-- Causal-LM output container. -/
 structure CausalLMOutput (cfg : Config) (batch seq : Nat) where
@@ -71,7 +56,7 @@ def init (cfg : Config) (tieWordEmbeddings : Bool := true) (device : Device := .
 /-- Token embedding lookup. -/
 def embedTokens {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := .Float32 } :=
   Tensor.embedding inputIds m.model.embed_tokens
 
@@ -98,7 +83,7 @@ def forwardEmbeds {batch seq : Nat}
 /-- Standard forward pass from token IDs. -/
 def forward {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) := none)
     : Tensor { device := device, shape := #[batch, seq, cfg.vocab_size], dtype := .Float32 } :=
   m.forwardEmbeds (m.embedTokens inputIds) attnMask
@@ -106,7 +91,7 @@ def forward {batch seq : Nat}
 /-- Forward pass that also returns per-layer hidden states. -/
 def forwardWithHiddenStates {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) := none)
     : CausalLMOutput (device := device) cfg batch seq :=
   let (cos, sin) := Tensor.rotaryFreqs seq cfg.half_head_dim cfg.rope_theta device
@@ -185,29 +170,29 @@ private partial def greedyLoopCached {batch maxLen : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
     (cosAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
-    (eosTokenIds : Array UInt32)
-    (eosVector : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }))
+    (eosTokenIds : Array (Fin cfg.vocab_size))
+    (eosVector : Option (Indices #[batch] cfg.vocab_size device))
     (remaining : Nat)
     {curSeq : Nat}
     (caches : Array (LayerKVCache (device := device) cfg batch maxLen curSeq))
     (lastLogits : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := .Float32 })
     (finished : Option (Tensor { device := device, shape := #[batch], dtype := .Bool }))
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
+    (curIds : Indices #[batch, curSeq] cfg.vocab_size device)
     (hfit : curSeq + remaining ≤ maxLen)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
   let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using cfg.vocabPos)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.toTensor.reshape #[batch]
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
+  let nextTokRaw : Indices #[batch] cfg.vocab_size device := indices.reshape #[batch]
+  let nextTok : Indices #[batch] cfg.vocab_size device :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
       let activeMask : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.logicalNot doneMask
-      Tensor.whereSelect activeMask nextTokRaw eosTok
+      Indices.whereSelect activeMask nextTokRaw eosTok
     | _, _ => nextTokRaw
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.vocab_size device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.vocab_size device := Indices.cat curIds nextCol 1
 
   match eosVector with
   | none =>
@@ -215,7 +200,7 @@ private partial def greedyLoopCached {batch maxLen : Nat}
     let (nextLogits, caches') ← decodeStepFromEmbedWithCache m cosAll sinAll nextEmb caches (by omega)
     greedyLoopCached m cosAll sinAll eosTokenIds none (remaining - 1) caches' nextLogits none appended (by omega)
   | some _ =>
-    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := tokenInSetMask nextTok eosTokenIds
+    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := Inference.tokenInSet nextTok eosTokenIds
     let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
       match finished with
       | some doneMask => Tensor.logicalOr doneMask reachedEos
@@ -230,13 +215,13 @@ private partial def greedyLoopCached {batch maxLen : Nat}
 
 private partial def greedyLoopUncached {batch : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (eosTokenIds : Array UInt32)
-    (eosVector : Option (Tensor { device := device, shape := #[batch], dtype := .Int64 }))
+    (eosTokenIds : Array (Fin cfg.vocab_size))
+    (eosVector : Option (Indices #[batch] cfg.vocab_size device))
     (remaining : Nat)
     (finished : Option (Tensor { device := device, shape := #[batch], dtype := .Bool }))
     {curSeq : Nat}
-    (curIds : Tensor { device := device, shape := #[batch, curSeq], dtype := .Int64 })
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    (curIds : Indices #[batch, curSeq] cfg.vocab_size device)
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   if remaining == 0 then
     return ⟨curSeq, curIds⟩
   let ⟨hSeq⟩ ← if h : 0 < curSeq then pure (PLift.up h) else
@@ -248,21 +233,21 @@ private partial def greedyLoopUncached {batch : Nat}
     Tensor.reshape (Tensor.slice logits 1 lastPos 1) #[batch, 1, cfg.vocab_size]
   let last2 : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := .Float32 } := Tensor.reshape last3 #[batch, cfg.vocab_size]
   let indices := Tensor.argmax last2 1 (_nonempty := by simpa using cfg.vocabPos)
-  let nextTokRaw : Tensor { device := device, shape := #[batch], dtype := .Int64 } := indices.toTensor.reshape #[batch]
-  let nextTok : Tensor { device := device, shape := #[batch], dtype := .Int64 } :=
+  let nextTokRaw : Indices #[batch] cfg.vocab_size device := indices.reshape #[batch]
+  let nextTok : Indices #[batch] cfg.vocab_size device :=
     match eosVector, finished with
     | some eosTok, some doneMask =>
       let activeMask : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.logicalNot doneMask
-      Tensor.whereSelect activeMask nextTokRaw eosTok
+      Indices.whereSelect activeMask nextTokRaw eosTok
     | _, _ => nextTokRaw
-  let nextCol : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.reshape nextTok #[batch, 1]
-  let appended : Tensor { device := device, shape := #[batch, curSeq + 1], dtype := .Int64 } := Tensor.cat curIds nextCol 1
+  let nextCol : Indices #[batch, 1] cfg.vocab_size device := nextTok.reshape #[batch, 1]
+  let appended : Indices #[batch, curSeq + 1] cfg.vocab_size device := Indices.cat curIds nextCol 1
 
   match eosVector with
   | none =>
     greedyLoopUncached m eosTokenIds none (remaining - 1) none appended
   | some _ =>
-    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := tokenInSetMask nextTok eosTokenIds
+    let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := Inference.tokenInSet nextTok eosTokenIds
     let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
       match finished with
       | some doneMask => Tensor.logicalOr doneMask reachedEos
@@ -276,10 +261,10 @@ private partial def greedyLoopUncached {batch : Nat}
 /-- Greedy generation with static per-layer KV caches. -/
 def generateGreedy {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generateGreedy requires non-empty prompt sequence"
   if maxNewTokens == 0 then
@@ -288,6 +273,7 @@ def generateGreedy {batch seq : Nat}
   let inputsEmbeds := m.embedTokens inputIds
   let cacheDevice := inputsEmbeds.device
   let cacheMaxLen : Nat := seq + maxNewTokens
+  let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.vocab_size)
   let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds cacheDevice
   let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.half_head_dim cfg.rope_theta cacheDevice
   let caches0 := initLayerKVCaches m cacheMaxLen cacheDevice (h := Nat.lt_of_lt_of_le hSeq (Nat.le_add_right _ _))
@@ -301,7 +287,7 @@ private partial def forcedLoopCached {batch maxLen steps : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
     (cosAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     (fed : Nat)
     {curSeq : Nat}
     (caches : Array (LayerKVCache (device := device) cfg batch maxLen curSeq))
@@ -311,7 +297,7 @@ private partial def forcedLoopCached {batch maxLen steps : Nat}
     : IO (Array (Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := .Float32 })) := do
   let acc := acc.push (lastLogits.reshape #[batch, 1, cfg.vocab_size])
   if h : fed + 1 < steps then
-    let tok : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := Tensor.slice forced 1 fed 1
+    let tok : Indices #[batch, 1] cfg.vocab_size device := forced.slice 1 fed 1
     let (logits, caches') ← decodeStepFromEmbedWithCache m cosAll sinAll (m.embedTokens tok) caches (by omega)
     forcedLoopCached m cosAll sinAll forced (fed + 1) caches' logits acc (by omega)
   else
@@ -322,8 +308,8 @@ tokens fed one at a time through static per-layer KV caches. Position `i` of the
 result scores the choice of `forced[:, i]`. -/
 def forcedLogits {batch seq steps : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := .Float32 }) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
@@ -344,15 +330,16 @@ def forcedLogits {batch seq steps : Nat}
 /-- Reference greedy generation by full re-forward on each decode step. -/
 def generateGreedyUncached {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := #[])
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   if seq == 0 then
     throw <| IO.userError "generateGreedy requires non-empty prompt sequence"
   if maxNewTokens == 0 then
     return ⟨seq, inputIds⟩
-  let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds inputIds.device
+  let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.vocab_size)
+  let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds device
   greedyLoopUncached m eosTokenIds eosVector maxNewTokens none inputIds
 
 end Qwen3ForCausalLM

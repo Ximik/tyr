@@ -13,6 +13,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Qwen35.Model
 import Tyr.Model.Qwen35.VLConfig
 import Tyr.Lib.Module.Init
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Qwen35
 
@@ -333,8 +334,11 @@ private def interpolatedPositions (cfg : VisionConfig)
     let ((c0, c1), (wc0, wc1)) := axisTaps col w side
     #[(r0 * side + c0, wr0 * wc0), (r0 * side + c1, wr0 * wc1), (r1 * side + c0, wr1 * wc0), (r1 * side + c1, wr1 * wc1)]
   let term (k : Nat) : IO (Tensor { device := device, shape := #[h * w, cfg.hidden_size], dtype := dtype }) := do
-    let index : Tensor { device := device, shape := #[h * w], dtype := .Int64 } :=
-      (← IO.ofExcept (Tensor.fromInt64ArrayAs? (taps.map fun t => (t[k]!.1 : Nat).toInt64) #[h * w])).to device
+    let positions := taps.map fun t => t[k]!.1
+    let index ← IO.ofExcept (Indices.ofArray? positions cfg.num_position_embeddings)
+    let ⟨hSize⟩ ← if hs : positions.size = h * w then pure (PLift.up hs) else
+      throw <| IO.userError s!"{positions.size} interpolation taps for a {h}×{w} grid"
+    let index := (index.reshape #[h * w] (by simp [hSize])).to device
     let weight ← floatTable (taps.map fun t => t[k]!.2) (h * w) 1 device
     let weight : Tensor { device := device, shape := #[h * w, cfg.hidden_size], dtype := dtype } :=
       (Tensor.broadcastTo weight #[h * w, cfg.hidden_size]).castDType dtype
@@ -419,15 +423,15 @@ def getVideoFeatures {nPatches : Nat}
   let frames := grids.flatMap fun (t, h, w) => Array.replicate t (h, w)
   pure ⟨frames, _, ← m.visual.forward cfg.vision_config pixelValuesVideos frames⟩
 
-private def scatterFeaturesIntoToken {batch seq hidden featTokens featDim : Nat} {featureDType : DType}
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+private def scatterFeaturesIntoToken {batch seq hidden featTokens featDim vocab : Nat} {featureDType : DType}
+    (inputIds : Indices #[batch, seq] vocab device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype })
     (tokenId : UInt32)
     (features : Tensor { device := device, shape := #[featTokens, featDim], dtype := featureDType })
     (_hDim : featDim = hidden)
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
 
-  let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds (Int64.ofNat tokenId.toNat)
+  let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds.toTensor (Int64.ofNat tokenId.toNat)
   let nTokens ← countMask2d tokenMask2d
   if nTokens != featTokens then
     throw <| IO.userError
@@ -444,7 +448,7 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens featDim : Nat}
 def forwardText {batch seq : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
     : Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype } :=
   m.language_model.forward cfg.text_config inputIds attnMask
@@ -521,21 +525,21 @@ private def mropeTables (cfg : Config) (positions : Array (Nat × Nat × Nat)) (
     `none` (plain RoPE) without them. A prompt with them must be a single row. -/
 private def rotaryFor {batch seq : Nat}
     (cfg : VLConfig)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (images videos : Option (VisualFeatures (device := device) cfg visionDType)) (rows : Nat)
     : IO (Option (Qwen35ForCausalLM.RotaryTables (device := device) cfg.text_config rows)) := do
   if images.isNone && videos.isNone then return none
   unless batch == 1 do
     throw <| IO.userError s!"multimodal positions need a single prompt, got a batch of {batch}"
-  let ids := (← Tensor.toUInt64Array inputIds).map (·.toNat)
+  let ids := (← inputIds.toFinArray).map (·.val)
   let (positions, delta) ← IO.ofExcept <|
     ropeIndex cfg ids ((images.map (·.frames)).getD #[]) ((videos.map (·.frames)).getD #[])
-  some <$> mropeTables cfg.text_config positions delta rows inputIds.device
+  some <$> mropeTables cfg.text_config positions delta rows device
 
 private def buildInputEmbedsWithFeatures {batch seq : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (images videos : Option (VisualFeatures (device := device) cfg visionDType))
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.hidden_size], dtype := dtype }) := do
   let embeds0 : Tensor { device := device, shape := #[batch, seq, cfg.text_config.hidden_size], dtype := dtype } :=
@@ -556,7 +560,7 @@ private def buildInputEmbedsWithFeatures {batch seq : Nat}
 def forwardWithFeatures {batch seq : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype }) := do
@@ -568,7 +572,7 @@ def forwardWithFeatures {batch seq : Nat}
 def forwardWithImagePatches {batch seq nPatches : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (pixelValues : Tensor { device := device, shape := #[nPatches, VisionConfig.patchDim cfg.vision_config], dtype := visionDType })
     (grids : Array (Nat × Nat))
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
@@ -579,12 +583,12 @@ def forwardWithImagePatches {batch seq nPatches : Nat}
 def generate {batch seq : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.text_config.vocab_size device)) := do
   let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
   m.language_model.generateFromEmbeds cfg.text_config inputIds inputsEmbeds maxNewTokens strategy eosTokenIds
     (← rotaryFor cfg inputIds images videos (seq + maxNewTokens))
@@ -594,8 +598,8 @@ def generate {batch seq : Nat}
 def forcedLogits {batch seq steps : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
     (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
   let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
@@ -606,13 +610,13 @@ def forcedLogits {batch seq steps : Nat}
 def generateStream {batch seq : Nat}
     (cfg : VLConfig)
     (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (onStep : StreamCallback (device := device) batch)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (onStep : StreamCallback (device := device) batch cfg.text_config.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.text_config.vocab_size device)) := do
   let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
   m.language_model.generateFromEmbedsStream cfg.text_config inputIds inputsEmbeds onStep maxNewTokens strategy
     eosTokenIds (← rotaryFor cfg inputIds images videos (seq + maxNewTokens))

@@ -15,6 +15,7 @@ import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Model.Gemma4.Model
 import Tyr.Model.Gemma4.VLConfig
+import Tyr.Core.Typed.Indices
 
 namespace Tyr.Gemma4
 
@@ -62,11 +63,10 @@ private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, sha
   pure (counts.foldl (· + ·.toNat) 0)
 
 private def positionIds (patchRows patchCols : Nat) :
-    Tensor { device := .CPU, shape := #[patchRows * patchCols], dtype := .Int64 } × Tensor { device := .CPU, shape := #[patchRows * patchCols], dtype := .Int64 } :=
-  let xIds : Array Int64 := Array.ofFn (n := patchRows * patchCols) fun i => (i.val % patchCols).toUInt64.toInt64
-  let yIds : Array Int64 := Array.ofFn (n := patchRows * patchCols) fun i => (i.val / patchCols).toUInt64.toInt64
-  ( Tensor.fromInt64ArrayShaped xIds #[patchRows * patchCols] (by simp [xIds])
-  , Tensor.fromInt64ArrayShaped yIds #[patchRows * patchCols] (by simp [yIds]) )
+    Indices #[patchRows * patchCols] patchCols .CPU × Indices #[patchRows * patchCols] patchRows .CPU :=
+  ( Indices.ofFn fun i => ⟨i.val % patchCols, Nat.mod_lt _ (Nat.pos_of_ne_zero fun h => by
+        have := i.isLt; simp [h] at this)⟩
+  , Indices.ofFn fun i => ⟨i.val / patchCols, Nat.div_lt_of_lt_mul (lt_of_lt_of_eq i.isLt (Nat.mul_comm _ _))⟩ )
 
 private def apply2dRotaryEmb {nHead quarter : Nat}
     (patchRows patchCols : Nat)
@@ -79,8 +79,8 @@ private def apply2dRotaryEmb {nHead quarter : Nat}
   let (xIdsCpu, yIdsCpu) := positionIds patchRows patchCols
   let (xCosTable, xSinTable) := Tensor.rotaryFreqs patchCols quarter ropeTheta x.device
   let (yCosTable, ySinTable) := Tensor.rotaryFreqs patchRows quarter ropeTheta x.device
-  let xIds : Tensor { device := device, shape := #[tokens], dtype := .Int64 } := xIdsCpu.to x.device
-  let yIds : Tensor { device := device, shape := #[tokens], dtype := .Int64 } := yIdsCpu.to x.device
+  let xIds := xIdsCpu.to device
+  let yIds := yIdsCpu.to device
   let xCos : Tensor { device := device, shape := #[tokens, quarter], dtype := .Float32 } := Tensor.embedding1d xIds xCosTable
   let xSin : Tensor { device := device, shape := #[tokens, quarter], dtype := .Float32 } := Tensor.embedding1d xIds xSinTable
   let yCos : Tensor { device := device, shape := #[tokens, quarter], dtype := .Float32 } := Tensor.embedding1d yIds yCosTable
@@ -90,13 +90,23 @@ private def apply2dRotaryEmb {nHead quarter : Nat}
   have hQuarters : 2 * quarter + 2 * quarter = 4 * quarter := by omega
   (Tensor.cat xRot yRot 3).reshape #[1, tokens, nHead, 4 * quarter] (by simp [hQuarters])
 
-private def replaceTokenId {batch seq : Nat}
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (fromId toId : UInt32)
-    : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } :=
-  let mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds (Int64.ofNat fromId.toNat)
-  let repl : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } := (Tensor.fullInt #[batch, seq] (Int64.ofNat toId.toNat)).to inputIds.device
-  Tensor.whereSelect mask repl inputIds
+private def replaceTokenId {batch seq vocab : Nat}
+    (inputIds : Indices #[batch, seq] vocab device)
+    (fromId toId : Fin vocab)
+    : Indices #[batch, seq] vocab device :=
+  Indices.whereSelect (inputIds.eq fromId) (Indices.full #[batch, seq] toId device) inputIds
+
+private theorem padBound {pad : Option UInt32} {vocab : Nat}
+    (h : pad.all (·.toNat < vocab) = true) (hp : pad.isSome = true) : (pad.get hp).toNat < vocab := by
+  cases pad with
+  | none => cases hp
+  | some p => simpa using h
+
+private def padIndex (cfg : VLConfig) : Fin cfg.text_config.vocab_size :=
+  ⟨_, padBound cfg.text_config.tokenIdsInVocab.1 cfg.padPresent⟩
+
+private def imageIndex (cfg : VLConfig) : Fin cfg.text_config.vocab_size :=
+  ⟨cfg.image_token_id.toNat, cfg.tokenIdsInVocab.2.1⟩
 
 /-- Optional clipped linear used by small Gemma 4 vision towers. -/
 structure Gemma4VisionLinear (outDim inDim : Nat) (dtype : DType := .Float32) where
@@ -130,6 +140,7 @@ def forward {patchRows patchCols : Nat}
     (cfg : VLConfig)
     (m : Gemma4VisionPatchEmbedder (dtype := dtype) (device := device) cfg)
     (patchGrid : Tensor { device := device, shape := #[patchRows, patchCols, VisionConfig.patchDim cfg.vision_config], dtype := inputDType })
+    (hGrid : patchRows ≤ cfg.vision_config.position_embedding_size ∧ patchCols ≤ cfg.vision_config.position_embedding_size)
     : Tensor { device := device, shape := #[patchRows * patchCols, cfg.vision_config.hidden_size], dtype := .Float32 } :=
   let tokens := patchRows * patchCols
   let flat : Tensor { device := device, shape := #[tokens, VisionConfig.patchDim cfg.vision_config], dtype := inputDType } :=
@@ -143,8 +154,8 @@ def forward {patchRows patchCols : Nat}
     Tensor.reshape (Tensor.slice m.position_embedding_table 0 1 1)
       #[cfg.vision_config.position_embedding_size, cfg.vision_config.hidden_size]
   let (xIdsCpu, yIdsCpu) := positionIds patchRows patchCols
-  let xIds : Tensor { device := device, shape := #[tokens], dtype := .Int64 } := xIdsCpu.to hidden.device
-  let yIds : Tensor { device := device, shape := #[tokens], dtype := .Int64 } := yIdsCpu.to hidden.device
+  let xIds := (xIdsCpu.to device).widen hGrid.2
+  let yIds := (yIdsCpu.to device).widen hGrid.1
   let xPos : Tensor { device := device, shape := #[tokens, cfg.vision_config.hidden_size], dtype := .Float32 } := Tensor.embedding1d xIds xTable
   let yPos : Tensor { device := device, shape := #[tokens, cfg.vision_config.hidden_size], dtype := .Float32 } := Tensor.embedding1d yIds yTable
   Tensor.add (Tensor.add (Tensor.toFloat32 hidden) xPos) yPos
@@ -276,10 +287,11 @@ def forward {patchRows patchCols : Nat}
     (cfg : VLConfig)
     (m : Gemma4VisionModel (dtype := dtype) (device := device) cfg)
     (patchGrid : Tensor { device := device, shape := #[patchRows, patchCols, VisionConfig.patchDim cfg.vision_config], dtype := inputDType })
+    (hGrid : patchRows ≤ cfg.vision_config.position_embedding_size ∧ patchCols ≤ cfg.vision_config.position_embedding_size)
     : Tensor { device := device, shape := #[(patchRows / cfg.vision_config.pooling_kernel_size) * (patchCols / cfg.vision_config.pooling_kernel_size),
         cfg.vision_config.hidden_size], dtype := .Float32 } :=
   Id.run do
-    let mut hidden := m.patch_embedder.forward cfg patchGrid
+    let mut hidden := m.patch_embedder.forward cfg patchGrid hGrid
     for blk in m.blocks do
       hidden := blk.forward (patchRows := patchRows) (patchCols := patchCols) cfg.vision_config hidden
     let pooled := poolFeatures cfg hidden
@@ -321,13 +333,24 @@ structure Gemma4ForConditionalGeneration (cfg : VLConfig) (dtype : DType := .Flo
 
 namespace Gemma4ForConditionalGeneration
 
+/-- Whether a patch grid fits the vision position table. -/
+def gridFits (cfg : VLConfig) (patchRows patchCols : Nat) :
+    IO (PLift (patchRows ≤ cfg.vision_config.position_embedding_size ∧ patchCols ≤ cfg.vision_config.position_embedding_size)) :=
+  if h : patchRows ≤ cfg.vision_config.position_embedding_size ∧ patchCols ≤ cfg.vision_config.position_embedding_size then
+    pure (PLift.up h)
+  else
+    throw <| IO.userError
+      s!"Gemma4 patch grid {patchRows}×{patchCols} exceeds the {cfg.vision_config.position_embedding_size} vision positions"
+
 def getImageFeatures {patchRows patchCols : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
     (patchGrid : Tensor { device := device, shape := #[patchRows, patchCols, VisionConfig.patchDim cfg.vision_config], dtype := inputDType })
+    (hGrid : patchRows ≤ cfg.vision_config.position_embedding_size ∧ patchCols ≤ cfg.vision_config.position_embedding_size := by
+      constructor <;> first | exact of_decide_eq_true rfl | omega)
     : Tensor { device := device, shape := #[(patchRows / cfg.vision_config.pooling_kernel_size) * (patchCols / cfg.vision_config.pooling_kernel_size),
         cfg.text_config.hidden_size], dtype := projectorDType } :=
-  let visionFeatures := m.vision_tower.forward cfg patchGrid
+  let visionFeatures := m.vision_tower.forward cfg patchGrid hGrid
   m.embed_vision.forward cfg visionFeatures
 
 def getImageFeaturesMany
@@ -340,7 +363,8 @@ def getImageFeaturesMany
     match img with
     | ⟨patchRows, ⟨patchCols, patchGrid⟩⟩ =>
       let nTok := (patchRows / cfg.vision_config.pooling_kernel_size) * (patchCols / cfg.vision_config.pooling_kernel_size)
-      let feats : Tensor { device := device, shape := #[nTok, cfg.text_config.hidden_size], dtype := projectorDType } := getImageFeatures cfg m patchGrid
+      let ⟨hGrid⟩ ← gridFits cfg patchRows patchCols
+      let feats : Tensor { device := device, shape := #[nTok, cfg.text_config.hidden_size], dtype := projectorDType } := getImageFeatures cfg m patchGrid hGrid
       acc? :=
         match acc? with
         | none =>
@@ -360,13 +384,13 @@ def repeatFeaturesForBatch {batch tokens : Nat}
       #[batch, tokens, cfg.text_config.hidden_size]
     return ⟨batch * tokens, repeated.reshape #[batch * tokens, cfg.text_config.hidden_size]⟩
 
-private def scatterFeaturesIntoToken {batch seq hidden featTokens : Nat}
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+private def scatterFeaturesIntoToken {batch seq hidden featTokens vocab : Nat}
+    (inputIds : Indices #[batch, seq] vocab device)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype })
-    (tokenId : UInt32)
+    (tokenId : Fin vocab)
     (features : Tensor { device := device, shape := #[featTokens, hidden], dtype := projectorDType })
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
-  let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds (Int64.ofNat tokenId.toNat)
+  let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := inputIds.eq tokenId
   let nTokens ← countMask2d tokenMask2d
   if nTokens != featTokens then
     throw <| IO.userError
@@ -382,11 +406,10 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens : Nat}
 private def buildInputEmbedsWithFeatures {batch seq : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.hidden_size], dtype := dtype } × PerLayerInputs (dtype := dtype) (device := device) cfg batch seq) := do
-  let padId := cfg.text_config.pad_token_id.get cfg.padPresent
-  let llmInputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } := replaceTokenId inputIds cfg.image_token_id padId
+  let llmInputIds : Indices #[batch, seq] cfg.text_config.vocab_size device := replaceTokenId inputIds (imageIndex cfg) (padIndex cfg)
   let llmInputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.text_config.hidden_size], dtype := dtype } :=
     m.language_model.embedTokens cfg.text_config llmInputIds
   let embeds ←
@@ -395,14 +418,14 @@ private def buildInputEmbedsWithFeatures {batch seq : Nat}
       scatterFeaturesIntoToken
         (inputIds := inputIds)
         (inputsEmbeds := llmInputsEmbeds)
-        cfg.image_token_id
+        (imageIndex cfg)
         feats
     | none => pure llmInputsEmbeds
   pure (embeds, Gemma4Model.computePerLayerInputs cfg.text_config m.language_model.model llmInputIds embeds)
 
 private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
     (cfg : VLConfig)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     : IO (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := do
   let padId := cfg.text_config.pad_token_id.get cfg.padPresent
   let slidingWindow := cfg.text_config.sliding_window
@@ -411,8 +434,8 @@ private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
 
   for hb : b in [:batch] do
     let row2 : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } :=
-      Tensor.slice inputIds 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
-    let row1 : Tensor { device := device, shape := #[seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 row2) #[seq]
+      Tensor.slice inputIds.toTensor 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
+    let row1 : Tensor { device := device, shape := #[seq], dtype := .Int64 } := Tensor.reshape row2 #[seq]
     let ids ← Tensor.toUInt64Array row1
     let mut groupIds : Array Int64 := Array.replicate ids.size (-1)
     let mut nextGroup : Int64 := 0
@@ -443,11 +466,11 @@ private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
 
   let slidingMask ← IO.ofExcept (Tensor.fromInt64ArrayAs? slidingFlat #[batch, seq, seq])
   let fullMask ← IO.ofExcept (Tensor.fromInt64ArrayAs? fullFlat #[batch, seq, seq])
-  pure (slidingMask.to inputIds.device, fullMask.to inputIds.device)
+  pure (slidingMask.to device, fullMask.to device)
 
 private def bidirectionalVisionPrefillMasks? {batch seq : Nat}
     (cfg : VLConfig)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     : IO (Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 })) := do
   if cfg.text_config.use_bidirectional_attention == "vision" then
     some <$> buildVisionBidirectionalPrefillMasks cfg inputIds
@@ -457,14 +480,14 @@ private def bidirectionalVisionPrefillMasks? {batch seq : Nat}
 def forwardText {batch seq : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     : Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype } :=
   m.language_model.forward cfg.text_config inputIds
 
 def forwardWithImageFeatures {batch seq featTokens : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (imageFeatures : Tensor { device := device, shape := #[featTokens, cfg.text_config.hidden_size], dtype := projectorDType })
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype }) := do
   let support ← dtype.acquireConstantSupport device
@@ -492,12 +515,12 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
 def generate {batch seq : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.text_config.vocab_size device)) := do
   let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
   let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
   m.language_model.generateFromEmbedsWithPerLayerInputs
@@ -515,8 +538,8 @@ def generate {batch seq : Nat}
 def forcedLogits {batch seq steps : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (forced : Tensor { device := device, shape := #[batch, steps], dtype := .Int64 })
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
     (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
   let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
@@ -527,13 +550,13 @@ def forcedLogits {batch seq steps : Nat}
 def generateStream {batch seq : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
-    (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (onStep : StreamCallback (device := device) batch)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (onStep : StreamCallback (device := device) batch cfg.text_config.vocab_size)
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
     (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
-    : IO (Sigma (fun outSeq => Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })) := do
+    : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.text_config.vocab_size device)) := do
   let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
   let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
   m.language_model.generateFromEmbedsStreamWithPerLayerInputs

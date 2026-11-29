@@ -68,8 +68,8 @@ structure RunStats where
   deriving Repr
 
 /-- Random character-token stream in Shakespeare-sized vocab (65) by default. -/
-def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens]) := do
-  Tensor.randint 0 cfg.modelConfig.vocab_size.toInt64 #[cfg.streamTokens]
+def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens] cfg.modelConfig.vocab_size) := do
+  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens]
 
 private def validateConfig (cfg : PrototypeConfig) : IO Unit := do
   let needed := cfg.trainConfig.batchSize * (cfg.trainConfig.blockSize + 1)
@@ -96,7 +96,7 @@ private def runSteps (cfg : PrototypeConfig) (steps : Nat) : IO RunStats := do
   for step in [:steps] do
     let lr := Examples.GPT.Train.getLr cfg.trainConfig step
     if cfg.useGradAccum then
-      let getBatchFn : IO (Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize] × Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize]) :=
+      let getBatchFn : IO (Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize] cfg.modelConfig.vocab_size × Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize] cfg.modelConfig.vocab_size) :=
         Examples.GPT.Train.getBatch stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
       let (nextParams, nextOptState, lossVal) ←
         Examples.GPT.Train.trainStepWithAccum cfg.trainConfig params optState getBatchFn lr

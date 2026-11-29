@@ -25,7 +25,7 @@ open TensorStruct
 structure Config where
   seq_len : Nat := 256         -- sequence length for generation
   vocab_size : Nat := 128      -- ASCII vocab (0-127), where 0 = [MASK]
-  mask_token_id : UInt64 := 0     -- NUL character as mask token
+  mask_token_id : Fin vocab_size := by exact ⟨0, by decide⟩     -- NUL character as mask token
   n_layer : Nat := 4           -- transformer blocks (smaller for testing)
   n_head : Nat := 4            -- attention heads
   half_head_dim : Nat := 32    -- half the per-head dimension (smaller for testing)
@@ -66,8 +66,8 @@ structure DiffusionParams (cfg : Config) where
 /-- Initialize diffusion model parameters -/
 def DiffusionParams.init (cfg : Config) : IO (DiffusionParams cfg) := do
   if cfg.n_head == 0 || cfg.half_head_dim == 0 || cfg.seq_len == 0 || cfg.diffusion_steps == 0 ||
-      cfg.context_len > cfg.seq_len || cfg.mask_token_id.toNat >= cfg.vocab_size then
-    throw <| IO.userError "Invalid diffusion dimensions, rotary head width, context, or mask token"
+      cfg.context_len > cfg.seq_len then
+    throw <| IO.userError "Invalid diffusion dimensions, rotary head width or context"
   let scale := 1.0 / Float.sqrt cfg.n_embd.toFloat
 
   -- Token and time embeddings
@@ -153,8 +153,8 @@ def blockForward {batch seq n_head half : Nat}
 /-- Full diffusion model forward pass -/
 def forward {cfg : Config} {batch seq : Nat}
     (params : DiffusionParams cfg)
-    (x_t : Tokens #[batch, seq])              -- Noisy tokens (with masks)
-    (t : Tokens #[batch])                     -- Timestep indices
+    (x_t : Tokens #[batch, seq] cfg.vocab_size)   -- Noisy tokens (with masks)
+    (t : Tokens #[batch] cfg.diffusion_steps)     -- Timestep indices
     (rotaryCache : RotaryCache seq cfg.half_head_dim)
     : Activation #[batch, seq, cfg.vocab_size] :=
   -- Token embedding
@@ -178,15 +178,15 @@ def forward {cfg : Config} {batch seq : Nat}
   Tensor.linear3d x params.output_head
 
 /-- Helper to get mask of positions that are still masked -/
-def getMaskedPositions' {batch seq : Nat}
-    (x : Tokens #[batch, seq])
-    (mask_token_id : UInt64)
+def getMaskedPositions' {batch seq vocab : Nat}
+    (x : Tokens #[batch, seq] vocab)
+    (mask_token_id : Fin vocab)
     : Mask #[batch, seq] :=
-  Tensor.eqScalar x mask_token_id.toInt64
+  x.eq mask_token_id
 
-private def samplingMask {batch seq : Nat} (x : Tokens #[batch, seq])
-    (maskToken : UInt64) (protectedPrefix : Nat) : Mask #[batch, seq] :=
-  let protectedMask := ((Tensor.arange seq).to x.device).ltScalar protectedPrefix.toFloat
+private def samplingMask {batch seq vocab : Nat} (x : Tokens #[batch, seq] vocab)
+    (maskToken : Fin vocab) (protectedPrefix : Nat) : Mask #[batch, seq] :=
+  let protectedMask := (Tensor.arange seq).ltScalar protectedPrefix.toFloat
     |>.reshape #[1, seq] |>.broadcastTo #[batch, seq]
   Tensor.logicalAnd (getMaskedPositions' x maskToken) protectedMask.logicalNot
 
@@ -204,12 +204,12 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     (confidenceThreshold : Float := 0.5)
     (temperature : Float := 1.0)
     (maxSteps : Nat := 256)
-    (contextTokens : Option (Tokens #[batch, cfg.context_len]) := none)
-    : IO (Tokens #[batch, cfg.seq_len]) := do
+    (contextTokens : Option (Tokens #[batch, cfg.context_len] cfg.vocab_size) := none)
+    : IO (Tokens #[batch, cfg.seq_len] cfg.vocab_size) := do
   validateSampling batch temperature
   have hCtx := cfg.contextFits
   -- Start with all mask tokens
-  let mut x := Tensor.fullInt #[batch, cfg.seq_len] cfg.mask_token_id.toInt64
+  let mut x := Indices.full #[batch, cfg.seq_len] cfg.mask_token_id
 
   -- If context tokens provided, set them in first context_len positions
   if let some ctx := contextTokens then
@@ -218,11 +218,11 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     let contextMask := Tensor.ltScalar positions cfg.context_len.toFloat
     let contextMaskBatch := Tensor.broadcastTo (Tensor.unsqueeze contextMask 0) #[batch, cfg.seq_len]
     -- Pad ctx to full seq_len with mask tokens
-    let padding := Tensor.fullInt #[batch, cfg.seq_len - cfg.context_len] cfg.mask_token_id.toInt64
-    let ctxPadded := (Tensor.cat ctx padding 1).reshape #[batch, cfg.seq_len]
+    let padding := Indices.full #[batch, cfg.seq_len - cfg.context_len] cfg.mask_token_id
+    let ctxPadded := (Indices.cat ctx padding 1).reshape #[batch, cfg.seq_len]
       (by simp [Nat.add_sub_cancel' hCtx])
     -- Blend: context positions get ctx, rest stays masked
-    x := Tensor.whereSelect contextMaskBatch ctxPadded x
+    x := Indices.whereSelect contextMaskBatch ctxPadded x
 
   -- Track which positions are still masked
   let mut maskedPositions := samplingMask x cfg.mask_token_id (if contextTokens.isSome then cfg.context_len else 0)
@@ -238,8 +238,8 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     -- Create timestep tensor: start at T-1 (fully masked) and decrease toward 0
     -- During training: t=T-1 means high masking, t=0 means low masking
     -- During sampling: we start fully masked, so use t=T-1 and decrease
-    let tVal := (cfg.diffusion_steps - 1 - step).max 0
-    let t := Tensor.fullInt #[batch] tVal.toInt64
+    let tVal := cfg.diffusion_steps - 1 - step
+    let t := Indices.full #[batch] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
 
     -- Predict tokens
     let logits := forward params x t rotaryCache
@@ -254,7 +254,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     if h : step < 3 ∧ 0 < batch * cfg.seq_len then
       -- Debug: show first few predicted tokens and their confidences
       let conf0 := (confidences.reshape #[batch * cfg.seq_len]).slice 0 0 1 |>.reshape #[]
-      let tok0 := (predictedTokens.reshape #[batch * cfg.seq_len]).slice 0 0 1 |>.reshape #[]
+      let tok0 := (predictedTokens.toTensor.reshape #[batch * cfg.seq_len]).slice 0 0 1 |>.reshape #[]
       IO.println s!"  step {step}: conf[0]={Tensor.item conf0}, tok[0]={Tensor.itemInt tok0}"
 
     -- Select positions above threshold AND still masked
@@ -278,8 +278,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
       pure (Tensor.logicalAnd (Tensor.lt (Tensor.zeros #[batch, cfg.seq_len]) scattered) maskedPositions)
 
     -- Update x where selectMask is true
-    let predictedLong := predictedTokens
-    x := Tensor.whereSelect selectMask predictedLong x
+    x := Indices.whereSelect selectMask predictedTokens x
 
     -- Update masked positions
     maskedPositions := samplingMask x cfg.mask_token_id (if contextTokens.isSome then cfg.context_len else 0)
@@ -295,24 +294,24 @@ def sampleTopK {cfg : Config} {batch : Nat}
     (k : Nat)
     (temperature : Float := 1.0)
     (maxSteps : Nat := 256)
-    (contextTokens : Option (Tokens #[batch, cfg.context_len]) := none)
-    : IO (Tokens #[batch, cfg.seq_len]) := do
+    (contextTokens : Option (Tokens #[batch, cfg.context_len] cfg.vocab_size) := none)
+    : IO (Tokens #[batch, cfg.seq_len] cfg.vocab_size) := do
   validateSampling batch temperature
   have hCtx := cfg.contextFits
   let ⟨hk⟩ ← if h : 0 < k ∧ k ≤ cfg.seq_len then pure (PLift.up h) else
     throw <| IO.userError "Diffusion top-k must lie between 1 and sequence length"
   -- Start with all mask tokens
-  let mut x := Tensor.fullInt #[batch, cfg.seq_len] cfg.mask_token_id.toInt64
+  let mut x := Indices.full #[batch, cfg.seq_len] cfg.mask_token_id
 
   -- If context tokens provided, set them in first context_len positions
   if let some ctx := contextTokens then
     let positions := Tensor.arange cfg.seq_len
     let contextMask := Tensor.ltScalar positions cfg.context_len.toFloat
     let contextMaskBatch := Tensor.broadcastTo (Tensor.unsqueeze contextMask 0) #[batch, cfg.seq_len]
-    let padding := Tensor.fullInt #[batch, cfg.seq_len - cfg.context_len] cfg.mask_token_id.toInt64
-    let ctxPadded := (Tensor.cat ctx padding 1).reshape #[batch, cfg.seq_len]
+    let padding := Indices.full #[batch, cfg.seq_len - cfg.context_len] cfg.mask_token_id
+    let ctxPadded := (Indices.cat ctx padding 1).reshape #[batch, cfg.seq_len]
       (by simp [Nat.add_sub_cancel' hCtx])
-    x := Tensor.whereSelect contextMaskBatch ctxPadded x
+    x := Indices.whereSelect contextMaskBatch ctxPadded x
 
   -- Track which positions are still masked
   let mut maskedPositions := samplingMask x cfg.mask_token_id (if contextTokens.isSome then cfg.context_len else 0)
@@ -323,8 +322,8 @@ def sampleTopK {cfg : Config} {batch : Nat}
       break
 
     -- Create timestep tensor: start at T-1 (fully masked) and decrease toward 0
-    let tVal := (cfg.diffusion_steps - 1 - step).max 0
-    let t := Tensor.fullInt #[batch] tVal.toInt64
+    let tVal := cfg.diffusion_steps - 1 - step
+    let t := Indices.full #[batch] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
 
     -- Predict tokens
     let logits := forward params x t rotaryCache
@@ -354,8 +353,7 @@ def sampleTopK {cfg : Config} {batch : Nat}
     let finalMask := Tensor.logicalAnd selectMaskBool maskedPositions
 
     -- Update x
-    let predictedLong := predictedTokens
-    x := Tensor.whereSelect finalMask predictedLong x
+    x := Indices.whereSelect finalMask predictedTokens x
 
     -- Update masked positions
     maskedPositions := samplingMask x cfg.mask_token_id (if contextTokens.isSome then cfg.context_len else 0)
