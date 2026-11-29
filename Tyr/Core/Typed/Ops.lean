@@ -119,7 +119,7 @@ def rowNorms {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
 
 def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩)
-    (_rows : 0 < m := by first | exact of_decide_eq_true rfl | omega) : Float :=
+    (_rows : 0 < m := by first | exact of_decide_eq_true rfl | omega | exact Nat.pos_of_ne_zero (NeZero.ne _)) : Float :=
   RawTensor.maxRowNorm! t.raw
 
 /-- Apply dropout while retaining shape, dtype and device. -/
@@ -226,7 +226,8 @@ def diagflat {n : Nat} {d : DType} {dev : Device}
 macro "numel_pos" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | omega
-  | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> omega))
+  | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> omega)
+  | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> (try constructor) <;> exact NeZero.ne _))
 
 /-- Largest singular value of a nonempty floating or complex matrix. -/
 def spectralNorm {m n : Nat} {d : DType} {dev : Device}

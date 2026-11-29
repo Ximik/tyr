@@ -31,32 +31,34 @@ structure Orthogonal (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
   /-- The underlying n×n orthogonal matrix -/
   matrix : Tensor ⟨#[n, n], dtype, device⟩
+  /-- The group acts on a nonempty space. -/
+  nonempty : 0 < n
 
 namespace Orthogonal
 
 /-- Identity element -/
-def identity [DType.ConstantSupported d dev] (n : Nat) : Orthogonal n d dev :=
-  ⟨Tensor.eyeFor d dev⟩
+def identity [DType.ConstantSupported d dev] (n : Nat) (hn : 0 < n := by decide) : Orthogonal n d dev :=
+  ⟨Tensor.eyeFor d dev, hn⟩
 
 /-- Create a random orthogonal matrix via QR decomposition. -/
-def random (n : Nat) : IO (Orthogonal n) := do
+def random (n : Nat) (hn : 0 < n := by decide) : IO (Orthogonal n) := do
   let mat ← Tensor.randn #[n, n]
   let (Q, _R) := Tensor.qrComplete mat
-  return ⟨Q⟩
+  return ⟨Q, hn⟩
 
 /-- Project a matrix to O(n) using QR decomposition.
     The Q factor is orthogonal. -/
-def project (n : Nat) (mat : Tensor ⟨#[n, n], d, dev⟩) : Orthogonal n d dev :=
+def project (n : Nat) (mat : Tensor ⟨#[n, n], d, dev⟩) (hn : 0 < n := by decide) : Orthogonal n d dev :=
   let (Q, _R) := Tensor.qrComplete mat
-  ⟨Q⟩
+  ⟨Q, hn⟩
 
 /-- Transpose (also inverse for orthogonal matrices). -/
 def transpose (Q : Orthogonal n d dev) : Orthogonal n d dev :=
-  ⟨Tensor.transpose2d Q.matrix⟩
+  ⟨Tensor.transpose2d Q.matrix, Q.nonempty⟩
 
 /-- Matrix multiplication (group operation). -/
 def mul (Q R : Orthogonal n d dev) : Orthogonal n d dev :=
-  ⟨Tensor.mm Q.matrix R.matrix⟩
+  ⟨Tensor.mm Q.matrix R.matrix, Q.nonempty⟩
 
 end Orthogonal
 
@@ -145,6 +147,6 @@ instance orthogonalManifold [DType.ConstantSupported d dev] (n : Nat) : Differen
     let newQ := Tensor.mm Q.matrix expS
     -- QR for numerical stability (exp(S) should be orthogonal, but floating point...)
     let (Q', _R) := Tensor.qrComplete newQ
-    ⟨Q'⟩
+    ⟨Q', Q.nonempty⟩
 
 end Tyr.Optim.Manifolds

@@ -12,7 +12,8 @@ open Tyr.Optim.Modular
 structure StepDiagnostics where
   gradientNorm : Float := 0.0
   factorRank : Nat := 0
-  innerConditionEstimate : Float := 0.0
+  /-- `‖inner‖₂ · ‖inner⁻¹‖₂`; `none` for a rank-0 factor, whose inner matrix is empty. -/
+  innerConditionEstimate : Option Float := none
   residualNorm : Float := 0.0
   updateNorm : Float := 0.0
   deriving Repr
@@ -156,7 +157,9 @@ private def finalizePreparedStepWithTreeFactor
     diagnostics := {
       gradientNorm := Float.sqrt (treeDot gradient gradient)
       factorRank := rank
-      innerConditionEstimate := Tensor.spectralNorm inner * Tensor.spectralNorm innerInv
+      innerConditionEstimate :=
+        if h : rank = 0 then none
+        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
       residualNorm := Float.sqrt (treeDot residual residual)
       updateNorm := Float.sqrt (treeDot update update)
       }
@@ -294,7 +297,9 @@ def stepCrossEntropy
       diagnostics := {
         gradientNorm := Float.sqrt (treeDot paramGrad paramGrad)
         factorRank := outDim
-        innerConditionEstimate := Tensor.spectralNorm inner * Tensor.spectralNorm innerInv
+        innerConditionEstimate :=
+        if h : outDim = 0 then none
+        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
         residualNorm := Float.sqrt (treeDot residual residual)
         updateNorm := Float.sqrt (treeDot update update)
       }

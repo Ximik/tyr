@@ -21,9 +21,9 @@ abbrev AmbientVector (n : Nat) (device : Device := .CPU) : Type :=
   Tensor { shape := #[n], dtype := .Float32, device }
 
 /-- Shape-legality constraint for manifold-carrier matrices: at least as many
-    rows as columns (the square case included). A reducible abbrev so `decide`
-    discharges it at concrete call sites. -/
-abbrev MatrixShapeOK (m n : Nat) : Prop := n ≤ m
+    rows as columns (the square case included), and at least one column. A
+    reducible abbrev so `decide` discharges it at concrete call sites. -/
+abbrev MatrixShapeOK (m n : Nat) : Prop := n ≤ m ∧ 0 < n
 
 /-- Matrix-manifold carrier interface for manifold-native linear layers.
 
@@ -55,20 +55,20 @@ instance {M : Nat → Nat → Type} [MatrixManifoldCarrier M device] (m n : Nat)
 instance : MatrixManifoldCarrier (fun m n => Stiefel m n .Float32 device) device where
   ShapeOK := MatrixShapeOK
   decShapeOK _ _ := inferInstance
-  project := fun h x => Stiefel.project _ _ x h
+  project := fun h x => Stiefel.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
-  reAmbient := fun x mat => ⟨mat, x.tall⟩
-  projectLike := fun x mat => Stiefel.project _ _ mat x.tall
+  reAmbient := fun x mat => ⟨mat, x.tall, x.nonempty⟩
+  projectLike := fun x mat => Stiefel.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (StiefelTangent.project x g) lr
 
 instance : MatrixManifoldCarrier (fun m n => Grassmann m n .Float32 device) device where
   ShapeOK := MatrixShapeOK
   decShapeOK _ _ := inferInstance
-  project := fun h x => Grassmann.project _ _ x h
+  project := fun h x => Grassmann.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
-  reAmbient := fun x mat => ⟨mat, x.tall⟩
-  projectLike := fun x mat => Grassmann.project _ _ mat x.tall
+  reAmbient := fun x mat => ⟨mat, x.tall, x.nonempty⟩
+  projectLike := fun x mat => Grassmann.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (GrassmannTangent.project x g) lr
 
@@ -86,12 +86,12 @@ private def asSquare {m n : Nat} (h : m = n) (mat : AmbientMatrix (device := dev
   cast (congrArg (fun k => AmbientMatrix (device := device) k n) h) mat
 
 instance : MatrixManifoldCarrier (fun m n => OrthogonalMatrix m n device) device where
-  ShapeOK m n := m = n
+  ShapeOK m n := m = n ∧ 0 < n
   decShapeOK _ _ := inferInstance
-  project := fun h mat => ⟨h, Orthogonal.project _ (asSquare h mat)⟩
+  project := fun h mat => ⟨h.1, Orthogonal.project _ (asSquare h.1 mat) h.2⟩
   toMatrix := fun x => cast (congrArg (fun k => AmbientMatrix (device := device) k _) x.square.symm) x.matrix
-  reAmbient := fun x mat => ⟨x.square, ⟨asSquare x.square mat⟩⟩
-  projectLike := fun x mat => ⟨x.square, Orthogonal.project _ (asSquare x.square mat)⟩
+  reAmbient := fun x mat => ⟨x.square, ⟨asSquare x.square mat, x.val.nonempty⟩⟩
+  projectLike := fun x mat => ⟨x.square, Orthogonal.project _ (asSquare x.square mat) x.val.nonempty⟩
   dualMapStep := fun x g lr =>
     ⟨x.square, DualMapGeometry.dualMapStep x.val (OrthogonalTangent.fromAmbient x.val (asSquare x.square g)) lr⟩
 
@@ -281,7 +281,7 @@ instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
   }
   fold f init p := TensorStructFor.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
 
-instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) :
+instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim] :
     NormedModule (ManifoldLinear (device := device) M in_dim out_dim) where
   norm lin :=
     let weightNorm := Tensor.spectralNorm (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
