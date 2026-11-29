@@ -34,8 +34,8 @@ def testWoodburySolveMatchesDenseInverse : IO Unit := do
   let factor : MetricFactor 3 5 := { matrix := kMat }
   let mass : DiagonalMass 5 := { diag := diag }
 
-  let woodbury := MetricFactor.solveWoodbury mass factor g
-  let denseInv := Tensor.inv (MetricFactor.denseMetric mass factor)
+  let woodbury ← IO.ofExcept (MetricFactor.solveWoodbury? mass factor g)
+  let denseInv ← IO.ofExcept (Tensor.inv? (MetricFactor.denseMetric mass factor))
   let dense := columnToVector (Tensor.mm denseInv (vectorToColumn g))
 
   LeanTest.assertTrue (Tensor.allclose woodbury dense (rtol := 1e-4) (atol := 1e-5))

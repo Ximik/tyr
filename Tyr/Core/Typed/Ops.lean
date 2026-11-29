@@ -153,10 +153,11 @@ def matrixLog? {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Except String (Tensor ⟨#[n, n], d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.matrixLog? t.raw))
 
-/-- Inverse of a square matrix. Native code reports singular input errors. -/
-def inv {n : Nat} {d : DType} {dev : Device}
-    (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.inv t.raw)
+/-- Inverse of a square matrix. Whether it exists depends on the values, so
+there is no plain variant: a singular matrix is returned as an error. -/
+def inv? {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
+    (t : Tensor ⟨#[n, n], d, dev⟩) : Except String (Tensor ⟨#[n, n], d, dev⟩) := do
+  pure (Tensor.ofRaw! (← RawTensor.inv? t.raw))
 
 /-- Float32 identity matrix on CPU. -/
 def eye (n : Nat) : Tensor ⟨#[n, n], .Float32, .CPU⟩ :=

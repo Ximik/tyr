@@ -91,18 +91,20 @@ def applyRegularized {Params : Type} [TensorStruct Params] [FloatingTensorStruct
     (x : Params) : Params :=
   TensorStruct.add (applyMass mass x) (K.applyTranspose x (K.apply x))
 
-def solveWoodbury {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+/-- Solve the regularized system with the Woodbury identity; fails where the inner
+    matrix cannot be inverted. -/
+def solveWoodbury? {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
     (mass : Params)
     (K : TreeMetricFactor Params rank)
-    (g : Params) : Params :=
+    (g : Params) : Except String Params := do
   let inner := K.woodburyInner mass
-  let innerInv := Tensor.inv inner
+  let innerInv ← Tensor.inv? inner
   let base := applyInvMass mass g
   let correctionArg := K.apply base
   let correctionInner : Tensor { shape := #[rank], dtype := .Float32, device := .CPU } :=
     Tensor.reshape (Tensor.mm innerInv (Tensor.reshape correctionArg #[rank, 1])) #[rank]
   let correction := applyInvMass mass (K.applyTranspose g correctionInner)
-  TensorStruct.sub base correction
+  pure (TensorStruct.sub base correction)
 
 end TreeMetricFactor
 
@@ -146,9 +148,9 @@ private def finalizePreparedStepWithTreeFactor
     (gradient : Params)
     (lr : Float)
     : IO (StepResult (device := device) Params s) := do
-  let update := TreeMetricFactor.solveWoodbury mass factor gradient
+  let update ← IO.ofExcept (TreeMetricFactor.solveWoodbury? mass factor gradient)
   let inner := TreeMetricFactor.woodburyInner mass factor
-  let innerInv := Tensor.inv inner
+  let innerInv ← IO.ofExcept (Tensor.inv? inner)
   let residual := TreeMetricFactor.applyRegularized mass factor update |> fun x => TensorStruct.sub x gradient
   let params' ← Tyr.Optim.apply_updates params (TensorStruct.scale update (-lr))
   pure {
@@ -286,9 +288,9 @@ def stepCrossEntropy
     let gradient ← paramVjpFromPrepared predictionReq paramsReq outputCotangent (outDim != 0)
     let paramGrad := clipScale gradient gradClip
     let factor ← buildTreeFactorFromOutputFactor predictionReq paramsReq outputFactor
-    let update := TreeMetricFactor.solveWoodbury mass factor paramGrad
+    let update ← IO.ofExcept (TreeMetricFactor.solveWoodbury? mass factor paramGrad)
     let inner := TreeMetricFactor.woodburyInner mass factor
-    let innerInv := Tensor.inv inner
+    let innerInv ← IO.ofExcept (Tensor.inv? inner)
     let residual := TreeMetricFactor.applyRegularized mass factor update |> fun x => TensorStruct.sub x paramGrad
     let params' ← Tyr.Optim.apply_updates params (TensorStruct.scale update (-lr))
     pure {

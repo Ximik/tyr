@@ -118,4 +118,9 @@ private def checkSingularValueNorms (dtype : DType) [DType.FloatingOrComplex dty
   checkSingularValueNorms .Complex128
   LeanTest.assertEqual (Tensor.nuclearNorm (Tensor.zeros #[0, 2])) 0
 
+@[test] def testSingularInverseIsAnError : IO Unit := do
+  LeanTest.assertTrue (Tensor.inv? (Tensor.zeros #[2, 2])).toOption.isNone
+  let inverse ← IO.ofExcept (Tensor.inv? ((Tensor.fromFloatArray #[2, 0, 0, 4]).reshape #[2, 2]))
+  LeanTest.assertEqual (← inverse.toFloatArray) #[0.5, 0, 0, 0.25]
+
 end Tests.OperationContracts

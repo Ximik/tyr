@@ -3312,8 +3312,13 @@ lean_object* lean_torch_inv(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
-  auto result = torch::linalg_inv(A);
+  auto [result, info] = torch::linalg_inv_ex(A);
+  TYR_DATA_CHECK((info == 0).all().item<bool>(), "inv: the matrix is singular");
   return giveTensor(result);
+}
+
+lean_object* lean_torch_inv_try(b_lean_obj_arg A_obj) {
+  return tyr::tryCall("inv", [&] { return lean_torch_inv(A_obj); });
 }
 
 // SVD decomposition: A = U @ diag(S) @ V^T

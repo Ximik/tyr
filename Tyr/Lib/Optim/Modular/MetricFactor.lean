@@ -120,19 +120,20 @@ def woodburyInner {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloatin
   let kd := scaleColumns K.matrix D.invDiag
   Tensor.add (Tensor.eyeFor d dev) (Tensor.mm kd (Tensor.transpose2d K.matrix))
 
-/-- Solve `(D + K^T K) x = g` using the Woodbury identity. -/
-def solveWoodbury {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+/-- Solve `(D + K^T K) x = g` using the Woodbury identity; fails where the inner
+    matrix cannot be inverted. -/
+def solveWoodbury? {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     [DType.ConstantSupported d dev]
     (D : DiagonalMass dim d dev)
     (K : MetricFactor rank dim d dev)
-    (g : Tensor ⟨#[dim], d, dev⟩) : Tensor ⟨#[dim], d, dev⟩ :=
+    (g : Tensor ⟨#[dim], d, dev⟩) : Except String (Tensor ⟨#[dim], d, dev⟩) := do
   let inner := woodburyInner D K
-  let innerInv := Tensor.inv inner
+  let innerInv ← Tensor.inv? inner
   let base := D.applyInv g
   let correctionArg := K.apply base
   let correctionInner := columnToVector (Tensor.mm innerInv (vectorToColumn correctionArg))
   let correction := D.applyInv (K.applyTranspose correctionInner)
-  Tensor.sub base correction
+  pure (Tensor.sub base correction)
 
 end MetricFactor
 
