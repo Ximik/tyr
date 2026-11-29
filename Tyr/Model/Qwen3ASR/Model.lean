@@ -202,26 +202,25 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
       inputsEmbeds.device
   let rows ← positionRowsFromMask attnMask
 
-  if batch == 0 then
+  if hb0 : batch = 0 then
     let support ← dtype.acquireConstantSupport device
     let _ := support.down
     pure (Tensor.zerosFor { shape := #[batch, seq, ThinkerLmVocabSize cfg], dtype, device })
   else
-    let mut perBatchHidden : Array (Sigma (fun shape => Tensor { dtype := dtype, device := device, shape := shape })) := #[]
-    for hb : b in [:batch] do
-      let row := rows.getD b (Array.replicate seq 0)
-      let cosB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseCos row
-      let sinB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseSin row
-      let embB : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] } := Tensor.slice inputsEmbeds 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
-      let maskB : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := Tensor.slice attnMask 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
-      let hiddenB :=
-        m.textModel.layers.foldl
-          (fun h layer => layer.forwardMasked cfg.textConfig.headsValid.2.2 h cosB sinB maskB true)
-          embB
-      let hiddenB := m.textModel.norm.forward3d hiddenB
-      perBatchHidden := perBatchHidden.push (Tensor.packShape hiddenB)
-
-    let hidden := Tensor.catMany! perBatchHidden 0 #[batch, seq, cfg.textConfig.hiddenSize]
+    let perBatchHidden : Vector (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] }) batch :=
+      Vector.ofFn fun ⟨b, hb⟩ =>
+        let row := rows.getD b (Array.replicate seq 0)
+        let cosB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseCos row
+        let sinB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseSin row
+        let embB : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] } := Tensor.slice inputsEmbeds 0 b 1 (_bounds := by simp; omega)
+        let maskB : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := Tensor.slice attnMask 0 b 1 (_bounds := by simp; omega)
+        let hiddenB :=
+          m.textModel.layers.foldl
+            (fun h layer => layer.forwardMasked cfg.textConfig.headsValid.2.2 h cosB sinB maskB true)
+            embB
+        m.textModel.norm.forward3d hiddenB
+    let hidden : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.textConfig.hiddenSize] } :=
+      Tensor.reshape (Tensor.catVector perBatchHidden 0 (by simp; omega)) #[batch, seq, cfg.textConfig.hiddenSize] (by simp)
     pure (Tensor.linear3d hidden m.lmHead)
 
 def forwardText {batch textSeq : Nat}

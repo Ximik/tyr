@@ -466,34 +466,28 @@ private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
   | some k, hBatch => ⟨k, hBatch k rfl⟩
   | none, _ => ⟨max 1 n, by omega⟩
 
-private structure BatchedDecodeRow where
+private structure BatchedDecodeRow (seq frames melBins : Nat) where
   idx : Nat
   forceLanguage : Option String
-  seq : Nat
-  frames : Nat
-  melBins : Nat
   inputIdsRow : Tensor { device := device, shape := #[1, seq], dtype := .Int64 }
   inputFeaturesRow : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 }
   featureAttentionMaskRow : Tensor { device := device, shape := #[1, frames], dtype := .Int64 }
 
-private structure BatchedDecodeBucket where
+private structure BatchedDecodeBucket (melBins : Nat) where
   frames : Nat
   seq : Nat
-  rows : Array (BatchedDecodeRow (device := device)) := #[]
+  rows : Array (BatchedDecodeRow (device := device) seq frames melBins) := #[]
 
-private def findBucketIdx
-    (buckets : Array (BatchedDecodeBucket (device := device)))
+private def addRowToBuckets {melBins : Nat}
+    (buckets : Array (BatchedDecodeBucket (device := device) melBins))
     (frames seq : Nat)
-    : Option Nat :=
-  buckets.findIdx? fun b => b.frames == frames && b.seq == seq
-
-private def addRowToBuckets
-    (buckets : Array (BatchedDecodeBucket (device := device)))
-    (frames seq : Nat)
-    (row : BatchedDecodeRow (device := device))
-    : Array (BatchedDecodeBucket (device := device)) :=
-  match findBucketIdx buckets frames seq with
-  | some i => buckets.modify i fun b => { b with rows := b.rows.push row }
+    (row : BatchedDecodeRow (device := device) seq frames melBins)
+    : Array (BatchedDecodeBucket (device := device) melBins) :=
+  match buckets.findIdx? (fun b => b.frames == frames && b.seq == seq) with
+  | some i => buckets.modify i fun b =>
+      if h : b.seq = seq ∧ b.frames = frames then
+        { b with rows := b.rows.push (h.1 ▸ h.2 ▸ row) }
+      else b
   | none =>
       buckets.push { frames := frames, seq := seq, rows := #[row] }
 
@@ -521,7 +515,7 @@ private def tryTranscribeWaveformsBatchedChunk
       s!"Internal batch collation mismatch: audio={n}, context={contexts.size}, language={languages.size}"
 
   let maxChunkSec := maxAsrInputSeconds
-  let mut buckets : Array (BatchedDecodeBucket (device := device)) := #[]
+  let mut buckets : Array (BatchedDecodeBucket (device := device) preprocessor.featureSize) := #[]
   for i in [:n] do
     let searchExpandSec : Float := 1.0
     let chunks :=
@@ -552,9 +546,6 @@ private def tryTranscribeWaveformsBatchedChunk
       Tensor.reshape frontendOut.inputFeatures #[1, preprocessor.featureSize, frames]
     let featureAttentionMaskRowDyn : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := Tensor.reshape frontendOut.featureAttentionMask #[1, frames]
     buckets := addRowToBuckets buckets frames seq {
-      seq := seq
-      frames := frames
-      melBins := preprocessor.featureSize
       idx := i
       forceLanguage := forceLanguage
       inputIdsRow := inputIdsRowDyn
@@ -564,20 +555,20 @@ private def tryTranscribeWaveformsBatchedChunk
 
   let mut outByIdx : Array (Option ASRTranscription) := Array.replicate n none
   for bucket in buckets do
-    if bucket.rows.isEmpty then
+    if hEmpty : bucket.rows.size = 0 then
       pure ()
     else
       let batch := bucket.rows.size
       let seq := bucket.seq
       let frames := bucket.frames
-      let inputRows := bucket.rows.map (fun r => r.inputIdsRow.packShape)
-      let featRows := bucket.rows.map (fun r => r.inputFeaturesRow.packShape)
-      let fmaskRows := bucket.rows.map (fun r => r.featureAttentionMaskRow.packShape)
-      let inputIdsCpu : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } := Tensor.catMany! inputRows 0 #[batch, seq]
+      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) seq frames preprocessor.featureSize → α) :
+          Vector α batch := ⟨bucket.rows.map f, by simp [batch]⟩
+      let inputIdsCpu : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 } :=
+        Tensor.reshape (Tensor.catVector (rowsOf (·.inputIdsRow)) 0 (by simp; omega)) #[batch, seq] (by simp)
       let inputFeaturesCpu : Tensor { device := device, shape := #[batch, preprocessor.featureSize, frames], dtype := .Float32 } :=
-        Tensor.catMany! featRows 0 #[batch, preprocessor.featureSize, frames]
+        Tensor.reshape (Tensor.catVector (rowsOf (·.inputFeaturesRow)) 0 (by simp; omega)) #[batch, preprocessor.featureSize, frames] (by simp)
       let featureAttentionMaskCpu : Tensor { device := device, shape := #[batch, frames], dtype := .Int64 } :=
-        Tensor.catMany! fmaskRows 0 #[batch, frames]
+        Tensor.reshape (Tensor.catVector (rowsOf (·.featureAttentionMaskRow)) 0 (by simp; omega)) #[batch, frames] (by simp)
       let generated ←
         do
           model.generateGreedy

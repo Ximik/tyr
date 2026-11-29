@@ -46,6 +46,13 @@ def rmsNormPreserving {σ : StaticSpec} {w : Shape}
 def packShape {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩) :
     Sigma (fun shape => Tensor ⟨shape, d, dev⟩) := ⟨s, t⟩
 
+/-- Concatenate `n` tensors of one shape along `dim`. -/
+def catVector {s : Shape} {d : DType} {dev : Device} {n : Nat}
+    (tensors : Vector (Tensor ⟨s, d, dev⟩) n) (dim : Nat)
+    (_h : Shape.CatVectorCompatible s dim n := by cat_shape) :
+    Tensor ⟨Shape.catVector s dim n, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.catMany! (tensors.toArray.map (·.raw)) dim)
+
 /-- Concatenate tensors whose shapes are known only at runtime. An empty array,
 an axis out of range, or sizes that differ off the axis are returned as errors;
 the result is admitted at the requested `shape`. -/
@@ -53,12 +60,6 @@ def catMany? {d : DType} {dev : Device}
     (tensors : Array (Sigma (fun shape => Tensor ⟨shape, d, dev⟩)))
     (dim : Nat) (shape : Shape) : Except String (Tensor ⟨shape, d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.catMany? (tensors.map fun t => t.2.raw) dim))
-
-/-- `catMany?` without its checks; invalid inputs abort natively. -/
-def catMany! {d : DType} {dev : Device}
-    (tensors : Array (Sigma (fun shape => Tensor ⟨shape, d, dev⟩)))
-    (dim : Nat) (shape : Shape) : Tensor ⟨shape, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.catMany! (tensors.map fun t => t.2.raw) dim)
 
 def arange (stop : Nat) : Tensor { shape := #[stop], dtype := .Int64, device := .CPU } :=
   Tensor.ofRaw! (RawTensor.arange 0 stop 1)
