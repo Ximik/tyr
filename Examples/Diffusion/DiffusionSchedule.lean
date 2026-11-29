@@ -8,9 +8,9 @@
 -/
 import Examples.Diffusion.Parameters
 
-namespace torch.diffusion
+namespace Examples.Diffusion
 
-open torch
+open Tyr
 
 /-- Masked diffusion schedule for training -/
 structure MaskedDiffusionSchedule (num_timesteps : Nat) where
@@ -107,4 +107,4 @@ def maskedCrossEntropyLoss {batch seq vocab : Nat}
   let numMaskedSafe := numMasked + (1e-8 : Float)
   totalLoss / numMaskedSafe
 
-end torch.diffusion
+end Examples.Diffusion

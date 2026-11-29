@@ -14,9 +14,9 @@ import Tyr.Lib.Tokenizer.TokenBytes
 import Tyr.Lib.Tokenizer.SpecialTokens
 import Tyr.IO.Log
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
-open torch.Log
+open Tyr.Log
 
 /-- GPT-4 style split pattern (modified for smaller vocab).
     Changes \\d{1,3} to \\d{1,2} to handle numbers more granularly. -/
@@ -294,4 +294,4 @@ This is a placeholder - actual implementation would use
 regex via FFI to a Rust/C++ library.
 -/
 
-end tokenizer
+end Tyr.Tokenizer

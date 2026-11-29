@@ -11,12 +11,13 @@ import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Source
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen3TTS.Model
+open Tyr.Attention Tyr.Module
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
-open torch.Log
+open Tyr.Log
 
 
 
@@ -32,12 +33,12 @@ private def admitDType {s : Shape} (cast : Bool) (name : String) (packed : SomeD
 /-- Load a stored tensor at the component dtype (see `admitDType`). -/
 private def loadTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
     IO (Tensor { shape := s, dtype := dtype.val, device }) := do
-  admitDType cast name (← (← safetensors.Source.open modelDir).load name s device)
+  admitDType cast name (← (← SafeTensors.Source.open modelDir).load name s device)
 
 /-- Only absent optional entries are suppressed; every present tensor is admitted. -/
 private def loadOptionalTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
     IO (Option (Tensor { shape := s, dtype := dtype.val, device })) := do
-  match ← (← safetensors.Source.open modelDir).load? name s device with
+  match ← (← SafeTensors.Source.open modelDir).load? name s device with
   | none => pure none
   | some packed => some <$> admitDType cast name packed
 
@@ -82,7 +83,7 @@ private def loadTalkerLayerSharded (modelDir : String) (cast : Bool) (layerIdx :
     q_norm := q_norm.map Tensor.detach
     k_norm := k_norm.map Tensor.detach
   }
-  let mlp : qwen.QwenMLP (device := device) cfg.hiddenSize cfg.intermediateSize dtype.val := {
+  let mlp : Qwen.QwenMLP (device := device) cfg.hiddenSize cfg.intermediateSize dtype.val := {
     gate_proj := Tensor.detach gate_proj
     up_proj := Tensor.detach up_proj
     down_proj := Tensor.detach down_proj
@@ -126,7 +127,7 @@ private def loadCodePredictorLayerSharded (modelDir : String) (cast : Bool) (lay
     q_norm := q_norm.map Tensor.detach
     k_norm := k_norm.map Tensor.detach
   }
-  let mlp : qwen.QwenMLP (device := device) cp.hiddenSize cp.intermediateSize dtype.val := {
+  let mlp : Qwen.QwenMLP (device := device) cp.hiddenSize cp.intermediateSize dtype.val := {
     gate_proj := Tensor.detach gate_proj
     up_proj := Tensor.detach up_proj
     down_proj := Tensor.detach down_proj
@@ -356,7 +357,7 @@ def loadSharded
   let cast := dtype?.isSome
   log.onInfo s!"Loading Qwen3TTS weights from {modelDir}..."
   log.onInfo s!"Qwen3-TTS target device: {repr targetDevice}"
-  let codecEmbedding ← (← safetensors.Source.open modelDir).load
+  let codecEmbedding ← (← SafeTensors.Source.open modelDir).load
     "talker.model.codec_embedding.weight"
     #[cfg.talkerConfig.vocabSize, cfg.talkerConfig.hiddenSize] targetDevice
   let talkerDType ← match dtype? with
@@ -371,7 +372,7 @@ def loadSharded
 
   if cfg.ttsModelType == "base" then
     let scfg := cfg.speakerEncoderConfig
-    let firstWeight ← (← safetensors.Source.open modelDir).load
+    let firstWeight ← (← SafeTensors.Source.open modelDir).load
       "speaker_encoder.blocks.0.conv.weight"
       #[scfg.encChannels.getD 0 512, scfg.melDim, scfg.encKernelSizes.getD 0 5] targetDevice
     let speakerDType ← match dtype? with
@@ -392,4 +393,4 @@ def loadSharded
 
 end Qwen3TTSForConditionalGeneration
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

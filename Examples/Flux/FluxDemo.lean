@@ -16,10 +16,10 @@ import Tyr.Model.Qwen.Tokenizer
 
 namespace Examples.Flux
 
-open torch
-open torch.qwen
-open torch.vae
-open torch.flux
+open Tyr
+open Tyr.Qwen
+open Tyr.VAE
+open Tyr.Flux
 
 /-- Configuration for the demo -/
 structure DemoConfig where
@@ -125,11 +125,11 @@ private def promptTokens (cfg : DemoConfig) (prompt : String) : IO (Tensor { sha
     let attnMask := (← IO.ofExcept (Tensor.fromInt64ArrayAs? mask #[1, maxSeqLen]))
     pure (tokens, attnMask, tokenCount)
   else
-    let tok ← tokenizer.ByteLevelBPETokenizer.load s!"{cfg.modelDir}/tokenizer"
-    let (tokIds, maskIds) := tokenizer.qwen3.encodePrompt tok prompt maxSeqLen
+    let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load s!"{cfg.modelDir}/tokenizer"
+    let (tokIds, maskIds) := Tyr.Qwen.Tokenizer.encodePrompt tok prompt maxSeqLen
     let tokenCount := maskIds.foldl (fun acc v => if v != 0 then acc + 1 else acc) (0 : Nat)
-    let tokens := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (tokenizer.toInt64Array tokIds) #[1, maxSeqLen]))
-    let attnMask := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (tokenizer.toInt64Array maskIds) #[1, maxSeqLen]))
+    let tokens := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (Tyr.Tokenizer.toInt64Array tokIds) #[1, maxSeqLen]))
+    let attnMask := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (Tyr.Tokenizer.toInt64Array maskIds) #[1, maxSeqLen]))
     pure (tokens, attnMask, tokenCount)
 
 -- The derived cast for the nested VAE tree needs a 278-node instance dictionary.
@@ -148,7 +148,7 @@ def runDemo (cfg : DemoConfig) (prompt : String) : IO Unit := do
 
   -- Load Qwen text encoder (sharded, with Flux Klein config)
   let qwenDir := s!"{cfg.modelDir}/text_encoder"
-  let qwenCfg ← qwen3.Config.loadFromPretrainedDir qwenDir
+  let qwenCfg ← Qwen3.Config.loadFromPretrainedDir qwenDir
   let qwen ← loadQwenFluxEmbedder qwenDir qwenCfg maxSeqLen #[8, 17, 26]
   IO.println "  ✓ Qwen text encoder loaded (Flux Klein variant)"
 

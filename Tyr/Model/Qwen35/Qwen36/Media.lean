@@ -9,13 +9,13 @@
 import Tyr.Model.Qwen35.Media
 import Tyr.Model.Qwen35.Qwen36.Config
 
-namespace torch.qwen36.media
+namespace Tyr.Qwen35.Qwen36.Media
 
-open torch
+open Tyr
 
 def loadImagePatches (cfg : VLConfig) (path : String)
     : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) :=
-  qwen35.media.loadImagePatches cfg path
+  Qwen35.Media.loadImagePatches cfg path
 
 def loadVideoPatches
     (cfg : VLConfig)
@@ -23,6 +23,6 @@ def loadVideoPatches
     (maxFrames : Nat := 64)
     (frameStride : Nat := 1)
     : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) :=
-  qwen35.media.loadVideoPatches cfg path maxFrames frameStride
+  Qwen35.Media.loadVideoPatches cfg path maxFrames frameStride
 
-end torch.qwen36.media
+end Tyr.Qwen35.Qwen36.Media

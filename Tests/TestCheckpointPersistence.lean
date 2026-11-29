@@ -7,7 +7,7 @@ import LeanTest
 
 namespace Tests.CheckpointPersistence
 
-open torch torch.checkpoint LeanTest
+open Tyr Tyr.Checkpoint LeanTest
 
 @[test]
 def testMetadataRoundTrip : IO Unit := IO.FS.withTempDir fun dir => do
@@ -151,13 +151,13 @@ def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fu
 @[test]
 def testTokenBytesExactPersistence : IO Unit := IO.FS.withTempDir fun dir => do
   let path := (dir / "token-bytes.pt").toString
-  let mapping := tokenizer.TokenBytes.dummy 4
+  let mapping := Tyr.Tokenizer.TokenBytes.dummy 4
   mapping.save path
-  let loaded ← tokenizer.TokenBytes.load path 4
+  let loaded ← Tyr.Tokenizer.TokenBytes.load path 4
   LeanTest.assertEqual (← loaded.bytes.toUInt64Array) #[2, 2, 2, 2]
   Tensor.saveTensor (mapping.bytes.reshape #[2, 2]) path
-  Tests.assertThrows (tokenizer.TokenBytes.load path 4) (some "shape")
+  Tests.assertThrows (Tyr.Tokenizer.TokenBytes.load path 4) (some "shape")
   Tensor.saveTensor (Tensor.ones #[4]) path
-  Tests.assertThrows (tokenizer.TokenBytes.load path 4) (some "dtype")
+  Tests.assertThrows (Tyr.Tokenizer.TokenBytes.load path 4) (some "dtype")
 
 end Tests.CheckpointPersistence

@@ -11,7 +11,7 @@ Two small support modules: silent-by-default log handlers (`Tyr/IO/Log.lean`) an
 
 ### Log handlers (`Tyr/IO/Log.lean`)
 
-One record of three sinks in `namespace torch.Log`, no imports:
+One record of three sinks in `namespace Tyr.Log`, no imports:
 
 ```lean
 abbrev Sink := String → IO Unit
@@ -86,7 +86,7 @@ Both elaborate the term, evaluate it inside the Lean server via `Meta.evalExpr` 
 
 ## Key APIs
 
-### `Tyr/IO/Log.lean` (`namespace torch.Log`)
+### `Tyr/IO/Log.lean` (`namespace Tyr.Log`)
 
 | Signature | Purpose |
 | --- | --- |
@@ -94,7 +94,7 @@ Both elaborate the term, evaluate it inside the Lean server via `Meta.evalExpr` 
 | `Handlers` | Record of `onInfo`/`onWarn`/`onError`, all defaulting to no-ops. |
 | `Handlers.combine (lhs rhs : Handlers) : Handlers` | Invoke both handler sets, in order. |
 
-### `Tyr/Lib/Widget.lean` (`namespace torch`)
+### `Tyr/Lib/Widget.lean` (`namespace Tyr.Widget`)
 
 | Signature | Purpose |
 | --- | --- |
@@ -124,7 +124,7 @@ def saveCheckpoint [TensorStruct α]
     : IO Unit
 
 -- Executable side: wire sinks to the console (Examples/KittenTTSPretrained.lean).
-let log : torch.Log.Handlers := {
+let log : Tyr.Log.Handlers := {
   onInfo := IO.println
   onWarn := fun msg => IO.eprintln s!"warning: {msg}"
   onError := fun msg => IO.eprintln s!"error: {msg}"
@@ -140,7 +140,7 @@ Reconstructed example (from `Examples/TestGuard.lean`):
 import Tyr.Lib.Widget  -- also enables `deriving ToModuleDisplay`
 import Tyr.Lib.Module.Linear
 
-open torch
+open Tyr
 
 -- Heatmap of any tensor; IO tensor expressions work too.
 #tensor Tensor.randn #[20, 100, 4]

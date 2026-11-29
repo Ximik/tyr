@@ -20,8 +20,9 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Lib.RoPE
 import Tyr.IO.ConfigJson
+open Tyr.Module
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : SpeechTokenizerDTypes}
 
@@ -106,7 +107,7 @@ end SpeechTokenizer12HzConfig
 
 private def loadFrozen {dtype : DType} (path : String) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
-  let packed ← (← safetensors.Source.open path).load name s device
+  let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype with
   | .ok t => pure (Tensor.detach t)
   | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
@@ -824,4 +825,4 @@ def decodeFrameMajorChunkedToWav {frames : Nat}
 
 end SpeechTokenizer12HzDecoder
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

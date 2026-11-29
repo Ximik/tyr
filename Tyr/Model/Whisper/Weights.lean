@@ -8,19 +8,20 @@ import Tyr.Core.TensorStruct
 import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Whisper.Model
+open Tyr.Module
 
-namespace torch.whisper
+namespace Tyr.Whisper
 
 variable {device : Device}
-open torch.Log
+open Tyr.Log
 private def loadWeight (dtype : DType) (modelDir name : String) (shape : Shape)
     (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
-  let packed ← (← safetensors.Source.open modelDir).load name shape device
+  let packed ← (← SafeTensors.Source.open modelDir).load name shape device
   IO.ofExcept (packed.atDType? dtype)
 
 private def loadOptional (dtype : DType) (modelDir name : String) (shape : Shape)
     (device : Device) : IO (Option (Tensor { shape, dtype := dtype, device })) := do
-  match ← (← safetensors.Source.open modelDir).load? name shape device with
+  match ← (← SafeTensors.Source.open modelDir).load? name shape device with
   | none => pure none
   | some packed => pure (some (← IO.ofExcept (packed.atDType? dtype)))
 
@@ -153,7 +154,7 @@ namespace WhisperForConditionalGeneration
 def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device)
     (log : Handlers := {}) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   log.onInfo s!"Loading Whisper weights from {modelDir}..."
-  let ⟨dtype, encoderConv1Weight⟩ ← (← safetensors.Source.open modelDir).load
+  let ⟨dtype, encoderConv1Weight⟩ ← (← SafeTensors.Source.open modelDir).load
     "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3] device
   let floating ← IO.ofExcept (DType.realFloating? dtype)
   let _ := floating.down
@@ -170,4 +171,4 @@ def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device)
 
 end WhisperForConditionalGeneration
 
-end torch.whisper
+end Tyr.Whisper

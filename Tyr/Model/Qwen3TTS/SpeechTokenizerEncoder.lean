@@ -24,7 +24,7 @@ import Tyr.Lib.RoPE
 import Tyr.Model.Qwen3TTS.SpeechTokenizer
 import Tyr.Core.Util
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : SpeechTokenizerDTypes}
 
@@ -34,7 +34,7 @@ private def requireTrue (ok : Bool) (msg : String) : IO Unit := do
 
 private def loadFrozen {dtype : DType} (path : String) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
-  let packed ← (← safetensors.Source.open path).load name s device
+  let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype with
   | .ok t => pure (Tensor.detach t)
   | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
@@ -778,4 +778,4 @@ def pushEncodeStreamDynamic
 
 end SpeechTokenizer12HzEncoder
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

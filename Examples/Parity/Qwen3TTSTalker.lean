@@ -15,7 +15,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.Qwen3TTSTalker
 
-open Lean torch torch.qwen3tts
+open Lean Tyr Tyr.Qwen3TTS
 
 structure Request where
   dtype : String
@@ -33,7 +33,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let cfg ← Qwen3TTSConfig.loadFromPretrainedDir weights
   let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
   let hidden := cfg.talkerConfig.hiddenSize
-  let src ← safetensors.Source.open request.tensors
+  let src ← SafeTensors.Source.open request.tensors
   let length (name : String) : IO Nat := do
     let some spec := src.spec? name | throw <| IO.userError s!"{request.tensors} has no '{name}'"
     let some n := spec.shape[1]? | throw <| IO.userError s!"'{name}' has shape {spec.shape}"

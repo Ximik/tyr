@@ -12,12 +12,12 @@ import Tyr.Lib.Optim.RiemannianTreeSGD
 
 namespace Examples.GPT.RiemannianNanoGPT
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.gpt
-open torch.train
-open torch.checkpoint
+open Examples.GPT
+open Examples.GPT.Train
+open Tyr.Checkpoint
 
 inductive PullbackMetricMode where
   | exact
@@ -31,7 +31,7 @@ structure PullbackMetricConfig where
 
 /-- Experimental config for the Riemannian GPT prototype. -/
 structure PrototypeConfig where
-  modelConfig : torch.gpt.Config := {
+  modelConfig : Examples.GPT.Config := {
     vocab_size := 65
     block_size := 4
     n_embd := 16
@@ -39,7 +39,7 @@ structure PrototypeConfig where
     n_layer := 1
     dropout := 0.0
   }
-  trainConfig : torch.train.TrainConfig := {
+  trainConfig : Examples.GPT.Train.TrainConfig := {
     maxIters := 4
     evalInterval := 4
     logInterval := 4
@@ -69,7 +69,7 @@ structure RunStats where
   avgLoss : Float
   finalLoss : Float
   stepsPerSec : Float
-  finalDiagnostics : torch.Optim.RiemannianTreeSGD.StepDiagnostics := {}
+  finalDiagnostics : Tyr.Optim.RiemannianTreeSGD.StepDiagnostics := {}
   deriving Repr
 
 /-- Shakespeare character vocabulary (65 chars).
@@ -115,23 +115,23 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
     (params : GPTParams (device := cfg.trainConfig.device) cfg.modelConfig)
     (stream : Tokens (device := .CPU) #[cfg.streamTokens])
     (lr : Float)
-    : IO (GPTParams (device := cfg.trainConfig.device) cfg.modelConfig × Float × torch.Optim.RiemannianTreeSGD.StepDiagnostics) := do
+    : IO (GPTParams (device := cfg.trainConfig.device) cfg.modelConfig × Float × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics) := do
   let (x, y) ←
-    torch.train.getBatch
+    Examples.GPT.Train.getBatch
       stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
   let step ←
     match cfg.pullbackMetric.mode with
     | .exact =>
-      torch.Optim.RiemannianTreeSGD.stepCrossEntropy
+      Tyr.Optim.RiemannianTreeSGD.stepCrossEntropy
         params
-        (fun p => gpt.forward p x true)
+        (fun p => GPT.forward p x true)
         y
         lr
         cfg.trainConfig.gradClip
     | .sampledFisher =>
-      torch.Optim.RiemannianTreeSGD.stepCrossEntropySampledFisher
+      Tyr.Optim.RiemannianTreeSGD.stepCrossEntropySampledFisher
         params
-        (fun p => gpt.forward p x true)
+        (fun p => GPT.forward p x true)
         y
         cfg.pullbackMetric.fisherProbeCount
         lr
@@ -144,11 +144,11 @@ private def runSteps (cfg : PrototypeConfig) (steps : Nat) : IO RunStats := do
   let mut params ← GPTParams.init cfg.modelConfig cfg.trainConfig.device
   let mut totalLoss : Float := 0.0
   let mut finalLoss : Float := 0.0
-  let mut finalDiagnostics : torch.Optim.RiemannianTreeSGD.StepDiagnostics := {}
+  let mut finalDiagnostics : Tyr.Optim.RiemannianTreeSGD.StepDiagnostics := {}
 
   let t0 ← IO.monoNanosNow
   for step in [:steps] do
-    let lr := torch.train.getLr cfg.trainConfig step
+    let lr := Examples.GPT.Train.getLr cfg.trainConfig step
     let (nextParams, lossVal, diagnostics) ← prototypeTrainBatch cfg params stream lr
     params := nextParams
     totalLoss := totalLoss + lossVal
@@ -289,20 +289,20 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
     (x : Tokens (device := device) #[batch, seq])
     (y : Tokens (device := device) #[batch, seq])
     (lr : Float)
-    : IO (GPTParams (device := device) modelCfg × torch.Optim.RiemannianTreeSGD.StepDiagnostics × Float) := do
+    : IO (GPTParams (device := device) modelCfg × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics × Float) := do
   let step ←
     match pullbackMetric.mode with
     | .exact =>
-      torch.Optim.RiemannianTreeSGD.stepCrossEntropy
+      Tyr.Optim.RiemannianTreeSGD.stepCrossEntropy
         params
-        (fun p => gpt.forward p x true)
+        (fun p => GPT.forward p x true)
         y
         lr
         trainCfg.gradClip
     | .sampledFisher =>
-      torch.Optim.RiemannianTreeSGD.stepCrossEntropySampledFisher
+      Tyr.Optim.RiemannianTreeSGD.stepCrossEntropySampledFisher
         params
-        (fun p => gpt.forward p x true)
+        (fun p => GPT.forward p x true)
         y
         pullbackMetric.fisherProbeCount
         lr
@@ -320,7 +320,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
   IO.println ""
 
   let mut totalLoss : Float := 0.0
-  let mut lastDiagnostics : torch.Optim.RiemannianTreeSGD.StepDiagnostics := {}
+  let mut lastDiagnostics : Tyr.Optim.RiemannianTreeSGD.StepDiagnostics := {}
 
   IO.println s!"Starting Riemannian training for {trainCfg.maxIters} iterations on {deviceName trainCfg.device}..."
   IO.println s!"  batch_size={trainCfg.batchSize}, block_size={trainCfg.blockSize}"
@@ -359,7 +359,7 @@ def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : Train
   let mut params ← GPTParams.init modelCfg trainCfg.device
   let mut totalLoss : Float := 0.0
   let mut bestValLoss : Float := 1e10
-  let mut lastDiagnostics : torch.Optim.RiemannianTreeSGD.StepDiagnostics := {}
+  let mut lastDiagnostics : Tyr.Optim.RiemannianTreeSGD.StepDiagnostics := {}
 
   IO.println s!"Model initialized with {modelCfg.n_layer} layers"
   IO.println ""
@@ -437,25 +437,25 @@ def main (args : List String) : IO UInt32 := do
 
   let trainFileExists ← do
     try
-      let _ ← data.binFileTokenCount "data/shakespeare_char/train.bin"
+      let _ ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
       pure true
     catch _ =>
       pure false
 
   let valFileExists ← do
     try
-      let _ ← data.binFileTokenCount "data/shakespeare_char/val.bin"
+      let _ ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       pure true
     catch _ =>
       pure false
 
   let trainedParams ← if trainFileExists then
     IO.println "Found Shakespeare data..."
-    let nTrain ← data.binFileTokenCount "data/shakespeare_char/train.bin"
+    let nTrain ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
     IO.println s!"Training set: {nTrain} tokens"
     let trainData ← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin"
     if valFileExists then
-      let nVal ← data.binFileTokenCount "data/shakespeare_char/val.bin"
+      let nVal ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       IO.println s!"Validation set: {nVal} tokens"
       let valData ← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin"
       IO.println "Training with validation..."

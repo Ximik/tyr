@@ -27,7 +27,7 @@ import Tyr.Core.FFI.ConstantSupport
 import Tyr.Core.Typed.Tensor
 import Tyr.Core.Typed.Domain
 
-namespace torch
+namespace Tyr
 
 @[simp] theorem StaticSpec.sumSpec_of_realFloating {σ : StaticSpec}
     [DType.RealFloating σ.dtype] : σ.sumSpec = σ.withShape #[] := by
@@ -1102,9 +1102,9 @@ resolution never runs auto-param tactics.) -/
 @[inherit_doc Tensor.mulB] scoped infixl:70 " *ᵇ " => Tensor.mulB
 @[inherit_doc Tensor.divB] scoped infixl:70 " /ᵇ " => Tensor.divB
 
-end torch
+end Tyr
 
-namespace torch.Tensor
+namespace Tyr.Tensor
 
 /-- Positive stride, dilation and kernel, with the dilated window fitting the
 padded input, as native convolution requires. -/
@@ -1174,4 +1174,4 @@ def rand (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) :
 def falseMask {n : Nat} (device : Device) : Tensor { device := device, shape := #[n], dtype := .Bool } :=
   Tensor.eqScalar ((Tensor.fullInt #[n] 0).to device) 1
 
-end torch.Tensor
+end Tyr.Tensor

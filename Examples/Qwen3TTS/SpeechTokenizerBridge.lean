@@ -15,14 +15,15 @@ import Tyr.Model.Qwen3TTS.SpeechTokenizer25HzEncoder
 import Tyr.IO.Audio
 import Tyr.IO.Log
 import Tyr.IO.Path
+open Tyr.Path
 
 namespace Examples.Qwen3TTS
 
-open torch torch.qwen3tts
+open Tyr Tyr.Qwen3TTS
 
 variable {device : Device}
 
-open torch.Log
+open Tyr.Log
 
 structure SpeechTokenizerBridgeConfig where
   pythonExe : String := "uv"
@@ -209,11 +210,11 @@ private def computeSpeakerMelFromWave
   pure ⟨frames, mel3⟩
 
 private def loadResampledMonoWav (path : String) (targetSr : Nat) : IO (Array Float) := do
-  let (sr, wav) ← audio.loadMonoPcm16Wav path
+  let (sr, wav) ← Audio.loadMonoPcm16Wav path
   if sr == targetSr then
     pure wav
   else
-    data.resampleSoxrHQ wav sr targetSr
+    Data.resampleSoxrHQ wav sr targetSr
 
 private def formatCodesRows (flat : Array UInt64) (numCodeGroups : Nat) : String := Id.run do
   let g := numCodeGroups

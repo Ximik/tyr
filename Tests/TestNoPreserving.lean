@@ -1,6 +1,6 @@
 import Tyr.Core.Typed.Neural
 
-open torch
+open Tyr
 
 -- Natural result rules remain visible for non-floating inputs.
 example (x y : Tensor ⟨#[2], .Int32, .CPU⟩) : Tensor ⟨#[2], .Float32, .CPU⟩ :=

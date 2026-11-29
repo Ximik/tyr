@@ -11,7 +11,7 @@ import Tyr.Model.SileroVAD
 
 namespace Examples.Parity.SileroVAD
 
-open Lean torch torch.silerovad
+open Lean Tyr Tyr.SileroVAD
 
 structure Request where
   audio : String

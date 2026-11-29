@@ -3,7 +3,7 @@ import Tests.Assertions
 import Tyr.Model.VAE
 import LeanTest
 
-open torch torch.vae
+open Tyr Tyr.VAE
 
 namespace Tests.VAETyped
 
@@ -144,7 +144,7 @@ private def writeConvCheckpoint (path : System.FilePath) (bf16 wrongShape : Bool
   IO.FS.writeFile (shardedDir / "model.safetensors.index.json")
     "{\"weight_map\":{\"conv.weight\":\"invalid.safetensors\"}}"
   Tests.assertThrows
-    (do discard <| (← safetensors.Source.open shardedDir.toString).load "conv.weight" #[1, 1, 3, 3])
+    (do discard <| (← SafeTensors.Source.open shardedDir.toString).load "conv.weight" #[1, 1, 3, 3])
     (some "Expected shape")
 
 @[test] def testVAEGroupNormDeviceFailureIsRecoverable : IO Unit := do

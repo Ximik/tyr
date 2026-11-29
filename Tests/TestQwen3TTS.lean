@@ -2,9 +2,10 @@ import Tests.Assertions
 import Tyr
 import Tyr.Model.Qwen3TTS
 import LeanTest
+open Tyr.Module
 
-open torch
-open torch.qwen3tts
+open Tyr
+open Tyr.Qwen3TTS
 
 private def tinyCfg : Qwen3TTSConfig :=
   { talkerConfig := {
@@ -95,7 +96,7 @@ def testQwen3TTSRMSNormModelDType : IO Unit := do
 
 @[test]
 def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
-  torch.manualSeed 7341
+  Tyr.manualSeed 7341
   let inputs : Tensor { shape := #[1, 5, 8], dtype := .Float32, device := .CPU } := Tensor.reshape
     (Tensor.mulScalar (Tensor.sin (Tensor.toFloat32 (Tensor.arange 40))) 0.5) #[1, 5, 8]
   let (cos, sin) := Tensor.rotaryFreqs 5 2 10000
@@ -105,18 +106,18 @@ def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
     let dtype := selected.val
     let support ← dtype.acquireConstantSupport .CPU
     let _ := support.down
-    let raw ← qwen.QwenLayer.init 8 2 1 4 16 (dtype := dtype)
+    let raw ← Qwen.QwenLayer.init 8 2 1 4 16 (dtype := dtype)
     let raw := TensorStruct.detach raw
-    let layer : qwen.QwenLayer (device := .CPU) 8 2 1 4 16 dtype := { raw with
+    let layer : Qwen.QwenLayer (device := .CPU) 8 2 1 4 16 dtype := { raw with
       self_attn := TensorStruct.scale raw.self_attn 0.25
       mlp := TensorStruct.scale raw.mlp 0.25 }
     let x := inputs.castDType dtype
     let full := layer.forward (by decide) x cos sin
     LeanTest.assertEqual full.actualSpec.dtype x.actualSpec.dtype "Full Qwen layer retains model dtype"
-    let fresh : GroupedQueryAttention.KVCache 1 1 4 5 0 dtype := GroupedQueryAttention.initKVCache 5 (dtype := dtype)
+    let fresh : Attention.GroupedQueryAttention.KVCache 1 1 4 5 0 dtype := Attention.GroupedQueryAttention.initKVCache 5 (dtype := dtype)
     -- Three prompt tokens followed by two decode tokens exercise the Talker cache path.
-    let step : {n : Nat} → GroupedQueryAttention.KVCache 1 1 4 5 n dtype → n < 5 → String →
-        IO (Tensor { shape := #[1, 1, 8], dtype, device := .CPU } × GroupedQueryAttention.KVCache 1 1 4 5 (n + 1) dtype) :=
+    let step : {n : Nat} → Attention.GroupedQueryAttention.KVCache 1 1 4 5 n dtype → n < 5 → String →
+        IO (Tensor { shape := #[1, 1, 8], dtype, device := .CPU } × Attention.GroupedQueryAttention.KVCache 1 1 4 5 (n + 1) dtype) :=
       fun {n} cache hn label => do
         let (out, next) := layer.forwardStep (by decide) (Tensor.slice x 1 n 1 (_bounds := by simp; omega))
           (Tensor.slice cos 0 n 1 (_bounds := by simp; omega)) (Tensor.slice sin 0 n 1 (_bounds := by simp; omega)) cache hn
@@ -169,7 +170,7 @@ def testQwen3TTSBFloat16Generation : IO Unit := do
 def testQwen3TTSGreedyCodesRegression : IO Unit := do
   -- Greedy codes for a fixed seed. Both the talker and its code predictor decode
   -- through KV caches, so a change here means cached generation changed.
-  torch.manualSeed 4242
+  Tyr.manualSeed 4242
   let cfg := tinyCfg.talkerConfig
   let talker ← TalkerForConditionalGeneration.init cfg
   let ids : Tensor { shape := #[1, 3], dtype := .Int64, device := .CPU } := (Tensor.fromInt64Array #[3, 1, 2]).reshape #[1, 3]

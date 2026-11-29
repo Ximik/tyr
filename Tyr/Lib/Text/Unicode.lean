@@ -6,7 +6,7 @@
 -/
 import Tyr.Lib.Text.UnicodeData
 
-namespace tokenizer.unicode
+namespace Tyr.Text.Unicode
 
 /-- Binary search in sorted non-overlapping inclusive ranges. -/
 private def inRanges (ranges : Array (Nat × Nat)) (c : Nat) : Bool := Id.run do
@@ -36,4 +36,4 @@ def isWhitespace (c : Char) : Bool :=
   n == 0x1680 || (n >= 0x2000 && n <= 0x200A) || n == 0x2028 || n == 0x2029 ||
   n == 0x202F || n == 0x205F || n == 0x3000
 
-end tokenizer.unicode
+end Tyr.Text.Unicode

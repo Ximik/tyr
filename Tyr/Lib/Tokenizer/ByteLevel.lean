@@ -6,7 +6,7 @@
 -/
 import Tyr.Lib.Tokenizer.Types
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- GPT-2/GPT-4 byte-to-unicode mapping.
     Maps bytes 0-255 to Unicode code points to make them printable.
@@ -65,4 +65,4 @@ def byteLevelToBytes (s : String) : ByteArray := Id.run do
 def stringToByteLevel (s : String) : String :=
   bytesToByteLevel s.toUTF8
 
-end tokenizer
+end Tyr.Tokenizer

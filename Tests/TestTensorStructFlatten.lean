@@ -4,7 +4,7 @@ import LeanTest
 
 namespace Tests.TensorStructFlatten
 
-open torch
+open Tyr
 open LeanTest
 
 structure Inner where

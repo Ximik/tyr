@@ -1,9 +1,10 @@
 import LeanTest
 import Tyr.Lib.Widget
+open Tyr.Widget
 
 namespace Tests.WidgetTyped
 
-open torch
+open Tyr
 
 -- Command elaboration must resolve indexed factory defaults before evaluation.
 #tensor Tensor.randn #[2, 3]
@@ -36,7 +37,7 @@ def testIndexedTensorWidgetMetadataAndGradients : IO Unit := do
     LeanTest.assertEqual name "model" "Derived model name"
     LeanTest.assertEqual children.size 2 "Derived field count"
     match (children[1]? : Option (String × ModuleNode)) with
-    | Option.some (_, ModuleNode.tensor tokens) =>
+    | Option.some (_, Widget.ModuleNode.tensor tokens) =>
       LeanTest.assertEqual tokens.dtype "Int64" "Optional typed field dtype"
       LeanTest.assertTrue (!tokens.requiresGrad && tokens.gradValues.isNone)
         "Integer tensors have no gradient display"

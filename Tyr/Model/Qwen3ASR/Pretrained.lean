@@ -9,12 +9,13 @@ import Tyr.IO.Hub
 import Tyr.Model.Qwen3ASR.ConfigIO
 import Tyr.Lib.Audio.LogMelConfig
 import Tyr.Model.Qwen3ASR.Weights
+open Tyr.Path
 
-namespace torch.qwen3asr.hub
+namespace Tyr.Qwen3ASR.Pretrained
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-open torch.Hub
+open Tyr.Hub
 
 structure DownloadOptions where
   revision : String := "main"
@@ -74,9 +75,9 @@ def resolvePretrainedDir (source : String) (opts : DownloadOptions := {}) : IO S
     pure ()
   pure modelDir
 
-end torch.qwen3asr.hub
+end Tyr.Qwen3ASR.Pretrained
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 namespace Qwen3ASRForConditionalGeneration
 
@@ -88,7 +89,7 @@ def loadFromPretrained
     (revision : String := "main")
     (cacheDir : String := Hub.defaultCacheDir)
     : IO (Σ cfg, Σ device : Device, Σ dtype : RealFloatingDType, Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
-  let modelDir ← torch.Hub.resolvePretrainedDir source {
+  let modelDir ← Tyr.Hub.resolvePretrainedDir source {
     revision := revision
     cacheDir := cacheDir
     includeTokenizer := false
@@ -99,4 +100,4 @@ def loadFromPretrained
 
 end Qwen3ASRForConditionalGeneration
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

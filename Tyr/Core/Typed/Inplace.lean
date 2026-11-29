@@ -8,9 +8,9 @@ import Tyr.Core.FFI.OwnedKV
   preserve their values. Native updates consume the destination ownership
   token and reuse storage only when it is safe. -/
 
-namespace torch.data
+namespace Tyr.Data
 
-open torch.data.Native
+open Tyr.Data.Native
 
 /-- Return the destination with the requested slice replaced. Retained aliases
 keep their original values. The native operation disables autograd for the copy. -/
@@ -29,4 +29,4 @@ distinct mutable buffers are required. -/
 def cloneInferenceIO {σ : StaticSpec} (src : @& Tensor σ) : IO (Tensor σ) := do
   pure (Tensor.ofRaw! (← cloneInferenceIORaw src.raw))
 
-end torch.data
+end Tyr.Data

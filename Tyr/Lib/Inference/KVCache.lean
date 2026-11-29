@@ -29,10 +29,10 @@ import Tyr.Core.Typed.Inplace
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch.Generator.KVCache
+namespace Tyr.Inference.Generator.KVCache
 
-open torch
-open torch.data
+open Tyr
+open Tyr.Data
 
 /-- KV cache for a single attention layer -/
 structure LayerCache (batch maxSeqLen numKvHeads headDim : Nat)
@@ -234,4 +234,4 @@ instance {numLayers batch maxSeqLen numKvHeads headDim : Nat} {dtype : DType}
   }
   fold f init c := c.layers.foldl (fun acc l => TensorStruct.fold f acc l) init
 
-end torch.Generator.KVCache
+end Tyr.Inference.Generator.KVCache

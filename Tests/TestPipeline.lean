@@ -9,7 +9,7 @@ import LeanTest
 
 namespace Tests.Pipeline
 
-open torch.Pipeline
+open Tyr.Train.Pipeline
 
 /-! ## RetryPolicy Tests -/
 

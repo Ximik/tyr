@@ -122,9 +122,9 @@ Shared infrastructure:
   Every example takes its device from `--device`, acquired with
   `Device.acquireNamed`.
 - `Examples/GPT/GPT.lean` — the canonical dependently-typed model demo:
-  `torch.gpt.Config` with presets `tiny_shakespeare` and
+  `Examples.GPT.Config` with presets `tiny_shakespeare` and
   `nanogpt_cpu_shakespeare`, and shape-indexed parameters such as
-  `BlockParams (n_embd : UInt64)` whose fields use `torch.Tensor` through
+  `BlockParams (n_embd : UInt64)` whose fields use `Tyr.Tensor` through
   `Activation shape` (Float32). `Tokens shape` carries Int64 inputs. The typed
   `forward` and `loss` APIs preserve these indices throughout the model;
   `forwardRaw` and `lossRaw` validate legacy loader shapes/dtypes on entry.
@@ -168,7 +168,7 @@ Reconstructed example (from `Tests/TestSafeTensorsRecord.lean`):
 import Tyr.IO.SafeTensors
 import LeanTest
 
-open torch
+open Tyr
 
 @[test]
 def testSafeTensorsIntrospectionSingle : IO Unit := do

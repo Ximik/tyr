@@ -23,13 +23,13 @@ import Tyr.Lib.Distributed
 import Tyr.Lib.Data.Task
 import Tyr.Lib.Train.RunLedger
 
-namespace torch.Train.ChatSFT
+namespace Tyr.Train.ChatSFT
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.Data.Task
-open torch.dist
+open Tyr.Data.Task
+open Tyr.Distributed
 
 /-! ## Configuration -/
 
@@ -331,8 +331,8 @@ def trainLoop [TensorStruct P] [FloatingTensorStruct P]
     : IO (P × Optim.AdamWState P × SFTState) := do
   if cfg.device != device then
     throw (IO.userError "Training device differs from the model forward device")
-  let isDistributed ← dist.isInitialized
-  let worldSize ← if isDistributed then dist.getWorldSize else pure 1
+  let isDistributed ← Distributed.isInitialized
+  let worldSize ← if isDistributed then Distributed.getWorldSize else pure 1
 
   -- Compute number of iterations
   let numIterations :=
@@ -390,7 +390,7 @@ def trainLoop [TensorStruct P] [FloatingTensorStruct P]
 
     -- Synchronize gradients across ranks in distributed training.
     let grads ← TensorStruct.grads workingParams
-    let grads ← if isDistributed then dist.allReduceGrads grads .avg else pure grads
+    let grads ← if isDistributed then Distributed.allReduceGrads grads .avg else pure grads
 
     -- Update parameters from the synchronized gradient snapshots.
     let opt := Optim.adamw (lr := lr) (b1 := 0.9) (b2 := 0.999)
@@ -445,4 +445,4 @@ def makeTaskDataGenerator
     iterRef.set currentIter
     return batch
 
-end torch.Train.ChatSFT
+end Tyr.Train.ChatSFT

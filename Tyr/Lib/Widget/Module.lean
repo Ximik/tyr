@@ -5,9 +5,10 @@
 -/
 import Tyr.Lib.Widget
 import Tyr.Lib.Module
+open Tyr.Module
 
-namespace torch
+namespace Tyr.Widget
 
 deriving instance ToModuleDisplay for Linear, LayerNorm, RMSNorm
 
-end torch
+end Tyr.Widget

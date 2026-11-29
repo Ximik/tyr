@@ -14,7 +14,7 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
 
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -24,7 +24,7 @@ private def requireBF16 {shape : Shape} (x : SomeDTypeTensor shape device) :
 
 private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
     (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
-open torch.laguna
+open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -56,7 +56,7 @@ private def findFixture : IO String := do
 
 /-- Build the MoE block from the fixture, moving all tensors to `device`. -/
 private def loadBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16) := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
@@ -123,7 +123,7 @@ private def deviceLabel (device : Device) : String :=
   | .MPS => "mps"
 
 private def runCase (path : String) (device : Device) : IO Unit := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let lbl := deviceLabel device
   let block ← loadBlock path device
   let x ← src.load "x" #[5, 64]
@@ -177,11 +177,11 @@ def main : IO Unit := do
   IO.println s!"Using fixture: {path}"
   IO.println "-- router + MoE block on CPU"
   runCase path Device.CPU
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     IO.println "-- router + MoE block on CUDA"
     runCase path device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA cases."
   IO.println "All Laguna MoE tests passed."

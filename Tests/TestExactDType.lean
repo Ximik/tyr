@@ -4,7 +4,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.ExactDType
 
-open torch
+open Tyr
 
 example {σ : StaticSpec} (tensor : Tensor σ) : SomeDTypeTensor σ.shape σ.device :=
   tensor.packDType

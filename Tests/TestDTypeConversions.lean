@@ -6,7 +6,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Tests.DTypeConversions
 
-open torch
+open Tyr
 
 @[test] def testComplexConversionRoundtrip : IO Unit := do
   let original := Tensor.fromFloatArray #[1.25, -2.5]

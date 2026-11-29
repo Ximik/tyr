@@ -8,11 +8,11 @@ import Examples.Diffusion.Diffusion
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Optim
 
-namespace torch.diffusion.checkpoint
+namespace Examples.Diffusion.Checkpoint
 
-open torch
-open torch.diffusion
-open torch.Optim
+open Tyr
+open Examples.Diffusion
+open Tyr.Optim
 
 /-- Checkpoint metadata for diffusion training -/
 structure DiffusionCheckpointMeta where
@@ -306,4 +306,4 @@ def loadFullCheckpoint (cfg : Config) (dir : String)
   IO.println s!"Full diffusion checkpoint loaded from iteration {ckptMeta.iteration}"
   return (params, optState, ckptMeta)
 
-end torch.diffusion.checkpoint
+end Examples.Diffusion.Checkpoint

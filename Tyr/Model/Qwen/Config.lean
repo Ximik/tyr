@@ -6,7 +6,7 @@
 -/
 import Tyr.Core.FFI.Basic
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 /-- Multimodal RoPE layout from `rope_scaling`: how many rotary frequency
 pairs take their position from the temporal, height and width axes, and whether
@@ -63,4 +63,4 @@ def qwen3_4B : QwenConfig := {}
 
 end QwenConfig
 
-end torch.qwen
+end Tyr.Qwen

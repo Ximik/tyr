@@ -5,10 +5,10 @@ import Tests.SafeTensorsRecords.Single
 
 namespace Tests.TensorDeviceDeriving
 
-open torch
+open Tyr
 
 -- A runtime-selected device is shared by a generated record and its loader.
-example (src : safetensors.Source) (device : Device) : IO (SingleSafe.Weights device) :=
+example (src : SafeTensors.Source) (device : Device) : IO (SingleSafe.Weights device) :=
   SingleSafe.Weights.load src "" device
 
 example (device : Device) (weights : SingleSafe.Weights device) :
@@ -107,7 +107,7 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
   LeanTest.assertEqual originalBlock.weight.raw.dtype .Float32
 
 @[test] def testGeneratedCheckpointDevice : IO Unit := do
-  let src ← safetensors.Source.open "Tests/fixtures/safetensors/single.safetensors"
+  let src ← SafeTensors.Source.open "Tests/fixtures/safetensors/single.safetensors"
   let weights ← SingleSafe.Weights.load src "" .CPU
   LeanTest.assertTrue (weights.linear.weight.device == .CPU)
   LeanTest.assertEqual (← weights.linear.weight.toFloatArray) #[1, 2, 3, 4, 5, 6]

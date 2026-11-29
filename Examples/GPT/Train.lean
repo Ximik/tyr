@@ -7,12 +7,12 @@ import Tyr.Lib.Optim
 import Examples.GPT.GPT
 import Tyr.Core.Util
 
-namespace torch.train
+namespace Examples.GPT.Train
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.gpt
+open Examples.GPT
 
 /-- Training configuration -/
 structure TrainConfig where
@@ -103,7 +103,7 @@ def trainStep {modelCfg : Config} {batch seq : Nat}
   TensorStruct.zeroGrads params
 
   -- Forward pass: compute loss (training=true enables dropout)
-  let lossT ← gpt.loss params x y true
+  let lossT ← GPT.loss params x y true
 
   -- Backward pass
   Tensor.backwardLoss lossT
@@ -150,7 +150,7 @@ def trainStepWithAccum {modelCfg : Config} {batch seq : Nat}
     let (x, y) ← getBatchFn
 
     -- Forward pass
-    let lossT ← gpt.loss params x y true
+    let lossT ← GPT.loss params x y true
 
     -- Scale loss for averaging (backward will scale gradients accordingly)
     let scaledLoss := lossT * lossScale
@@ -192,7 +192,7 @@ def evalLoss {modelCfg : Config}
   for _ in [:numBatches] do
     let (x, y) ← getBatch valData batchSize blockSize device
     -- Forward pass with training=false (disables dropout)
-    let lossT ← gpt.loss params x y false
+    let lossT ← GPT.loss params x y false
     let lossVal := Tensor.item lossT
     totalLoss := totalLoss + lossVal
   return totalLoss / numBatches.toFloat
@@ -310,4 +310,4 @@ def trainLoopWithVal {modelCfg : Config}
   IO.println s!"Best val_loss={bestValLoss}"
   return (params, bestValLoss)
 
-end torch.train
+end Examples.GPT.Train

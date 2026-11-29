@@ -18,7 +18,7 @@ import Tyr.Model.Laguna.Tokenizer
 
 namespace Examples.Parity.Tokenizer
 
-open Lean tokenizer
+open Lean Tyr.Tokenizer
 
 structure Request where
   family : String
@@ -36,24 +36,24 @@ structure Codec where
 def codec (family dir : String) : IO Codec := do
   match family with
   | "qwen3" =>
-    let tok ← tokenizer.ByteLevelBPETokenizer.load dir
-    pure { encode := tokenizer.ByteLevelBPETokenizer.encodeText tok, decode := tokenizer.ByteLevelBPETokenizer.decodeText tok, chat := fun p => #[qwen3.chatTemplate p] }
+    let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load dir
+    pure { encode := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok, decode := Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok, chat := fun p => #[Tyr.Qwen.Tokenizer.chatTemplate p] }
   | "qwen35" =>
-    let tok ← qwen35.loadTokenizer dir
-    pure { encode := qwen35.encodeText tok, decode := qwen35.decodeText tok,
-           chat := fun p => #[qwen35.chatTemplate p, qwen35.chatTemplateThinking p] }
+    let tok ← Tyr.Qwen35.Tokenizer.loadTokenizer dir
+    pure { encode := Tyr.Qwen35.Tokenizer.encodeText tok, decode := Tyr.Qwen35.Tokenizer.decodeText tok,
+           chat := fun p => #[Tyr.Qwen35.Tokenizer.chatTemplate p, Tyr.Qwen35.Tokenizer.chatTemplateThinking p] }
   | "qwen36" =>
-    let tok ← qwen36.loadTokenizer dir
-    pure { encode := qwen36.encodeText tok, decode := qwen36.decodeText tok,
-           chat := fun p => #[qwen36.chatTemplate p, qwen36.chatTemplateThinking p] }
+    let tok ← Tyr.Qwen35.Qwen36.Tokenizer.loadTokenizer dir
+    pure { encode := Tyr.Qwen35.Qwen36.Tokenizer.encodeText tok, decode := Tyr.Qwen35.Qwen36.Tokenizer.decodeText tok,
+           chat := fun p => #[Tyr.Qwen35.Qwen36.Tokenizer.chatTemplate p, Tyr.Qwen35.Qwen36.Tokenizer.chatTemplateThinking p] }
   | "gemma4" =>
-    let tok ← gemma4.loadTokenizer dir
-    pure { encode := gemma4.encodeText tok, decode := gemma4.decodeText tok,
-           chat := fun p => #[gemma4.chatTemplate p, gemma4.chatTemplateThinking p] }
+    let tok ← Tyr.Gemma4.Tokenizer.loadTokenizer dir
+    pure { encode := Tyr.Gemma4.Tokenizer.encodeText tok, decode := Tyr.Gemma4.Tokenizer.decodeText tok,
+           chat := fun p => #[Tyr.Gemma4.Tokenizer.chatTemplate p, Tyr.Gemma4.Tokenizer.chatTemplateThinking p] }
   | "laguna" =>
-    let tok ← laguna.loadTokenizer dir
-    pure { encode := laguna.encodeText tok, decode := laguna.decodeTokens tok,
-           chat := fun p => #[laguna.chatTemplate p false, laguna.chatTemplate p true] }
+    let tok ← Tyr.Laguna.Tokenizer.loadTokenizer dir
+    pure { encode := Tyr.Laguna.Tokenizer.encodeText tok, decode := Tyr.Laguna.Tokenizer.decodeTokens tok,
+           chat := fun p => #[Tyr.Laguna.Tokenizer.chatTemplate p false, Tyr.Laguna.Tokenizer.chatTemplate p true] }
   | other => throw <| IO.userError s!"unknown tokenizer family '{other}'"
 
 private def bytes (s : String) : Array Nat :=

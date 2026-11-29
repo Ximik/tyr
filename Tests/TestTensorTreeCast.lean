@@ -4,7 +4,7 @@ import Tyr.Core.TensorStruct.DeriveCast
 
 namespace Tests.TensorTreeCast
 
-open torch
+open Tyr
 
 structure SourceModel where
   weight : Tensor { shape := #[2, 2], dtype := .Float32, device := .CPU }
@@ -110,11 +110,11 @@ abbrev TargetLeaves := Array (Option (Tensor { shape := #[2], dtype := .Float64,
 
 example : True := by
   fail_if_success
-    have _ : torch.TensorTreeCast
+    have _ : Tyr.TensorTreeCast
       (Vector (Tensor { shape := #[2], dtype := .Float32, device := .CPU }) 2)
       (Vector (Tensor { shape := #[2], dtype := .Float64, device := .CPU }) 3) := inferInstance
   fail_if_success
-    have _ : torch.TensorTreeCast
+    have _ : Tyr.TensorTreeCast
       (Frozen { shape := #[2], dtype := .Float32, device := .CPU })
       (Tensor { shape := #[2], dtype := .Float64, device := .CPU }) := inferInstance
   trivial

@@ -21,7 +21,7 @@ import Tyr.IO.SafeTensors.Source
 
 namespace Examples.Parity.FluxSample
 
-open Lean torch torch.qwen torch.flux torch.vae
+open Lean Tyr Tyr.Qwen Tyr.Flux Tyr.VAE
 
 structure Request where
   dtype : String
@@ -40,7 +40,7 @@ def encodeText (dir : String) (device : Device) (request : Request) (contextDim 
     IO (Tensor { shape := #[1, maxSeqLen, contextDim], dtype := .Float32, device }) := do
   let ids ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.input_ids.map (·.toInt64)) #[1, maxSeqLen])
   let mask ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.attention_mask.map (·.toInt64)) #[1, maxSeqLen])
-  let cfg ← qwen3.Config.loadFromPretrainedDir s!"{dir}/text_encoder"
+  let cfg ← Qwen3.Config.loadFromPretrainedDir s!"{dir}/text_encoder"
   let embedder ← loadQwenFluxEmbedder s!"{dir}/text_encoder" cfg maxSeqLen (device := device)
   let ⟨h⟩ ← if h : embedder.outputLayers.size * cfg.hidden_size = contextDim then pure (PLift.up h) else
     throw <| IO.userError
@@ -63,7 +63,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let text ← encodeText dir device request cfg.context_in_dim
   let ⟨_, model⟩ ← loadFluxModel s!"{dir}/flux-2-klein-4b.safetensors" cfg (device := device)
   let model ← TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
-  let src ← safetensors.Source.open request.noise
+  let src ← SafeTensors.Source.open request.noise
   let noise ← src.loadAs "noise" ⟨#[1, side * side, cfg.in_channels], .Float32⟩ device
   let imgIds ← computeImagePositionIds side side device
   let txtIds ← computeTextPositionIds maxSeqLen device

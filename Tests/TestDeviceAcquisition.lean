@@ -1,7 +1,7 @@
 import Tests.Assertions
 import Tyr.Core.Torch
 
-open torch
+open Tyr
 
 -- Accelerator descriptions are not capabilities. Even the subtype constructor
 -- requires availability evidence that pure code cannot manufacture.

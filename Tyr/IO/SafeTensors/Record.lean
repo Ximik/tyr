@@ -4,7 +4,7 @@ import Tyr.IO.SafeTensors.Schema
 records, and contiguous numeric segments with identical subtrees become arrays.
 Building the record only describes it; rendering it is up to the caller. -/
 
-namespace torch.safetensors
+namespace Tyr.SafeTensors
 
 /-- The type of a record field. -/
 inductive FieldType where
@@ -241,4 +241,4 @@ def Record.ofSchema (tensors : Array TensorSchema) : Except String Record := do
   | (other, _, types) =>
       return { types := types.push { name := typeNameBase [], fields := #[{ name := "value", segment := none, type := other }] } }
 
-end torch.safetensors
+end Tyr.SafeTensors

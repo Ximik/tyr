@@ -3,7 +3,7 @@ import LeanTest
 import Tests.Assertions
 
 namespace Tests.TTSTypedLoading
-open torch torch.qwen3tts Lean
+open Tyr Tyr.Qwen3TTS Lean
 
 private def cfg : Qwen3TTSConfig := {
   ttsModelType := "custom_voice"

@@ -3,8 +3,8 @@ import Tyr.Model.KittenTTS.ConfigIO
 import Tyr.IO.Checkpoint
 import LeanTest
 
-open torch
-open torch.kittentts
+open Tyr
+open Tyr.KittenTTS
 
 private def tinyCfg : KittenTTSConfig :=
   {
@@ -46,9 +46,9 @@ def testKittenTTSInitAndForward : IO Unit := do
   let model ← Model.init cfg
   let inputIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.nToken.toInt64 #[1, 5]
   let refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := .CPU } ← Tensor.randn #[1, KittenTTSConfig.fullStyleDim cfg]
-  torch.manualSeed 12345
+  Tyr.manualSeed 12345
   let out ← model.synthesizeIds inputIds refStyle
-  torch.manualSeed 12345
+  Tyr.manualSeed 12345
   let debugOut ← model.debugSynthesizeIds inputIds refStyle
 
   LeanTest.assertEqual out.predDurations.size 5 "predicted durations should align with the input token count"
@@ -91,8 +91,8 @@ def testKittenTTSInitAndForward : IO Unit := do
 -- Keep this generic to avoid expanding the entire model traversal into test C code.
 @[noinline, nospecialize]
 private def roundTripParams {α : Type} [TensorStruct α] (model template : α) (dir : String) : IO α := do
-  checkpoint.saveParams model dir
-  checkpoint.loadParams template dir
+  Checkpoint.saveParams model dir
+  Checkpoint.loadParams template dir
 
 @[test]
 def testKittenTTSIndexedCheckpointRoundTrip : IO Unit := IO.FS.withTempDir fun dir => do
@@ -101,9 +101,9 @@ def testKittenTTSIndexedCheckpointRoundTrip : IO Unit := IO.FS.withTempDir fun d
   let loaded ← roundTripParams model template dir.toString
   let inputIds := (Tensor.fromInt64Array #[1, 2, 3]).reshape #[1, 3]
   let style : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim tinyCfg], dtype := .Float32, device := .CPU } := Tensor.zeros _
-  torch.manualSeed 42
+  Tyr.manualSeed 42
   let expected ← model.synthesizeIds inputIds style
-  torch.manualSeed 42
+  Tyr.manualSeed 42
   let actual ← loaded.synthesizeIds inputIds style
   LeanTest.assertEqual actual.predDurations expected.predDurations
   LeanTest.assertEqual actual.audio.1 expected.audio.1

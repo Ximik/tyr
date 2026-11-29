@@ -6,7 +6,7 @@
 -/
 import Tyr.Core.FFI.Basic
 
-namespace torch.flux
+namespace Tyr.Flux
 
 /-- Flux model configuration.
     Default values are for Klein 4B. -/
@@ -53,4 +53,4 @@ def mlpHiddenDim (cfg : FluxConfig) : Nat :=
 
 end FluxConfig
 
-end torch.flux
+end Tyr.Flux

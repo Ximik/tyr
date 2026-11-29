@@ -3,9 +3,9 @@ import Tyr.Model.Qwen25Omni
 import LeanTest
 
 namespace Tests.QwenTypedLoading
-open torch Lean
+open Tyr Lean
 
-private def cfg : qwen3.Config := {
+private def cfg : Qwen3.Config := {
   vocab_size := 8, hidden_size := 8, intermediate_size := 16,
   num_hidden_layers := 1, num_attention_heads := 2, num_key_value_heads := 1,
   half_head_dim := 2
@@ -61,8 +61,8 @@ def testQwenTypedSingleAndShardedLoading : IO Unit := do
           writeCheckpoint dir bf16 omni tied
           for sharded in [false, true] do
             let path := if sharded then dir.toString else (dir / "model.safetensors").toString
-            let model ← if omni then qwen25omni.Qwen25OmniForCausalLM.load path cfg
-              else qwen3.Qwen3ForCausalLM.load path cfg
+            let model ← if omni then Qwen25Omni.Qwen25OmniForCausalLM.load path cfg
+              else Qwen3.Qwen3ForCausalLM.load path cfg
             LeanTest.assertEqual model.tieWordEmbeddings tied
             LeanTest.assertEqual model.lmHead.actualSpec.dtype DType.Float32
             LeanTest.assertEqual model.model.embed_tokens.actualSpec.dtype DType.Float32

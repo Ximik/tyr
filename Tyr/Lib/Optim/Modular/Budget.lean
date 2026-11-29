@@ -1,6 +1,6 @@
 import Tyr.Lib.Optim.Modular.Norm
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
 /-- Configuration for compiling learning-rate multipliers from modular sensitivities. -/
 structure BudgetConfig where
@@ -82,4 +82,4 @@ def ofSensitivities (cfg : BudgetConfig)
 
 end GroupBudget
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

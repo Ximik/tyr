@@ -8,7 +8,7 @@ typeclass inference without inventing a dtype for unsupported pairs. They prove
 the promotion rule, not that an individual operator has a kernel on a device.
 -/
 
-namespace torch
+namespace Tyr
 
 /-- Evidence that an optional computation has the specified result. The only
 automatic instance matches `some`; `none` has no instance. Computations used as
@@ -75,4 +75,4 @@ instance {dtype : DType} [h : FloatingOrComplex dtype] : NonBool dtype := by
 
 end DType
 
-end torch
+end Tyr

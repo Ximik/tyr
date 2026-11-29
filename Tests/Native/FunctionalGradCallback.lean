@@ -3,7 +3,7 @@ import Tyr.Core.FFI.RawTensor
 -- Callbacks for `cc/tools/test_functional_grad_callback.cpp`, compiled by Lean so
 -- they carry its real ownership code.
 
-open torch
+open Tyr
 
 @[export tyr_test_callback_sum] private def sumCallback
     (fallback : RawTensor) (inputs : Array RawTensor) : RawTensor :=

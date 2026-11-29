@@ -8,7 +8,7 @@ import Tyr.Model.Flux.TypedOps
 import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.Model
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -147,4 +147,4 @@ def packLatents {batch packed_H packed_W : Nat}
   -- [batch, packed_H, packed_W, 32, 2, 2] → [batch, packed_H*packed_W, 128]
   Tensor.reshape z #[batch, packed_H * packed_W, 128]
 
-end torch.flux
+end Tyr.Flux

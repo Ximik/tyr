@@ -12,7 +12,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 variable {device : Device}
 /-- Qwen MLP with SwiGLU activation.
@@ -72,4 +72,4 @@ def forward {batch seq hidden_size intermediate_size : Nat}
 
 end QwenMLP
 
-end torch.qwen
+end Tyr.Qwen

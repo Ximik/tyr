@@ -1,15 +1,16 @@
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Module.LayerNorm
+open Tyr.Module
 
-namespace torch.whisper
+namespace Tyr.Whisper
 
 variable {device : Device} {dtype : DType}
 def initWeightFor (s : Shape) (fanIn : Nat) (device : Device := .CPU)
     (dtype : DType := .Float32) : IO (Tensor { device := device, shape := s, dtype }) :=
-  Model.initWeight s fanIn dtype device
+  Module.initWeight s fanIn dtype device
 def initBiasFor (s : Shape) (device : Device := .CPU)
     (dtype : DType := .Float32) : IO (Tensor { device := device, shape := s, dtype }) :=
-  Model.initBias s dtype device
+  Module.initBias s dtype device
 def zerosFor (s : Shape) (grad : Bool := false) (device : Device := .CPU)
     (_noGrad : grad = false := by decide) (dtype : DType := .Float32)
     [DType.ConstantSupported dtype device] :
@@ -29,4 +30,4 @@ def transposeAttention {b s h d : Nat} (x : Tensor { device := device, shape := 
 
 def fromAttention {b h s d : Nat} (x : Tensor { device := device, shape := #[b, h, s, d], dtype }) : Tensor { device := device, shape := #[b, s, h, d], dtype } := x.transpose 1 2
 
-end torch.whisper
+end Tyr.Whisper

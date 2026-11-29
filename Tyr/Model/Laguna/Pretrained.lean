@@ -9,10 +9,10 @@ import Tyr.IO.Hub
 import Tyr.Model.Laguna.ConfigIO
 import Tyr.Model.Laguna.Weights
 
-namespace torch.laguna.hub
+namespace Tyr.Laguna.Pretrained
 
 variable {device : Device}
-open torch.Hub
+open Tyr.Hub
 
 /-- Public poolside Laguna repo ids explicitly covered by Tyr as of 2026-07-22. -/
 def lagunaCollectionRepoIds : Array String := #[
@@ -30,11 +30,11 @@ def tokenizerFiles : Array String := #[
   "chat_template.jinja"
 ]
 
-export torch.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
+export Tyr.Hub (resolvePretrainedDir findCachedSnapshot? shardFilesFromIndexFile)
 
-end torch.laguna.hub
+end Tyr.Laguna.Pretrained
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 namespace LagunaForCausalLM
 
@@ -51,11 +51,11 @@ def loadFromPretrained
     source
     revision
     cacheDir
-    hub.tokenizerFiles
+    Pretrained.tokenizerFiles
     (fun modelDir cfg => Config.loadFromPretrainedDir modelDir cfg)
     defaults
     (fun path cfg => LagunaForCausalLM.load path cfg device)
 
 end LagunaForCausalLM
 
-end torch.laguna
+end Tyr.Laguna

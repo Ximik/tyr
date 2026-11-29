@@ -9,7 +9,7 @@ import Tyr.Core.FFI.Basic
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.TensorStruct
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 /-- Per-layer attention kind used by Laguna hybrid blocks. -/
 inductive LayerType where
@@ -178,4 +178,4 @@ def isMoELayer (cfg : Config) (i : Nat) : Bool :=
 
 end Config
 
-end torch.laguna
+end Tyr.Laguna

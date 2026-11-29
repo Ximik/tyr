@@ -6,7 +6,7 @@
 -/
 import Tyr.Lib.Tokenizer.Types
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- Check if a character is punctuation -/
 def isPunctuation (c : Char) : Bool :=
@@ -103,4 +103,4 @@ def splitContraction (word : String) : Array String := Id.run do
 def pretokenizeFull (text : String) : Array String :=
   (pretokenize text).flatMap splitContraction
 
-end tokenizer
+end Tyr.Tokenizer

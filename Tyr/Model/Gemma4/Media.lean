@@ -7,10 +7,10 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Gemma4
 import Tyr.Model.Gemma4.VLConfig
 
-namespace torch.gemma4.media
+namespace Tyr.Gemma4.Media
 
-open torch
-open torch.gemma4
+open Tyr
+open Tyr.Gemma4
 
 /-- Load one image and return a patch grid `[patchRows, patchCols, patchDim]`
     sized for the configured Gemma 4 image token budget. -/
@@ -36,4 +36,4 @@ def loadImagePatchGrid (cfg : VLConfig) (path : String)
   let grid := Tensor.ofRaw! (σ := { device := .CPU, shape := #[patchRows, patchCols, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 }) dyn
   pure ⟨patchRows, ⟨patchCols, grid⟩⟩
 
-end torch.gemma4.media
+end Tyr.Gemma4.Media

@@ -9,7 +9,7 @@ import Tyr.Model.Qwen3
 
 namespace Examples.Parity.Qwen3
 
-open Lean torch torch.qwen3
+open Lean Tyr Tyr.Qwen3
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device

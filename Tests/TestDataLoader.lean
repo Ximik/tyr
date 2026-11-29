@@ -3,8 +3,8 @@ import Tyr.Lib.Data.Loader
 import Examples.GPT.GPTDataLoader
 import LeanTest
 
-open torch
-open torch.DataLoader
+open Tyr
+open Tyr.Data.Loader
 
 private def writeTokens (path : System.FilePath) (tokens : Array UInt64) : IO Unit := do
   let mut bytes := ByteArray.empty

@@ -10,7 +10,7 @@
  -/
 import Tyr.Core.FFI.Basic
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 structure AlbertConfig where
   numHiddenLayers : Nat := 12
@@ -271,4 +271,4 @@ def decoderChannels (cfg : KittenTTSConfig) : Nat :=
 
 end KittenTTSConfig
 
-end torch.kittentts
+end Tyr.KittenTTS

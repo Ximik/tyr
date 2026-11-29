@@ -11,7 +11,7 @@ import Tyr.Model.Qwen3TTS
 
 namespace Examples.Parity.Qwen3TTSDecode
 
-open Lean torch torch.qwen3tts
+open Lean Tyr Tyr.Qwen3TTS
 
 structure Request where
   codes : Array (Array Nat)

@@ -3,7 +3,7 @@ import Tyr.Core.FFI.AppleAudioInput
 
 namespace Examples.Qwen3ASR
 
-open torch.qwen3asr
+open Tyr.Qwen3ASR
 
 structure Args where
   device? : Option String := none
@@ -90,7 +90,7 @@ def runMain (argv : List String) : IO UInt32 := do
     throw <| IO.userError "chunk-sec, hop-sec, and run-sec must be > 0"
 
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
   let sm ← loadFromPretrained args.source device args.revision args.cacheDir
   IO.println s!"Resolved model dir: {sm.modelDir}"
   let sileroPath ←

@@ -4,7 +4,7 @@ import Tyr.Core.FFI.Basic.Types
 at an exact dtype and acquired placement. This is deliberately separate from
 dtype recognition, promotion, and support for arbitrary arithmetic kernels. -/
 
-namespace torch.DType
+namespace Tyr.DType
 
 /-- Conservative built-in support for the pinned runtime. Accelerator-dependent
 formats, including BFloat16 on MPS, require runtime acquisition. -/
@@ -45,4 +45,4 @@ instance : ConstantSupported .UInt16 .CPU := ⟨.inl rfl⟩
 instance : ConstantSupported .UInt32 .CPU := ⟨.inl rfl⟩
 instance : ConstantSupported .UInt64 .CPU := ⟨.inl rfl⟩
 
-end torch.DType
+end Tyr.DType

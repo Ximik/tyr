@@ -12,7 +12,7 @@ import Tyr.IO.SafeTensors.File
 
 namespace Examples.Parity
 
-open Lean torch
+open Lean Tyr
 
 structure Args where
   request : System.FilePath

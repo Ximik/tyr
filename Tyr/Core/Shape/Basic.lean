@@ -2,7 +2,7 @@ import Tyr.Core.FFI.Basic.Types
 
 /-! Result shapes of tensor operations. -/
 
-namespace torch.Shape
+namespace Tyr.Shape
 
 /-- Insert an axis of extent 1 at `dim`. -/
 @[simp] def unsqueeze (s : Shape) (dim : Nat) (h : dim ≤ s.size) : Shape :=
@@ -137,4 +137,4 @@ def convTransposeLength (input kernel : Nat) (stride : Nat := 1) (padding : Nat 
     (outputPadding : Nat := 0) (dilation : Nat := 1) : Nat :=
   (input - 1) * stride + dilation * (kernel - 1) + outputPadding + 1 - 2 * padding
 
-end torch.Shape
+end Tyr.Shape

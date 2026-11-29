@@ -4,20 +4,20 @@
 -/
 import Tyr.Model.Whisper
 
-open torch.whisper
+open Tyr.Whisper
 
 def main (argv : List String) : IO UInt32 := do
   let deviceName :: rest := argv
     | IO.eprintln "usage: WhisperTranscribeInMem <device> [model_dir] [wav_path]"; return 2
   let modelDir := rest.getD 0 "weights/whisper-base.en"
   let wavPath := rest.getD 1 "output/mlk_10s.wav"
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
 
   IO.println s!"Loading model from {modelDir}..."
   let bundle ← loadFromPretrainedDir modelDir device
 
   IO.println s!"Loading WAV from {wavPath}..."
-  let wav16k ← torch.audio.normalizeAudioTo16kFromWav wavPath
+  let wav16k ← Tyr.Audio.normalizeAudioTo16kFromWav wavPath
   IO.println s!"  {wav16k.size} samples ({wav16k.size.toFloat / 16000.0}s)"
 
   IO.println "Transcribing via transcribeWaveform16k..."

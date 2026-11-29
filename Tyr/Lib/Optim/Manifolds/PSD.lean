@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -113,4 +113,4 @@ instance elliptopeManifold (n k : Nat) : DifferentiableManifold (Elliptope n k d
   exp x v := Elliptope.project n k (Tensor.add x.factor v.vec)
   retract x v := Elliptope.project n k (Tensor.add x.factor v.vec)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

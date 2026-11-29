@@ -1,6 +1,6 @@
 import Tyr.Model.Flux.TypedOps
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -68,4 +68,4 @@ def applyRope {batch seq n_head half : Nat}
     (by simp [Nat.mul_assoc, Nat.mul_comm, Nat.mul_left_comm])
   Tensor.castLike x (fromAttention out)
 
-end torch.flux
+end Tyr.Flux

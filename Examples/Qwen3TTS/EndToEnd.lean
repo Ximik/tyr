@@ -14,16 +14,17 @@ import Tyr.Lib.Tokenizer
 import Tyr.Core.Typed.Neural
 import Tyr.Model.Qwen.Tokenizer
 import Tyr.IO.Path
+open Tyr.Path
 
 namespace Examples.Qwen3TTS
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.qwen3tts
+open Tyr.Qwen3TTS
 
 variable {dtypes : DTypeLayout}
-open tokenizer.qwen3
+open Tyr.Qwen.Tokenizer
 
 structure Args where
   device? : Option String := none
@@ -513,7 +514,7 @@ def runEndToEnd (args : Args) : IO Unit := do
     args.subtalkerTopKsByGroup
   match args.seed with
   | some seed =>
-      torch.manualSeed seed
+      Tyr.manualSeed seed
       IO.println s!"Sampling seed: {seed}"
   | none =>
       pure ()
@@ -551,7 +552,7 @@ def runEndToEnd (args : Args) : IO Unit := do
 
   let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded modelDir cfg targetDevice
 
-  let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
   let baseText :=
     match args.styleText with
     | some style =>
@@ -562,8 +563,8 @@ def runEndToEnd (args : Args) : IO Unit := do
           s!"{style}\n{args.text}"
     | none =>
         args.text
-  let assistantText := tokenizer.qwen3.ttsAssistantText baseText
-  let rawTokenIds := (tokenizer.ByteLevelBPETokenizer.encodeText tok assistantText).map (fun t => t.toUInt64)
+  let assistantText := Tyr.Qwen.Tokenizer.ttsAssistantText baseText
+  let rawTokenIds := (Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok assistantText).map (fun t => t.toUInt64)
   let tokenIds :=
     if rawTokenIds.size > args.maxTextLen then
       rawTokenIds.extract 0 args.maxTextLen

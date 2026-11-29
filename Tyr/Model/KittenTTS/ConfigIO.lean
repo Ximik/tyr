@@ -6,7 +6,7 @@
 import Tyr.Model.KittenTTS.Config
 import Tyr.IO.ConfigJson
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 open Lean ConfigJson
 
@@ -172,4 +172,4 @@ def loadVocabFromFile (path : String) (nToken : Nat) : IO VocabMap := do
 def loadVocabFromPretrainedDir (modelDir : String) (nToken : Nat) : IO VocabMap :=
   loadVocabFromFile s!"{modelDir}/config.json" nToken
 
-end torch.kittentts
+end Tyr.KittenTTS

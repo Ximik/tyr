@@ -4,7 +4,7 @@ import LeanTest
 
 namespace Tests.TensorStructSchema
 
-open torch
+open Tyr
 open LeanTest
 
 structure Inner where

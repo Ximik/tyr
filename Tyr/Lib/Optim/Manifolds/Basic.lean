@@ -6,9 +6,9 @@
 -/
 import Tyr.Core.TensorStruct
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch (Static TensorStruct)
+open Tyr (Static TensorStruct)
 
 /-! ## DifferentiableManifold Typeclass
 
@@ -119,14 +119,14 @@ instance staticManifold {α : Type} : DifferentiableManifold (Static α) where
 
 /-- TensorStruct types form Euclidean spaces (product manifold).
     tangent = cotangent = primal type, using TensorStruct.zipWith for operations. -/
-instance tensorStructEuclidean [s : TensorStruct α] [torch.FloatingTensorStruct α] : EuclideanSpace α where
-  zeroAt x := TensorStruct.map torch.Tensor.zerosLike x
-  add := torch.FloatingTensorStruct.zipWith (fun a b => torch.Tensor.add a b)
-  smul scalar m := torch.FloatingTensorStruct.map (fun t => torch.Tensor.mulScalar t scalar) m
+instance tensorStructEuclidean [s : TensorStruct α] [Tyr.FloatingTensorStruct α] : EuclideanSpace α where
+  zeroAt x := TensorStruct.map Tyr.Tensor.zerosLike x
+  add := Tyr.FloatingTensorStruct.zipWith (fun a b => Tyr.Tensor.add a b)
+  smul scalar m := Tyr.FloatingTensorStruct.map (fun t => Tyr.Tensor.mulScalar t scalar) m
   -- Inner product: sum of all element-wise products across tensors
   inner a b :=
-    let product := torch.FloatingTensorStruct.zipWith (fun a b => torch.Tensor.mul a b) a b
-    TensorStruct.fold (fun t acc => acc + torch.Tensor.item! (torch.Tensor.sumAll t)) 0.0 product
+    let product := Tyr.FloatingTensorStruct.zipWith (fun a b => Tyr.Tensor.mul a b) a b
+    TensorStruct.fold (fun t acc => acc + Tyr.Tensor.item! (Tyr.Tensor.sumAll t)) 0.0 product
 
 /-- Gradient descent step using exponential map / retraction.
     For Euclidean spaces: x' = x - lr * grad
@@ -140,4 +140,4 @@ def gradientStep [DifferentiableManifold M]
 end DifferentiableManifold
 
 -- Backward compatibility alias
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

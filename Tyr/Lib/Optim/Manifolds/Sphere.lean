@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -80,4 +80,4 @@ instance sphereManifold (n : Nat) : DifferentiableManifold (Sphere n d dev) wher
   retract x v :=
     Sphere.project n (Tensor.add x.coords v.vec)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

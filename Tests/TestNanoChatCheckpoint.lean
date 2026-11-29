@@ -4,9 +4,9 @@ import LeanTest
 
 namespace Tests.NanoChatCheckpoint
 
-open torch torch.ModdedTrain LeanTest
+open Tyr Examples.NanoChat.ModdedTrain LeanTest
 
-private def tinyConfig : moddedGpt.Config := {
+private def tinyConfig : Examples.NanoChat.ModdedGPT.Config := {
   vocabSize := 16, nLayer := 7, nHead := 1, halfHeadDim := 6,
   maxSeqLen := 8, blockSize := 8, numValueEmbeds := 1
 }
@@ -27,11 +27,11 @@ private def markedMuon {s : Shape} (step : Nat) : Optim.NorMuon.ParamState ⟨s,
 }
 
 private def trainedCheckpoint : IO (Checkpoint (device := .CPU) tinyConfig) := do
-  let initialParams ← moddedGpt.ModdedGPTParams.init tinyConfig
+  let initialParams ← Examples.NanoChat.ModdedGPT.ModdedGPTParams.init tinyConfig
   let params := FloatingTensorStruct.map (fun t => Tensor.addScalar (Tensor.zerosLike t) 0.25) initialParams
   let initialOpt := OptimizerState.init tinyConfig params 0.023 0.017
   let grads := FloatingTensorStruct.map (fun t => Tensor.addScalar (Tensor.zerosLike t) 0.125) params
-  let opt := Optim.adamw (α := moddedGpt.ModdedGPTParams (device := .CPU) tinyConfig) (lr := 0.023) (weight_decay := 0.017)
+  let opt := Optim.adamw (α := Examples.NanoChat.ModdedGPT.ModdedGPTParams (device := .CPU) tinyConfig) (lr := 0.023) (weight_decay := 0.017)
   let (params, adamState) ← Optim.step opt params grads initialOpt.adamState
   let (_, embedState) ← Optim.DistAdam.stepSingle params.embed grads.embed
     initialOpt.dualState.embed { lr := 0.023 }
@@ -66,8 +66,8 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
 
 @[test] def testNanoChatSnapshotRestoresOptimizerUpdate : IO Unit := IO.FS.withTempDir fun dir => do
   let original ← trainedCheckpoint
-  torch.ModdedTrain.saveCheckpoint original dir.toString (some (metadata 1234))
-  assertTrue (← torch.ModdedTrain.checkpointExists dir.toString) "published NanoChat checkpoint exists"
+  Examples.NanoChat.ModdedTrain.saveCheckpoint original dir.toString (some (metadata 1234))
+  assertTrue (← Examples.NanoChat.ModdedTrain.checkpointExists dir.toString) "published NanoChat checkpoint exists"
   let some (loaded, some savedMeta) ← loadCheckpointForResume tinyConfig dir.toString true
     | fail "NanoChat snapshot should restore tensors and training metadata"
   assertTreeEqual loaded.params original.params
@@ -105,7 +105,7 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
 
   -- Compare the next update, including bias correction and Muon momentum.
   let grads := FloatingTensorStruct.map (fun t => Tensor.addScalar (Tensor.zerosLike t) 0.125) original.params
-  let opt := Optim.adamw (α := moddedGpt.ModdedGPTParams (device := .CPU) tinyConfig)
+  let opt := Optim.adamw (α := Examples.NanoChat.ModdedGPT.ModdedGPTParams (device := .CPU) tinyConfig)
     (lr := original.optState.baseLr) (weight_decay := original.optState.weightDecay)
   let (expectedParams, expectedAdam) ← Optim.step opt original.params grads original.optState.adamState
   let (actualParams, actualAdam) ← Optim.step opt loaded.params grads loaded.optState.adamState
@@ -130,11 +130,11 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
 
 @[test] def testNanoChatSnapshotReplacementAndCorruption : IO Unit := IO.FS.withTempDir fun dir => do
   let original ← trainedCheckpoint
-  torch.ModdedTrain.saveCheckpoint original dir.toString (some (metadata 1234))
+  Examples.NanoChat.ModdedTrain.saveCheckpoint original dir.toString (some (metadata 1234))
     (writeExtra? := some fun snapshot =>
       IO.FS.writeFile (s!"{snapshot}/stream_cursor_rank0.json" : System.FilePath) "old cursor")
-  let pinned ← torch.checkpoint.resolveSnapshot dir.toString
-  torch.ModdedTrain.saveCheckpoint { original with step := 99, bestValLoss := 0.5 }
+  let pinned ← Tyr.Checkpoint.resolveSnapshot dir.toString
+  Examples.NanoChat.ModdedTrain.saveCheckpoint { original with step := 99, bestValLoss := 0.5 }
     dir.toString (some (metadata 9999))
     (writeExtra? := some fun snapshot =>
       IO.FS.writeFile (s!"{snapshot}/stream_cursor_rank0.json" : System.FilePath) "new cursor")
@@ -146,14 +146,14 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
     | fail "latest snapshot should be readable"
   assertEqual latest.step 99
   assertEqual latestMeta.totalTokens 9999
-  let current ← torch.checkpoint.resolveSnapshot dir.toString
+  let current ← Tyr.Checkpoint.resolveSnapshot dir.toString
   assertEqual (← IO.FS.readFile (s!"{pinned}/stream_cursor_rank0.json" : System.FilePath)) "old cursor"
   assertEqual (← IO.FS.readFile (s!"{current}/stream_cursor_rank0.json" : System.FilePath)) "new cursor"
-  Tests.assertThrows (torch.ModdedTrain.saveCheckpoint { original with step := 100 }
+  Tests.assertThrows (Examples.NanoChat.ModdedTrain.saveCheckpoint { original with step := 100 }
     dir.toString (some (metadata 10000))
     (writeExtra? := some fun _ => throw <| IO.userError "injected cursor save failure"))
     (some "injected cursor save failure")
-  assertEqual (← torch.checkpoint.resolveSnapshot dir.toString) current
+  assertEqual (← Tyr.Checkpoint.resolveSnapshot dir.toString) current
   let metaPath : System.FilePath := s!"{current}/training_meta.json"
   let metaContents ← IO.FS.readFile metaPath
   IO.FS.removeFile metaPath
@@ -161,24 +161,24 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
     "missing promised training metadata must not reset hyperparameters or data position"
   IO.FS.writeFile metaPath metaContents
   IO.FS.removeFile (s!"{current}/optim_dual_0.pt" : System.FilePath)
-  assertTrue (← torch.ModdedTrain.loadCheckpoint (device := .CPU) tinyConfig dir.toString true).isNone
+  assertTrue (← Examples.NanoChat.ModdedTrain.loadCheckpoint (device := .CPU) tinyConfig dir.toString true).isNone
     "a corrupt new dual-state snapshot must not silently reset optimizer state"
   IO.FS.removeFile (s!"{current}/state_meta.json" : System.FilePath)
   assertTrue (← loadCheckpointForResume tinyConfig dir.toString true).isNone
     "a new snapshot must require optimizer layout metadata"
   IO.FS.removeFile (s!"{current}/step.pt" : System.FilePath)
-  assertTrue (← torch.ModdedTrain.checkpointExists dir.toString)
+  assertTrue (← Examples.NanoChat.ModdedTrain.checkpointExists dir.toString)
     "a damaged published snapshot must not trigger a fresh auto-resume run"
 
 @[test] def testNanoChatLegacyFlatCheckpoint : IO Unit := IO.FS.withTempDir fun dir => do
-  let params ← moddedGpt.ModdedGPTParams.init tinyConfig
+  let params ← Examples.NanoChat.ModdedGPT.ModdedGPTParams.init tinyConfig
   let original : Checkpoint (device := .CPU) tinyConfig := {
     params, optState := OptimizerState.init tinyConfig params 0.25 0.125,
     step := 7, bestValLoss := 0.5
   }
   let root := (dir / "new").toString
-  torch.ModdedTrain.saveCheckpoint original root (some (metadata 33))
-  let snapshot ← torch.checkpoint.resolveSnapshot root
+  Examples.NanoChat.ModdedTrain.saveCheckpoint original root (some (metadata 33))
+  let snapshot ← Tyr.Checkpoint.resolveSnapshot root
   let legacy := dir / "legacy"
   IO.FS.rename snapshot legacy
   -- Old flat checkpoints contain scalar .pt files but neither state layout nor
@@ -194,8 +194,8 @@ private def metadata (tokens : Nat) : CheckpointMetadata := {
   assertEqual savedMeta.totalTokens 33
 
 @[test] def testNanoChatIndexedTrainingStep : IO Unit := do
-  let params ← moddedGpt.ModdedGPTParams.init tinyConfig
-  let yarn ← moddedGpt.YarnRotary.init tinyConfig.halfHeadDim tinyConfig.maxSeqLen
+  let params ← Examples.NanoChat.ModdedGPT.ModdedGPTParams.init tinyConfig
+  let yarn ← Examples.NanoChat.ModdedGPT.YarnRotary.init tinyConfig.halfHeadDim tinyConfig.maxSeqLen
   let input := (Tensor.fromInt64Array #[0, 1, 2, 3]).reshape #[1, 4]
   let target := (Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]
   let opt := OptimizerState.init tinyConfig params

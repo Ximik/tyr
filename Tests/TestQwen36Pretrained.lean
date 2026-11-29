@@ -2,14 +2,14 @@ import Tyr.Model.Qwen35.Qwen36
 import Tyr.Model.Qwen35
 import LeanTest
 
-open torch
-open torch.qwen36
+open Tyr
+open Tyr.Qwen35.Qwen36
 
 @[test]
 def testQwen36CollectionListCoverage : IO Unit := do
-  LeanTest.assertTrue (hub.isQwen36CollectionRepoId "Qwen/Qwen3.6-35B-A3B")
+  LeanTest.assertTrue (Pretrained.isQwen36CollectionRepoId "Qwen/Qwen3.6-35B-A3B")
     "Qwen3.6 collection helper should include the published 35B-A3B checkpoint"
-  LeanTest.assertTrue (torch.qwen35.hub.isQwen35CollectionRepoId "Qwen/Qwen3.6-35B-A3B")
+  LeanTest.assertTrue (Tyr.Qwen35.Pretrained.isQwen35CollectionRepoId "Qwen/Qwen3.6-35B-A3B")
     "shared Qwen3.5 resolver should recognize the Qwen3.6 checkpoint"
 
 @[test]

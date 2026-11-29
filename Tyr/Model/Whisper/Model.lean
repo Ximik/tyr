@@ -8,12 +8,13 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.LayerNorm
 import Tyr.Model.Whisper.Config
 import Tyr.Lib.Module.Init
+open Tyr.Module
 
-namespace torch.whisper
+namespace Tyr.Whisper
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-open torch.Model
+open Tyr.Module
 
 /-- Proves a head split or merge from the `nHeads ∣ dModel` hypothesis in scope. -/
 local macro "head_split" : tactic =>
@@ -492,4 +493,4 @@ def decodeStepWithCache {batch encSeq cap len : Nat}
 
 end WhisperForConditionalGeneration
 
-end torch.whisper
+end Tyr.Whisper

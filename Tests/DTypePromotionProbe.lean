@@ -1,7 +1,7 @@
 import Tyr.Core.Typed.DType
 import Std.Data.HashSet
 
-open torch
+open Tyr
 
 /-! Differential validation against the independently enumerated native dtype
 inventory. Run through `scripts/test_dtype_promotion.sh` after building the dtype

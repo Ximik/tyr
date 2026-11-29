@@ -5,7 +5,7 @@ import Tyr.Core.Torch
 
 namespace Tests.AttentionEffects
 
-open torch
+open Tyr
 
 private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
 

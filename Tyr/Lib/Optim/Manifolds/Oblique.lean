@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -75,4 +75,4 @@ instance obliqueManifold (m n : Nat) : DifferentiableManifold (Oblique m n d dev
   retract x v :=
     Oblique.project m n (Tensor.add x.matrix v.vec)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

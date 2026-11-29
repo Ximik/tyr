@@ -1,8 +1,8 @@
 import Tyr.Core.FFI.RawTensor
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
-/-- Raw FFI binding. Call `torch.laguna.lagunaMoeFp4Forward` instead, which validates
+/-- Raw FFI binding. Call `Tyr.Laguna.lagunaMoeFp4Forward` instead, which validates
     shapes/dtypes/devices first. Returns BF16 `[tokens, hidden]`. -/
 @[extern "lean_torch_laguna_moe_fp4_forward"]
 opaque lagunaMoeFp4Forward
@@ -12,4 +12,4 @@ opaque lagunaMoeFp4Forward
     (downPacked : @& RawTensor) (downScale : @& RawTensor) (downGlobal : @& RawTensor)
     (numExperts : @& Nat) (moeInt : @& Nat) (hidden : @& Nat) : IO RawTensor
 
-end torch.RawTensor
+end Tyr.RawTensor

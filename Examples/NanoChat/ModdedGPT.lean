@@ -20,9 +20,9 @@ import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 
-namespace torch.moddedGpt
+namespace Examples.NanoChat.ModdedGPT
 
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -609,4 +609,4 @@ derive_tensor_tree_cast {source target : Device} {nLayer : Nat} :
 derive_tensor_tree_cast {source target : Device} {cfg : Config} :
   ModdedGPTParams (device := source) cfg => ModdedGPTParams (device := target) cfg
 
-end torch.moddedGpt
+end Examples.NanoChat.ModdedGPT

@@ -3,7 +3,7 @@ import Tyr.Core.FFI.Basic.Types
 
 namespace Tests.DTypeMetadata
 
-open torch
+open Tyr
 
 @[test] def testKnownDtypeInventoryRoundtrips : IO Unit := do
   LeanTest.assertEqual DType.all.size 46

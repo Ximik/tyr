@@ -14,12 +14,12 @@ import Tyr.Core.TensorStruct
 import Tyr.Model.Laguna.Tokenizer
 import Examples.ModelRunner
 
-open torch
+open Tyr
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-open torch.Model
-open torch.laguna
+open Tyr.Inference
+open Tyr.Laguna
 open Examples.ModelRunner
 
 namespace Examples.Laguna
@@ -79,12 +79,12 @@ private def printHelp : IO Unit := do
   IO.println "  lake exe LagunaRunHF --source poolside/Laguna-S-2.1-NVFP4 --device cuda --bench --max-new-tokens 128"
 
 private def encodePromptToIds
-    (tok : tokenizer.laguna.LagunaTokenizer)
+    (tok : Tyr.Laguna.Tokenizer.LagunaTokenizer)
     (enableThinking : Bool)
     (prompt : String)
     : Array UInt64 :=
-  let text := tokenizer.laguna.chatTemplate prompt enableThinking
-  (tokenizer.laguna.encodeText tok text).map (fun t => t.toUInt64)
+  let text := Tyr.Laguna.Tokenizer.chatTemplate prompt enableThinking
+  (Tyr.Laguna.Tokenizer.encodeText tok text).map (fun t => t.toUInt64)
 
 /-- Timed single-prompt generation: reports prefill and decode throughput.
     Uses generateStream; the first callback marks the end of prefill. -/
@@ -120,7 +120,7 @@ private def runBench
   IO.println s!"BENCH total_ms={endMs - startMs}"
 
 private def runTextBatches
-    (tok : tokenizer.laguna.LagunaTokenizer)
+    (tok : Tyr.Laguna.Tokenizer.LagunaTokenizer)
     (cfg : Config)
     (model : LagunaForCausalLM (device := device) cfg dtype)
     (args : Args)
@@ -131,7 +131,7 @@ private def runTextBatches
     -- Bench mode: single prompt, timed generation with throughput report.
     let prompt := prompts[0]?.getD args.prompt
     let ⟨batch, ⟨seq, (inputIds0, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder tokenizer.laguna.padTokenId.toUInt64 #[prompt] (fun p => pure (encodePromptToIds tok args.enableThinking p))
+      buildBatchInputWithEncoder Tyr.Laguna.Tokenizer.padTokenId.toUInt64 #[prompt] (fun p => pure (encodePromptToIds tok args.enableThinking p))
     let inputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := device } := inputIds0.to device
     let promptLen := (promptLens[0]?.getD 0)
     -- warmup (also builds rope tables / caches), then measured run
@@ -142,17 +142,17 @@ private def runTextBatches
   else
     let buildBatch chunk := do
       let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-        buildBatchInputWithEncoder tokenizer.laguna.padTokenId.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
+        buildBatchInputWithEncoder Tyr.Laguna.Tokenizer.padTokenId.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
       pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
     let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
-      decodeGeneratedBatch promptLens ids (fun xs => tokenizer.laguna.decodeTokens tok xs)
+      decodeGeneratedBatch promptLens ids (fun xs => Tyr.Laguna.Tokenizer.decodeTokens tok xs)
     let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
       model.generate cfg ids args.maxNewTokens .greedy eos
     let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
       model.generateStream cfg ids cb args.maxNewTokens .greedy eos
     runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
       (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
-      (makeStreamCallback (fun x => tokenizer.laguna.decodeOne tok x))
+      (makeStreamCallback (fun x => Tyr.Laguna.Tokenizer.decodeOne tok x))
 
 def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
@@ -170,7 +170,7 @@ def runMain (argv : List String) : IO UInt32 := do
   IO.println s!"Model directory: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 
-  let tok ← tokenizer.laguna.loadTokenizer modelDir
+  let tok ← Tyr.Laguna.Tokenizer.loadTokenizer modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
   let cfg ← Config.loadFromPretrainedDir modelDir Config.laguna_s_2_1
   let model ← LagunaForCausalLM.load modelDir cfg device

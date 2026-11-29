@@ -9,11 +9,12 @@ import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Source
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen3ASR.Model
+open Tyr.Attention Tyr.Module
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device}
-open torch.Log
+open Tyr.Log
 
 /-- Admit a stored weight at the model dtype: equality only unless `cast`,
 which converts it once here. -/
@@ -23,11 +24,11 @@ private def admitDType {shape : Shape} (cast : Bool) (dtype : DType) {device : D
 
 private def loadWeight (dtype : DType) (cast : Bool) (modelDir name : String) (shape : Shape)
     (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
-  admitDType cast dtype (← (← safetensors.Source.open modelDir).load name shape device)
+  admitDType cast dtype (← (← SafeTensors.Source.open modelDir).load name shape device)
 
 private def loadOptional (dtype : DType) (cast : Bool) (modelDir name : String) (shape : Shape)
     (device : Device) : IO (Option (Tensor { shape, dtype := dtype, device })) := do
-  match ← (← safetensors.Source.open modelDir).load? name shape device with
+  match ← (← SafeTensors.Source.open modelDir).load? name shape device with
   | none => pure none
   | some packed => pure (some (← admitDType cast dtype packed))
 
@@ -154,7 +155,7 @@ private def loadQwenAttentionSharded (modelDir : String) (namePrefix : String)
 
 private def loadQwenMLPSharded (modelDir : String) (namePrefix : String)
     (hiddenSize intermediateSize : Nat)
-    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (qwen.QwenMLP (device := device) hiddenSize intermediateSize dtype) := do
+    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.QwenMLP (device := device) hiddenSize intermediateSize dtype) := do
   let gateProj ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{namePrefix}.gate_proj.weight"
     #[intermediateSize, hiddenSize]
   let upProj ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{namePrefix}.up_proj.weight"
@@ -168,7 +169,7 @@ private def loadQwenMLPSharded (modelDir : String) (namePrefix : String)
   }
 
 private def loadQwenLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : TextConfig)
-    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype) := do
+    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype) := do
   let p := s!"thinker.model.layers.{layerIdx}"
   let inputLayernorm ← loadRMSNormSharded (dtype := dtype) (cast := cast) (device := device) modelDir s!"{p}.input_layernorm" cfg.hiddenSize cfg.rmsNormEps
   let selfAttn ← loadQwenAttentionSharded (dtype := dtype) (cast := cast) (device := device) modelDir s!"{p}.self_attn"
@@ -178,7 +179,7 @@ private def loadQwenLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : Tex
   pure { input_layernorm := inputLayernorm, self_attn := selfAttn, post_attention_layernorm := postAttentionLayernorm, mlp }
 
 private def loadTextModelSharded (modelDir : String) (cfg : TextConfig)
-    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (qwen.Qwen3Model (device := device) (TextConfig.toQwenConfig cfg) dtype) := do
+    (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.Qwen3Model (device := device) (TextConfig.toQwenConfig cfg) dtype) := do
   let embedTokens ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir "thinker.model.embed_tokens.weight"
     #[cfg.vocabSize, cfg.hiddenSize]
   let layers ← Vector.ofFnM fun (i : Fin cfg.numHiddenLayers) =>
@@ -237,7 +238,7 @@ def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device)
     (log : Handlers := {}) (dtype? : Option RealFloatingDType := none) :
     IO (Σ dtype : RealFloatingDType, Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   log.onInfo s!"Loading Qwen3-ASR weights from {modelDir}..."
-  let conv2d1 ← (← safetensors.Source.open modelDir).load
+  let conv2d1 ← (← SafeTensors.Source.open modelDir).load
     "thinker.audio_tower.conv2d1.weight" #[cfg.thinkerConfig.audioConfig.downsampleHiddenSize, 1, 3, 3] device
   let cast := dtype?.isSome
   let dtype := dtype?.map (·.val) |>.getD conv2d1.1
@@ -252,4 +253,4 @@ def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device)
 
 end Qwen3ASRForConditionalGeneration
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

@@ -486,7 +486,7 @@ C++ side, what you touch when adding a binding (`cc/src/tyr.cpp`):
 | `getShape(b_lean_obj_arg)` :204 | Lean `Shape` array → `std::vector<int64_t>` |
 | `getDevice(b_lean_obj_arg)` :212 | Lean `Device` → `torch::Device` |
 | `mkIoUserError` / `mkC10IoError` :234-244 | wrap errors as `IO.Error` results |
-| `lean_torch_get_live_tensors` :307 | leak gauge, bound as `torch.get_live_tensors` |
+| `lean_torch_get_live_tensors` :307 | leak gauge, bound as `Tyr.get_live_tensors` |
 
 Lean side (`Tyr.Core.Torch`):
 
@@ -512,14 +512,14 @@ The checkpoint function checks stored shape and dtype before returning.
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
 import Tyr.IO.SafeTensors.Schema
-open torch
+open Tyr
 
 def nativeExample : IO Unit := do
   let x : Tensor { shape := #[2, 2], dtype := .Float32, device := .CPU } := Tensor.ones #[2, 2]
   let y := Tensor.add x x
   let z ← Tensor.randn #[2, 2]
   IO.println s!"values: {← y.toFloatArray}, random shape: {z.runtimeShape}"
-  IO.println s!"live tensors: {← torch.get_live_tensors}"
+  IO.println s!"live tensors: {← Tyr.get_live_tensors}"
 
 def loadCheckedWeight (path : String) : IO (Tensor { shape := #[768, 768], dtype := .Float32, device := .CPU }) := do
   let src ← safetensors.Source.open path
@@ -547,7 +547,7 @@ lake exe ffi_crash_probe admission
 - [Core tensors](core/tensors.md) — the indexed tensor API and native adapter boundary
 - [Autodiff](autodiff.md) — gradient bindings (`lean_torch_backward_loss` and friends)
 - [Serialization](serialization.md) — safetensors handles and sharded loading
-- [Distributed training](distributed.md) — the `torch.dist` collectives over c10d
+- [Distributed training](distributed.md) — the `Tyr.Distributed` collectives over c10d
 - [Data loading](data.md) — parquet readers and other data-path bindings
 - [Examples and testing](examples-and-testing.md) — the executables these link args serve
 

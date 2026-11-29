@@ -13,7 +13,7 @@ import Tyr.Lib.Text.Nfc
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson.Basic
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 open Lean
 
@@ -38,13 +38,13 @@ namespace ByteLevelBPETokenizer
 /-- Load from `dir`: `tokenizer.json`, or `vocab.json` and `merges.txt`, plus
     `tokenizer_config.json`. -/
 def load (dir : String) : IO ByteLevelBPETokenizer := do
-  let cfgJson <- torch.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
+  let cfgJson <- Tyr.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
   let tokenizerJsonPath := s!"{dir}/tokenizer.json"
   let hasTokenizerJson ← System.FilePath.pathExists ⟨tokenizerJsonPath⟩
 
   let (tokJson?, vocabJson, mergesJson, unkTokenName?) ←
     if hasTokenizerJson then
-      let tokJson <- torch.ConfigJson.parseFile tokenizerJsonPath
+      let tokJson <- Tyr.ConfigJson.parseFile tokenizerJsonPath
       let modelJson <-
         match (tokJson.getObjVal? "model").toOption with
         | some v => pure v
@@ -63,7 +63,7 @@ def load (dir : String) : IO ByteLevelBPETokenizer := do
         | _ => none
       pure (some tokJson, vocabJson, mergesJson, unkName)
     else
-      let vocabJson <- torch.ConfigJson.parseFile s!"{dir}/vocab.json"
+      let vocabJson <- Tyr.ConfigJson.parseFile s!"{dir}/vocab.json"
       let mergesText <- IO.FS.readFile s!"{dir}/merges.txt"
       let mut merges : Array Json := #[]
       for raw in mergesText.splitOn "\n" do
@@ -299,7 +299,7 @@ private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32
 /-- BPE encode a single pretokenized piece. -/
 private def encodePiece (tok : ByteLevelBPETokenizer) (piece : String) : Array UInt32 := Id.run do
   if piece.isEmpty then return #[]
-  let byteLevel := tokenizer.stringToByteLevel piece
+  let byteLevel := Tyr.Tokenizer.stringToByteLevel piece
   let mut tokens : Array UInt32 := #[]
   for c in byteLevel.toList do
     match tok.charToId.get? c with
@@ -341,8 +341,8 @@ def encodeText (tok : ByteLevelBPETokenizer) (text : String) : Array UInt32 := I
         | none, some unk => out := out.push unk
         | none, none => pure ()
     else
-      let seg := if tok.nfc then nfc.normalize seg else seg
-      let pieces := wordSplit.splitWords seg.toList.toArray
+      let seg := if tok.nfc then Text.NFC.normalize seg else seg
+      let pieces := WordSplit.splitWords seg.toList.toArray
       for piece in pieces do
           let ids := encodePiece tok piece
           out := out ++ ids
@@ -350,10 +350,10 @@ def encodeText (tok : ByteLevelBPETokenizer) (text : String) : Array UInt32 := I
 
 /-- Decode byte-level text to UTF-8, preserving byte-level form on invalid streams. -/
 private def byteLevelToStringLossy (s : String) : String :=
-  let bytes := tokenizer.byteLevelToBytes s
+  let bytes := Tyr.Tokenizer.byteLevelToBytes s
   match String.fromUTF8? bytes with
   | some out => out
-  | none => tokenizer.bytesToByteLevel bytes
+  | none => Tyr.Tokenizer.bytesToByteLevel bytes
 
 /-- Decode token IDs to text (HF-style, keeping special tokens by default). -/
 def decodeText (tok : ByteLevelBPETokenizer) (ids : Array UInt32) : String := Id.run do
@@ -386,4 +386,4 @@ end ByteLevelBPETokenizer
 def toInt64Array (tokens : Array UInt32) : Array Int64 :=
   tokens.map (fun t => (t.toUInt64).toInt64)
 
-end tokenizer
+end Tyr.Tokenizer

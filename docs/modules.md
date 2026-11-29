@@ -134,7 +134,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
 
 `ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). Both types have `TensorStruct` and `NormedModule` instances (spectral-norm based, like `Linear`).
 
-`ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Manifold.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `torch.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
+`ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Manifold.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
 
 ### Metric factors and the Riemannian recursion
 
@@ -157,7 +157,7 @@ class RiemannianModule (M : Type) (inDim outDim : UInt64)
   applyAmbientUpdate : M → Tensor { shape := #[paramDim], dtype := .Float32, device := device } → Float → IO M
 ```
 
-`LocalLinearization` (`RiemannianModule.lean`) bundles operator-form Jacobians (`applyA`, `applyAT`, `applyB`, `applyBT`) with `LocalLinearization.materializeA` / `materializeB` helpers for tests and factor pullbacks via row-wise adjoints. Instances exist for `torch.Linear` (parameter dim `out·in + out`, tape = input vector) and `ManifoldLinear` (ambient update re-projects onto the manifold). `backwardLeafStep` performs one layer's metric solve + update + factor/cotangent propagation and returns `LayerStepDiagnostics` (gradient/update/residual norms, inner condition estimate); `sequentialForwardWithTape` / `sequentialBackwardMetricStep` handle two-layer `Sequential` compositions. These are the building blocks consumed by `Tyr.Lib.Optim.RiemannianSGD`.
+`LocalLinearization` (`RiemannianModule.lean`) bundles operator-form Jacobians (`applyA`, `applyAT`, `applyB`, `applyBT`) with `LocalLinearization.materializeA` / `materializeB` helpers for tests and factor pullbacks via row-wise adjoints. Instances exist for `Tyr.Module.Linear` (parameter dim `out·in + out`, tape = input vector) and `ManifoldLinear` (ambient update re-projects onto the manifold). `backwardLeafStep` performs one layer's metric solve + update + factor/cotangent propagation and returns `LayerStepDiagnostics` (gradient/update/residual norms, inner condition estimate); `sequentialForwardWithTape` / `sequentialBackwardMetricStep` handle two-layer `Sequential` compositions. These are the building blocks consumed by `Tyr.Lib.Optim.RiemannianSGD`.
 
 ## Key APIs
 
@@ -206,9 +206,9 @@ def ManifoldLinear.applyDualMapUpdate [MatrixManifoldCarrier M device] {in_dim o
 def ManifoldUpdatable.step [ManifoldUpdatable P]
     (params : P) (grad : ManifoldUpdatable.Cotangent params) (lr : Float) : IO P
 def applyMatrixBudgetFromModules [NormedModule M]
-    (optCfg : torch.Optim.DualOptimizer.Config)
+    (optCfg : Tyr.Optim.DualOptimizer.Config)
     (budgetCfg : BudgetConfig := {}) (modules : Array M)
-    : torch.Optim.DualOptimizer.Config
+    : Tyr.Optim.DualOptimizer.Config
 ```
 
 ## Usage examples
@@ -220,7 +220,7 @@ Example:
 ```lean
 import Tyr.Lib.Module
 
-open torch
+open Tyr
 
 structure PolicyNet (obsDim hidden actionDim : UInt64) where
   fc1 : Linear obsDim hidden
@@ -251,7 +251,7 @@ Reconstructed example (from `Tests/TestModularNorm.lean` and `Tests/TestModularM
 ```lean
 import Tyr.Lib.Optim.Modular
 
-open torch Tyr.Lib.Optim.Modular
+open Tyr Tyr.Optim.Modular
 
 -- Sequential composition: norms and sensitivities combine by the paper's formulas
 let l1 ← Linear.init 10 20
@@ -264,7 +264,7 @@ let ν := NormedModule.nu net             -- ν₁ · ν₂
 let scales := sequentialDownstreamScales ({} : BudgetConfig) #[net]
 
 -- Inject the budget into the dual-optimizer config
-let baseCfg : torch.Optim.DualOptimizer.Config := {}
+let baseCfg : Tyr.Optim.DualOptimizer.Config := {}
 let cfg' := applyMatrixBudgetFromModules baseCfg {} #[net]
 -- cfg'.useModularBudget == true, cfg'.budget.matrix is the compiled multiplier
 ```
@@ -277,14 +277,14 @@ Reconstructed example (from `Tests/TestModularManifold.lean`):
 import Tyr.Lib.Optim.Modular
 import Tyr.Lib.Optim.Manifolds
 
-open torch Tyr.Lib.Optim.Modular
+open Tyr Tyr.Optim.Modular
 
 def manifoldStepExample : IO Unit := do
-  let layer ← ManifoldLinear.init (M := Tyr.Lib.Optim.Manifolds.Stiefel) 8 16 true
+  let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 8 16 true
   let gW ← Tensor.randn #[16, 8] false
   let gB ← Tensor.randn #[16] false
   let layer' := ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
-  let w := MatrixManifoldCarrier.toMatrix (M := Tyr.Lib.Optim.Manifolds.Stiefel) layer'.weight
+  let w := MatrixManifoldCarrier.toMatrix (M := Tyr.Optim.Manifolds.Stiefel) layer'.weight
   let wtW := Tensor.mm (Tensor.transpose2d w) w
   IO.println s!"Gram shape: {wtW.runtimeShape}" -- #[8, 8], approximately identity
 ```
@@ -293,7 +293,7 @@ def manifoldStepExample : IO Unit := do
 
 - The `Module` class is thinly adopted: instances exist only for the three built-in layers. Most model code calls `Linear.forward2d`-style functions directly, as in the examples above.
 - The `Tyr/Lib/Module.lean` umbrella re-exports `Core`, `Derive`, `Linear`, `LayerNorm` and `RMSNorm`.
-- There is no shared `Embedding` in `Tyr/Lib/Module`; the embedding table used for modular norms is `Tyr.Lib.Optim.Modular.Embedding` and is currently only exercised by tests. Its indexed weights preserve dtype and concrete device, and `Embedding.forward` requires Int64 token tensors. The underlying typed `Tensor.embedding` and `Tensor.embedding1d` operations are also used by GPT. There is no `NormedModule` instance for `RMSNorm`.
+- There is no shared `Embedding` in `Tyr/Lib/Module`; the embedding table used for modular norms is `Tyr.Optim.Modular.Embedding` and is currently only exercised by tests. Its indexed weights preserve dtype and concrete device, and `Embedding.forward` requires Int64 token tensors. The underlying typed `Tensor.embedding` and `Tensor.embedding1d` operations are also used by GPT. There is no `NormedModule` instance for `RMSNorm`.
 
 ## Related guides
 

@@ -9,7 +9,7 @@ implemented in `libTyrC`, along with the indexed `Tensor` and its checked
 construction boundary.
 -/
 
-namespace torch
+namespace Tyr
 
 /-- Proof-only witness that a Boolean computed at reducible transparency is
 `true`, so instance search can accept a decidable check. -/
@@ -275,7 +275,7 @@ end Device
 opaque TSpec : NonemptyType
 
 /-- Native libtorch handle. It makes no static shape, dtype, or device claim.
-Use `torch.Tensor` for model code; this carrier belongs at FFI boundaries. -/
+Use `Tyr.Tensor` for model code; this carrier belongs at FFI boundaries. -/
 def RawTensor : Type := TSpec.type
 
 instance : Nonempty RawTensor := TSpec.property

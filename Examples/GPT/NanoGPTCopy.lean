@@ -9,14 +9,14 @@ import Examples.GPT.Train
 
 namespace Examples.GPT.NanoGPTCopy
 
-open torch
-open torch.gpt
-open torch.train
+open Tyr
+open Examples.GPT
+open Examples.GPT.Train
 
 /-- EXPERIMENTAL prototype config for a tiny nanoGPT-like run. -/
 structure PrototypeConfig where
-  modelConfig : torch.gpt.Config
-  trainConfig : torch.train.TrainConfig
+  modelConfig : Examples.GPT.Config
+  trainConfig : Examples.GPT.Train.TrainConfig
   /-- Number of tokens in the synthetic character stream. -/
   streamTokens : Nat := 512
   /-- Steps used by `runPrototype`. -/
@@ -94,20 +94,20 @@ private def runSteps (cfg : PrototypeConfig) (steps : Nat) : IO RunStats := do
 
   let t0 ← IO.monoNanosNow
   for step in [:steps] do
-    let lr := torch.train.getLr cfg.trainConfig step
+    let lr := Examples.GPT.Train.getLr cfg.trainConfig step
     if cfg.useGradAccum then
       let getBatchFn : IO (Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize] × Tokens (device := cfg.trainConfig.device) #[cfg.trainConfig.batchSize, cfg.trainConfig.blockSize]) :=
-        torch.train.getBatch stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
+        Examples.GPT.Train.getBatch stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
       let (nextParams, nextOptState, lossVal) ←
-        torch.train.trainStepWithAccum cfg.trainConfig params optState getBatchFn lr
+        Examples.GPT.Train.trainStepWithAccum cfg.trainConfig params optState getBatchFn lr
       params := nextParams
       optState := nextOptState
       finalLoss := lossVal
       totalLoss := totalLoss + lossVal
     else
-      let (x, y) ← torch.train.getBatch stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
+      let (x, y) ← Examples.GPT.Train.getBatch stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
       let (nextParams, nextOptState, lossVal) ←
-        torch.train.trainStep cfg.trainConfig params optState x y lr
+        Examples.GPT.Train.trainStep cfg.trainConfig params optState x y lr
       params := nextParams
       optState := nextOptState
       finalLoss := lossVal

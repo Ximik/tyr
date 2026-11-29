@@ -40,7 +40,7 @@ Widgets render in the Lean infoview when you place your cursor on a line contain
 ```lean
 import Tyr.Lib.Widget
 
-open torch
+open Tyr
 
 #tensor (Tensor.zeros #[8, 8])
 #tensor (Tensor.randn #[16, 32])   -- IO tensor expression also works
@@ -51,10 +51,10 @@ For module trees, pass `ModuleDisplayProps` (or `IO ModuleDisplayProps`):
 ```lean
 import Tyr.Lib.Widget.Module
 
-open torch
+open Tyr
 
 def demoModule : IO ModuleDisplayProps := do
-  let lin ← Linear.init 16 32
+  let lin ← Module.Linear.init 16 32
   toModuleDisplayProps lin "Linear(16->32)"
 
 #module demoModule
@@ -68,7 +68,7 @@ You can derive `ToModuleDisplay` for your own structures, then call
 ```lean
 import Tyr.Lib.Widget.Module
 
-open torch
+open Tyr
 
 structure TinyMLP where
   fc1 : Linear 8 16
@@ -77,8 +77,8 @@ structure TinyMLP where
   deriving ToModuleDisplay
 
 def tinyTree : IO ModuleDisplayProps := do
-  let fc1 ← Linear.init 8 16
-  let fc2 ← Linear.init 16 4
+  let fc1 ← Module.Linear.init 8 16
+  let fc2 ← Module.Linear.init 16 4
   let m : TinyMLP := { fc1, fc2, note := "demo" }
   toModuleDisplayProps m "TinyMLP"
 
@@ -86,7 +86,7 @@ def tinyTree : IO ModuleDisplayProps := do
 ```
 -/
 
-namespace torch
+namespace Tyr.Widget
 
 open Lean Widget Server Elab Command
 
@@ -919,7 +919,7 @@ Most model structs use `deriving ToModuleDisplay`, then `toModuleDisplayProps`.
 Examples:
 ```lean
 def linTree : IO ModuleDisplayProps := do
-  let lin ← Linear.init 8 16
+  let lin ← Module.Linear.init 8 16
   toModuleDisplayProps lin "Linear(8->16)"
 
 #module linTree
@@ -1019,4 +1019,4 @@ open Lean Elab Deriving in
 initialize
   registerDerivingHandler ``ToModuleDisplay mkToModuleDisplayHandler
 
-end torch
+end Tyr.Widget

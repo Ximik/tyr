@@ -13,7 +13,7 @@ Two values of the same type have the same structure, so `zipWith` pairs their
 contents element for element.
 -/
 
-namespace torch
+namespace Tyr
 
 inductive Select (onFalse onTrue : Type) : Bool → Type where
   | ofFalse : onFalse → Select onFalse onTrue false
@@ -132,4 +132,4 @@ instance {start count : Nat} [∀ i, TensorTreeCast (α i) (β i)] :
 
 end IndexedList
 
-end torch
+end Tyr

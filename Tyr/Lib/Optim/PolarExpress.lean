@@ -11,9 +11,9 @@
 -/
 import Tyr.Lib.Distributed
 
-namespace torch.Optim.PolarExpress
+namespace Tyr.Optim.PolarExpress
 
-open torch
+open Tyr
 
 /-- Configuration for Polar Express -/
 structure Config where
@@ -42,7 +42,7 @@ structure Config where
 def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg : Config := {})
     (hRank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
     IO (Tensor σ) := do
-  dist.polarExpress G cfg.numIters hRank
+  Distributed.polarExpress G cfg.numIters hRank
 
 /-- Muon-style orthogonalization that handles tall vs wide matrices.
 
@@ -55,6 +55,6 @@ def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg :
 def muonOrthogonalize {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Nat := 5)
     (hRank : 2 ≤ σ.shape.size := by simp) :
     IO (Tensor (σ.withDType .BFloat16)) := do
-  dist.muonOrthogonalize G numIters hRank
+  Distributed.muonOrthogonalize G numIters hRank
 
-end torch.Optim.PolarExpress
+end Tyr.Optim.PolarExpress

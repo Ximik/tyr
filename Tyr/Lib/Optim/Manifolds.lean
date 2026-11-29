@@ -26,17 +26,17 @@ constrained parameterization code can depend on a single import.
 - [`Basic`](##Tyr.Lib.Optim.Manifolds.Basic): foundational manifold/typeclass definitions.
 - [`Embedded`](##Tyr.Lib.Optim.Manifolds.Embedded): embedded-manifold interface for ambient/tangent projections.
 - [`Optimizer`](##Tyr.Lib.Optim.Manifolds.Optimizer): geometry-aware optimizer interfaces, including dual-map/Finsler hooks.
-- [`Sphere`](##Tyr.Lib.Optim.Manifolds.Sphere): unit-norm vectors in Euclidean space.
-- [`Stiefel`](##Tyr.Lib.Optim.Manifolds.Stiefel): orthonormal-column matrix manifold geometry.
-- [`Orthogonal`](##Tyr.Lib.Optim.Manifolds.Orthogonal): orthogonal-group manifold utilities.
-- [`Grassmann`](##Tyr.Lib.Optim.Manifolds.Grassmann): subspace-valued manifold representation.
-- [`Oblique`](##Tyr.Lib.Optim.Manifolds.Oblique): matrices with unit-norm columns.
-- [`Positive`](##Tyr.Lib.Optim.Manifolds.Positive): elementwise-positive matrices.
+- [`Sphere`](##Tyr.Optim.Manifolds.Sphere): unit-norm vectors in Euclidean space.
+- [`Stiefel`](##Tyr.Optim.Manifolds.Stiefel): orthonormal-column matrix manifold geometry.
+- [`Orthogonal`](##Tyr.Optim.Manifolds.Orthogonal): orthogonal-group manifold utilities.
+- [`Grassmann`](##Tyr.Optim.Manifolds.Grassmann): subspace-valued manifold representation.
+- [`Oblique`](##Tyr.Optim.Manifolds.Oblique): matrices with unit-norm columns.
+- [`Positive`](##Tyr.Optim.Manifolds.Positive): elementwise-positive matrices.
 - [`PositiveDefinite`](##Tyr.Lib.Optim.Manifolds.PositiveDefinite): symmetric positive definite matrix geometry.
 - [`PSD`](##Tyr.Lib.Optim.Manifolds.PSD): fixed-rank PSD factor and elliptope manifolds.
 - [`FixedRank`](##Tyr.Lib.Optim.Manifolds.FixedRank): embedded fixed-rank matrix manifold geometry.
-- [`PoincareBall`](##Tyr.Lib.Optim.Manifolds.PoincareBall): hyperbolic geometry in the ball model.
-- [`Hyperbolic`](##Tyr.Lib.Optim.Manifolds.Hyperbolic): hyperboloid-model hyperbolic geometry.
+- [`PoincareBall`](##Tyr.Optim.Manifolds.PoincareBall): hyperbolic geometry in the ball model.
+- [`Hyperbolic`](##Tyr.Optim.Manifolds.Hyperbolic): hyperboloid-model hyperbolic geometry.
 
 ## Scope
 

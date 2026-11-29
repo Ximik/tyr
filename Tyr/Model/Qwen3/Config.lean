@@ -6,16 +6,16 @@
 -/
 import Tyr.Model.Qwen.Config
 
-namespace torch.qwen3
+namespace Tyr.Qwen3
 
-/-- Qwen3 causal-LM config (shared core schema with `torch.qwen`). -/
-abbrev Config := qwen.QwenConfig
+/-- Qwen3 causal-LM config (shared core schema with `Tyr.Qwen`). -/
+abbrev Config := Qwen.QwenConfig
 
 namespace Config
 
 /-- Default Qwen3-4B config. -/
-def qwen3_4B : Config := qwen.QwenConfig.qwen3_4B
+def qwen3_4B : Config := Qwen.QwenConfig.qwen3_4B
 
 end Config
 
-end torch.qwen3
+end Tyr.Qwen3

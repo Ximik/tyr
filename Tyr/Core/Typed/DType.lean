@@ -9,7 +9,7 @@ has no result dtype for the pair. `Tyr.Core.Typed.Promotion` turns successful
 results into erased, type-level witnesses used by typed arithmetic.
 -/
 
-namespace torch.DType
+namespace Tyr.DType
 
 @[reducible] def isBool : DType → _root_.Bool
   | .Bool => true
@@ -346,4 +346,4 @@ instance {dtype : DType} [h : RealFloating dtype] : RealFloating dtype.prodResul
 instance {dtype : DType} [h : RealFloating dtype] : RealFloating dtype.divideResult := by
   simpa only [divideResult_of_realFloating] using h
 
-end torch.DType
+end Tyr.DType

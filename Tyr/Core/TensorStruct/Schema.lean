@@ -11,7 +11,7 @@ stable leaf ordering, field/index paths, and differentiation roles, and it
 provides a schema-aware flatten/rebuild boundary.
 -/
 
-namespace torch
+namespace Tyr
 
 open Lean
 
@@ -623,4 +623,4 @@ initialize
   registerDerivingHandler ``ToTensorStructSchema mkToTensorStructSchemaHandler
   registerDerivingHandler ``TensorStructFlatten mkTensorStructFlattenHandler
 
-end torch
+end Tyr

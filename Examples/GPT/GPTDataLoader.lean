@@ -11,9 +11,9 @@
 import Tyr.Lib.Data.Loader
 import Examples.GPT.GPT
 
-namespace torch.DataLoader
+namespace Tyr.Data.Loader
 
-open torch
+open Tyr
 
 /-! ## GPT Batching -/
 
@@ -78,7 +78,7 @@ structure SequentialLoader (n : Nat) where
   deriving Repr
 
 def SequentialLoader.fromFile (path : String) : IO (Σ n, SequentialLoader n) := do
-  let n ← data.binFileTokenCount path
+  let n ← Data.binFileTokenCount path
   let tokens ← Tensor.loadU16Bin n path
   return ⟨n, { tokens := tokens, currentPos := 0 }⟩
 
@@ -148,4 +148,4 @@ def SequentialBatchIterator.next {n b s : Nat} (iter : SequentialBatchIterator n
     }
     (some (input, target), newIter)
 
-end torch.DataLoader
+end Tyr.Data.Loader

@@ -1,11 +1,11 @@
 import Examples.GPT.GPT
 import LeanTest
 
-open torch
+open Tyr
 
 namespace Tests.GPTAttentionEffects
 
-private def attentionOnlyBlock : gpt.BlockParams (device := .CPU) 2 := {
+private def attentionOnlyBlock : Examples.GPT.BlockParams (device := .CPU) 2 := {
   ln1_weight := Tensor.ones #[2]
   ln1_bias := Tensor.zeros #[2]
   q_proj := Tensor.zeros #[2, 2]
@@ -23,13 +23,13 @@ private def attentionOnlyBlock : gpt.BlockParams (device := .CPU) 2 := {
 
 @[test] def testGPTEvaluationDisablesConfiguredAttentionDropout : IO Unit := do
   let input := (Tensor.fromFloatArray #[1, 3, 3, 1]).reshape #[1, 2, 2]
-  let reference ← gpt.blockForward (n_head := 1) attentionOnlyBlock input 0 false
-  let evaluation ← gpt.blockForward (n_head := 1) attentionOnlyBlock input 1 false
+  let reference ← Examples.GPT.blockForward (n_head := 1) attentionOnlyBlock input 0 false
+  let evaluation ← Examples.GPT.blockForward (n_head := 1) attentionOnlyBlock input 1 false
   LeanTest.assertTrue (Tensor.allclose evaluation reference)
     "GPT evaluation must ignore configured dropout in attention as well as residual paths"
   LeanTest.assertTrue (!(Tensor.allclose reference input))
     "The fixture must have a nonzero attention contribution"
-  let training ← gpt.blockForward (n_head := 1) attentionOnlyBlock input 1 true
+  let training ← Examples.GPT.blockForward (n_head := 1) attentionOnlyBlock input 1 true
   LeanTest.assertTrue (Tensor.allclose training input)
     "Training retains configured dropout on residual paths"
 

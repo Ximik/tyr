@@ -12,13 +12,14 @@ import Tyr.Model.Qwen25Omni.Config
 import Tyr.Model.Qwen3.Model
 import Tyr.Model.Qwen.Model
 import Tyr.Core.Util
+open Tyr.Attention Tyr.Module
 
-namespace torch.qwen25omni
+namespace Tyr.Qwen25Omni
 
 variable {device : Device}
-open torch.Log
-open torch.Model (dequantizeFP8 checkFP8Blocks)
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.Quantization (dequantizeFP8 checkFP8Blocks)
+open Tyr.SafeTensors (Source)
 
 private def nameCandidates (name : String) : Array String :=
   let out : Array String := #[]
@@ -79,7 +80,7 @@ private def loadAttention (src : Source) (layerIdx : Nat)
 
 private def loadMLP (src : Source) (layerIdx : Nat)
     (hidden_size intermediate_size : Nat)
-    (device : Device := .CPU) : IO (qwen.QwenMLP (device := device) hidden_size intermediate_size) := do
+    (device : Device := .CPU) : IO (Qwen.QwenMLP (device := device) hidden_size intermediate_size) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let gate ← loadLinearWeight (device := device) src s!"{p}.gate_proj" intermediate_size hidden_size
   let up ← loadLinearWeight (device := device) src s!"{p}.up_proj" intermediate_size hidden_size
@@ -96,7 +97,7 @@ private def loadRMSNorm (src : Source) (name : String) (dim : Nat)
   pure { weight := Tensor.detach w.toFloat32, eps := ⟨1e-6⟩ }
 
 private def loadLayer (src : Source) (layerIdx : Nat) (cfg : Config)
-    (device : Device := .CPU) : IO (qwen.QwenLayer (device := device) cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim cfg.intermediate_size) := do
+    (device : Device := .CPU) : IO (Qwen.QwenLayer (device := device) cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim cfg.intermediate_size) := do
   let p := s!"model.layers.{layerIdx}"
   let inputNorm ← loadRMSNorm (device := device) src s!"{p}.input_layernorm" cfg.hidden_size
   let selfAttn ← loadAttention (device := device) src layerIdx cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim
@@ -110,7 +111,7 @@ private def loadLayer (src : Source) (layerIdx : Nat) (cfg : Config)
   }
 
 private def loadThinkerModel (src : Source) (cfg : Config) (log : Handlers := {})
-    (device : Device := .CPU) : IO (qwen.Qwen3Model (device := device) cfg) := do
+    (device : Device := .CPU) : IO (Qwen.Qwen3Model (device := device) cfg) := do
   log.onInfo s!"Loading Qwen2.5-Omni thinker model from {src.path}..."
   let ⟨_, embed⟩ ← src.load (← src.resolve (nameCandidates "model.embed_tokens.weight")) #[cfg.vocab_size, cfg.hidden_size] device
   let embed := Tensor.detach embed.toFloat32
@@ -126,7 +127,7 @@ private def loadThinkerModel (src : Source) (cfg : Config) (log : Handlers := {}
   pure { embed_tokens := embed, layers := layers, norm := norm }
 
 /-- Qwen2.5-Omni thinker text model (causal LM). -/
-abbrev Qwen25OmniForCausalLM := qwen3.Qwen3ForCausalLM (device := device)
+abbrev Qwen25OmniForCausalLM := Qwen3.Qwen3ForCausalLM (device := device)
 
 namespace Qwen25OmniForCausalLM
 
@@ -154,4 +155,4 @@ def load (path : String) (cfg : Config := Config.qwen25omni_3B)
 
 end Qwen25OmniForCausalLM
 
-end torch.qwen25omni
+end Tyr.Qwen25Omni

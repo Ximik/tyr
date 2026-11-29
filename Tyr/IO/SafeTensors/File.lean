@@ -8,7 +8,7 @@ and writes the header; `Tyr.Core.FFI.SafeTensors` only moves tensor bytes.
 Dtype names and element widths come from `DType.safeTensorFormat?`.
 -/
 
-namespace torch.safetensors
+namespace Tyr.SafeTensors
 
 open Lean
 
@@ -192,11 +192,11 @@ def openModelDir (dir : String) : IO (Std.HashMap String Stored) := do
   modelDirCache.modify (·.insert dir tensors)
   pure tensors
 
-end torch.safetensors
+end Tyr.SafeTensors
 
-namespace torch.RawTensor
+namespace Tyr.RawTensor
 
-open Lean torch.safetensors
+open Lean Tyr.SafeTensors
 
 /-- Write `tensors` to a new SafeTensors file at `path`, data in array order.
 Names must be nonempty and distinct. The header is padded with spaces to a
@@ -226,11 +226,11 @@ def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO
 def saveSafeTensor (path name : String) (input : RawTensor) : IO Unit :=
   saveSafeTensors path #[(name, input)]
 
-end torch.RawTensor
+end Tyr.RawTensor
 
-namespace torch.Tensor
+namespace Tyr.Tensor
 
 def saveSafeTensor {σ : StaticSpec} (input : Tensor σ) (path name : String) : IO Unit :=
   RawTensor.saveSafeTensor path name input.raw
 
-end torch.Tensor
+end Tyr.Tensor

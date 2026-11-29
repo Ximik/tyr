@@ -9,7 +9,7 @@
 import Std.Data.HashMap
 import Tyr.Lib.Text.NfcData
 
-namespace tokenizer.nfc
+namespace Tyr.Text.NFC
 
 private def hex (s : String) : Nat :=
   s.foldl (fun n c =>
@@ -115,4 +115,4 @@ def normalize (text : String) : String :=
     let decomposed := text.foldl (fun (out : Array Nat) (c : Char) => decompose c.toNat out) #[]
     String.ofList ((compose (reorder decomposed)).toList.map Char.ofNat)
 
-end tokenizer.nfc
+end Tyr.Text.NFC

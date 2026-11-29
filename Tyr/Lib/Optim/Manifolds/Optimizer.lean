@@ -13,9 +13,9 @@ import Tyr.Lib.Optim.Manifolds.Orthogonal
 import Tyr.Lib.Optim.Manifolds.Grassmann
 import Tyr.Lib.Optim.Manifolds.Hyperbolic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -178,4 +178,4 @@ instance hyperbolicDualMapGeometry [DType.ConstantSupported d dev] (n : Nat) : D
     let projected := HyperbolicTangent.project x metric
     { vec := normalizeVectorL2 projected.vec }
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

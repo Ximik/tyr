@@ -19,13 +19,13 @@ import Tyr.Model.Qwen3ASR.AudioEncoder
 import Tyr.Model.Qwen3ASR.ForcedAligner
 import Tyr.Lib.Module.Init
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device} {dtype featureDType : DType}
 variable [DType.RealFloating dtype]
-open torch.Model
+open Tyr.Module
 
-abbrev TextQwenConfig (cfg : ThinkerConfig) : qwen.QwenConfig :=
+abbrev TextQwenConfig (cfg : ThinkerConfig) : Qwen.QwenConfig :=
   TextConfig.toQwenConfig cfg.textConfig
 
 abbrev ThinkerLmVocabSize (cfg : ThinkerConfig) : Nat :=
@@ -114,7 +114,7 @@ structure Qwen3ASRThinkerCausalLMOutput (cfg : ThinkerConfig) (batch seq : Nat) 
 /-- Thinker model: audio encoder + text decoder + LM head. -/
 structure Qwen3ASRThinkerForConditionalGeneration (cfg : ThinkerConfig) (dtype : DType := .Float32) where
   audioTower : AudioEncoder (device := device) (dtype := dtype) cfg.audioConfig
-  textModel : qwen.Qwen3Model (device := device) (TextQwenConfig cfg) dtype
+  textModel : Qwen.Qwen3Model (device := device) (TextQwenConfig cfg) dtype
   audioProjectionWeight : Tensor { dtype := dtype, device := device, shape := #[cfg.textConfig.hiddenSize, cfg.audioConfig.outputDim] }
   audioProjectionBias : Tensor { dtype := dtype, device := device, shape := #[cfg.textConfig.hiddenSize] }
   lmHead : Tensor { dtype := dtype, device := device, shape := #[ThinkerLmVocabSize cfg, cfg.textConfig.hiddenSize] }
@@ -126,7 +126,7 @@ def init (cfg : ThinkerConfig) (device : Device := .CPU) (dtype : DType := .Floa
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let audioTower ← AudioEncoder.init (device := device) (dtype := dtype) cfg.audioConfig
-  let textModel ← qwen.Qwen3Model.init (device := device) (TextQwenConfig cfg) dtype
+  let textModel ← Qwen.Qwen3Model.init (device := device) (TextQwenConfig cfg) dtype
   let audioProjectionWeight ← do
     have h := cfg.audioMatchesText
     let eye : Tensor { dtype := dtype, device := device, shape := #[cfg.textConfig.hiddenSize, cfg.textConfig.hiddenSize] } ←
@@ -386,7 +386,7 @@ def ropeDeltas {batch seq : Nat}
   pure ((← IO.ofExcept (Tensor.fromInt64ArrayAs? deltaVals #[batch, 1])).to device)
 
 abbrev LayerKVCache (cfg : ThinkerConfig) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  GroupedQueryAttention.KVCache (device := device) batch cfg.textConfig.numKeyValueHeads cfg.textConfig.headDim cap len dtype
+  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.textConfig.numKeyValueHeads cfg.textConfig.headDim cap len dtype
 
 private def initLayerKVCaches {batch : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
@@ -396,7 +396,7 @@ private def initLayerKVCaches {batch : Nat}
     (h : 0 < maxLen := by omega)
     : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch maxLen 0) :=
   m.textModel.layers.toArray.map (fun _ =>
-    GroupedQueryAttention.initKVCache
+    Attention.GroupedQueryAttention.initKVCache
       maxLen
       (batch := batch)
       (num_kv_heads := cfg.textConfig.numKeyValueHeads)
@@ -1032,7 +1032,7 @@ def alignFromOutputIds {batch seq : Nat}
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
     : IO (Array ForcedAlignResult) :=
-  torch.qwen3asr.alignFromOutputIds inputIds outputIds wordLists timestampTokenId timestampSegmentTime
+  Tyr.Qwen3ASR.alignFromOutputIds inputIds outputIds wordLists timestampTokenId timestampSegmentTime
 
 def alignFromLogits {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
@@ -1042,7 +1042,7 @@ def alignFromLogits {batch seq : Nat}
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
     : IO (Array ForcedAlignResult) :=
-  torch.qwen3asr.alignFromLogits inputIds logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
+  Tyr.Qwen3ASR.alignFromLogits inputIds logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
     timestampTokenId timestampSegmentTime
 
 def alignPrepared {batch seq frames : Nat}
@@ -1060,4 +1060,4 @@ def alignPrepared {batch seq frames : Nat}
 
 end Qwen3ASRForConditionalGeneration
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

@@ -4,12 +4,12 @@ import Tyr.Model.Qwen35.Multimodal
 import Tyr.Model.Qwen35.VLConfigIO
 import LeanTest
 
-open torch
+open Tyr
 
 private def randnDynamic (shape : Shape) : IO (Tensor { shape := shape, device := .CPU, dtype := .Float32 }) := do
   return (← Tensor.randn shape)
-open torch.Model
-open torch.qwen35
+open Tyr.Inference
+open Tyr.Qwen35
 
 private def tinyTextCfg : Config := {
   vocab_size := 64
@@ -205,11 +205,11 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   let bytes := ByteArray.mk #[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 112, 104, 56, 0, 68, 12, 16, 10, 0, 40, 14, 6, 1, 67, 58, 99, 218, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
   IO.FS.writeBinFile path bytes
   if System.Platform.isOSX then
-    let ⟨count, patches⟩ ← media.loadImagePatches tinyVLCfg path.toString
+    let ⟨count, patches⟩ ← Media.loadImagePatches tinyVLCfg path.toString
     LeanTest.assertEqual count 1
     LeanTest.assertEqual patches.runtimeShape #[1, 12]
     LeanTest.assertEqual patches.actualSpec.dtype DType.Float32
     LeanTest.assertTrue ((← patches.toFloatArray).all Float.isFinite)
   else
-    Tests.assertThrows (media.loadImagePatches tinyVLCfg path.toString) (some "requires macOS")
-  Tests.assertThrows (media.loadVideoPatches tinyVLCfg (dir / "missing.mov").toString)
+    Tests.assertThrows (Media.loadImagePatches tinyVLCfg path.toString) (some "requires macOS")
+  Tests.assertThrows (Media.loadVideoPatches tinyVLCfg (dir / "missing.mov").toString)

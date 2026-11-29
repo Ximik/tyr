@@ -20,15 +20,15 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.IO.Log
 import Tyr.Model.VAE.Decoder
 
-namespace torch.vae
+namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
-open torch.Log
+open Tyr.Log
 
 private def loadWeight (path : String) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
   let some name := names[0]? | throw (IO.userError "Empty weight name")
-  (← safetensors.Source.open path).loadAs name { shape, dtype } device
+  (← SafeTensors.Source.open path).loadAs name { shape, dtype } device
 
 /-- Load GroupNorm parameters -/
 def loadGroupNorm [DType.RealFloating dtype] (path : String) (name : String) (num_groups channels : Nat)
@@ -65,7 +65,7 @@ def loadLinearAsConv1x1 [DType.RealFloating dtype] (path : String) (name : Strin
 def loadConv2d (path : String) (name : String)
     (in_ch out_ch kernel_size padding : Nat) (device : Device := .CPU) :
     IO (Σ dtype : RealFloatingDType, Conv2dParams (device := device) in_ch out_ch kernel_size padding dtype.val) := do
-  let anchor ← (← safetensors.Source.open path).load s!"{name}.weight"
+  let anchor ← (← SafeTensors.Source.open path).load s!"{name}.weight"
     #[out_ch, in_ch, kernel_size, kernel_size] device
   let floating ← IO.ofExcept (DType.realFloating? anchor.1)
   let _ := floating.down
@@ -178,4 +178,4 @@ def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (log : Handler
     conv_out
   }
 
-end torch.vae
+end Tyr.VAE

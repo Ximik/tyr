@@ -5,11 +5,11 @@ import Tyr.Core.Typed.Inplace
 
 namespace Tests.TensorAutogradEffects
 
-open torch
+open Tyr
 
 @[test]
 def testGradientSnapshotsSurviveAccumulationAndZeroing : IO Unit := do
-  let fresh ← data.cloneInferenceIO (Tensor.fromFloatArray #[2.0, 3.0])
+  let fresh ← Data.cloneInferenceIO (Tensor.fromFloatArray #[2.0, 3.0])
   let parameter ← fresh.setRequiresGrad true
   let missing ← parameter.gradOf
   LeanTest.assertEqual (← missing.toFloatArray) #[0.0, 0.0]
@@ -34,7 +34,7 @@ def testGradientSnapshotsSurviveAccumulationAndZeroing : IO Unit := do
 
 @[test]
 def testGradientSnapshotsSurviveClipping : IO Unit := do
-  let fresh ← data.cloneInferenceIO (Tensor.fromFloatArray #[3.0, 4.0])
+  let fresh ← Data.cloneInferenceIO (Tensor.fromFloatArray #[3.0, 4.0])
   let parameter ← fresh.setRequiresGrad true
   Tensor.backwardLoss (Tensor.sumAll (parameter * parameter))
   let before ← parameter.gradOf
@@ -46,11 +46,11 @@ def testGradientSnapshotsSurviveClipping : IO Unit := do
 
 @[test]
 def testGradientTreeSnapshotsAndAliasedFlagUpdates : IO Unit := do
-  let source ← data.cloneInferenceIO (Tensor.fromFloatArray #[2.0, 3.0])
+  let source ← Data.cloneInferenceIO (Tensor.fromFloatArray #[2.0, 3.0])
   let parameter ← source.setRequiresGrad true
   LeanTest.assertTrue (!source.requiresGrad) "Flag updates must preserve the input alias"
   LeanTest.assertTrue (parameter.requiresGrad && parameter.isLeaf)
-  let otherFresh ← data.cloneInferenceIO (Tensor.fromFloatArray #[5.0, 7.0])
+  let otherFresh ← Data.cloneInferenceIO (Tensor.fromFloatArray #[5.0, 7.0])
   let other ← otherFresh.setRequiresGrad true
   let model := (parameter, other)
   Tensor.backwardLoss (Tensor.sumAll (parameter * parameter) + Tensor.sumAll other)

@@ -9,8 +9,8 @@ import LeanTest
 
 namespace Tests.Diffusion
 
-open torch
-open torch.diffusion
+open Tyr
+open Examples.Diffusion
 
 
 
@@ -100,7 +100,7 @@ def testSampleTopK : IO Unit := do
 def testTrainStep : IO Unit := do
   manualSeed 20260908
   let modelCfg := Config.tiny
-  let trainCfg : diffusion.train.TrainConfig := { maxIters := 1, batchSize := 2 }
+  let trainCfg : Examples.Diffusion.Train.TrainConfig := { maxIters := 1, batchSize := 2 }
   let params ← DiffusionParams.init modelCfg
   let rotaryCache ← RotaryCache.init modelCfg.seq_len modelCfg.half_head_dim
   let schedule := MaskedDiffusionSchedule.init modelCfg.diffusion_steps modelCfg.mask_token_id modelCfg.context_len
@@ -109,7 +109,7 @@ def testTrainStep : IO Unit := do
   let optState := opt.init params
   -- Create dummy batch
   let x_0 ← Tensor.randint 1 127 #[trainCfg.batchSize, modelCfg.seq_len]
-  let (params', _optState', loss) ← diffusion.train.trainStep trainCfg params optState schedule x_0 rotaryCache 1e-4
+  let (params', _optState', loss) ← Examples.Diffusion.Train.trainStep trainCfg params optState schedule x_0 rotaryCache 1e-4
   let params' : DiffusionParams modelCfg := params'
   LeanTest.assertTrue (not (Float.isNaN loss)) "Loss not NaN"
   LeanTest.assertTrue (loss > 0) "Loss positive"
@@ -149,21 +149,21 @@ private def checkpointConfig : Config := {
   let schedule := MaskedDiffusionSchedule.init 1 0 2
   let x := (Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]
   let opt := Optim.adamw (α := DiffusionParams cfg) (lr := 0.001)
-  let trainCfg : diffusion.train.TrainConfig := { gradClip := 0 }
-  let (trained, state, loss) ← diffusion.train.trainStep trainCfg params (opt.init params) schedule x rotary 0.001
-  checkpoint.saveFullCheckpoint trained state 1 loss loss dir.toString
-  let (loaded, loadedState, ckptMeta) ← checkpoint.loadFullCheckpoint cfg dir.toString
+  let trainCfg : Examples.Diffusion.Train.TrainConfig := { gradClip := 0 }
+  let (trained, state, loss) ← Examples.Diffusion.Train.trainStep trainCfg params (opt.init params) schedule x rotary 0.001
+  Checkpoint.saveFullCheckpoint trained state 1 loss loss dir.toString
+  let (loaded, loadedState, ckptMeta) ← Checkpoint.loadFullCheckpoint cfg dir.toString
   LeanTest.assertEqual ckptMeta.iteration 1
   LeanTest.assertEqual loadedState.fst.count state.fst.count
   LeanTest.assertTrue (Tensor.allclose loaded.output_head trained.output_head 0 0)
   LeanTest.assertTrue (Tensor.allclose loadedState.fst.mu.output_head state.fst.mu.output_head 0 0)
-  let (expected, _, _) ← diffusion.train.trainStep trainCfg trained state schedule x rotary 0.001
-  let (resumed, _, _) ← diffusion.train.trainStep trainCfg loaded loadedState schedule x rotary 0.001
+  let (expected, _, _) ← Examples.Diffusion.Train.trainStep trainCfg trained state schedule x rotary 0.001
+  let (resumed, _, _) ← Examples.Diffusion.Train.trainStep trainCfg loaded loadedState schedule x rotary 0.001
   LeanTest.assertTrue (Tensor.allclose expected.output_head resumed.output_head 0 0)
     "Resuming restores the optimizer update exactly"
   Tensor.saveTensor (Tensor.zeros #[4, 8]) (dir / "output_head.pt").toString
   let rejected ← try
-    let _ ← checkpoint.loadDiffusionParams cfg dir.toString
+    let _ ← Checkpoint.loadDiffusionParams cfg dir.toString
     pure false
   catch _ => pure true
   LeanTest.assertTrue rejected "Same-numel checkpoint tensors cannot silently change layout"
@@ -188,7 +188,7 @@ private def checkpointConfig : Config := {
     catch _ => pure true
     LeanTest.assertTrue rejected
   let stream := Tensor.fromInt64Array #[1,2,3,4]
-  let batch ← diffusion.train.getBatch stream 2 2
+  let batch ← Examples.Diffusion.Train.getBatch stream 2 2
   LeanTest.assertEqual (← batch.toUInt64Array) #[1,2,3,4]
 
 end Tests.Diffusion

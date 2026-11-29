@@ -2,7 +2,7 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Neural
 import Tyr.Core.TensorStruct
 
-namespace torch.kittentts
+namespace Tyr.KittenTTS
 
 variable {device : Device}
 
@@ -44,4 +44,4 @@ def stftTensor {n winLength : Nat} {out : Shape} (input : Tensor { shape := #[n]
     (center normalized : Bool) : Tensor { shape := out, dtype := .Float32, device := device } :=
   Tensor.ofRaw! (RawTensor.stft input.raw nFft hopLength winLength window.raw center normalized)
 
-end torch.kittentts
+end Tyr.KittenTTS

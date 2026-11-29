@@ -3,7 +3,7 @@ import Tyr.Core.FFI.ConstantSupport
 import Tyr.Core.Typed
 import Tyr.Core.Torch
 
-open torch
+open Tyr
 
 example (device : Device) : DType.ConstantSupported .Float32 device := inferInstance
 example (device : Device) : DType.ConstantSupported .Int64 device := inferInstance

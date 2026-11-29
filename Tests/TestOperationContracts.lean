@@ -3,7 +3,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.OperationContracts
 
-open torch
+open Tyr
 
 private def expectError {α : Type} (result : Except String α) (fragment : String) : IO Unit :=
   match result with

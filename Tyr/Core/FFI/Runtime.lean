@@ -3,7 +3,7 @@ import Tyr.Core.FFI.Basic
 /-! Native runtime services: device acquisition, CUDA streams and events,
 file helpers, and the global RNG seed. Re-exported by `Tyr.Core.Torch`. -/
 
-namespace torch
+namespace Tyr
 
 namespace Device
 
@@ -54,7 +54,7 @@ opaque cuda_event_destroy (event : CudaEvent) : IO Unit
 @[extern "lean_torch_mps_is_available"]
 opaque mps_is_available : IO Bool
 
-namespace data
+namespace Data
 
 @[extern "lean_torch_bin_file_token_count"]
 opaque binFileTokenCount (path : @& String) : IO Nat
@@ -64,7 +64,7 @@ native failures return IO errors. Equal-rate and empty inputs retain the input a
 @[extern "lean_torch_resample_soxr_hq"]
 opaque resampleSoxrHQ (samples : @& Array Float) (origSr targetSr : @& Nat) : IO (Array Float)
 
-end data
+end Data
 
 @[extern "lean_torch_get_live_tensors"]
 opaque get_live_tensors : IO UInt64
@@ -73,4 +73,4 @@ opaque get_live_tensors : IO UInt64
 @[extern "lean_torch_manual_seed"]
 opaque manualSeed (seed : UInt64) : IO Unit
 
-end torch
+end Tyr

@@ -10,12 +10,13 @@ import Tyr.IO.Download
 import Tyr.Core.FFI.Parquet
 import Tyr.IO.Log
 import Lean.Data.Json
+open Tyr.Path
 
-namespace torch.Data.HuggingFace
+namespace Tyr.HuggingFace
 
-open torch.Data.Download
-open torch.Data.Parquet (readParquetAsJson readRowGroupAsJson getParquetMetadata)
-open torch.Log
+open Tyr.Download
+open Tyr.Data.Parquet (readParquetAsJson readRowGroupAsJson getParquetMetadata)
+open Tyr.Log
 
 /-- Read parquet file and return JSON objects per row using FFI.
     This uses the Apache Arrow library via C++ bindings. -/
@@ -177,4 +178,4 @@ def getJsonBool (json : Lean.Json) (field : String) : Option Bool :=
 def getJsonStringArray (json : Lean.Json) (field : String) : Option (Array String) :=
   (json.getObjValAs? (Array String) field).toOption
 
-end torch.Data.HuggingFace
+end Tyr.HuggingFace

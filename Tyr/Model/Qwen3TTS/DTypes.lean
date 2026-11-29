@@ -1,6 +1,6 @@
 import Tyr.Core.Typed.Tensor
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 /-- Default precision for newly initialized Qwen3-TTS components. -/
 def float32DType : RealFloatingDType := RealFloatingDType.ofDType .Float32
@@ -11,4 +11,4 @@ structure DTypeLayout where
   talker : RealFloatingDType := float32DType
   speaker : RealFloatingDType := float32DType
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

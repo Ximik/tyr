@@ -12,7 +12,9 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 import Tyr.Lib.Optim
 
-namespace torch.gpt
+namespace Examples.GPT
+
+open Tyr
 
 variable {device : Device}
 
@@ -40,7 +42,7 @@ structure BlockParams (n_embd : Nat) where
   ln1_weight : Activation (device := device) #[n_embd]
   ln1_bias : Activation (device := device) #[n_embd]
   -- Attention: separate Q, K, V projections (avoids tensor split)
-  -- Tensor.linear3d expects weight [out_dim, in_dim], computes x @ W.T
+  -- Tyr.Tensor.linear3d expects weight [out_dim, in_dim], computes x @ W.T
   q_proj : Activation (device := device) #[n_embd, n_embd]
   k_proj : Activation (device := device) #[n_embd, n_embd]
   v_proj : Activation (device := device) #[n_embd, n_embd]
@@ -73,42 +75,42 @@ structure GPTParams (cfg : Config) where
   deriving TensorStruct
 
 /-- Initialize block parameters with scaled random weights -/
-def BlockParams.init (n_embd : Nat) (scale : Float := 0.02) (device : Device := Device.CPU) : IO (BlockParams (device := device) n_embd) := do
+def BlockParams.init (n_embd : Nat) (scale : Float := 0.02) (device : Device := Tyr.Device.CPU) : IO (BlockParams (device := device) n_embd) := do
   -- Create scaled random tensors as leaf tensors on target device
   -- randn * scale creates a non-leaf, so we detach and set requires_grad
-  let q_proj ← Tensor.randn #[n_embd, n_embd] false device
-  let k_proj ← Tensor.randn #[n_embd, n_embd] false device
-  let v_proj ← Tensor.randn #[n_embd, n_embd] false device
-  let c_proj ← Tensor.randn #[n_embd, n_embd] false device
-  let mlp_fc ← Tensor.randn #[4*n_embd, n_embd] false device
-  let mlp_proj ← Tensor.randn #[n_embd, 4*n_embd] false device
+  let q_proj ← Tyr.Tensor.randn #[n_embd, n_embd] false device
+  let k_proj ← Tyr.Tensor.randn #[n_embd, n_embd] false device
+  let v_proj ← Tyr.Tensor.randn #[n_embd, n_embd] false device
+  let c_proj ← Tyr.Tensor.randn #[n_embd, n_embd] false device
+  let mlp_fc ← Tyr.Tensor.randn #[4*n_embd, n_embd] false device
+  let mlp_proj ← Tyr.Tensor.randn #[n_embd, 4*n_embd] false device
   return {
-    ln1_weight := ← Tensor.parameter (Tensor.ones #[n_embd] false device)
-    ln1_bias := ← Tensor.parameter (Tensor.zeros #[n_embd] false device)
-    q_proj := ← Tensor.parameter (q_proj * scale)
-    k_proj := ← Tensor.parameter (k_proj * scale)
-    v_proj := ← Tensor.parameter (v_proj * scale)
-    c_proj := ← Tensor.parameter (c_proj * scale)
-    c_proj_bias := ← Tensor.parameter (Tensor.zeros #[n_embd] false device)
-    ln2_weight := ← Tensor.parameter (Tensor.ones #[n_embd] false device)
-    ln2_bias := ← Tensor.parameter (Tensor.zeros #[n_embd] false device)
-    mlp_fc := ← Tensor.parameter (mlp_fc * scale)
-    mlp_fc_bias := ← Tensor.parameter (Tensor.zeros #[4*n_embd] false device)
-    mlp_proj := ← Tensor.parameter (mlp_proj * scale)
-    mlp_proj_bias := ← Tensor.parameter (Tensor.zeros #[n_embd] false device)
+    ln1_weight := ← Tyr.Tensor.parameter (Tyr.Tensor.ones #[n_embd] false device)
+    ln1_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[n_embd] false device)
+    q_proj := ← Tyr.Tensor.parameter (q_proj * scale)
+    k_proj := ← Tyr.Tensor.parameter (k_proj * scale)
+    v_proj := ← Tyr.Tensor.parameter (v_proj * scale)
+    c_proj := ← Tyr.Tensor.parameter (c_proj * scale)
+    c_proj_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[n_embd] false device)
+    ln2_weight := ← Tyr.Tensor.parameter (Tyr.Tensor.ones #[n_embd] false device)
+    ln2_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[n_embd] false device)
+    mlp_fc := ← Tyr.Tensor.parameter (mlp_fc * scale)
+    mlp_fc_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[4*n_embd] false device)
+    mlp_proj := ← Tyr.Tensor.parameter (mlp_proj * scale)
+    mlp_proj_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[n_embd] false device)
   }
 
 /-- Initialize full GPT model -/
-def GPTParams.init (cfg : Config) (device : Device := Device.CPU) : IO (GPTParams (device := device) cfg) := do
-  let wte ← Tensor.randn #[cfg.vocab_size, cfg.n_embd] false device
-  let wpe ← Tensor.randn #[cfg.block_size, cfg.n_embd] false device
+def GPTParams.init (cfg : Config) (device : Device := Tyr.Device.CPU) : IO (GPTParams (device := device) cfg) := do
+  let wte ← Tyr.Tensor.randn #[cfg.vocab_size, cfg.n_embd] false device
+  let wpe ← Tyr.Tensor.randn #[cfg.block_size, cfg.n_embd] false device
   let blocks ← Vector.ofFnM fun (_ : Fin cfg.n_layer) => BlockParams.init cfg.n_embd 0.02 device
   return {
-    wte := ← Tensor.parameter (Tensor.mulScalar wte 0.02)
-    wpe := ← Tensor.parameter (Tensor.mulScalar wpe 0.02)
+    wte := ← Tyr.Tensor.parameter (Tyr.Tensor.mulScalar wte 0.02)
+    wpe := ← Tyr.Tensor.parameter (Tyr.Tensor.mulScalar wpe 0.02)
     blocks := blocks
-    ln_f_weight := ← Tensor.parameter (Tensor.ones #[cfg.n_embd] false device)
-    ln_f_bias := ← Tensor.parameter (Tensor.zeros #[cfg.n_embd] false device)
+    ln_f_weight := ← Tyr.Tensor.parameter (Tyr.Tensor.ones #[cfg.n_embd] false device)
+    ln_f_bias := ← Tyr.Tensor.parameter (Tyr.Tensor.zeros #[cfg.n_embd] false device)
   }
 
 /-- Forward pass through a single transformer block with multi-head attention and dropout -/
@@ -118,11 +120,11 @@ def blockForward {n_embd n_head batch seq : Nat}
     (dropout_p : Float := 0.0)
     (training : Bool := true) : IO (Activation (device := device) #[batch, seq, n_embd]) := do
   -- Pre-norm attention
-  let h := Tensor.layerNorm x params.ln1_weight params.ln1_bias
+  let h := Tyr.Tensor.layerNorm x params.ln1_weight params.ln1_bias
   -- Q, K, V projections: [batch, seq, n_embd] @ [n_embd, n_embd] -> [batch, seq, n_embd]
-  let q := Tensor.linear3d h params.q_proj
-  let k := Tensor.linear3d h params.k_proj
-  let v := Tensor.linear3d h params.v_proj
+  let q := Tyr.Tensor.linear3d h params.q_proj
+  let k := Tyr.Tensor.linear3d h params.k_proj
+  let v := Tyr.Tensor.linear3d h params.v_proj
   -- Reshape for multi-head attention:
   -- [batch, seq, n_embd] -> [batch, seq, n_head, head_dim] -> [batch, n_head, seq, head_dim]
   if n_head == 0 then
@@ -132,26 +134,26 @@ def blockForward {n_embd n_head batch seq : Nat}
   let head_dim := n_embd / n_head
   have hHeads : batch * seq * n_embd = batch * seq * n_head * head_dim := by
     rw [Nat.mul_assoc _ n_head, Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hDiv)]
-  let q := Tensor.splitHeads (q.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
-  let k := Tensor.splitHeads (k.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
-  let v := Tensor.splitHeads (v.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
+  let q := Tyr.Tensor.splitHeads (q.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
+  let k := Tyr.Tensor.splitHeads (k.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
+  let v := Tyr.Tensor.splitHeads (v.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
   -- Scaled dot-product attention with causal masking (with dropout built-in)
   -- Input: [batch, n_head, seq, head_dim], Output: [batch, n_head, seq, head_dim]
-  let attn ← Tensor.attentionIO q k v dropout_p training true
+  let attn ← Tyr.Tensor.attentionIO q k v dropout_p training true
   -- Reshape back: [batch, n_head, seq, head_dim] -> [batch, seq, n_head, head_dim] -> [batch, seq, n_embd]
-  let attn := (Tensor.joinHeads attn).reshape #[batch, seq, n_embd] (by simpa using hHeads.symm)
+  let attn := (Tyr.Tensor.joinHeads attn).reshape #[batch, seq, n_embd] (by simpa using hHeads.symm)
   -- Output projection + dropout
-  let attn := Tensor.affine3d attn params.c_proj params.c_proj_bias
-  let attn ← Tensor.dropout attn dropout_p training
+  let attn := Tyr.Tensor.affine3d attn params.c_proj params.c_proj_bias
+  let attn ← Tyr.Tensor.dropout attn dropout_p training
   -- Residual connection
   let x := x + attn
   -- Pre-norm MLP
-  let h := Tensor.layerNorm x params.ln2_weight params.ln2_bias
-  let h := Tensor.affine3d h params.mlp_fc params.mlp_fc_bias
-  let h := Tensor.gelu h (by rfl)
-  let h := Tensor.affine3d h params.mlp_proj params.mlp_proj_bias
+  let h := Tyr.Tensor.layerNorm x params.ln2_weight params.ln2_bias
+  let h := Tyr.Tensor.affine3d h params.mlp_fc params.mlp_fc_bias
+  let h := Tyr.Tensor.gelu h (by rfl)
+  let h := Tyr.Tensor.affine3d h params.mlp_proj params.mlp_proj_bias
   -- MLP dropout
-  let h ← Tensor.dropout h dropout_p training
+  let h ← Tyr.Tensor.dropout h dropout_p training
   -- Residual connection
   return x + h
 
@@ -161,25 +163,25 @@ def forward {cfg : Config} {batch seq : Nat}
     (idx : Tokens (device := device) #[batch, seq])
     (training : Bool := true) : IO (Activation (device := device) #[batch, seq, cfg.vocab_size]) := do
   -- Token embeddings: [batch, seq] -> [batch, seq, n_embd]
-  let tok_emb := Tensor.embedding idx params.wte
+  let tok_emb := Tyr.Tensor.embedding idx params.wte
   -- Position embeddings (create position indices): [seq] -> [seq, n_embd]
   -- Move positions to the same device as the embedding weights
-  let positions := (Tensor.arange seq).to params.wpe.device
-  let pos_emb := Tensor.embedding1d positions params.wpe
+  let positions := (Tyr.Tensor.arange seq).to params.wpe.device
+  let pos_emb := Tyr.Tensor.embedding1d positions params.wpe
   -- Expand pos_emb to match batch: [seq, n_embd] -> [batch, seq, n_embd]
-  let pos_emb_expanded := Tensor.broadcastTo pos_emb #[batch, seq, cfg.n_embd]
+  let pos_emb_expanded := Tyr.Tensor.broadcastTo pos_emb #[batch, seq, cfg.n_embd]
   -- Combine embeddings + dropout: [batch, seq, n_embd]
-  let x : Activation (device := device) #[batch, seq, cfg.n_embd] := Tensor.add tok_emb pos_emb_expanded
-  let x ← Tensor.dropout x cfg.dropout training
+  let x : Activation (device := device) #[batch, seq, cfg.n_embd] := Tyr.Tensor.add tok_emb pos_emb_expanded
+  let x ← Tyr.Tensor.dropout x cfg.dropout training
   -- Apply transformer blocks with multi-head attention and dropout
   let mut x := x
   for block in params.blocks do
     x ← blockForward (n_head := cfg.n_head) block x cfg.dropout training
   -- Final layer norm
-  let xNorm := Tensor.layerNorm x params.ln_f_weight params.ln_f_bias
+  let xNorm := Tyr.Tensor.layerNorm x params.ln_f_weight params.ln_f_bias
   -- Output projection (weight-tied with token embeddings): [batch, seq, n_embd] @ [n_embd, vocab] -> [batch, seq, vocab]
-  let wte_t := Tensor.transpose2d params.wte  -- [vocab, n_embd] -> [n_embd, vocab]
-  return Tensor.matmul3d xNorm wte_t
+  let wte_t := Tyr.Tensor.transpose2d params.wte  -- [vocab, n_embd] -> [n_embd, vocab]
+  return Tyr.Tensor.matmul3d xNorm wte_t
 
 /-- Compute cross-entropy loss (training=true enables dropout) -/
 def loss {cfg : Config} {batch seq : Nat}
@@ -191,7 +193,7 @@ def loss {cfg : Config} {batch seq : Nat}
   -- Reshape for cross-entropy: (batch*seq, vocab) vs (batch*seq,)
   let logits_flat := logits.reshape #[batch * seq, cfg.vocab_size]
   let targets_flat := targets.reshape #[batch * seq]
-  pure (Tensor.crossEntropy! logits_flat targets_flat)
+  pure (Tyr.Tensor.crossEntropy! logits_flat targets_flat)
 
 /-- Generate tokens autoregressively from the model
     Takes initial context and generates maxNewTokens more tokens -/
@@ -215,7 +217,7 @@ def generate {cfg : Config}
 
     -- Create input tensor [1, seq] from token array and move to model's device
     let seq : Nat := ctxLen
-    let inputTensor := (← IO.ofExcept (Tensor.fromInt64ArrayAs? ctx #[1, seq])).to params.wte.device
+    let inputTensor := (← IO.ofExcept (Tyr.Tensor.fromInt64ArrayAs? ctx #[1, seq])).to params.wte.device
 
     -- Forward pass to get logits [1, seq, vocab] (training=false disables dropout)
     let logits ← forward params inputTensor false
@@ -226,10 +228,10 @@ def generate {cfg : Config}
 
     -- Apply temperature and convert to probabilities
     let scaledLogits := lastLogits / temperature
-    let probs := Tensor.softmax scaledLogits
+    let probs := Tyr.Tensor.softmax scaledLogits
 
     -- Sample from the distribution using multinomial
-    let sampled ← Tensor.multinomial probs 1 false
+    let sampled ← Tyr.Tensor.multinomial probs 1 false
     let nextTokenId := (sampled.reshape #[]).itemInt
 
     tokens := tokens.push nextTokenId
@@ -243,4 +245,4 @@ derive_tensor_tree_cast {source target : Device} {n_embd : Nat} :
 derive_tensor_tree_cast {source target : Device} {cfg : Config} :
   GPTParams (device := source) cfg => GPTParams (device := target) cfg
 
-end torch.gpt
+end Examples.GPT

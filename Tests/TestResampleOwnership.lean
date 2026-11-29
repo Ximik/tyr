@@ -8,7 +8,7 @@ The input array has no owner left when this function returns. -/
 @[noinline] private def freshPassthrough : IO (Float × Array Float) := do
   let tick ← IO.monoNanosNow
   let value := (tick % 100).toFloat
-  let output ← torch.data.resampleSoxrHQ #[value, value + 0.5, value + 1] 16000 16000
+  let output ← Tyr.Data.resampleSoxrHQ #[value, value + 0.5, value + 1] 16000 16000
   pure (value, output)
 
 @[test]
@@ -25,11 +25,11 @@ def testResamplePassthroughPreservesArrayAliases : IO Unit := do
   let tick ← IO.monoNanosNow
   let value := (tick % 100).toFloat
   let source := #[value, value + 0.5]
-  let output ← torch.data.resampleSoxrHQ source 24000 24000
+  let output ← Tyr.Data.resampleSoxrHQ source 24000 24000
   let changed := output.set! 0 (value + 9)
   LeanTest.assertEqual changed #[value + 9, value + 0.5]
   LeanTest.assertEqual source #[value, value + 0.5]
-  LeanTest.assertEqual (← torch.data.resampleSoxrHQ #[] 16000 16000) #[]
-  LeanTest.assertEqual (← torch.data.resampleSoxrHQ #[] 16000 24000) #[]
+  LeanTest.assertEqual (← Tyr.Data.resampleSoxrHQ #[] 16000 16000) #[]
+  LeanTest.assertEqual (← Tyr.Data.resampleSoxrHQ #[] 16000 24000) #[]
 
 end Tests.TestResampleOwnership

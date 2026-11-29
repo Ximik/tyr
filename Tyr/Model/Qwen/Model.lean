@@ -14,8 +14,9 @@ import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
+open Tyr.Module
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 variable {device : Device}
 /-- Qwen3 model structure.
@@ -50,7 +51,7 @@ def init (cfg : QwenConfig) (dtype : DType := .Float32) (device : Device := .CPU
       cfg.num_key_value_heads cfg.head_dim cfg.intermediate_size cfg.rms_norm_eps dtype
 
   -- Final norm
-  let norm ← RMSNorm.init (device := device) cfg.hidden_size cfg.rms_norm_eps dtype
+  let norm ← Module.RMSNorm.init (device := device) cfg.hidden_size cfg.rms_norm_eps dtype
 
   pure { embed_tokens, layers, norm }
 
@@ -136,4 +137,4 @@ def forwardMasked {batch seq : Nat} (cfg : QwenConfig)
 
 end Qwen3Model
 
-end torch.qwen
+end Tyr.Qwen

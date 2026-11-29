@@ -11,10 +11,11 @@
 -/
 import Tyr.IO.Log
 import Tyr.IO.Path
+open Tyr.Path
 
-namespace torch.Data.Download
+namespace Tyr.Download
 
-open torch.Log
+open Tyr.Log
 
 /-! ## Path Utilities -/
 
@@ -184,4 +185,4 @@ def ensureHFParquet (repoId : String) (subset : String) (split : String)
 
   throw $ IO.userError s!"Failed to download HuggingFace dataset: {repoId}/{subset}/{split}"
 
-end torch.Data.Download
+end Tyr.Download

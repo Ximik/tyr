@@ -1,7 +1,7 @@
 import LeanTest
 import Tyr.Core.Typed.Neural
 
-open torch
+open Tyr
 
 namespace Tests.TestConvolutionContracts
 

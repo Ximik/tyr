@@ -12,8 +12,9 @@ import Tyr.Core.Typed.Neural
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Model
 import Tyr.Lib.RoPE
+open Tyr.RoPE
 
-namespace torch.qwen
+namespace Tyr.Qwen
 
 variable {device : Device}
 /-- Qwen-based text embedder for Flux.
@@ -38,7 +39,7 @@ def fromModel (cfg : QwenConfig) (max_seq : Nat) (model : Qwen3Model (device := 
   let outputLayers ← outputLayers.mapM fun i =>
     if h : i < cfg.num_hidden_layers then pure (⟨i, h⟩ : Fin cfg.num_hidden_layers) else
       throw <| IO.userError s!"output layer {i} is not below num_hidden_layers = {cfg.num_hidden_layers}"
-  let ropeCache ← RoPECache.init (device := device) max_seq cfg.half_head_dim cfg.rope_theta
+  let ropeCache ← RoPE.RoPECache.init (device := device) max_seq cfg.half_head_dim cfg.rope_theta
   pure { model, ropeCache, outputLayers }
 
 /-- Concatenate equal-spec tensors along `dim`, validating the runtime
@@ -73,4 +74,4 @@ def encodeMasked {batch seq : Nat} (cfg : QwenConfig) (max_seq : Nat)
 
 end QwenFluxEmbedder
 
-end torch.qwen
+end Tyr.Qwen

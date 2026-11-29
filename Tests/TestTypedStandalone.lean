@@ -9,7 +9,7 @@ import Tyr.Core.TensorStruct.Cast
 
 namespace Tests.TypedStandalone
 
-open torch
+open Tyr
 
 example (_x : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU }) : True := by
   fail_if_success
@@ -121,7 +121,7 @@ def testExistentialTensorPreservesFullSpec : IO Unit := do
 end Tests.TypedStandalone
 
 namespace Tests.TypedConvolution
-open torch
+open Tyr
 
 example (_input : Tensor { shape := #[1, 2, 5], dtype := .Float32, device := .CPU })
     (_wrongChannels : Tensor { shape := #[3, 4, 3], dtype := .Float32, device := .CPU })

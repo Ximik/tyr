@@ -2,9 +2,9 @@
 import Tyr.IO.SafeTensors.Source
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch.kittentts.KokoroCheckpoint
+namespace Tyr.KittenTTS.KokoroCheckpoint
 
-open torch torch.safetensors
+open Tyr Tyr.SafeTensors
 
 structure WeightsBertEmbeddingsLayernorm (device : Device := .CPU) where
   bias : Tensor ⟨#[128], .Float32, device⟩
@@ -2568,4 +2568,4 @@ def Weights.load (src : Source) (name : String) (device : Device := .CPU) :
     predictor := ← WeightsPredictor.load src (childName name "predictor") device,
     text_encoder := ← WeightsTextencoder.load src (childName name "text_encoder") device }
 
-end torch.kittentts.KokoroCheckpoint
+end Tyr.KittenTTS.KokoroCheckpoint

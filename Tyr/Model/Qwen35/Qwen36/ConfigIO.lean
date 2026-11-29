@@ -8,26 +8,26 @@
 import Tyr.Model.Qwen35.VLConfigIO
 import Tyr.Model.Qwen35.Qwen36.Config
 
-namespace torch.qwen36
+namespace Tyr.Qwen35.Qwen36
 
 namespace Config
 
 def loadFromFile (path : String) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
-  qwen35.Config.loadFromFile path defaults
+  Qwen35.Config.loadFromFile path defaults
 
 def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
-  qwen35.Config.loadFromPretrainedDir modelDir defaults
+  Qwen35.Config.loadFromPretrainedDir modelDir defaults
 
 end Config
 
 namespace VLConfig
 
 def loadFromFile (path : String) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
-  qwen35.VLConfig.loadFromFile path defaults
+  Qwen35.VLConfig.loadFromFile path defaults
 
 def loadFromPretrainedDir (modelDir : String) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
-  qwen35.VLConfig.loadFromPretrainedDir modelDir defaults
+  Qwen35.VLConfig.loadFromPretrainedDir modelDir defaults
 
 end VLConfig
 
-end torch.qwen36
+end Tyr.Qwen35.Qwen36

@@ -34,13 +34,13 @@ import Tyr.Lib.Optim
 import Tyr.Lib.Distributed
 import Tyr.Lib.Train.RunLedger
 
-namespace torch.RL.GRPO
+namespace Tyr.Train.GRPO
 
-open torch
+open Tyr
 
 variable {device : Device}
-open torch.dist
-open torch.Train.RunLedger
+open Tyr.Distributed
+open Tyr.Train.RunLedger
 
 /-! ## Configuration -/
 
@@ -509,9 +509,9 @@ def grpoStepWithModelUpdate (b t : Nat) [TensorStruct P] [FloatingTensorStruct P
   Tensor.backwardLoss meanLossTensor
 
   -- Synchronize gradients in distributed runs.
-  let isDistributed ← dist.isInitialized
+  let isDistributed ← Distributed.isInitialized
   let grads ← TensorStruct.grads workingParams
-  let grads ← if isDistributed then dist.allReduceGrads grads .avg else pure grads
+  let grads ← if isDistributed then Distributed.allReduceGrads grads .avg else pure grads
   let lr := state.getLr config.matrixLr config.initLrFrac
   let opt := Optim.adamw (lr := lr) (b1 := 0.9) (b2 := 0.999) (weight_decay := config.weightDecay)
   let (newParams, newOptState) ← Optim.step opt workingParams grads optState
@@ -626,4 +626,4 @@ def trainOnPromptsWithUpdates (b t : Nat) [TensorStruct P] [FloatingTensorStruct
 
   trainLoopWithUpdates b t getPromptFn generateOneFn forwardFn params optState decodeFn rewardFn config numSteps callbacks
 
-end torch.RL.GRPO
+end Tyr.Train.GRPO

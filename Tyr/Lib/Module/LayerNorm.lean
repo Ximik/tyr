@@ -7,7 +7,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 
-namespace torch
+namespace Tyr.Module
 
 /-- Layer Normalization: normalizes over the last dimension.
     y = (x - mean) / sqrt(var + eps) * weight + bias -/
@@ -49,4 +49,4 @@ instance {dim batch seq : Nat} {d : DType} {dev : Device} :
       (Tensor ⟨#[batch, seq, dim], d, dev⟩) where
   forward := LayerNorm.forward3d
 
-end torch
+end Tyr.Module

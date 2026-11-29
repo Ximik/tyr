@@ -20,14 +20,14 @@ import Tyr.Model.Qwen35.Config
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Inference.Generation
 
-namespace torch.qwen35
+namespace Tyr.Qwen35
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
 variable [DType.ConstantSupported dtype device]
 
-open torch
-open torch.Model
+open Tyr
+open Tyr.Inference Tyr.Model
 
 private def l2NormLast4d {b s h d : Nat}
     (x : Tensor { device := device, shape := #[b, s, h, d], dtype := dtype })
@@ -135,9 +135,9 @@ structure Qwen35MLP (hidden_size intermediate_size : Nat) (dtype : DType := .Flo
 namespace Qwen35MLP
 
 def init (hidden_size intermediate_size : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35MLP (dtype := dtype) (device := device) hidden_size intermediate_size) := do
-  let gate ← Model.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
-  let up ← Model.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
-  let down ← Model.initWeight (dtype := dtype) (device := device) #[hidden_size, intermediate_size] intermediate_size
+  let gate ← Module.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
+  let up ← Module.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
+  let down ← Module.initWeight (dtype := dtype) (device := device) #[hidden_size, intermediate_size] intermediate_size
   pure { gate_proj := gate, up_proj := up, down_proj := down }
 
 def forward2d {tokens hidden inter : Nat}
@@ -164,7 +164,7 @@ structure Qwen35TopKRouter (cfg : Config) (dtype : DType := .Float32) where
 namespace Qwen35TopKRouter
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35TopKRouter (dtype := dtype) (device := device) cfg) := do
-  let w ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
+  let w ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
   pure { weight := w }
 
 def forward {tokens : Nat}
@@ -191,8 +191,8 @@ structure Qwen35MoeExperts (cfg : Config) (dtype : DType := .Float32) where
 namespace Qwen35MoeExperts
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35MoeExperts (dtype := dtype) (device := device) cfg) := do
-  let gu ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, 2 * cfg.moe_intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let down ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size, cfg.moe_intermediate_size] cfg.moe_intermediate_size
+  let gu ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, 2 * cfg.moe_intermediate_size, cfg.hidden_size] cfg.hidden_size
+  let down ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size, cfg.moe_intermediate_size] cfg.moe_intermediate_size
   pure { gate_up_proj := gu, down_proj := down }
 
 def forward2d {tokens : Nat}
@@ -261,7 +261,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let router ← Qwen35TopKRouter.init (dtype := dtype) (device := device) cfg
   let experts ← Qwen35MoeExperts.init (dtype := dtype) (device := device) cfg
   let sharedExpert ← Qwen35MLP.init (dtype := dtype) (device := device) cfg.hidden_size cfg.shared_expert_intermediate_size
-  let sharedGate ← Model.initWeight (dtype := dtype) (device := device) #[1, cfg.hidden_size] cfg.hidden_size
+  let sharedGate ← Module.initWeight (dtype := dtype) (device := device) #[1, cfg.hidden_size] cfg.hidden_size
   pure {
     router := router
     experts := experts
@@ -328,13 +328,13 @@ structure Qwen35Attention (cfg : Config) (dtype : DType := .Float32) where
 namespace Qwen35Attention
 
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
+  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Attention (dtype := dtype) (device := device) cfg) := do
-  let q ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_attention_heads * cfg.head_dim * 2, cfg.hidden_size] cfg.hidden_size
-  let k ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
-  let v ← Model.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
-  let o ← Model.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, cfg.num_attention_heads * cfg.head_dim] (cfg.num_attention_heads * cfg.head_dim)
+  let q ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_attention_heads * cfg.head_dim * 2, cfg.hidden_size] cfg.hidden_size
+  let k ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
+  let v ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
+  let o ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, cfg.num_attention_heads * cfg.head_dim] (cfg.num_attention_heads * cfg.head_dim)
   pure {
     q_proj := q
     k_proj := k
@@ -589,13 +589,13 @@ structure Qwen35GatedDeltaNet (cfg : Config) (dtype : DType := .Float32) where
 namespace Qwen35GatedDeltaNet
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35GatedDeltaNet (dtype := dtype) (device := device) cfg) := do
-  let inQKV ← Model.initWeight (dtype := dtype) (device := device) #[Config.linearConvDim cfg, cfg.hidden_size] cfg.hidden_size
-  let inZ ← Model.initWeight (dtype := dtype) (device := device) #[Config.linearValueDim cfg, cfg.hidden_size] cfg.hidden_size
-  let inB ← Model.initWeight (dtype := dtype) (device := device) #[cfg.linear_num_value_heads, cfg.hidden_size] cfg.hidden_size
-  let inA ← Model.initWeight (dtype := dtype) (device := device) #[cfg.linear_num_value_heads, cfg.hidden_size] cfg.hidden_size
+  let inQKV ← Module.initWeight (dtype := dtype) (device := device) #[Config.linearConvDim cfg, cfg.hidden_size] cfg.hidden_size
+  let inZ ← Module.initWeight (dtype := dtype) (device := device) #[Config.linearValueDim cfg, cfg.hidden_size] cfg.hidden_size
+  let inB ← Module.initWeight (dtype := dtype) (device := device) #[cfg.linear_num_value_heads, cfg.hidden_size] cfg.hidden_size
+  let inA ← Module.initWeight (dtype := dtype) (device := device) #[cfg.linear_num_value_heads, cfg.hidden_size] cfg.hidden_size
 
-  let convW ← Model.initWeight (dtype := dtype) (device := device) #[Config.linearConvDim cfg, 1, cfg.linear_conv_kernel_dim] cfg.linear_conv_kernel_dim
-  let convB ← Model.initBias (dtype := dtype) (device := device) #[Config.linearConvDim cfg]
+  let convW ← Module.initWeight (dtype := dtype) (device := device) #[Config.linearConvDim cfg, 1, cfg.linear_conv_kernel_dim] cfg.linear_conv_kernel_dim
+  let convB ← Module.initBias (dtype := dtype) (device := device) #[Config.linearConvDim cfg]
 
   let dtBias ← Tensor.parameter (Tensor.ones #[cfg.linear_num_value_heads] (device := device))
 
@@ -603,7 +603,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let aScaled : Tensor { device := device, shape := #[cfg.linear_num_value_heads], dtype := .Float32 } := Tensor.addScalar (Tensor.mulScalar aRand 16.0) 1e-6
   let aLog ← Tensor.parameter (Tensor.log aScaled)
 
-  let outProj ← Model.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, Config.linearValueDim cfg] (Config.linearValueDim cfg)
+  let outProj ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, Config.linearValueDim cfg] (Config.linearValueDim cfg)
   pure {
     in_proj_qkv := inQKV
     in_proj_z := inZ
@@ -987,7 +987,7 @@ def initCache {batch : Nat}
       let lt := layerTypes.getD i .linearAttention
       match lt with
       | .fullAttention =>
-        let kv := GroupedQueryAttention.initKVCache
+        let kv := Attention.GroupedQueryAttention.initKVCache
           maxLen
           (batch := batch)
           (num_kv_heads := cfg.num_key_value_heads)
@@ -1057,7 +1057,7 @@ def init (cfg : Config) (tieWordEmbeddings : Bool := true) (device : Device := .
     if tieWordEmbeddings then
       pure model.embed_tokens
     else
-      Model.initWeight (dtype := dtype) (device := device) #[cfg.vocab_size, cfg.hidden_size] cfg.hidden_size
+      Module.initWeight (dtype := dtype) (device := device) #[cfg.vocab_size, cfg.hidden_size] cfg.hidden_size
   pure { model := model, lmHead := lmHead, tieWordEmbeddings := tieWordEmbeddings }
 
 def embedTokens {batch seq : Nat}
@@ -1462,4 +1462,4 @@ def generateGreedy {batch seq : Nat}
 
 end Qwen35ForCausalLM
 
-end torch.qwen35
+end Tyr.Qwen35

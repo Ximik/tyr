@@ -10,8 +10,8 @@ import Tyr.Lib.Optim.Manifolds.FixedRank
 namespace Tests.AdditionalManifolds
 
 open LeanTest
-open torch
-open Tyr.Lib.Optim.Manifolds
+open Tyr
+open Tyr.Optim.Manifolds
 
 @[test]
 def testSphereProjectionKeepsUnitNorm : IO Unit := do

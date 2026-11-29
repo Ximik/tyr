@@ -48,7 +48,7 @@ import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.NvFp4
 import Tyr.Model.Laguna.Fused
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -144,7 +144,7 @@ private def dequantExpertSlice {numExperts outFeatures inFeatures : Nat} {pd sd 
     (bankScales : Tensor { dtype := sd, device := device, shape := #[numExperts, outFeatures, inFeatures / 16] })
     (bankGlobal : Tensor { dtype := gd, device := device, shape := #[numExperts] }) (e : Fin numExperts)
     : IO (Tensor { dtype := .BFloat16, device := device, shape := #[outFeatures, inFeatures] }) := do
-  let out ← nvfp4.dequantMatrix
+  let out ← NVFP4.dequantMatrix
     ((bankPacked.slice 0 e 1).reshape #[outFeatures, inFeatures / 2])
     ((bankScales.slice 0 e 1).reshape #[outFeatures, inFeatures / 16])
     (bankGlobal.slice 0 e 1) outFeatures inFeatures
@@ -244,9 +244,9 @@ private def forwardDecode1
           let dp := Tensor.reshape (Tensor.embedding1d hitT (Tensor.reshape m.experts.downPacked.2 #[E, h * (mi / 2)])) #[k, h, mi / 2]
           let ds := Tensor.reshape (Tensor.embedding1d hitT (Tensor.reshape m.experts.downScale.2 #[E, h * (mi / 16)])) #[k, h, mi / 16]
           let dg := Tensor.reshape (Tensor.embedding1d hitT (Tensor.reshape m.experts.downGlobal.2 #[E, 1])) #[k]
-          let g ← nvfp4.dequantBank gp gs gg k mi h
-          let u ← nvfp4.dequantBank up us ug k mi h
-          let d ← nvfp4.dequantBank dp ds dg k h mi
+          let g ← NVFP4.dequantBank gp gs gg k mi h
+          let u ← NVFP4.dequantBank up us ug k mi h
+          let d ← NVFP4.dequantBank dp ds dg k h mi
           pure (g.castDType dtype, u.castDType dtype, d.castDType dtype)
       -- Batched SwiGLU: [k,1,h] @ Wᵀ per projection.
       let x3 : Tensor { dtype := dtype, device := device, shape := #[k, 1, h] } := Tensor.reshape (Tensor.broadcastTo (Tensor.reshape x #[1, 1, h]) #[k, 1, h]) #[k, 1, h]
@@ -356,4 +356,4 @@ def forward2d {tokens : Nat}
 
 end LagunaSparseMoeBlock
 
-end torch.laguna
+end Tyr.Laguna

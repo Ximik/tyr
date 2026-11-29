@@ -10,19 +10,19 @@
 
 | Family | Namespace | Umbrella import | Config | Causal-LM type |
 |---|---|---|---|---|
-| Qwen base blocks + Flux text encoder | `torch.qwen` | `Tyr.Model.Qwen` | `qwen.QwenConfig` | `qwen.Qwen3Model (device := device) cfg` (no LM head) |
-| Qwen3 | `torch.qwen3` | `Tyr.Model.Qwen3` | `qwen3.Config` | `qwen3.Qwen3ForCausalLM cfg` |
-| Qwen3.5 (dense + MoE, hybrid attention) | `torch.qwen35` | `Tyr.Model.Qwen35` | `qwen35.Config` | `qwen35.Qwen35ForCausalLM cfg` |
-| Qwen3.6 | `torch.qwen36` | `Tyr.Model.Qwen35.Qwen36` | `qwen36.Config` | `qwen36.Qwen36ForCausalLM` |
-| Qwen2.5-Omni (thinker text) | `torch.qwen25omni` | `Tyr.Model.Qwen25Omni` | `qwen25omni.Config` | `qwen25omni.Qwen25OmniForCausalLM` |
-| Gemma 4 | `torch.gemma4` | `Tyr.Model.Gemma4` | `gemma4.Config` | `gemma4.Gemma4ForCausalLM cfg` |
+| Qwen base blocks + Flux text encoder | `Tyr.Qwen` | `Tyr.Model.Qwen` | `qwen.QwenConfig` | `qwen.Qwen3Model (device := device) cfg` (no LM head) |
+| Qwen3 | `Tyr.Qwen3` | `Tyr.Model.Qwen3` | `qwen3.Config` | `qwen3.Qwen3ForCausalLM cfg` |
+| Qwen3.5 (dense + MoE, hybrid attention) | `Tyr.Qwen35` | `Tyr.Model.Qwen35` | `qwen35.Config` | `qwen35.Qwen35ForCausalLM cfg` |
+| Qwen3.6 | `Tyr.Qwen35.Qwen36` | `Tyr.Model.Qwen35.Qwen36` | `qwen36.Config` | `qwen36.Qwen36ForCausalLM` |
+| Qwen2.5-Omni (thinker text) | `Tyr.Qwen25Omni` | `Tyr.Model.Qwen25Omni` | `qwen25omni.Config` | `qwen25omni.Qwen25OmniForCausalLM` |
+| Gemma 4 | `Tyr.Gemma4` | `Tyr.Model.Gemma4` | `gemma4.Config` | `gemma4.Gemma4ForCausalLM cfg` |
 
 The reuse structure matters more than the table suggests:
 
-- `torch.qwen` (`Tyr/Model/Qwen/`) is the base layer: config, GQA attention with KV cache, SwiGLU MLP, pre-norm layer, and the `Qwen3Model` backbone. Its header still says "for Flux text encoding"; it is also the substrate for Qwen3 and Qwen2.5-Omni.
-- `torch.qwen3` wraps `qwen.Qwen3Model` with an LM head and KV-cached greedy generation. `torch.qwen25omni` is just 3B/7B config defaults plus HF name-prefix-aware (`thinker.`/`language_model.`) weight loading over `qwen3.Qwen3ForCausalLM` (`abbrev` at `Tyr/Model/Qwen25Omni/Weights.lean`).
-- `torch.qwen35` is an independent, much larger implementation (own config, norms, MoE, hybrid linear/full attention) but reuses `GroupedQueryAttention.KVCache` (aliased at `Tyr/Model/Qwen35/Model.lean`). `torch.qwen36` has no `Model.lean` at all — it is `abbrev`s/`export`s over `qwen35` with Qwen3.6-specific defaults (`Tyr/Model/Qwen35/Qwen36/Pretrained.lean`).
-- `torch.gemma4` mirrors the qwen35 file layout (Config/Model/Weights/ConfigIO/Pretrained/VL*/Multimodal/Media).
+- `Tyr.Qwen` (`Tyr/Model/Qwen/`) is the base layer: config, GQA attention with KV cache, SwiGLU MLP, pre-norm layer, and the `Qwen3Model` backbone. Its header still says "for Flux text encoding"; it is also the substrate for Qwen3 and Qwen2.5-Omni.
+- `Tyr.Qwen3` wraps `qwen.Qwen3Model` with an LM head and KV-cached greedy generation. `Tyr.Qwen25Omni` is just 3B/7B config defaults plus HF name-prefix-aware (`thinker.`/`language_model.`) weight loading over `qwen3.Qwen3ForCausalLM` (`abbrev` at `Tyr/Model/Qwen25Omni/Weights.lean`).
+- `Tyr.Qwen35` is an independent, much larger implementation (own config, norms, MoE, hybrid linear/full attention) but reuses `GroupedQueryAttention.KVCache` (aliased at `Tyr/Model/Qwen35/Model.lean`). `Tyr.Qwen35.Qwen36` has no `Model.lean` at all — it is `abbrev`s/`export`s over `qwen35` with Qwen3.6-specific defaults (`Tyr/Model/Qwen35/Qwen36/Pretrained.lean`).
+- `Tyr.Gemma4` mirrors the qwen35 file layout (Config/Model/Weights/ConfigIO/Pretrained/VL*/Multimodal/Media).
 
 ### The per-family idiom
 
@@ -50,7 +50,7 @@ The model shares one concrete `device` parameter across its fields and inputs. B
 
 ### Shared generation infrastructure
 
-`Tyr/Lib/Inference/Generation.lean` (namespace `torch.Model`) is the common sampling surface:
+`Tyr/Lib/Inference/Generation.lean` (namespace `Tyr.Model`) is the common sampling surface:
 
 ```lean
 variable {device : Device}
@@ -115,7 +115,7 @@ The bounds concern inference temporaries: training autograd can retain
 intermediates across all chunks. Rectangular cache decode uses non-causal SDPA,
 since every retained key is attendable after its absolute-position RoPE.
 
-The low-level `torch.Generator.KVCache` API also allocates through IO so Lean
+The low-level `Tyr.Inference.Generator.KVCache` API also allocates through IO so Lean
 cannot merge identical K/V allocations. `Cache.init`, append/attention calls,
 views, and sequence advancement now return IO results. This cache remains
 shared and mutable: callers serialize access and discard earlier cache values
@@ -126,14 +126,14 @@ functional/session comparison at capacities 128 and 8192, reporting synchronized
 decode timings and cache tensor bytes. The normal model gate covers ring wrap,
 forks, functional snapshots, and FP32/BF16 parity.
 
-### Qwen base layer (`torch.qwen`)
+### Qwen base layer (`Tyr.Qwen`)
 
 `Tyr/Model/Qwen/` contains the shared transformer: `QwenConfig` (defaults are Qwen3-4B; the Flux text encoder's comes from its `text_encoder/config.json`), `GroupedQueryAttention` (GQA with optional per-head Q/K RMSNorm), `QwenMLP` (SwiGLU), `QwenLayer`, and `Qwen3Model cfg` (embedding + `Array QwenLayer` + final `RMSNorm`). `QwenFluxEmbedder` extracts hidden states from selected layers (default `#[8, 17, 26]`) and concatenates them into Flux text embeddings; `loadQwenFluxEmbedder` loads it from a checkpoint file or a directory of shards.
 
 `forwardEmbeds` instead accepts Float32 embeddings shaped
 `#[batch, seq, cfg.hidden_size]`; both forwards accept an optional Bool mask.
 
-### Qwen3.5 / Qwen3.6 (`torch.qwen35`, `torch.qwen36`)
+### Qwen3.5 / Qwen3.6 (`Tyr.Qwen35`, `Tyr.Qwen35.Qwen36`)
 
 `Qwen35Config` (`Tyr/Model/Qwen35/Config.lean`) covers dense and MoE checkpoints (`num_experts == 0` means dense — see presets below) and the hybrid layer schedule:
 
@@ -145,9 +145,9 @@ inductive LayerType where
 
 Presets: `Config.qwen35_0_8B`, `Config.qwen35_9B`, `Config.qwen35_35B_A3B`, `Config.qwen36_35B_A3B`. Derived dimensions (`rotaryDim`, `linearKeyDim`, `linearConvDim`, `numHeadsPerKVGroup`, `isMoE`) are functions of the config; `Config.normalize` fills in `layer_types` from `full_attention_interval` when absent.
 
-`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a pure-Lean MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, one-hot dispatch + `einsum2`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `torch.qwen35.media` are Apple-only. `torch.qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
+`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a pure-Lean MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, one-hot dispatch + `einsum2`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `Tyr.Qwen35.Media` are Apple-only. `Tyr.Qwen35.Qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
 
-### Gemma 4 (`torch.gemma4`)
+### Gemma 4 (`Tyr.Gemma4`)
 
 `Gemma4Config` (`Tyr/Model/Gemma4/Config.lean`) uses a sliding/full attention schedule (`LayerType.slidingAttention | .fullAttention`), separate RoPE thetas and head dims for the two kinds, KV-shared layers, per-layer input projections, optional MoE, and final logit softcapping (`final_logit_softcapping`, default 30.0, applied via the model softcap helper). Presets: `Config.gemma4_E2B`, `gemma4_E4B`, `gemma4_26B_A4B`, `gemma4_31B`. Embeddings are scaled by `sqrt(hidden_size)` (`Gemma4/Model.lean`). Unlike the other families the MoE path is a fused C++ extern (`routedTextExpertsForward`). The generate family is `generate` / `generateStream` / `generateFromEmbeds(Stream)` (+ per-layer-input variants) — there is no `generateUncached` reference loop. `Gemma4ForConditionalGeneration` (`Gemma4/Multimodal.lean`) adds the vision tower. Note there are currently no Gemma 4 tests in `Tests/`.
 
@@ -158,13 +158,13 @@ Native kernels behind the layer forwards:
 - `Tensor.chunkGatedDeltaRule` / `Tensor.recurrentGatedDeltaRule` — gated delta rule, `Tyr/Core/Typed/GatedDelta.lean` → `cc/src/tyr_gated_delta.cpp`.
 - `routedTextExpertsForward` — Gemma 4 fused MoE expert forward, `Gemma4/Model.lean` → `cc/src/tyr.cpp`.
 
-### Model utils (`torch.Model`)
+### Model utils (`Tyr.Model`)
 
 `Tyr/Lib/Module/Init.lean` holds `initWeight` (Kaiming-like `randn * sqrt(2 / fanIn)`, trainable) and `initBias`; `Tyr/Lib/Quantization/FP8.lean` holds FP8 blockwise dequantization `dequantizeFP8` / `dequantizeFP8Experts` (128×128 blocks, HF `weight_scale_inv` convention).
 
 ## Key APIs
 
-### Generation (`Tyr/Lib/Inference/Generation.lean`, `torch.Model`)
+### Generation (`Tyr/Lib/Inference/Generation.lean`, `Tyr.Model`)
 
 | Symbol | Signature / meaning |
 |---|---|
@@ -174,7 +174,7 @@ Native kernels behind the layer forwards:
 | `tokenInSet` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Array UInt64 → Tensor { shape := #[n], dtype := .Bool, device := device }` boolean membership mask |
 | `applyFinishedEos` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Tensor { shape := #[n], dtype := .Bool, device := device } → UInt64 → Tensor { shape := #[n], dtype := .Int64, device := device }` overwrite finished rows with EOS |
 
-### Model utils (`Tyr/Lib/Module/Init.lean`, `Tyr/Lib/Quantization/FP8.lean`, `torch.Model`)
+### Model utils (`Tyr/Lib/Module/Init.lean`, `Tyr/Lib/Quantization/FP8.lean`, `Tyr.Model`)
 
 | Symbol | Signature |
 |---|---|
@@ -187,7 +187,7 @@ The dequantization helpers retain independent input indices `weightDType` and
 `scaleDType`. Both inputs are explicitly converted to Float32 for blockwise
 dequantization; they need not share their stored dtype.
 
-### Qwen3 (`torch.qwen3`)
+### Qwen3 (`Tyr.Qwen3`)
 
 | Symbol | Signature |
 |---|---|
@@ -202,7 +202,7 @@ dequantization; they need not share their stored dtype.
 `forwardEmbeds` instead accepts Float32 embeddings shaped
 `#[batch, seq, cfg.hidden_size]`; both forwards accept an optional Bool mask.
 
-### Qwen3.5 / Qwen3.6 (`torch.qwen35`, `torch.qwen36`)
+### Qwen3.5 / Qwen3.6 (`Tyr.Qwen35`, `Tyr.Qwen35.Qwen36`)
 
 ```lean
 variable {device : Device}
@@ -226,7 +226,7 @@ def Qwen35ForCausalLM.loadFromPretrained
 
 `loadFromPretrained` accepts a local directory or an HF repo id, downloads via `Tyr.IO.Hub`, parses `config.json` over the defaults, loads the weights from the model directory, and returns the config alongside the model as a `Sigma` (the config is only known at runtime). The covered repo ids are listed in `qwen35.hub.qwen35CollectionRepoIds` (`Qwen35/Pretrained.lean`). Qwen3.6 exposes the identical surface as `qwen36.Qwen36ForCausalLM` with `Config.qwen36_35B_A3B` defaults. The multimodal twins `Qwen35ForConditionalGeneration` / `Qwen36ForConditionalGeneration` have the same shape plus `getImageFeatures` / `getVideoFeatures`.
 
-### Gemma 4 (`torch.gemma4`)
+### Gemma 4 (`Tyr.Gemma4`)
 
 Same pattern: `Gemma4ForCausalLM.generate` / `generateStream` / `generateFromEmbeds` with `(maxNewTokens := 256) (strategy := .greedy) (eosTokenIds := #[])`; `load (path) (cfg := Config.gemma4_E4B) (log := {}) (device := .CPU)`; `loadFromPretrained (source) (defaults := Config.gemma4_E4B) (revision) (cacheDir) (device := .CPU)`. Both loaders return models indexed by the requested device; `loadFromPretrained` also packages the runtime configuration existentially. Covered repos: `gemma4.hub.gemma4CollectionRepoIds`.
 
@@ -242,7 +242,7 @@ import Tyr.Model.Qwen35
 import Tyr.Model.Qwen35.Tokenizer
 import Examples.ModelRunner
 
-open torch torch.Model torch.qwen35
+open Tyr Tyr.Inference Tyr.Qwen35
 
 def main : IO Unit := do
   -- Local dir or HF repo id; downloads tokenizer files on demand.
@@ -251,9 +251,9 @@ def main : IO Unit := do
   let cfg ← Config.loadFromPretrainedDir modelDir Config.qwen35_9B
   let model ← Qwen35ForCausalLM.load modelDir cfg Device.CPU
 
-  let tok ← tokenizer.qwen35.loadTokenizer modelDir
+  let tok ← Tyr.Qwen35.Tokenizer.loadTokenizer modelDir
   let encode (prompt : String) : IO (Array UInt64) :=
-    pure ((tokenizer.qwen35.encodeText tok (tokenizer.qwen35.chatTemplate prompt)).map (·.toUInt64))
+    pure ((Tyr.Qwen35.Tokenizer.encodeText tok (Tyr.Qwen35.Tokenizer.chatTemplate prompt)).map (·.toUInt64))
   -- Pads to a batch; shapes are existentially packed because seq is runtime data.
   let ⟨batch, ⟨seq, (inputIds, _promptLens)⟩⟩ ←
     Examples.ModelRunner.buildBatchInputWithEncoder tok.padToken.toUInt64 #["What is Lean?"] encode
@@ -272,7 +272,7 @@ Reconstructed example (from `Tests/TestQwen3Model.lean`):
 import Tyr
 import Tyr.Model.Qwen3
 
-open torch torch.qwen3
+open Tyr Tyr.Qwen3
 
 private def tinyCfg : Config := {
   vocab_size := 64, hidden_size := 32, intermediate_size := 64
@@ -307,7 +307,7 @@ let txtEmb := qwen.encodeMasked qwenCfg maxSeqLen tokens attnMask
 
 - `config.json` keys that do not change inference, such as `attention_dropout`, `mtp_*` and `use_cache`, are not read.
 - Qwen3 / Qwen2.5-Omni generation is greedy-only; `SamplingStrategy.multinomial` is honored by Qwen3.5/Qwen3.6 and Gemma 4 only.
-- `torch.qwen35.media` / `torch.gemma4` media loaders are Apple-only; there is no runtime capability check.
+- `Tyr.Qwen35.Media` / `Tyr.Gemma4` media loaders are Apple-only; there is no runtime capability check.
 
 ## Related guides
 
@@ -316,7 +316,7 @@ let txtEmb := qwen.encodeMasked qwenCfg maxSeqLen tokens attnMask
 - [TensorStruct](../core/tensorstruct.md) — the parameter-tree class behind `deriving TensorStruct`
 - [Modules](../modules.md) — `Linear`/`RMSNorm` and the `Module` classes these models build on
 - [Serialization](../serialization.md) — SafeTensors loading and `Tyr.IO.Hub` downloads
-- [Data and tokenizers](../data.md) — the `tokenizer.qwen35` / `tokenizer.gemma4` codecs
+- [Data and tokenizers](../data.md) — the `Tyr.Qwen35.Tokenizer` / `Tyr.Gemma4.Tokenizer` codecs
 - [Generative models](generative.md) — Flux, which consumes `QwenFluxEmbedder`
 - [Audio and speech models](audio-speech.md) — Qwen3-ASR/TTS, built on the same Qwen base
 - [Examples and testing](../examples-and-testing.md) — the `*RunHF` executables and model test suites

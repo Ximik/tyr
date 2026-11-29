@@ -41,7 +41,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.FFI.Laguna
 
-namespace torch.laguna
+namespace Tyr.Laguna
 
 variable {device : Device}
 private def lagunaMoeFp4Fail {α : Type} (msg : String) : IO α :=
@@ -112,4 +112,4 @@ def lagunaMoeFp4Forward
     numExperts moeInt hidden
   pure (Tensor.ofRaw! raw)
 
-end torch.laguna
+end Tyr.Laguna

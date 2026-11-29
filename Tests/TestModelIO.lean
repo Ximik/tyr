@@ -9,8 +9,8 @@ import Tyr.IO.Checkpoint
 import Examples.NanoChat.ModdedGPT
 import LeanTest
 
-open torch
-open torch.moddedGpt
+open Tyr
+open Examples.NanoChat.ModdedGPT
 
 /-- Helper to flatten model to a list of tensors -/
 def flattenModel [TensorStruct α] (model : α) : List (Sigma Tensor) :=
@@ -23,7 +23,7 @@ def countElements (flat : List (Sigma Tensor)) : Nat :=
 @[test]
 def testModdedGPTStructure : IO Unit := do
   -- Create tiny config
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 128
     nLayer := 2
     nHead := 2
@@ -61,7 +61,7 @@ def testModdedGPTStructure : IO Unit := do
 @[test]
 def testParameterUpdate : IO Unit := do
   -- Verify we can map over parameters to update them (simulating optimizer step or loading)
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 10
     nLayer := 1
     nHead := 1
@@ -88,7 +88,7 @@ def testParameterUpdate : IO Unit := do
 @[test]
 def testStateDictSimulation : IO Unit := do
   -- Simulate saving to a state dict (list of tensors) and loading back
-  let cfg : moddedGpt.Config := {
+  let cfg : Examples.NanoChat.ModdedGPT.Config := {
     vocabSize := 10
     nLayer := 1
     nHead := 1

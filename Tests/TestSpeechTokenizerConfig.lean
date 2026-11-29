@@ -1,7 +1,7 @@
 import Tyr.Model.Qwen3TTS.SpeechTokenizer
 import LeanTest
 
-open torch.qwen3tts
+open Tyr.Qwen3TTS
 
 namespace Tests.SpeechTokenizerConfig
 

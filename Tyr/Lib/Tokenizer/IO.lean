@@ -14,7 +14,7 @@ import Tyr.Core.Util
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Lib.Tokenizer.SpecialTokens
 
-namespace tokenizer
+namespace Tyr.Tokenizer
 
 /-- Magic number for the file format -/
 def magic : ByteArray := "TYR_BPE1".toUTF8
@@ -183,4 +183,4 @@ def load (path : String) : IO BPETokenizer := do
   | some tok => return tok
   | none => throw (IO.userError "Failed to parse tokenizer file")
 
-end tokenizer
+end Tyr.Tokenizer

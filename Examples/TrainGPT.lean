@@ -12,10 +12,10 @@ import Examples.GPT.GPTDataLoader
 
 namespace Examples.TrainGPT
 
-open torch
-open torch.gpt
-open torch.train
-open torch.checkpoint
+open Tyr
+open Examples.GPT
+open Examples.GPT.Train
+open Tyr.Checkpoint
 
 -- Shakespeare character vocabulary (65 chars)
 -- This must match the prepare.py encoding
@@ -127,7 +127,7 @@ def main (args : List String) : IO UInt32 := do
   -- Check if training data exists
   let trainFileExists ← do
     try
-      let _ ← data.binFileTokenCount "data/shakespeare_char/train.bin"
+      let _ ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
       pure true
     catch _ =>
       pure false
@@ -135,7 +135,7 @@ def main (args : List String) : IO UInt32 := do
   -- Check if validation data exists
   let valFileExists ← do
     try
-      let _ ← data.binFileTokenCount "data/shakespeare_char/val.bin"
+      let _ ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       pure true
     catch _ =>
       pure false
@@ -144,13 +144,13 @@ def main (args : List String) : IO UInt32 := do
     IO.println "Found Shakespeare data..."
 
     -- Load training data
-    let nTrain ← data.binFileTokenCount "data/shakespeare_char/train.bin"
+    let nTrain ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
     IO.println s!"Training set: {nTrain} tokens"
     let trainData ← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin"
 
     -- Use validation if available
     if valFileExists then
-      let nVal ← data.binFileTokenCount "data/shakespeare_char/val.bin"
+      let nVal ← Data.binFileTokenCount "data/shakespeare_char/val.bin"
       IO.println s!"Validation set: {nVal} tokens"
       let valData ← Tensor.loadU16Bin nVal "data/shakespeare_char/val.bin"
       IO.println "Training with validation..."

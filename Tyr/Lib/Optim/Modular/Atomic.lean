@@ -14,9 +14,9 @@ import Tyr.Lib.Optim.Modular.Norm
 import Tyr.Lib.Module.Linear
 import Tyr.Lib.Module.LayerNorm
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch
+open Tyr
 
 /-! ## Linear Layer
 
@@ -30,7 +30,7 @@ Input sensitivity ν = ||W||_σ since ||Wx||₂ ≤ ||W||_σ ||x||₂.
 -/
 
 instance (in_dim out_dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
-    NormedModule (torch.Linear in_dim out_dim d dev) where
+    NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
   norm m :=
     let weightNorm := Tensor.spectralNorm! m.weight
     match m.bias with
@@ -81,7 +81,7 @@ Input sensitivity ν depends on the activation range, typically O(1).
 -/
 
 instance (dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
-    NormedModule (torch.LayerNorm dim d dev) where
+    NormedModule (Tyr.Module.LayerNorm dim d dev) where
   norm m :=
     let wNorm := Tensor.l2Norm m.weight
     let bNorm := Tensor.l2Norm m.bias
@@ -127,53 +127,53 @@ The dual norm is the sum of row norms (ℓ₁ of row ℓ₂ norms).
 -/
 
 /-- Embedding table: maps discrete tokens to continuous vectors -/
-structure Embedding (vocabSize dim : Nat) (dtype : torch.DType := .Float32)
-    (device : torch.Device := .CPU) where
-  weight : torch.Tensor ⟨#[vocabSize, dim], dtype, device⟩
-  deriving torch.TensorStruct
+structure Embedding (vocabSize dim : Nat) (dtype : Tyr.DType := .Float32)
+    (device : Tyr.Device := .CPU) where
+  weight : Tyr.Tensor ⟨#[vocabSize, dim], dtype, device⟩
+  deriving Tyr.TensorStruct
 
-variable {dtype : torch.DType} {device : torch.Device}
+variable {dtype : Tyr.DType} {device : Tyr.Device}
 
 namespace Embedding
 
 /-- Initialize with small random values -/
 def init (vocabSize dim : Nat) : IO (Embedding vocabSize dim) := do
   let std := 1.0 / Float.sqrt dim.toFloat
-  let w ← torch.Tensor.randn #[vocabSize, dim]
-  let weight := torch.Tensor.mulScalar w std
-  let weight ← torch.Tensor.parameter weight
+  let w ← Tyr.Tensor.randn #[vocabSize, dim]
+  let weight := Tyr.Tensor.mulScalar w std
+  let weight ← Tyr.Tensor.parameter weight
   pure { weight }
 
 /-- Lookup embeddings for a batch of token indices -/
 def forward {vocabSize dim batch seq : Nat}
     (emb : Embedding vocabSize dim dtype device)
-    (indices : torch.Tensor ⟨#[batch, seq], .Int64, device⟩) : torch.Tensor ⟨#[batch, seq, dim], dtype, device⟩ :=
-  torch.Tensor.embedding indices emb.weight
+    (indices : Tyr.Tensor ⟨#[batch, seq], .Int64, device⟩) : Tyr.Tensor ⟨#[batch, seq, dim], dtype, device⟩ :=
+  Tyr.Tensor.embedding indices emb.weight
 
 end Embedding
 
 instance (vocabSize dim : Nat) [DType.FloatingOrComplex dtype] : NormedModule (Embedding vocabSize dim dtype device) where
-  norm m := torch.Tensor.maxRowNorm! m.weight
+  norm m := Tyr.Tensor.maxRowNorm! m.weight
 
   dualNorm m :=
     -- Sum of row norms
-    let norms := torch.Tensor.rowNorms m.weight
-    torch.Tensor.item! (torch.Tensor.sumAll norms)
+    let norms := Tyr.Tensor.rowNorms m.weight
+    Tyr.Tensor.item! (Tyr.Tensor.sumAll norms)
 
-  nu m := torch.Tensor.maxRowNorm! m.weight
+  nu m := Tyr.Tensor.maxRowNorm! m.weight
 
   mu _ := 1.0
 
   normalize m :=
-    let n := torch.Tensor.maxRowNorm! m.weight
+    let n := Tyr.Tensor.maxRowNorm! m.weight
     if n == 0.0 then m else
-    { weight := torch.Tensor.mulScalar m.weight (1.0 / n) }
+    { weight := Tyr.Tensor.mulScalar m.weight (1.0 / n) }
 
   normalizeDual m :=
     -- Compute dual norm inline to avoid recursion
-    let norms := torch.Tensor.rowNorms m.weight
-    let n := torch.Tensor.item! (torch.Tensor.sumAll norms)
+    let norms := Tyr.Tensor.rowNorms m.weight
+    let n := Tyr.Tensor.item! (Tyr.Tensor.sumAll norms)
     if n == 0.0 then m else
-    { weight := torch.Tensor.mulScalar m.weight (1.0 / n) }
+    { weight := Tyr.Tensor.mulScalar m.weight (1.0 / n) }
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

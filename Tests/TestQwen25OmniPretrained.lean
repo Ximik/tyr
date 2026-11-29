@@ -1,7 +1,7 @@
 import Tyr.Model.Qwen25Omni
 import LeanTest
 
-open torch.qwen25omni
+open Tyr.Qwen25Omni
 
 @[test]
 def testQwen25OmniHubShardFilesFromIndex : IO Unit := do
@@ -15,7 +15,7 @@ def testQwen25OmniHubShardFilesFromIndex : IO Unit := do
     "\"thinker.model.layers.0.self_attn.k_proj.weight\":\"model-00001-of-00002.safetensors\"}}"
   IO.FS.writeFile indexPath json
 
-  let shards ← hub.shardFilesFromIndexFile indexPath
+  let shards ← Pretrained.shardFilesFromIndexFile indexPath
   LeanTest.assertEqual shards.size 2 "index parser should return unique shard names"
   LeanTest.assertTrue (shards.contains "model-00001-of-00002.safetensors")
     "first shard should be present"
@@ -29,13 +29,13 @@ def testQwen25OmniHubResolveLocalPretrainedDir : IO Unit := do
   IO.FS.writeFile s!"{localDir}/config.json" "{}"
   IO.FS.writeFile s!"{localDir}/model.safetensors" ""
 
-  let resolved ← hub.resolvePretrainedDir localDir
+  let resolved ← Pretrained.resolvePretrainedDir localDir
   LeanTest.assertEqual resolved localDir "existing local model directory should resolve without network"
 
 @[test]
 def testQwen25OmniCollectionListCoverage : IO Unit := do
-  LeanTest.assertTrue (hub.isQwen25OmniCollectionRepoId "Qwen/Qwen2.5-Omni-3B")
+  LeanTest.assertTrue (Pretrained.isQwen25OmniCollectionRepoId "Qwen/Qwen2.5-Omni-3B")
     "collection list should include 3B"
-  LeanTest.assertTrue (hub.isQwen25OmniCollectionRepoId "Qwen/Qwen2.5-Omni-7B")
+  LeanTest.assertTrue (Pretrained.isQwen25OmniCollectionRepoId "Qwen/Qwen2.5-Omni-7B")
     "collection list should include 7B"
 

@@ -66,7 +66,7 @@ explicit destination type to convert dtype or device; shape changes are rejected
 ```lean
 import Tyr.Core.TensorStruct.Derive
 
-open torch
+open Tyr
 
 structure LinearParams (inDim outDim : Nat) where
   weight : Tensor { shape := #[outDim, inDim], dtype := .Float32, device := .CPU }
@@ -79,7 +79,7 @@ structure LinearParams (inDim outDim : Nat) where
 ### 2) Generic transformations over nested parameter trees
 
 ```lean
-open torch
+open Tyr
 
 def detachAll [TensorStruct α] (x : α) : α :=
   TensorStruct.map Tensor.detach x
@@ -99,7 +99,7 @@ def tensorLeafCount [TensorStruct α] (x : α) : Nat :=
 ### 3) Summarize parameter trees with `fold`
 
 ```lean
-open torch
+open Tyr
 
 -- Total number of scalar elements across all tensor leaves.
 def numScalars [TensorStruct α] (x : α) : Nat :=
@@ -109,7 +109,7 @@ def numScalars [TensorStruct α] (x : α) : Nat :=
 ### 4) Combine structures elementwise
 
 ```lean
-open torch
+open Tyr
 
 def averageParams [FloatingTensorStruct α] (a b : α) : α :=
   TensorStruct.scale (TensorStruct.add a b) 0.5
@@ -118,7 +118,7 @@ def averageParams [FloatingTensorStruct α] (a b : α) : α :=
 ### 5) Prefer `Vector` for type-safe `zipWith`
 
 ```lean
-open torch
+open Tyr
 
 def blendVec {n : Nat} [FloatingTensorStruct α] (a b : Vector α n) : Vector α n :=
   FloatingTensorStruct.zipWith (fun a b => Tensor.add a b) a b
@@ -141,7 +141,7 @@ rather than writing tensor-tree plumbing by hand. This is the layer that enables
 training loops, optimizer state transforms, and checkpoint load/save pipelines.
 -/
 
-namespace torch
+namespace Tyr
 
 /-! ## Static and Frozen Wrappers
 
@@ -633,4 +633,4 @@ def any [TensorStruct α] (p : ∀ {σ}, Tensor σ → Bool) (model : α) : Bool
 
 end TensorStruct
 
-end torch
+end Tyr

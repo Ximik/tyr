@@ -30,7 +30,7 @@ PyTorch wheel, and the native build stops if they are missing. Custom LibTorch
 builds must also provide a compatible Gloo implementation. Async
 work items live in a global map keyed by `UInt64` work ids.
 
-### Collectives: `torch.dist` (`Tyr/Lib/Distributed.lean`)
+### Collectives: `Tyr.Distributed` (`Tyr/Lib/Distributed.lean`)
 
 Process-group lifecycle is explicit:
 
@@ -120,7 +120,7 @@ examples currently shard data ad hoc instead.
 native declarations in `Tyr/Core/FFI/Distributed.lean`) — orthogonalization math, not communication;
 see [Optimization](optimization.md).
 
-### Sharding: `torch.Sharding` (`Tyr/Lib/Distributed/Sharding.lean`)
+### Sharding: `Tyr.Distributed.Sharding` (`Tyr/Lib/Distributed/Sharding.lean`)
 
 `shardSize` and `shardOffset` give one shard's size and start when a dimension
 of `fullSize` is split across `numShards` ranks; the first
@@ -163,7 +163,7 @@ state) per rank, `gather` lazily for the forward pass, `scatterGrad` the
 gradients back after backward. `MaybeSharded` (`Tyr/Lib/Distributed/Sharding.lean`) models
 a parameter that is either sharded or replicated, with `updateWithGrad`
 choosing all-reduce vs reduce-scatter accordingly. The production consumer is
-`torch.Optim.DistAdam` (`Tyr/Lib/Optim/DistAdam.lean`); `ShardedEmbedding` and
+`Tyr.Optim.DistAdam` (`Tyr/Lib/Optim/DistAdam.lean`); `ShardedEmbedding` and
 `ShardedAdamState` here are sketches.
 
 Caveats: `fromFull` and `gather` slice and reassemble along dimension 0
@@ -171,7 +171,7 @@ regardless of `shardDim` (`Tyr/Lib/Distributed/Sharding.lean`), so non-`.first`
 shardings are not honored at runtime, and `shardedShape` silently returns the
 unsharded shape for cases it does not handle (`Tyr/Lib/Distributed/Sharding.lean`).
 
-### Orchestration: `torch.Pipeline` (`Tyr/Lib/Train/Pipeline.lean`)
+### Orchestration: `Tyr.Train.Pipeline` (`Tyr/Lib/Train/Pipeline.lean`)
 
 The pipeline monad sequences named stages with status tracking, optional retry, and disk checkpointing:
 
@@ -228,7 +228,7 @@ and defers the wait to `await`, so these tasks run concurrently. At the end,
 `finalizePipeline` writes `report.md` via the `Report` accumulator
 (`Tyr/Lib/Train/Pipeline.lean`).
 
-### Run ledger: `torch.Train.RunLedger` (`Tyr/Lib/Train/RunLedger.lean`)
+### Run ledger: `Tyr.Train.RunLedger` (`Tyr/Lib/Train/RunLedger.lean`)
 
 A Tinker-style artifact layout shared by the recipe loops —
 `<baseDir>/{config.json, metrics.jsonl, checkpoints.jsonl, checkpoints/, report.md}`:
@@ -255,7 +255,7 @@ def runDueEvaluators (evaluators : Array (Evaluator α)) (ctx : α) (step : Nat)
     : IO MetricFields   -- metrics prefixed with "<name>/"
 ```
 
-### Chat SFT: `torch.Train.ChatSFT` (`Tyr/Lib/Train/ChatSFT.lean`)
+### Chat SFT: `Tyr.Train.ChatSFT` (`Tyr/Lib/Train/ChatSFT.lean`)
 
 A nanochat-style supervised fine-tuning loop: masked cross-entropy over
 assistant tokens only, gradient accumulation, linear LR decay, one AdamW
@@ -312,7 +312,7 @@ Data plumbing: `makeTaskDataGenerator (iter : TaskIterator) (maxLen)
 compose via `Callbacks.combine`; `artifactCallbacks artifacts "sft"` logs to
 the ledger under `sft/train` and `sft/eval`.
 
-### GRPO: `torch.RL.GRPO` (`Tyr/Lib/Train/GRPO.lean`)
+### GRPO: `Tyr.Train.GRPO` (`Tyr/Lib/Train/GRPO.lean`)
 
 A simplified, REINFORCE-like GRPO ported from nanochat's `chat_rl.py`: no
 trust region, no importance weights, no clipping, advantage
@@ -374,7 +374,7 @@ setup, each stage runs on every rank, only rank 0 writes checkpoints:
 
 ```lean
 import Tyr
-open torch torch.Pipeline torch.dist
+open Tyr Tyr.Train.Pipeline Tyr.Distributed
 
 def main : IO Unit :=
   withDistributedWithHandlers pipelineCfg consolePipelineLogHandlers do

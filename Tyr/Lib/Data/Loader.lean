@@ -24,9 +24,9 @@ This module focuses on data movement and batch construction mechanics.
 Higher-level training/evaluation orchestration belongs in pipeline/task modules.
 -/
 
-namespace torch.DataLoader
+namespace Tyr.Data.Loader
 
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -309,7 +309,7 @@ def DataShard.loadFromFile (path : String) (shardIdx numShards : Nat)
     (bosToken : UInt64) : IO (Σ n, DataShard n) := do
   let ⟨hIdx⟩ ← if h : shardIdx < numShards then pure (PLift.up h) else
     throw <| IO.userError "Invalid data-loader rank/world size"
-  let rawTokensCount ← data.binFileTokenCount path
+  let rawTokensCount ← Data.binFileTokenCount path
   let allTokens ← Tensor.loadU16Bin rawTokensCount path
   let ⟨totalTokens, allTokens⟩ ← splitFinewebPayload allTokens
   let tokensPerShard := totalTokens / numShards
@@ -411,8 +411,8 @@ def DistributedDataGenerator.initForRank (config : Config) (rank worldSize : Nat
 
 /-- Initialize a synchronous loader using the active distributed rank. -/
 def DistributedDataGenerator.init (config : Config) : IO DistributedDataGenerator := do
-  let isDistributed ← dist.isInitialized
-  let (rank, worldSize) ← if isDistributed then dist.getRankAndWorldSize else pure (0, 1)
+  let isDistributed ← Distributed.isInitialized
+  let (rank, worldSize) ← if isDistributed then Distributed.getRankAndWorldSize else pure (0, 1)
   initForRank config rank worldSize
 
 def DistributedDataGenerator.cursor (gen : DistributedDataGenerator) : StreamCursor := {
@@ -498,4 +498,4 @@ def loadValidationData (path : String) (_seqLen : Nat) (bosToken : UInt64)
   let valPaths ← resolveShardPaths path .val
   DataShard.load valPaths[0]! 0 1 bosToken
 
-end torch.DataLoader
+end Tyr.Data.Loader

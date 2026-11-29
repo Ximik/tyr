@@ -12,12 +12,12 @@ import Tyr.IO.SafeTensors.Source
 import Tyr.Model.Gemma4.Model
 import Tyr.Core.Util
 
-namespace torch.gemma4
+namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open torch.Log
-open torch.safetensors (Source)
+open Tyr.Log
+open Tyr.SafeTensors (Source)
 
 private def tensorNameCandidates (name : String) : Array String :=
   Id.run do
@@ -380,4 +380,4 @@ def load (path : String) (cfg : Config := Config.gemma4_E4B)
 
 end Gemma4ForCausalLM
 
-end torch.gemma4
+end Tyr.Gemma4

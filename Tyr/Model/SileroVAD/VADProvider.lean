@@ -1,6 +1,6 @@
 import Tyr.Model.SileroVAD
 
-namespace Tyr.Text
+namespace Tyr.SileroVAD
 
 structure VADSignal where
   speechActive : Bool := true
@@ -8,8 +8,8 @@ structure VADSignal where
   deriving Repr
 
 structure SileroProvider where
-  device : torch.Device
-  iterator : torch.silerovad.VADIterator (device := device)
+  device : Tyr.Device
+  iterator : Tyr.SileroVAD.VADIterator (device := device)
   residue : Array Float := #[]
   speechActive : Bool := false
 
@@ -32,11 +32,11 @@ def initSileroProvider
     (threshold : Float := 0.5)
     (minSilenceDurationMs : Nat := 100)
     (speechPadMs : Nat := 30)
-    (device : torch.Device := .CPU)
+    (device : Tyr.Device := .CPU)
     : IO SileroProvider := do
-  let model ← torch.silerovad.SileroVAD.load weightsPath (device := device)
-  let runtime := torch.silerovad.SileroVADRuntime.init model
-  let it ← torch.silerovad.VADIterator.init runtime threshold 16000 minSilenceDurationMs speechPadMs
+  let model ← Tyr.SileroVAD.SileroVAD.load weightsPath (device := device)
+  let runtime := Tyr.SileroVAD.SileroVADRuntime.init model
+  let it ← Tyr.SileroVAD.VADIterator.init runtime threshold 16000 minSilenceDurationMs speechPadMs
   pure { device, iterator := it, residue := #[], speechActive := false }
 
 def stepSileroProvider
@@ -54,7 +54,7 @@ def stepSileroProvider
   let mut boundary := false
 
   for ch in chunks do
-    let (b?, it') ← torch.silerovad.VADIterator.step it ch
+    let (b?, it') ← Tyr.SileroVAD.VADIterator.step it ch
     it := it'
     active := it.triggered
     match b? with
@@ -69,4 +69,4 @@ def stepSileroProvider
   }
   pure (p', { speechActive := active, boundary := boundary })
 
-end Tyr.Text
+end Tyr.SileroVAD

@@ -10,7 +10,7 @@ import Tyr.Model.Qwen35.Weights
 
 namespace Examples.Parity.Qwen35
 
-open Lean torch torch.qwen35
+open Lean Tyr Tyr.Qwen35
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device

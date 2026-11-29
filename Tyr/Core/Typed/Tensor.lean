@@ -11,7 +11,7 @@ all indices against native metadata. The indexed carrier has no allocation or
 public unchecked constructor; FFI adapters use the explicit `.raw` projection.
 -/
 
-namespace torch
+namespace Tyr
 
 namespace StaticSpec
 
@@ -177,4 +177,4 @@ def packDType {σ : StaticSpec} (tensor : Tensor σ) : SomeDTypeTensor σ.shape 
 
 end Tensor
 
-end torch
+end Tyr

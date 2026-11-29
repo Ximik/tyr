@@ -5,7 +5,7 @@ import Tyr.Lib.Optim
 
 namespace Tests.AutogradIdentity
 
-open torch
+open Tyr
 
 private def assertGraphConsumed (action : IO Unit) : IO Unit := do
   let error ← try
@@ -43,8 +43,8 @@ private def assertGraphConsumed (action : IO Unit) : IO Unit := do
     "Separate parameter creations must have independent gradient state"
 
 @[test] def testIndependentBiasInitialization : IO Unit := do
-  let first ← Model.initBias #[2]
-  let second ← Model.initBias #[2]
+  let first ← Module.initBias #[2]
+  let second ← Module.initBias #[2]
   Tensor.backwardLoss (Tensor.sumAll (Tensor.mulScalar first 3.0))
   LeanTest.assertEqual (← (← first.gradOf).toFloatArray) #[3.0, 3.0]
   LeanTest.assertEqual (← (← second.gradOf).toFloatArray) #[0.0, 0.0]

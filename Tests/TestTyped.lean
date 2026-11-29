@@ -6,7 +6,7 @@ import Tyr.Core.Torch
 import Tyr.IO.SafeTensors.Schema
 import Tyr.IO.SafeTensors.Source
 
-open torch
+open Tyr
 
 namespace Tests.TestTyped
 
@@ -126,7 +126,7 @@ private def assertValid {σ : StaticSpec}
 
 @[test]
 def testTypedShapeBoundary : IO Unit := do
-  let raw := torch.RawTensor.ones #[2]
+  let raw := Tyr.RawTensor.ones #[2]
   LeanTest.assertTrue (Tensor.ofTensor? (shape := #[99]) .Float32 raw).isNone
     "a native handle cannot establish the typed shape invariant"
   match Tensor.ofTensor (shape := #[99]) .Float32 raw with
@@ -149,19 +149,19 @@ def testTypedDtypePromotionMatrix : IO Unit := do
   let dtypes : Array DType := #[.Bool, .UInt8, .Int8, .Int16, .Int32, .Int64,
     .Float16, .BFloat16, .Float32, .Float64]
   for lhs in dtypes do
-    let a ← (← safetensors.Source.open path).loadAs lhs.canonicalName ⟨#[1], lhs⟩
+    let a ← (← SafeTensors.Source.open path).loadAs lhs.canonicalName ⟨#[1], lhs⟩
     for rhs in dtypes do
-      let b ← (← safetensors.Source.open path).loadAs rhs.canonicalName ⟨#[1], rhs⟩
+      let b ← (← SafeTensors.Source.open path).loadAs rhs.canonicalName ⟨#[1], rhs⟩
       match h : DType.promote? lhs rhs with
       | none => LeanTest.fail s!"Expected ordinary dtype promotion for {lhs}/{rhs}"
       | some result => do
           letI : DType.Promotes lhs rhs result := ⟨h⟩
           assertValid (Tensor.add a b) s!"{lhs} + {rhs}"
-  let u8 ← (← safetensors.Source.open path).loadAs "UInt8" ⟨#[1], .UInt8⟩
-  let i8 ← (← safetensors.Source.open path).loadAs "Int8" ⟨#[1], .Int8⟩
+  let u8 ← (← SafeTensors.Source.open path).loadAs "UInt8" ⟨#[1], .UInt8⟩
+  let i8 ← (← SafeTensors.Source.open path).loadAs "Int8" ⟨#[1], .Int8⟩
   LeanTest.assertEqual (← (Tensor.add u8 i8).toFloatArray) #[254.0]
   for dtype in #[DType.Float8E4M3FN, DType.Float8E5M2] do
-    let raw ← (← safetensors.Source.open path).loadAs dtype.canonicalName ⟨#[1], dtype⟩
+    let raw ← (← SafeTensors.Source.open path).loadAs dtype.canonicalName ⟨#[1], dtype⟩
     LeanTest.assertEqual raw.actualSpec.dtype dtype
     LeanTest.assertEqual dtype.bitWidth? (some 8)
 

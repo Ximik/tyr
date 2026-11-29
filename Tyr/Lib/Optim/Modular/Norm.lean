@@ -14,9 +14,9 @@
 -/
 import Tyr.Core.TensorStruct
 
-namespace Tyr.Lib.Optim.Modular
+namespace Tyr.Optim.Modular
 
-open torch (TensorStruct)
+open Tyr (TensorStruct)
 
 /-! ## Modular Norm Typeclass
 
@@ -76,13 +76,13 @@ def lipschitzConstant [NormedModule M] (m : M) : Float :=
   nu m * mu m
 
 /-- Scale weights by a constant factor -/
-def scale [NormedModule M] [torch.FloatingTensorStruct M] (s : Float) (m : M) : M :=
-  torch.FloatingTensorStruct.map (fun t => torch.Tensor.mulScalar t s) m
+def scale [NormedModule M] [Tyr.FloatingTensorStruct M] (s : Float) (m : M) : M :=
+  Tyr.FloatingTensorStruct.map (fun t => Tyr.Tensor.mulScalar t s) m
 
 /-- Normalize a gradient update and apply with learning rate.
     Δw = -lr · normalizeDual(grad)
     This is the core of modular optimization. -/
-def normalizedUpdate [NormedModule M] [torch.FloatingTensorStruct M] (lr : Float) (grad : M) : M :=
+def normalizedUpdate [NormedModule M] [Tyr.FloatingTensorStruct M] (lr : Float) (grad : M) : M :=
   scale (-lr) (normalizeDual grad)
 
 end NormedModule
@@ -99,7 +99,7 @@ instance : NormedModule Float where
   normalizeDual x := if x == 0.0 then 0.0 else x / Float.abs x
 
 /-- Static values have trivial zero norm (they don't contribute to optimization) -/
-instance : NormedModule (torch.Static α) where
+instance : NormedModule (Tyr.Static α) where
   norm _ := 0.0
   dualNorm _ := 0.0
   nu _ := 1.0  -- Identity for composition
@@ -107,4 +107,4 @@ instance : NormedModule (torch.Static α) where
   normalize s := s
   normalizeDual s := s
 
-end Tyr.Lib.Optim.Modular
+end Tyr.Optim.Modular

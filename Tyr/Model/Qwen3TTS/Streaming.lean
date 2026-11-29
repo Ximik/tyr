@@ -8,7 +8,7 @@
 import Tyr.Model.Qwen3TTS.Model
 import Tyr.Model.Qwen3TTS.SpeechTokenizer
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : DTypeLayout}
 
@@ -119,4 +119,4 @@ def streamFromTalkerInputs {seq : Nat}
 
 end Qwen3TTSForConditionalGeneration
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

@@ -7,7 +7,7 @@ import Tyr.Core.FFI.Basic
 import Tyr.Model.Qwen.Config
 import Tyr.Lib.Tokenizer.Types
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 /-- Qwen3-ASR audio encoder config. Mirrors `Qwen3ASRAudioEncoderConfig`. -/
 structure AudioEncoderConfig where
@@ -97,8 +97,8 @@ structure TextConfig where
   ropeTheta : Float := 5000000.0
   /-- The output head is the token embedding matrix; a stored `lm_head` is not read. -/
   tieWordEmbeddings : Bool := false
-  /-- Declared multimodal RoPE layout; see `qwen.QwenConfig.mrope`. -/
-  mrope : Option qwen.MRopeLayout := none
+  /-- Declared multimodal RoPE layout; see `Qwen.QwenConfig.mrope`. -/
+  mrope : Option Qwen.MRopeLayout := none
   /-- Query heads form whole groups over a nonzero number of K/V heads; checked when the config is built. -/
   headsValid : 0 < numAttentionHeads ∧ 0 < numKeyValueHeads ∧ numKeyValueHeads ∣ numAttentionHeads := by decide
   /-- Heads are nonempty; checked when the config is built. -/
@@ -115,7 +115,7 @@ namespace TextConfig
 /-- Channels per attention head. -/
 def headDim (cfg : TextConfig) : Nat := 2 * cfg.halfHeadDim
 
-def toQwenConfig (cfg : TextConfig) : qwen.QwenConfig := {
+def toQwenConfig (cfg : TextConfig) : Qwen.QwenConfig := {
   vocab_size := cfg.vocabSize
   hidden_size := cfg.hiddenSize
   intermediate_size := cfg.intermediateSize
@@ -201,4 +201,4 @@ namespace Qwen3ASRConfig
 
 end Qwen3ASRConfig
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

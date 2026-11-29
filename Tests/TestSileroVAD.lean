@@ -3,8 +3,8 @@ import Tyr.Model.SileroVAD
 import Tyr.IO.SafeTensors.Source
 import LeanTest
 
-open torch
-open torch.silerovad
+open Tyr
+open Tyr.SileroVAD
 
 @[test]
 def testSileroVADReflectPadRight : IO Unit := do
@@ -120,7 +120,7 @@ def testSileroVADExactLoadingRetainsFloat32InferencePolicy : IO Unit := do
     IO.FS.withTempDir fun dir => do
       let path := dir / "model.safetensors"
       writeSileroCheckpoint path bf16
-      let stored ← (← safetensors.Source.open path.toString).load "conv1.bias" #[128]
+      let stored ← (← SafeTensors.Source.open path.toString).load "conv1.bias" #[128]
       LeanTest.assertEqual stored.1 (if bf16 then .BFloat16 else .Float32)
       LeanTest.assertEqual (← stored.2.toFloatArray) (Array.replicate 128 0.25)
       let model ← SileroVAD.load path.toString

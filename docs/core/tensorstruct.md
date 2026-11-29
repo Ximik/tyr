@@ -1,6 +1,6 @@
 # TensorStruct: traversable indexed tensor trees
 
-`torch.TensorStruct` provides generic traversal of model parameters and state.
+`Tyr.TensorStruct` provides generic traversal of model parameters and state.
 Every tensor leaf retains its complete `StaticSpec`: shape, dtype, and concrete
 device. Optimizers, checkpointing, and AD can operate over parameter structures
 without erasing those indices.
@@ -29,7 +29,7 @@ The indexed tensor instance is defined in `Tyr.Core.TensorStruct`. Import
 
 ```lean
 import Tyr.Core.TensorStruct.Derive
-open torch
+open Tyr
 
 structure LinearParameters (inDim outDim : UInt64) where
   weight : Tensor { shape := #[outDim, inDim], dtype := .Float32, device := .CPU }
@@ -122,7 +122,7 @@ values require a manual cast instance.
 
 ## Persistence and AD
 
-`torch.checkpoint.saveParams` traverses a tree to write its leaves.
+`Tyr.Checkpoint.saveParams` traverses a tree to write its leaves.
 `loadParams` uses a template tree to supply each leaf's full specification and
 loads exact stored shapes. Stored tensor-count, dtype, and shape mismatches are
 errors. The caller can choose whether loaded tensors become trainable parameters.

@@ -19,19 +19,20 @@ import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
 import Tyr.Model.Qwen3TTS.Config
 import Tyr.Lib.Module.Init
+open Tyr.Module
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
 private def initWeight (shape : Shape) (fanIn : Nat) : IO (Tensor { shape := shape, dtype := dtype.val, device := device }) :=
-  Model.initWeight (device := device) shape fanIn dtype.val
+  Module.initWeight (device := device) shape fanIn dtype.val
 
 abbrev TalkerLayer (cfg : TalkerConfig) (dtype : RealFloatingDType := float32DType) :=
-  qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype.val
+  Qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype.val
 
 abbrev CodePredictorLayer (cfg : TalkerCodePredictorConfig) (dtype : RealFloatingDType := float32DType) :=
-  qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype.val
+  Qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype.val
 
 private def optAtOr (vals : Option (Array α)) (idx : Nat) (fallback : α) : α :=
   (vals >>= fun xs => xs[idx]?).getD fallback
@@ -59,11 +60,11 @@ def init (cfg : TalkerConfig) (device : Device := .CPU) (dtype : RealFloatingDTy
   let textProjectionFc2Bias ← initWeight (device := device) #[cfg.hiddenSize] cfg.textHiddenSize
 
   let layers ← Vector.ofFnM fun (_ : Fin cfg.numHiddenLayers) =>
-    qwen.QwenLayer.init (device := device)
+    Qwen.QwenLayer.init (device := device)
       cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads
       cfg.headDim cfg.intermediateSize cfg.rmsNormEps dtype.val
 
-  let norm ← RMSNorm.init (device := device) cfg.hiddenSize cfg.rmsNormEps dtype.val
+  let norm ← Module.RMSNorm.init (device := device) cfg.hiddenSize cfg.rmsNormEps dtype.val
   pure {
     codecEmbedding
     textEmbedding
@@ -172,7 +173,7 @@ def init (cfg : TalkerConfig) (device : Device := .CPU) (dtype : RealFloatingDTy
   let inputProjectionBias ← initWeight (device := device) #[cfg.codePredictorConfig.hiddenSize] cfg.hiddenSize
 
   let layers ← Vector.ofFnM fun (_ : Fin cfg.codePredictorConfig.numHiddenLayers) =>
-    qwen.QwenLayer.init (device := device)
+    Qwen.QwenLayer.init (device := device)
       cfg.codePredictorConfig.hiddenSize
       cfg.codePredictorConfig.numAttentionHeads
       cfg.codePredictorConfig.numKeyValueHeads
@@ -180,7 +181,7 @@ def init (cfg : TalkerConfig) (device : Device := .CPU) (dtype : RealFloatingDTy
       cfg.codePredictorConfig.intermediateSize
       cfg.codePredictorConfig.rmsNormEps dtype.val
 
-  let norm ← RMSNorm.init (device := device) cfg.codePredictorConfig.hiddenSize cfg.codePredictorConfig.rmsNormEps dtype.val
+  let norm ← Module.RMSNorm.init (device := device) cfg.codePredictorConfig.hiddenSize cfg.codePredictorConfig.rmsNormEps dtype.val
 
   let lmHeads ← codebooks.mapM fun _ =>
     initWeight (device := device)
@@ -412,33 +413,33 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
 
     let support ← dtype.val.acquireConstantSupport cpDevice
     let _ := support.down
-    let mut cpCachesInit : Array (GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq 0 dtype.val) := #[]
+    let mut cpCachesInit : Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq 0 dtype.val) := #[]
     for _ in [:cpCfg.numHiddenLayers] do
       cpCachesInit := cpCachesInit.push
-        (GroupedQueryAttention.initKVCache
+        (Attention.GroupedQueryAttention.initKVCache
           cpMaxSeq
           (batch := batch) (num_kv_heads := cpCfg.numKeyValueHeads) (head_dim := cpCfg.headDim)
           cpDevice dtype.val (h := Nat.succ_pos _))
 
     let cpStep : {n : Nat} →
         Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } →
-        Array (GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq n dtype.val) → n < cpMaxSeq →
+        Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq n dtype.val) → n < cpMaxSeq →
         IO (Tensor { shape := #[batch, 1, cpCfg.hiddenSize], dtype := dtype.val, device := device } ×
-          Array (GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (n + 1) dtype.val)) :=
+          Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (n + 1) dtype.val)) :=
       fun {n} tokenEmbed caches hn => do
         let xProj : Tensor { shape := #[batch, 1, cpCfg.hiddenSize], dtype := dtype.val, device := device } := TalkerCodePredictor.projectInputs m.codePredictor tokenEmbed
         let cos : Tensor { shape := #[1, cpCfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cpCosAll 0 n 1
         let sin : Tensor { shape := #[1, cpCfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cpSinAll 0 n 1
         let mut h : Tensor { shape := #[batch, 1, cpCfg.hiddenSize], dtype := dtype.val, device := device } := xProj
-        let mut next : Array (GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (n + 1) dtype.val) := Array.mkEmpty caches.size
+        let mut next : Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (n + 1) dtype.val) := Array.mkEmpty caches.size
         for hi : i in [:m.codePredictor.layers.size] do
           let layer : CodePredictorLayer (dtype := dtype) (device := device) cpCfg :=
             m.codePredictor.layers[i]'hi.upper
-          let cache : GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq n dtype.val ←
+          let cache : Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq n dtype.val ←
             match caches[i]? with
             | some cache => pure cache
             | none => throw <| IO.userError s!"missing code predictor cache at index {i}"
-          let (h', cache') := qwen.QwenLayer.forwardStep layer cpCfg.headsValid.2.2 h cos sin cache hn
+          let (h', cache') := Qwen.QwenLayer.forwardStep layer cpCfg.headsValid.2.2 h cos sin cache hn
           h := h'
           next := next.push cache'
         pure (m.codePredictor.norm.forward3d h, next)
@@ -446,7 +447,7 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     -- Positions 0 and 1 hold the talker state and the first code; group `g` reads position `g + 1`.
     let rec residual (g : Nat) (hg : g < residualGroups)
         (cpHidden : Tensor { shape := #[batch, 1, cpCfg.hiddenSize], dtype := dtype.val, device := device })
-        (caches : Array (GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (g + 2) dtype.val))
+        (caches : Array (Attention.GroupedQueryAttention.KVCache batch cpCfg.numKeyValueHeads cpCfg.headDim cpMaxSeq (g + 2) dtype.val))
         (tokenCols : Array (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }))
         (summedEmb : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device })
         : IO (Array (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }) ×
@@ -601,10 +602,10 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
     let support ← dtype.val.acquireConstantSupport cacheDevice
     let _ := support.down
     let cacheMaxLen : Nat := seq + maxFrames + 1
-    let mut caches0 : Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen 0 dtype.val) := #[]
+    let mut caches0 : Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen 0 dtype.val) := #[]
     for _ in [:cfg.numHiddenLayers] do
       caches0 := caches0.push
-        (GroupedQueryAttention.initKVCache
+        (Attention.GroupedQueryAttention.initKVCache
           cacheMaxLen
           (batch := batch) (num_kv_heads := cfg.numKeyValueHeads) (head_dim := cfg.headDim)
           cacheDevice dtype.val (h := Nat.succ_pos _))
@@ -616,27 +617,27 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       sinRaw.to cacheDevice
 
     -- One token through every talker layer, written at the caches' fill position.
-    let talkerStep : {n : Nat} → Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } → Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen n dtype.val) → n < cacheMaxLen →
-        IO (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } × Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (n + 1) dtype.val)) :=
+    let talkerStep : {n : Nat} → Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } → Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen n dtype.val) → n < cacheMaxLen →
+        IO (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } × Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (n + 1) dtype.val)) :=
       fun {n} x caches hn => do
         let cos : Tensor { shape := #[1, cfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cosAll 0 n 1
         let sin : Tensor { shape := #[1, cfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice sinAll 0 n 1
         let mut h : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } := x
-        let mut next : Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (n + 1) dtype.val) := Array.mkEmpty caches.size
+        let mut next : Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (n + 1) dtype.val) := Array.mkEmpty caches.size
         for hi : i in [:m.model.layers.size] do
           let layer : TalkerLayer (dtype := dtype) (device := device) cfg := m.model.layers[i]'hi.upper
-          let cache : GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen n dtype.val ←
+          let cache : Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen n dtype.val ←
             match caches[i]? with
             | some cache => pure cache
             | none => throw <| IO.userError s!"missing talker cache at index {i}"
-          let (h', cache') := qwen.QwenLayer.forwardStep layer cfg.headsValid.2.2 h cos sin cache hn
+          let (h', cache') := Qwen.QwenLayer.forwardStep layer cfg.headsValid.2.2 h cos sin cache hn
           h := h'
           next := next.push cache'
         pure (m.model.norm.forward3d h, next)
 
     -- Prefill KV cache from prompt/context so per-frame generation only runs one token step.
-    let rec prefill (pos : Nat) (hpos : pos ≤ seq) (caches : Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen pos dtype.val))
-        (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) : IO (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } × Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen seq dtype.val)) := do
+    let rec prefill (pos : Nat) (hpos : pos ≤ seq) (caches : Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen pos dtype.val))
+        (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) : IO (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } × Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen seq dtype.val)) := do
       if h : pos = seq then
         pure (lastHidden, h ▸ caches)
       else
@@ -658,7 +659,7 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
     }
 
 
-    let rec frames (step : Nat) (hstep : step ≤ maxFrames) (caches : Array (GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (seq + step) dtype.val))
+    let rec frames (step : Nat) (hstep : step ≤ maxFrames) (caches : Array (Attention.GroupedQueryAttention.KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (seq + step) dtype.val))
         (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) (done : Array Bool) (lengths : Array Nat)
         (historyCols : Array (Tensor { shape := #[batch, 1], dtype := .Int64, device := device }))
         : IO (Array Nat) := do
@@ -746,4 +747,4 @@ def generateCodes {batch seq : Nat} (cfg : TalkerConfig)
 
 end TalkerForConditionalGeneration
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

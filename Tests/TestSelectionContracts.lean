@@ -4,7 +4,7 @@ import Tyr.Core.Typed.Neural
 
 namespace Tests.SelectionContracts
 
-open torch
+open Tyr
 
 example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
     (_empty : Tensor ⟨#[1, 1, 0], .Float32, .CPU⟩)
@@ -38,13 +38,13 @@ example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
 
 @[test] def testGreedySamplingEmptyVocabularyIsRecoverable : IO Unit := do
   let failed ← try
-    let _ ← Model.sampleFromLogits (Tensor.zeros #[1, 0]) .greedy
+    let _ ← Inference.sampleFromLogits (Tensor.zeros #[1, 0]) .greedy
     pure false
   catch error =>
     LeanTest.assertTrue (error.toString.containsSubstr "nonempty") error.toString
     pure true
   LeanTest.assertTrue failed "Empty-vocabulary sampling must return an IO error"
-  let tokens ← Model.sampleFromLogits
+  let tokens ← Inference.sampleFromLogits
     ((Tensor.fromFloatArray #[1, 4, 2]).reshape #[1, 3]) .greedy
   LeanTest.assertEqual (← tokens.toFloatArray) #[1]
 

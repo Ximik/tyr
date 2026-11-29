@@ -4,7 +4,7 @@ import Tyr.Core.FFI.AppleAudioInput
 
 namespace Examples.Qwen3ASR
 
-open torch.qwen3asr
+open Tyr.Qwen3ASR
 
 inductive UseCase where
   | generic
@@ -266,7 +266,7 @@ def runMain (argv : List String) : IO UInt32 := do
       (args.silenceSec <= 0.0 || args.minSpeechSec <= 0.0 || args.speechRmsThreshold < 0.0) then
     throw <| IO.userError "conversation mode requires silence-sec > 0, min-speech-sec > 0, speech-rms-threshold >= 0"
 
-  let modelDir ← hub.resolvePretrainedDir args.source {
+  let modelDir ← Pretrained.resolvePretrainedDir args.source {
     revision := args.revision
     cacheDir := args.cacheDir
     includeTokenizer := true
@@ -274,12 +274,12 @@ def runMain (argv : List String) : IO UInt32 := do
   }
   IO.println s!"Resolved model dir: {modelDir}"
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
-  let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
-  let pre ← torch.audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
+  let pre ← Tyr.Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
   let ⟨hMel⟩ ← if h : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then pure (PLift.up h) else
     throw (IO.userError s!"preprocessor feature_size {pre.featureSize} does not match num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}")
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
   let ⟨_dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device
 
   let hopSamples := toSamples args.hopSec

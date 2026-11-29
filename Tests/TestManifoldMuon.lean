@@ -13,10 +13,10 @@ import Tyr.Lib.Optim.ManifoldMuon
 namespace Tests.ManifoldMuon
 
 open LeanTest
-open Tyr.Lib.Optim.Manifolds
-open Tyr.Lib.Optim.Manifolds.DifferentiableManifold
-open torch
-open torch.Optim.ManifoldMuon
+open Tyr.Optim.Manifolds
+open Tyr.Optim.Manifolds.DifferentiableManifold
+open Tyr
+open Tyr.Optim.ManifoldMuon
 
 private def benchmarkOrthogonalDualMapStep (numSteps : Nat := 5) : IO Float := do
   let mut q ← Orthogonal.random 16

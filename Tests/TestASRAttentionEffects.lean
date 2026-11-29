@@ -4,7 +4,7 @@ import Tyr.Core.Torch
 
 namespace Tests.ASRAttentionEffects
 
-open torch torch.qwen3asr
+open Tyr Tyr.Qwen3ASR
 
 private def cfg : AudioEncoderConfig :=
   { numMelBins := 8, encoderLayers := 1, encoderAttentionHeads := 1,

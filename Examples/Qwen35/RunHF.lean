@@ -18,11 +18,11 @@ import Tyr.Core.TensorStruct
 import Tyr.Model.Qwen35.Tokenizer
 import Examples.ModelRunner
 
-open torch
+open Tyr
 
 variable {device : Device} {dtype visionDType : DType}
-open torch.Model
-open torch.qwen35
+open Tyr.Inference
+open Tyr.Qwen35
 open Examples.ModelRunner
 
 namespace Examples.Qwen35
@@ -89,14 +89,14 @@ private def printHelp : IO Unit := do
   IO.println "  lake exe Qwen35RunHF --device cpu --source tiny-random/qwen3.5 --prompt-file prompts.txt --batch-size 4"
 
 private def encodePromptToIds
-    (tok : tokenizer.qwen35.QwenTokenizer)
+    (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer)
     (enableThinking : Bool)
     (prompt : String)
     : Array UInt64 :=
   let text :=
-    if enableThinking then tokenizer.qwen35.chatTemplateThinking prompt
-    else tokenizer.qwen35.chatTemplate prompt
-  (tokenizer.qwen35.encodeText tok text).map (fun t => t.toUInt64)
+    if enableThinking then Tyr.Qwen35.Tokenizer.chatTemplateThinking prompt
+    else Tyr.Qwen35.Tokenizer.chatTemplate prompt
+  (Tyr.Qwen35.Tokenizer.encodeText tok text).map (fun t => t.toUInt64)
 
 private def visionPrefixIds (cfg : VLConfig) (imageTokenCount videoTokenCount : Nat) : Array UInt64 :=
   Id.run do
@@ -112,18 +112,18 @@ private def visionPrefixIds (cfg : VLConfig) (imageTokenCount videoTokenCount : 
     out
 
 private def encodePromptToIdsMultimodal
-    (tok : tokenizer.qwen35.QwenTokenizer)
+    (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer)
     (enableThinking : Bool)
     (cfg : VLConfig)
     (imageTokenCount videoTokenCount : Nat)
     (prompt : String)
     : Array UInt64 := Id.run do
-  let userPrefixIds := (tokenizer.qwen35.encodeText tok tokenizer.qwen35.userPrefix).map (fun t => t.toUInt64)
-  let promptIds := (tokenizer.qwen35.encodeText tok prompt).map (fun t => t.toUInt64)
+  let userPrefixIds := (Tyr.Qwen35.Tokenizer.encodeText tok Tyr.Qwen35.Tokenizer.userPrefix).map (fun t => t.toUInt64)
+  let promptIds := (Tyr.Qwen35.Tokenizer.encodeText tok prompt).map (fun t => t.toUInt64)
   let suffixText :=
-    if enableThinking then tokenizer.qwen35.assistantGenerationSuffixThinking
-    else tokenizer.qwen35.assistantGenerationSuffix
-  let suffix := (tokenizer.qwen35.encodeText tok suffixText).map (fun t => t.toUInt64)
+    if enableThinking then Tyr.Qwen35.Tokenizer.assistantGenerationSuffixThinking
+    else Tyr.Qwen35.Tokenizer.assistantGenerationSuffix
+  let suffix := (Tyr.Qwen35.Tokenizer.encodeText tok suffixText).map (fun t => t.toUInt64)
   return userPrefixIds ++ (visionPrefixIds cfg imageTokenCount videoTokenCount) ++ promptIds ++ suffix
 
 private def eosFromCfg (cfg : Config) : Array UInt32 :=
@@ -132,7 +132,7 @@ private def eosFromCfg (cfg : Config) : Array UInt32 :=
   | none => #[]
 
 private def runTextBatches [DType.RealFloating dtype]
-    (tok : tokenizer.qwen35.QwenTokenizer)
+    (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer)
     (cfg : Config)
     (model : Qwen35ForCausalLM (device := device) cfg dtype)
     (args : Args)
@@ -144,17 +144,17 @@ private def runTextBatches [DType.RealFloating dtype]
       buildBatchInputWithEncoder tok.padToken.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
-    decodeGeneratedBatch promptLens ids (fun xs => tokenizer.qwen35.decodeText tok xs)
+    decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)
   let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
     model.generate cfg ids args.maxNewTokens .greedy eos
   let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
     model.generateStream cfg ids cb args.maxNewTokens .greedy eos
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
-    (makeStreamCallback (fun x => tokenizer.qwen35.decodeOne tok x))
+    (makeStreamCallback (fun x => Tyr.Qwen35.Tokenizer.decodeOne tok x))
 
 private def runMultimodalBatches [DType.RealFloating dtype]
-    (tok : tokenizer.qwen35.QwenTokenizer)
+    (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer)
     (cfg : VLConfig)
     (model : Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)
     (args : Args)
@@ -170,14 +170,14 @@ private def runMultimodalBatches [DType.RealFloating dtype]
       buildBatchInputWithEncoder tok.padToken.toUInt64 chunk (fun p => pure (enc p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Tensor { shape := #[b, os], dtype := .Int64, device := device }) : IO (Array String) :=
-    decodeGeneratedBatch promptLens ids (fun xs => tokenizer.qwen35.decodeText tok xs)
+    decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)
   let runGen (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) :=
     model.generate cfg ids args.maxNewTokens .greedy eos imageFeatures videoFeatures
   let runGenStream (b : Nat) {s : Nat} (ids : Tensor { shape := #[b, s], dtype := .Int64, device := device }) (cb : StreamCallback (device := device) b) :=
     model.generateStream cfg ids cb args.maxNewTokens .greedy eos imageFeatures videoFeatures
   runGenerationBatches prompts args.batchSize args.maxNewTokens args.stream args.debugIds
     (prompts.size == 1) buildBatch runGen runGenStream decodeBatch
-    (makeStreamCallback (fun x => tokenizer.qwen35.decodeOne tok x))
+    (makeStreamCallback (fun x => Tyr.Qwen35.Tokenizer.decodeOne tok x))
 
 def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
@@ -199,7 +199,7 @@ def runMain (argv : List String) : IO UInt32 := do
   IO.println s!"Model directory: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 
-  let tok ← tokenizer.qwen35.loadTokenizer modelDir
+  let tok ← Tyr.Qwen35.Tokenizer.loadTokenizer modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
 
   if useMultimodal then

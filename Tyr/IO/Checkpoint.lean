@@ -26,10 +26,10 @@ It prioritizes generic structure traversal and reproducible load/save behavior o
 custom binary formats or distributed snapshot orchestration.
 -/
 
-namespace torch.checkpoint
+namespace Tyr.Checkpoint
 
-open torch
-open torch.Log
+open Tyr
+open Tyr.Log
 
 /-- Checkpoint metadata. Version 2 persists the exact IEEE-754 loss bits. -/
 structure CheckpointMeta where
@@ -293,4 +293,4 @@ def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : String)
   let nu ← loadParams template snapshot "optim_nu" log false
   pure (params, mu, nu, metadata)
 
-end torch.checkpoint
+end Tyr.Checkpoint

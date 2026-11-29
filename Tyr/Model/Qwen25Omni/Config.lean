@@ -6,10 +6,10 @@
 -/
 import Tyr.Model.Qwen.Config
 
-namespace torch.qwen25omni
+namespace Tyr.Qwen25Omni
 
 /-- Qwen2.5-Omni thinker text config reuses the shared Qwen core schema. -/
-abbrev Config := qwen.QwenConfig
+abbrev Config := Qwen.QwenConfig
 
 namespace Config
 
@@ -41,5 +41,5 @@ def qwen25omni_7B : Config := {
 
 end Config
 
-end torch.qwen25omni
+end Tyr.Qwen25Omni
 

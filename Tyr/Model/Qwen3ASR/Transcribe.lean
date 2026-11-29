@@ -17,7 +17,7 @@ import Tyr.Model.Qwen3ASR.Streaming
 import Tyr.Model.Qwen3ASR.Pretrained
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-namespace torch.qwen3asr
+namespace Tyr.Qwen3ASR
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -35,8 +35,8 @@ structure Qwen3ForcedAligner where
   device : Device
   dtype : RealFloatingDType
   model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg
-  tok : tokenizer.ByteLevelBPETokenizer
-  preprocessor : audio.LogMelConfig
+  tok : Tyr.Tokenizer.ByteLevelBPETokenizer
+  preprocessor : Audio.LogMelConfig
   /-- The preprocessor produces as many mel bins as the audio encoder consumes; checked on load. -/
   melBinsMatch : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins
 
@@ -160,8 +160,8 @@ private def mergeChunkTexts (parts : Array String) : String := Id.run do
 /-- Preprocessor compatibility check for reusing computed frontend features
     between ASR decode and standalone forced-aligner timestamp pass. -/
 private def isFrontendReuseCompatible
-    (base : audio.LogMelConfig)
-    (align : audio.LogMelConfig)
+    (base : Audio.LogMelConfig)
+    (align : Audio.LogMelConfig)
     : Bool :=
   base.featureSize == align.featureSize &&
   base.samplingRate == align.samplingRate &&
@@ -191,7 +191,7 @@ private def validateForcedLanguage
 
 private def preparePromptInputIds
     {cfg : Qwen3ASRConfig}
-    (tok : tokenizer.ByteLevelBPETokenizer)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (prompt : String)
     (audioLen : Nat)
     : IO (Sigma (fun seq => Tensor { device := .CPU, shape := #[1, seq], dtype := .Int64 })) := do
@@ -207,7 +207,7 @@ private def preparePromptInputIds
   pure ⟨seq, inputIds⟩
 
 private def decodeGeneratedText
-    (tok : tokenizer.ByteLevelBPETokenizer)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     {seq : Nat}
     (outSeq : Nat)
     (outIds : Tensor { device := device, shape := #[1, outSeq], dtype := .Int64 })
@@ -220,10 +220,10 @@ private def decodeGeneratedText
     let flat : Tensor { device := device, shape := #[newSeq], dtype := .Int64 } := Tensor.reshape newOnly #[newSeq]
     let idsU64 ← Tensor.toUInt64Array flat
     let ids := idsU64.map (fun x => x.toUInt32)
-    pure (tokenizer.ByteLevelBPETokenizer.decodeText tok ids)
+    pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids)
 
 private def decodeGeneratedTextsBatch
-    (tok : tokenizer.ByteLevelBPETokenizer)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     {batch seq : Nat}
     (outSeq : Nat)
     (outIds : Tensor { device := device, shape := #[batch, outSeq], dtype := .Int64 })
@@ -243,7 +243,7 @@ private def decodeGeneratedTextsBatch
       let start := b * rowWidth
       let stop := start + rowWidth
       let rowIds := (idsU64.extract start stop).map (fun x => x.toUInt32)
-      out := out.push (tokenizer.ByteLevelBPETokenizer.decodeText tok rowIds)
+      out := out.push (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok rowIds)
     pure out
 
 private def extractAudioLenFromFeatureMask {cfg : Qwen3ASRConfig} {frames : Nat}
@@ -258,11 +258,11 @@ private def extractAudioLenFromFeatureMask {cfg : Qwen3ASRConfig} {frames : Nat}
 private def alignSingleWithModel
     {alignCfg : Qwen3ASRConfig}
     (alignModel : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) alignCfg)
-    (alignTok : tokenizer.ByteLevelBPETokenizer)
+    (alignTok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (text : String)
     (language : String)
     {melBins frames : Nat} {frontendDevice : Device}
-    (frontendOut : audio.LogMelFeatures (device := frontendDevice) melBins frames)
+    (frontendOut : Audio.LogMelFeatures (device := frontendDevice) melBins frames)
     (hMel : melBins = alignCfg.thinkerConfig.audioConfig.numMelBins)
     (audioLen : Nat)
     : IO (Option ForcedAlignResult) := do
@@ -300,9 +300,9 @@ private def alignSingleWithForcedAligner
     (text : String)
     (language : String)
     : IO (Option ForcedAlignResult) := do
-  let preCfg : audio.LogMelConfig := { aligner.preprocessor with returnAttentionMask := true }
+  let preCfg : Audio.LogMelConfig := { aligner.preprocessor with returnAttentionMask := true }
   let dev := modelDevice aligner.model
-  let ⟨frames, frontendOut⟩ ← audio.logMelFeaturesDynamic
+  let ⟨frames, frontendOut⟩ ← Audio.logMelFeaturesDynamic
     preCfg
     audio16k
     (minSeconds := minAsrInputSeconds)
@@ -314,15 +314,15 @@ private def alignSingleWithForcedAligner
 private def maybeAlignTimestamps
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     {melBins frames : Nat}
-    (preprocessor : audio.LogMelConfig)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : melBins = cfg.thinkerConfig.audioConfig.numMelBins)
     (forcedAligner : Option Qwen3ForcedAligner := none)
     (text : String)
     (language : String)
     (audio16k : Array Float)
-    (frontendOut : audio.LogMelFeatures (device := device) melBins frames)
+    (frontendOut : Audio.LogMelFeatures (device := device) melBins frames)
     (audioLen : Nat)
     (returnTimeStamps : Bool)
     : IO (Option ForcedAlignResult) := do
@@ -348,13 +348,13 @@ private def maybeAlignTimestamps
 private def transcribeWithFrontend
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     {melBins frames : Nat}
-    (preprocessor : audio.LogMelConfig)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : melBins = cfg.thinkerConfig.audioConfig.numMelBins)
     (forcedAligner : Option Qwen3ForcedAligner := none)
     (audio16k : Array Float)
-    (frontendOut : audio.LogMelFeatures (device := device) melBins frames)
+    (frontendOut : Audio.LogMelFeatures (device := device) melBins frames)
     (context : String := "")
     (language : Option String := none)
     (returnTimeStamps : Bool := false)
@@ -393,8 +393,8 @@ private def transcribeWithFrontend
 def transcribeWaveform
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audio16k : Array Float)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -416,7 +416,7 @@ def transcribeWaveform
 
   for (chunkWav, offsetSec) in chunks do
     let frontendPack ←
-      audio.logMelFeaturesDynamic
+      Audio.logMelFeaturesDynamic
         preprocessor
         chunkWav
         (minSeconds := minAsrInputSeconds)
@@ -502,8 +502,8 @@ private def addRowToBuckets
 private def tryTranscribeWaveformsBatchedChunk
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audios16k : Array (Array Float))
     (contexts : Array String)
@@ -536,7 +536,7 @@ private def tryTranscribeWaveformsBatchedChunk
     let forceLanguage ← validateForcedLanguage model.supportLanguages (languages[i]!)
     let prompt := buildTextPrompt (contexts[i]!) forceLanguage
     let frontendPack ←
-      audio.logMelFeaturesDynamic
+      Audio.logMelFeaturesDynamic
         preprocessor
         chunkWav
         (minSeconds := minAsrInputSeconds)
@@ -612,8 +612,8 @@ private def tryTranscribeWaveformsBatchedChunk
 def transcribeWaveforms
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audios16k : Array (Array Float))
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -672,8 +672,8 @@ def transcribeWaveforms
 def transcribeWav
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (wavPath : String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -683,7 +683,7 @@ def transcribeWav
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ASRTranscription := do
-  let wav16k ← audio.normalizeAudioTo16kFromWav wavPath
+  let wav16k ← Audio.normalizeAudioTo16kFromWav wavPath
   transcribeWaveform
     model tok preprocessor hMel wav16k forcedAligner context language returnTimeStamps maxNewTokens eosTokenIds
 
@@ -692,8 +692,8 @@ def transcribeWav
 def transcribeAudioInput
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audio : ASRAudioInput)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -712,8 +712,8 @@ def transcribeAudioInput
 def transcribeAudioSource
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (source : String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -739,8 +739,8 @@ def transcribeAudioSource
 def transcribeWavs
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (wavPaths : Array String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -754,7 +754,7 @@ def transcribeWavs
     : IO (Array ASRTranscription) := do
   let mut audios16k : Array (Array Float) := Array.mkEmpty wavPaths.size
   for p in wavPaths do
-    audios16k := audios16k.push (← audio.normalizeAudioTo16kFromWav p)
+    audios16k := audios16k.push (← Audio.normalizeAudioTo16kFromWav p)
   transcribeWaveforms
     model
     tok
@@ -774,8 +774,8 @@ def transcribeWavs
 def transcribeAudioInputs
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audios : Array ASRAudioInput)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -808,8 +808,8 @@ def transcribeAudioInputs
 def transcribeAudioSources
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (sources : Array String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -842,7 +842,7 @@ def loadFromPretrained
     (device : Device)
     (revision : String := "main")
     (cacheDir : String := Hub.defaultCacheDir) : IO Qwen3ForcedAligner := do
-  let modelDir ← hub.resolvePretrainedDir source {
+  let modelDir ← Pretrained.resolvePretrainedDir source {
     revision := revision
     cacheDir := cacheDir
     includeTokenizer := true
@@ -852,8 +852,8 @@ def loadFromPretrained
   if !ThinkerConfig.isForcedAligner cfg.thinkerConfig then
     throw <| IO.userError
       s!"Requested aligner source is not a forced-aligner checkpoint (model_type={cfg.thinkerConfig.modelType})"
-  let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
-  let preprocessor ← audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
+  let preprocessor ← Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
   let ⟨melBinsMatch⟩ ← if h : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then
       pure (PLift.up h)
     else throw (IO.userError s!"Qwen3 forced-aligner preprocessor feature_size {preprocessor.featureSize} does not match num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}")
@@ -878,8 +878,8 @@ def alignWaveform
   if trimmed.isEmpty then
     pure { items := #[] }
   else
-    let preCfg : audio.LogMelConfig := { aligner.preprocessor with returnAttentionMask := true }
-    let ⟨frames, frontendOut⟩ ← audio.logMelFeaturesDynamic
+    let preCfg : Audio.LogMelConfig := { aligner.preprocessor with returnAttentionMask := true }
+    let ⟨frames, frontendOut⟩ ← Audio.logMelFeaturesDynamic
       preCfg
       audio16k
       (minSeconds := minAsrInputSeconds)
@@ -976,8 +976,8 @@ namespace Qwen3ASRForConditionalGeneration
 /-- Method-style offline ASR for one waveform. -/
 def transcribeWaveform
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audio16k : Array Float)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -987,14 +987,14 @@ def transcribeWaveform
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ASRTranscription :=
-  torch.qwen3asr.transcribeWaveform
+  Tyr.Qwen3ASR.transcribeWaveform
     m tok preprocessor hMel audio16k forcedAligner context language returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR for multiple waveforms. -/
 def transcribeWaveforms
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audios16k : Array (Array Float))
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1006,14 +1006,14 @@ def transcribeWaveforms
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO (Array ASRTranscription) :=
-  torch.qwen3asr.transcribeWaveforms
+  Tyr.Qwen3ASR.transcribeWaveforms
     m tok preprocessor hMel audios16k forcedAligner contexts languages maxInferenceBatchSize hBatch returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from one WAV path. -/
 def transcribeWav
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (wavPath : String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1023,14 +1023,14 @@ def transcribeWav
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ASRTranscription :=
-  torch.qwen3asr.transcribeWav
+  Tyr.Qwen3ASR.transcribeWav
     m tok preprocessor hMel wavPath forcedAligner context language returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from one unified audio input. -/
 def transcribeAudioInput
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audio : ASRAudioInput)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1040,14 +1040,14 @@ def transcribeAudioInput
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ASRTranscription :=
-  torch.qwen3asr.transcribeAudioInput
+  Tyr.Qwen3ASR.transcribeAudioInput
     m tok preprocessor hMel audio forcedAligner context language returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from string source with auto-detection. -/
 def transcribeAudioSource
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (source : String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1057,14 +1057,14 @@ def transcribeAudioSource
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO ASRTranscription :=
-  torch.qwen3asr.transcribeAudioSource
+  Tyr.Qwen3ASR.transcribeAudioSource
     m tok preprocessor hMel source forcedAligner context language returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from WAV paths. -/
 def transcribeWavs
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (wavPaths : Array String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1076,14 +1076,14 @@ def transcribeWavs
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO (Array ASRTranscription) :=
-  torch.qwen3asr.transcribeWavs
+  Tyr.Qwen3ASR.transcribeWavs
     m tok preprocessor hMel wavPaths forcedAligner contexts languages maxInferenceBatchSize hBatch returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from unified audio inputs. -/
 def transcribeAudioInputs
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (audios : Array ASRAudioInput)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1095,14 +1095,14 @@ def transcribeAudioInputs
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO (Array ASRTranscription) :=
-  torch.qwen3asr.transcribeAudioInputs
+  Tyr.Qwen3ASR.transcribeAudioInputs
     m tok preprocessor hMel audios forcedAligner contexts languages maxInferenceBatchSize hBatch returnTimeStamps maxNewTokens eosTokenIds
 
 /-- Method-style offline ASR from string sources with auto-detection. -/
 def transcribeAudioSources
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (preprocessor : audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (sources : Array String)
     (forcedAligner : Option Qwen3ForcedAligner := none)
@@ -1114,9 +1114,9 @@ def transcribeAudioSources
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO (Array ASRTranscription) :=
-  torch.qwen3asr.transcribeAudioSources
+  Tyr.Qwen3ASR.transcribeAudioSources
     m tok preprocessor hMel sources forcedAligner contexts languages maxInferenceBatchSize hBatch returnTimeStamps maxNewTokens eosTokenIds
 
 end Qwen3ASRForConditionalGeneration
 
-end torch.qwen3asr
+end Tyr.Qwen3ASR

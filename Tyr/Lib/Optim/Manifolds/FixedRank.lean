@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -62,4 +62,4 @@ instance fixedRankEmbeddedManifold (m n k : Nat) : DifferentiableManifold (Fixed
   exp x v := FixedRankEmbedded.project m n k (Tensor.add x.matrix v.vec) x.rankBound
   retract x v := FixedRankEmbedded.project m n k (Tensor.add x.matrix v.vec) x.rankBound
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

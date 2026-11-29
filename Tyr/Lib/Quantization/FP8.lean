@@ -6,10 +6,10 @@
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
 
-namespace torch.Model
+namespace Tyr.Quantization
 
 variable {device : Device}
-open torch
+open Tyr
 
 /-- Blockwise FP8 scales cover whole 128x128 blocks; checked where the scales are loaded. -/
 def checkFP8Blocks (name : String) (outDim inDim : Nat) : IO (PLift (128 ∣ outDim ∧ 128 ∣ inDim)) :=
@@ -58,4 +58,4 @@ def dequantizeFP8Experts {experts outDim inDim : Nat} {weightDType scaleDType : 
   let w := w * s
   w.reshape #[experts, outDim, inDim] (by fp8_blocks)
 
-end torch.Model
+end Tyr.Quantization

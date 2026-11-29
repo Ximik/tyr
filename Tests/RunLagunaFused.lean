@@ -3,7 +3,7 @@
 
   Validates the fused NVFP4 MoE expert kernel (Tyr/Model/Laguna/Fused.lean,
   cc/src/tyr_laguna_moe.cu) against the eager packed-bank decode path
-  (gather + nvfp4.dequantBank + bmm) in Tyr/Model/Laguna/MoE.lean, and
+  (gather + NVFP4.dequantBank + bmm) in Tyr/Model/Laguna/MoE.lean, and
   micro-benchmarks both on production-sized banks.
 
   Part 1 (correctness): builds the small fixture MoE block
@@ -34,7 +34,7 @@ import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
 import Tyr.Model.Laguna.Fused
 
-open torch
+open Tyr
 
 variable {device : Device}
 
@@ -44,7 +44,7 @@ private def requireBF16 {shape : Shape} (x : SomeDTypeTensor shape device) :
 
 private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
     (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
-open torch.laguna
+open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -91,7 +91,7 @@ private def findFixture : IO String := do
 
 /-- Build the small fixture MoE block on `device` (same as RunLagunaMoe). -/
 private def loadBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16) := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
@@ -162,7 +162,7 @@ private def bfloatDynamic {σ : StaticSpec} (t : Tensor σ) : Tensor {σ with dt
     routed experts when compared with the eager W4A16 reference. -/
 private def synthNativeBlock
     (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16) := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let E := nativeCfg.num_experts
   let h := nativeCfg.hidden_size
   let mi := nativeCfg.moe_intermediate_size
@@ -206,7 +206,7 @@ private def synthNativeBlock
     Bank bytes are tiled from the fixture (content is random-looking, which
     is all the benchmark needs); router/shared weights are random BF16. -/
 private def synthBigBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) bigCfg .BFloat16) := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let E := bigCfg.num_experts
   let h := bigCfg.hidden_size
   let mi := bigCfg.moe_intermediate_size
@@ -250,20 +250,20 @@ private def synthBigBlock (path : String) (device : Device) : IO (LagunaSparseMo
 private def timeCuda (warmup iters : Nat) (f : IO Unit) : IO (Float × Float) := do
   for _ in [:warmup] do
     f
-  torch.cuda_synchronize
-  let stream ← torch.cuda_current_stream
-  let start ← torch.cuda_event_create
-  let stop ← torch.cuda_event_create
-  torch.cuda_event_record start stream
+  Tyr.cuda_synchronize
+  let stream ← Tyr.cuda_current_stream
+  let start ← Tyr.cuda_event_create
+  let stop ← Tyr.cuda_event_create
+  Tyr.cuda_event_record start stream
   let t0 ← IO.monoNanosNow
   for _ in [:iters] do
     f
-  torch.cuda_event_record stop stream
-  torch.cuda_event_synchronize stop
+  Tyr.cuda_event_record stop stream
+  Tyr.cuda_event_synchronize stop
   let t1 ← IO.monoNanosNow
-  let evMs ← torch.cuda_event_elapsed_ms start stop
-  torch.cuda_event_destroy start
-  torch.cuda_event_destroy stop
+  let evMs ← Tyr.cuda_event_elapsed_ms start stop
+  Tyr.cuda_event_destroy start
+  Tyr.cuda_event_destroy stop
   let wallMs := (t1 - t0).toFloat / 1.0e6
   pure (evMs / iters.toFloat, wallMs / iters.toFloat)
 
@@ -289,7 +289,7 @@ private def normalizedRmse {s : Shape} {d e : DType}
 
 /-- Part 1: fused vs eager single-token decode on the fixture block. -/
 private def runCorrectness (path : String) (device : Device) : IO Unit := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   IO.println "-- correctness: fused vs eager decode (fixture block, CUDA)"
   let block ← loadBlock path device
   let x ← src.load "x" #[5, 64]
@@ -411,14 +411,14 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
 def main : IO Unit := do
   let path ← findFixture
   IO.println s!"Using fixture: {path}"
-  if ← torch.cuda_is_available then
+  if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
     runCorrectness path device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
     runNativeCorrectness path device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
     runBenchmark path device
-    torch.cuda_synchronize
+    Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped fused-kernel tests (CUDA-only op)."
   IO.println "All Laguna fused-kernel tests passed."

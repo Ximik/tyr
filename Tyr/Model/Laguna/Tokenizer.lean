@@ -21,7 +21,9 @@ import Tyr.Lib.Tokenizer.WordSplit
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson.Basic
 
-namespace tokenizer.laguna
+namespace Tyr.Laguna.Tokenizer
+
+open Tyr.Tokenizer
 
 open Lean
 
@@ -58,7 +60,7 @@ structure LagunaTokenizer where
 
 /-- Load the Laguna tokenizer from `<modelDir>/tokenizer.json`. -/
 def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
-  let tokJson <- torch.ConfigJson.parseFile s!"{modelDir}/tokenizer.json"
+  let tokJson <- Tyr.ConfigJson.parseFile s!"{modelDir}/tokenizer.json"
   let modelJson <-
     match (tokJson.getObjVal? "model").toOption with
     | some v => pure v
@@ -121,7 +123,7 @@ def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
 
   let addedList := (addedTokens.toList.map Prod.fst).toArray.insertionSort (·.length > ·.length)
 
-  let padTokenId' : UInt32 := addedTokens.getD padToken laguna.padTokenId
+  let padTokenId' : UInt32 := addedTokens.getD padToken Tokenizer.padTokenId
 
   -- Build merges
   let mut mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32 := {}
@@ -242,13 +244,13 @@ private def splitNewlineMerged (chars : Array Char) : Array String := Id.run do
     if isNewlineUnitStart chars i then
       let runEnd := newlineRunEnd chars i
       if i > segStart then
-        out := out.push (wordSplit.sliceChars chars segStart i)
+        out := out.push (Tyr.Tokenizer.WordSplit.sliceChars chars segStart i)
       segStart := i
       i := runEnd
     else
       i := i + 1
   if chars.size > segStart then
-    out := out.push (wordSplit.sliceChars chars segStart chars.size)
+    out := out.push (Tyr.Tokenizer.WordSplit.sliceChars chars segStart chars.size)
   out
 
 /-- Full pre-tokenizer: newline-run split (MergedWithNext), then GPT-2 split
@@ -259,7 +261,7 @@ private def pretokenize (text : String) : Array String := Id.run do
   let mut out : Array String := #[]
   for seg in segments do
     let segChars := seg.toList.toArray
-    for piece in wordSplit.splitWords segChars do
+    for piece in Tyr.Tokenizer.WordSplit.splitWords segChars do
       out := out.push piece
   out
 
@@ -302,7 +304,7 @@ private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32
 /-- BPE-encode a single pretokenized piece (byte-level). -/
 private def encodePiece (tok : LagunaTokenizer) (piece : String) : Array UInt32 := Id.run do
   if piece.isEmpty then return #[]
-  let byteLevel := tokenizer.stringToByteLevel piece
+  let byteLevel := Tyr.Tokenizer.stringToByteLevel piece
   let mut tokens : Array UInt32 := #[]
   for c in byteLevel.toList do
     match tok.charToId.get? c with
@@ -346,10 +348,10 @@ def encodeText (tok : LagunaTokenizer) (text : String) : Array UInt32 :=
     invalid UTF-8 streams (HF emits U+FFFD there instead — only reachable when
     decoding arbitrary id sequences, never for decode(encode(x))). -/
 private def byteLevelToStringLossy (s : String) : String :=
-  let bytes := tokenizer.byteLevelToBytes s
+  let bytes := Tyr.Tokenizer.byteLevelToBytes s
   match String.fromUTF8? bytes with
   | some out => out
-  | none => tokenizer.bytesToByteLevel bytes
+  | none => Tyr.Tokenizer.bytesToByteLevel bytes
 
 /-- Decode token ids to text, keeping added tokens as their surface forms
     (like HF `Tokenizer.decode(ids, skip_special_tokens=false)`). -/
@@ -386,4 +388,4 @@ def chatTemplate (prompt : String) (enableThinking : Bool := true) : String :=
   "<user>" ++ prompt ++ "</user>\n" ++
   "<assistant>" ++ (if enableThinking then "<think>" else "</think>")
 
-end tokenizer.laguna
+end Tyr.Laguna.Tokenizer

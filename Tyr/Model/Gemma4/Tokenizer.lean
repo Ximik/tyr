@@ -10,7 +10,9 @@ import Tyr.Lib.Tokenizer.Types
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson.Basic
 
-namespace tokenizer.gemma4
+namespace Tyr.Gemma4.Tokenizer
+
+open Tyr.Tokenizer
 
 open Lean
 
@@ -36,8 +38,8 @@ private def byteFallbackToken (b : UInt8) : String :=
   String.ofList ['<', '0', 'x', hi, lo, '>']
 
 def loadTokenizer (dir : String) : IO GemmaTokenizer := do
-  let cfgJson ← torch.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
-  let tokJson ← torch.ConfigJson.parseFile s!"{dir}/tokenizer.json"
+  let cfgJson ← Tyr.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
+  let tokJson ← Tyr.ConfigJson.parseFile s!"{dir}/tokenizer.json"
   let modelJson ←
     match (tokJson.getObjVal? "model").toOption with
     | some v => pure v
@@ -377,4 +379,4 @@ def decodeText (tok : GemmaTokenizer) (ids : Array UInt32) : String := Id.run do
 def decodeOne (tok : GemmaTokenizer) (id : UInt32) : String :=
   decodeText tok #[id]
 
-end tokenizer.gemma4
+end Tyr.Gemma4.Tokenizer

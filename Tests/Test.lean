@@ -4,10 +4,10 @@ import Examples.GPT.GPT
 import Examples.GPT.Train
 import LeanTest
 
-open torch
-open torch.gpt
-open torch.train
-open torch.checkpoint
+open Tyr
+open Examples.GPT
+open Examples.GPT.Train
+open Tyr.Checkpoint
 
 -- Shakespeare character vocabulary (65 chars)
 def shakespeareChars : String :=

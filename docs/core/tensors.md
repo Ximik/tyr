@@ -1,7 +1,7 @@
 # Indexed tensors and the native boundary
 
 Use `Tyr.Core.Typed` for tensor operations and `Tyr.Core.Typed.Neural` for additional
-neural, storage, and data adapters. The public type is `torch.Tensor σ`, where
+neural, storage, and data adapters. The public type is `Tyr.Tensor σ`, where
 `σ : StaticSpec` records shape, dtype, and concrete device. `Tyr.Core.Torch` supplies
 runtime services such as device discovery, CUDA streams/events, and RNG seeding.
 Inference uses explicitly detached tensors rather than ambient gradient-mode scopes.
@@ -12,7 +12,7 @@ Inference uses explicitly detached tensors rather than ambient gradient-mode sco
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
 import Tyr.Core.Torch
-open torch
+open Tyr
 
 abbrev Activations := Tensor { shape := #[32, 128], dtype := .Float32, device := .CPU }
 abbrev PinnedActivations (device : Device) := Tensor {
@@ -45,7 +45,7 @@ and the native zero factory remain trusted native boundaries.
 
 ## Creation and conversion
 
-Factories live in `torch.Tensor`:
+Factories live in `Tyr.Tensor`:
 
 - `zeros`, `ones`, and `full` create Float32 tensors.
 - `fullInt` creates Int64 tensors.
@@ -148,7 +148,7 @@ copying path.
 ```lean
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
-open torch
+open Tyr
 
 def classifierStep {batch inDim classes : UInt64}
     (weight : Tensor { shape := #[classes, inDim], dtype := .Float32, device := .CPU })

@@ -1,11 +1,11 @@
 import Tyr.Lib.Optim.Modular.RiemannianModule
 
-namespace torch.Optim.RiemannianSGD
+namespace Tyr.Optim.RiemannianSGD
 
-open torch
+open Tyr
 
 variable {device : Device}
-open Tyr.Lib.Optim.Modular
+open Tyr.Optim.Modular
 
 /-- Result of one Riemannian optimizer step. -/
 structure StepResult (M : Type) (rank inDim outDim : Nat) where
@@ -122,4 +122,4 @@ def stepSequentialMSE
     loss := loss
   }
 
-end torch.Optim.RiemannianSGD
+end Tyr.Optim.RiemannianSGD

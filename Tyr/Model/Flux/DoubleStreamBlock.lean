@@ -13,8 +13,9 @@ import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.RoPE
 import Tyr.Model.Flux.Modulation
 import Tyr.Model.Flux.QKNorm
+open Tyr.Module
 
-namespace torch.flux
+namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -171,10 +172,10 @@ def forward {batch img_seq txt_seq hidden_size num_heads half mlp_hidden : Nat}
   let (txt_q, txt_k) := block.txt_attn.norm.forward txt_q txt_k
 
   -- Apply RoPE
-  let img_q := flux.applyRope img_q img_pe
-  let img_k := flux.applyRope img_k img_pe
-  let txt_q := flux.applyRope txt_q txt_pe
-  let txt_k := flux.applyRope txt_k txt_pe
+  let img_q := Flux.applyRope img_q img_pe
+  let img_k := Flux.applyRope img_k img_pe
+  let txt_q := Flux.applyRope txt_q txt_pe
+  let txt_k := Flux.applyRope txt_k txt_pe
 
   -- Concatenate for joint attention
   -- q: [batch, img_seq + txt_seq, num_heads, head_dim]
@@ -237,4 +238,4 @@ def forward {batch img_seq txt_seq hidden_size num_heads half mlp_hidden : Nat}
 
 end DoubleStreamBlock
 
-end torch.flux
+end Tyr.Flux

@@ -5,9 +5,9 @@ import Tyr.Lib.Optim.Manifolds.Embedded
 namespace Tests.MetricFactor
 
 open LeanTest
-open torch
-open Tyr.Lib.Optim.Modular
-open Tyr.Lib.Optim.Manifolds
+open Tyr
+open Tyr.Optim.Modular
+open Tyr.Optim.Manifolds
 
 private def vectorToColumn {n : Nat} (v : Tensor { shape := #[n], dtype := .Float32, device := .CPU }) : Tensor { shape := #[n, 1], dtype := .Float32, device := .CPU } :=
   Tensor.reshape v #[n, 1] (by simp [Shape.numel])

@@ -1,8 +1,8 @@
 import Tyr.Lib.Optim.Manifolds.Basic
 
-namespace Tyr.Lib.Optim.Manifolds
+namespace Tyr.Optim.Manifolds
 
-open torch
+open Tyr
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -68,4 +68,4 @@ instance spdManifold (n : Nat) [DType.RealFloating d] :
     let lx := Tensor.matrixLog! x.matrix
     SymmetricPositiveDefinite.project n (Tensor.add lx v.vec)
 
-end Tyr.Lib.Optim.Manifolds
+end Tyr.Optim.Manifolds

@@ -3,7 +3,7 @@ import Tyr.Model.Qwen3ASR
 import Tyr.Model.Qwen3ASR.StreamModel
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
-open torch.qwen3asr
+open Tyr.Qwen3ASR
 
 namespace Examples.Qwen3ASR
 
@@ -12,7 +12,7 @@ structure Args where
   source : String := "weights/qwen3-asr-0.6b"
   alignerSource : Option String := none
   revision : String := "main"
-  cacheDir : String := torch.Hub.defaultCacheDir
+  cacheDir : String := Tyr.Hub.defaultCacheDir
   wavPath : String := "MLKDream.wav"
   language : Option String := none
   returnTimeStamps : Bool := false
@@ -121,13 +121,13 @@ private def uiPrintInline (s : String) : IO Unit := do
   (← IO.getStdout).flush
 
 private def transcribeWavStreamed
-    {device : torch.Device}
-    {dtype : torch.RealFloatingDType}
+    {device : Tyr.Device}
+    {dtype : Tyr.RealFloatingDType}
     (modelDir : String)
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg)
-    (tok : tokenizer.ByteLevelBPETokenizer)
-    (pre : torch.audio.LogMelConfig)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (pre : Tyr.Audio.LogMelConfig)
     (hMel : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
     (wavPath : String)
     (language : Option String)
@@ -138,8 +138,8 @@ private def transcribeWavStreamed
     : IO ASRTranscription := do
   if chunkSec <= 0.0 || hopSec <= 0.0 then
     throw <| IO.userError "stream-chunk-sec and stream-hop-sec must be > 0"
-  let wav16k ← torch.audio.normalizeAudioTo16kFromWav wavPath
-  let maxSamples := torch.audio.LogMelConfig.expectedSampleCount pre
+  let wav16k ← Tyr.Audio.normalizeAudioTo16kFromWav wavPath
+  let maxSamples := Tyr.Audio.LogMelConfig.expectedSampleCount pre
   let effectiveDecodeMode ←
     if decodeMode == .fullAccumulation && wav16k.size > maxSamples then do
       let maxSec := maxSamples.toFloat / 16000.0
@@ -209,7 +209,7 @@ def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
   let ⟨hBatch⟩ ← if h : ∀ k ∈ args.maxInferenceBatchSize, 0 < k then pure (PLift.up h) else
     throw <| IO.userError "--max-inference-batch-size must be positive"
-  let modelDir ← hub.resolvePretrainedDir args.source {
+  let modelDir ← Pretrained.resolvePretrainedDir args.source {
     revision := args.revision
     cacheDir := args.cacheDir
     includeTokenizer := true
@@ -217,12 +217,12 @@ def runMain (argv : List String) : IO UInt32 := do
   }
   IO.println s!"Resolved model dir: {modelDir}"
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
-  let tok ← tokenizer.ByteLevelBPETokenizer.load modelDir
-  let pre ← torch.audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
+  let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
+  let pre ← Tyr.Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
   let ⟨hMel⟩ ← if h : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then pure (PLift.up h) else
     throw (IO.userError s!"preprocessor feature_size {pre.featureSize} does not match num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}")
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
-  let device ← torch.Device.acquireNamed deviceName
+  let device ← Tyr.Device.acquireNamed deviceName
   let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device
   IO.println s!"Qwen3-ASR target device: {repr model.thinker.lmHead.device}"
   let forcedAligner ←

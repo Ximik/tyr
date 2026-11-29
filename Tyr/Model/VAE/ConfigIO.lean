@@ -5,7 +5,7 @@
 -/
 import Tyr.IO.ConfigJson
 
-namespace torch.vae
+namespace Tyr.VAE
 
 open Lean ConfigJson
 
@@ -32,4 +32,4 @@ def batchNormEps (j : Json) : Except String Float := do
   let some (eps : Float) ← field? j "batch_norm_eps" | throw "VAE config: missing 'batch_norm_eps'"
   pure eps
 
-end torch.vae
+end Tyr.VAE

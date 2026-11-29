@@ -18,7 +18,7 @@ import Tyr.Model.Laguna.Rope
 import Tyr.Core.Torch
 import Tyr.IO.SafeTensors.Source
 
-open torch torch.laguna
+open Tyr Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -54,7 +54,7 @@ private def findFixture : IO String := do
 /-- Run the table-comparison suite against the python reference for one set of tables. -/
 private def checkTablesAgainstReference {device : Device} (path : String) {cfg : Config} {len : Nat} (tables : LagunaRotaryTables (device := device) cfg len)
     (tag : String) (tol : Float) : IO Unit := do
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
   let refSlidingCos ← src.load "sliding_cos" #[1024, 64]
   let refSlidingCos := refSlidingCos.2
   let refSlidingSin ← src.load "sliding_sin" #[1024, 64]
@@ -76,7 +76,7 @@ def main : IO Unit := do
   let cfg := Config.laguna_s_2_1
   let maxLen : Nat := 1024
   let path ← findFixture
-  let src ← torch.safetensors.Source.open path
+  let src ← Tyr.SafeTensors.Source.open path
 
   -- 1. YaRN diagnostics.
   check (cfg.rotaryDimSliding == 128) s!"rotaryDimSliding = {cfg.rotaryDimSliding}"

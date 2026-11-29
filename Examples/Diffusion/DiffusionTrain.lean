@@ -12,10 +12,10 @@ import Examples.Diffusion.DiffusionSchedule
 import Examples.Diffusion.DiffusionCheckpoint
 import Tyr.Core.Util
 
-namespace torch.diffusion.train
+namespace Examples.Diffusion.Train
 
-open torch
-open torch.diffusion
+open Tyr
+open Examples.Diffusion
 
 /-- Diffusion training configuration -/
 structure TrainConfig where
@@ -201,13 +201,13 @@ def trainLoop {modelCfg : Config} {num_timesteps : Nat}
         IO.println s!"  [new best val_loss!]"
         -- Save best checkpoint
         if let some dir := trainCfg.checkpointDir then
-          checkpoint.saveFullCheckpoint params optState iterNum bestValLoss totalLoss (dir ++ "/best")
+          Checkpoint.saveFullCheckpoint params optState iterNum bestValLoss totalLoss (dir ++ "/best")
       (← IO.getStdout).flush
 
     -- Periodic checkpoint
     if let some dir := trainCfg.checkpointDir then
       if iterNum % trainCfg.checkpointInterval == 0 && iterNum > 0 then
-        checkpoint.saveFullCheckpoint params optState iterNum bestValLoss totalLoss (dir ++ "/latest")
+        Checkpoint.saveFullCheckpoint params optState iterNum bestValLoss totalLoss (dir ++ "/latest")
 
   -- Final validation
   let finalValLoss ← evalLoss params schedule valData trainCfg.batchSize modelCfg.seq_len rotaryCache evalBatches
@@ -216,8 +216,8 @@ def trainLoop {modelCfg : Config} {num_timesteps : Nat}
 
   -- Save final checkpoint
   if let some dir := trainCfg.checkpointDir then
-    checkpoint.saveFullCheckpoint params optState trainCfg.maxIters finalValLoss 0.0 (dir ++ "/final")
+    Checkpoint.saveFullCheckpoint params optState trainCfg.maxIters finalValLoss 0.0 (dir ++ "/final")
 
   return (params, bestValLoss)
 
-end torch.diffusion.train
+end Examples.Diffusion.Train

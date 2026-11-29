@@ -11,7 +11,7 @@ import Tyr.Model.Qwen3TTS.Config
 import Tyr.Model.Qwen3TTS.SpeakerEncoder
 import Tyr.Model.Qwen3TTS.Talker
 
-namespace torch.qwen3tts
+namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : DTypeLayout}
 
@@ -143,4 +143,4 @@ def generateFromInstructText {batch instructSeq textSeq : Nat}
 
 end Qwen3TTSForConditionalGeneration
 
-end torch.qwen3tts
+end Tyr.Qwen3TTS

@@ -3,7 +3,7 @@ import Tyr.Core.Typed.Promotion
 /-! Operator domains are independent of dtype promotion. These witnesses rule
 out invalid categories; device-specific kernel availability is still checked
 by the native `Except` entry points. Dynamic dtypes use the checked APIs. -/
-namespace torch.DType
+namespace Tyr.DType
 
 @[reducible] def reluDomain (dtype : DType) : _root_.Bool :=
   match dtype with
@@ -46,4 +46,4 @@ instance {dtype : DType} [h : RealFloating dtype] : Mean dtype := by
   constructor
   cases dtype <;> first | rfl | cases h.valid
 
-end torch.DType
+end Tyr.DType

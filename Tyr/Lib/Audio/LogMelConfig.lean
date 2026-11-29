@@ -7,7 +7,7 @@
 import Tyr.Core.FFI.Basic
 import Tyr.IO.ConfigJson
 
-namespace torch.audio
+namespace Tyr.Audio
 
 open Lean ConfigJson
 
@@ -100,4 +100,4 @@ def loadFromPretrainedDir (modelDir : String) (defaults : LogMelConfig := {})
 
 end LogMelConfig
 
-end torch.audio
+end Tyr.Audio

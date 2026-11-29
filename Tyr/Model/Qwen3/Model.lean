@@ -16,11 +16,11 @@ import Tyr.Model.Qwen
 import Tyr.Model.Qwen3.Config
 import Tyr.Lib.Module.Init
 
-namespace torch.qwen3
+namespace Tyr.Qwen3
 
 variable {device : Device}
-open torch
-open torch.Model
+open Tyr
+open Tyr.Module
 
 private def tokenInSetMask {batch : Nat}
     (tokens : Tensor { device := device, shape := #[batch], dtype := .Int64 })
@@ -51,7 +51,7 @@ structure CausalLMOutput (cfg : Config) (batch seq : Nat) where
 
 /-- Full standalone Qwen3 causal language model. -/
 structure Qwen3ForCausalLM (cfg : Config) where
-  model : qwen.Qwen3Model (device := device) cfg
+  model : Qwen.Qwen3Model (device := device) cfg
   lmHead : Tensor { device := device, shape := #[cfg.vocab_size, cfg.hidden_size], dtype := .Float32 }
   tieWordEmbeddings : Bool := true
   deriving TensorStruct
@@ -60,7 +60,7 @@ namespace Qwen3ForCausalLM
 
 /-- Initialize model + LM head. By default, LM head is tied to token embeddings. -/
 def init (cfg : Config) (tieWordEmbeddings : Bool := true) (device : Device := .CPU) : IO (Qwen3ForCausalLM (device := device) cfg) := do
-  let model ← qwen.Qwen3Model.init (device := device) cfg
+  let model ← Qwen.Qwen3Model.init (device := device) cfg
   let lmHead ←
     if tieWordEmbeddings then
       pure model.embed_tokens
@@ -121,7 +121,7 @@ def forwardWithHiddenStates {batch seq : Nat}
 
 /-- One-layer KV cache type for cached decoding. -/
 abbrev LayerKVCache (cfg : Config) (batch cap len : Nat) :=
-  GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len
+  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len
 
 private def initLayerKVCaches {batch : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)
@@ -130,7 +130,7 @@ private def initLayerKVCaches {batch : Nat}
     (h : 0 < maxLen := by omega)
     : Array (LayerKVCache (device := device) cfg batch maxLen 0) :=
   m.model.layers.toArray.map (fun _ =>
-    GroupedQueryAttention.initKVCache
+    Attention.GroupedQueryAttention.initKVCache
       maxLen
       (batch := batch)
       (num_kv_heads := cfg.num_key_value_heads)
@@ -357,4 +357,4 @@ def generateGreedyUncached {batch seq : Nat}
 
 end Qwen3ForCausalLM
 
-end torch.qwen3
+end Tyr.Qwen3
