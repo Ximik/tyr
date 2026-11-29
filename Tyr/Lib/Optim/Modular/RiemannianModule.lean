@@ -156,12 +156,12 @@ def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim o
   let g := lin.applyBT lambda
   let K := LocalLinearization.pullbackParamFactor lin L
   let mass := RiemannianModule.paramMass (device := device) (M := M) (inDim := inDim) (outDim := outDim) m
-  let update := MetricFactor.solveWoodbury mass K g
+  let update ← IO.ofExcept (MetricFactor.solveWoodbury? mass K g)
   let m' ← RiemannianModule.applyAmbientUpdate (device := device) (M := M) (inDim := inDim) (outDim := outDim) m update lr
   let LPrev := LocalLinearization.pullbackInputFactor lin L
   let lambdaPrev := lin.applyAT lambda
   let inner := MetricFactor.woodburyInner mass K
-  let innerInv := Tensor.inv inner
+  let innerInv ← IO.ofExcept (Tensor.inv? inner)
   let residual := Sub.sub (MetricFactor.applyRegularized mass K update) g
   let stats : LayerStepDiagnostics := {
     gradientNorm := Tensor.l2Norm g

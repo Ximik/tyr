@@ -211,7 +211,7 @@ def testIndexedSPDMatrixFunctions : IO Unit := do
   let x := SymmetricPositiveDefinite.project 2
     (Tensor.mulScalar (Tensor.onesLike zero) 0.1)
   assertValid x.matrix
-  let inverseProduct := Tensor.mm (Tensor.inv x.matrix) x.matrix
+  let inverseProduct := Tensor.mm (← IO.ofExcept (Tensor.inv? x.matrix)) x.matrix
   LeanTest.assertTrue (Tensor.frobeniusNorm (Sub.sub inverseProduct identity) < 1e-10)
     "Typed inverse should recover the identity"
   let roundtrip := Tensor.matrixExp (← IO.ofExcept (Tensor.matrixLog? x.matrix))

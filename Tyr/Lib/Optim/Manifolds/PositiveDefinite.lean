@@ -32,7 +32,7 @@ def random (n : Nat) : IO (SymmetricPositiveDefinite n) := do
 /-- Affine-invariant inspired distance proxy using `log(inv(A) B)`; fails where
     that logarithm cannot be computed. -/
 def distance? [DType.RealFloating d] (A B : SymmetricPositiveDefinite n d dev) : Except String Float := do
-  let rel := Tensor.mm (Tensor.inv A.matrix) B.matrix
+  let rel := Tensor.mm (Tensor.matrixExp (Tensor.mulScalar A.log (-1.0))) B.matrix
   let logRel ← Tensor.matrixLog? rel
   pure (Tensor.frobeniusNorm logRel)
 

@@ -133,7 +133,7 @@ namespace Grassmann
     does not converge. -/
 def log? (X Y : Grassmann n p d dev) : Except String (GrassmannTangent n p d dev) := do
   let XtY := Tensor.mm (Tensor.transpose2d X.matrix) Y.matrix        -- [p, p]
-  let invXtY := Tensor.inv XtY
+  let invXtY ← Tensor.inv? XtY
   let proj := Tensor.sub Y.matrix (Tensor.mm X.matrix XtY)              -- (I - X Xᵀ) Y
   let A := Tensor.mm proj invXtY                                     -- [n, p]
   let (U, S, Vh) ← Tensor.svdReduced? A X.tall                 -- U [n,p], S [p], Vh [p,p]

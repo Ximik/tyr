@@ -150,7 +150,10 @@ namespace Tyr.RawTensor
 /-- Real matrix logarithm. Native code rejects non-finite input, a matrix with no
 real logarithm and an unreliable reconstruction; a rejection aborts. -/
 @[extern "lean_torch_matrix_log"] opaque matrixLog! (t : @& RawTensor) : RawTensor
-@[extern "lean_torch_inv"] opaque inv (t : @& RawTensor) : RawTensor
+/-- Inverse of a square matrix; a singular matrix aborts. -/
+@[extern "lean_torch_inv"] opaque inv! (t : @& RawTensor) : RawTensor
+/-- `inv!` returning a singular matrix as an error. -/
+@[extern "lean_torch_inv_try"] opaque inv? (t : @& RawTensor) : Except String RawTensor
 @[extern "lean_torch_frobenius_norm"] opaque frobeniusNorm! (t : @& RawTensor) : Float
 @[extern "lean_torch_row_norms"] opaque rowNorms! (t : @& RawTensor) : RawTensor
 
