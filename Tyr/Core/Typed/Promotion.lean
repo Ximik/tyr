@@ -65,6 +65,17 @@ instance {dtype : DType} [h : FloatingOrComplex dtype] : NonBool dtype := by
   constructor
   cases dtype <;> first | rfl | cases h.valid
 
+/-- Promoting a real floating dtype with a Bool, integral or real floating dtype
+gives a real floating dtype. -/
+theorem Promotes.realFloating {lhs rhs result : DType} [hl : RealFloating lhs]
+    [hp : Promotes lhs rhs result]
+    (hrhs : (rhs.isBool || rhs.isIntegral || rhs.isRealFloating) = true) : RealFloating result := by
+  have key : ((promote? lhs rhs).all (·.isRealFloating)) = true := by
+    revert hrhs
+    cases lhs <;> (try cases hl.valid) <;> cases rhs <;> decide
+  rw [hp.valid] at key
+  exact ⟨by simpa using key⟩
+
 /-- The ordinary promotion result, available only with a valid witness. -/
 @[reducible] def promote (lhs rhs : DType) {result : DType}
     [Promotes lhs rhs result] : DType := result

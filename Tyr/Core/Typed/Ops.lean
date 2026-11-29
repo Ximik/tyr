@@ -651,13 +651,6 @@ def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩)
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.eqScalar t.raw scalar)
 
-/-- Per-element cross entropy. Fails when a target is outside `[0, c)` and is not
-the ignored label -100, the native default. -/
-def crossEntropyNone? {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Tensor ⟨#[n], .Int64, dev⟩) :
-    Except String (Tensor ⟨#[n], d, dev⟩) := do
-  pure (Tensor.ofRaw! (← RawTensor.crossEntropyNone? logits.raw targets.raw))
-
 /-- Extract an Int64 scalar. -/
 def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩) : Int64 :=
   RawTensor.itemInt t.raw
@@ -682,13 +675,6 @@ def logicalAnd {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
 def logicalOr {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
   logicalNot (logicalAnd (logicalNot a) (logicalNot b))
-
-/-- Mean cross entropy. Fails when a target is outside `[0, c)` and is not the
-ignored label -100, the native default. -/
-def crossEntropy? {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Tensor ⟨#[n], .Int64, dev⟩) :
-    Except String (Tensor ⟨#[], d, dev⟩) := do
-  pure (Tensor.ofRaw! (← RawTensor.crossEntropy? logits.raw targets.raw))
 
 /-- All-close predicate over two tensors of the same spec. -/
 def allclose {σ : StaticSpec} (a b : Tensor σ) (rtol : Float := 1e-05) (atol : Float := 1e-08) :

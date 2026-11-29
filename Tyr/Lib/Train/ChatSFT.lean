@@ -151,57 +151,23 @@ def SFTBatch.ofConversationBatch (batch : ConversationBatch) : SFTBatch (device 
 
 /-! ## Masked Loss Computation -/
 
-/-- Compute cross-entropy loss with mask.
-    Only positions where mask > 0 contribute to the loss.
-
-    logits: [batch, seq, vocab] - Model output logits
-    targets: [batch, seq] - Target token IDs (Int64)
-    mask: [batch, seq] - Training mask (1.0 = train, 0.0 = ignore)
-
-    Returns scalar loss averaged over valid positions. The result dtype is the
-    promoted sum-accumulation dtype of logits and mask (Float32 when both are
-    Float32).
--/
-def maskedCrossEntropy? {batch seq vocab : Nat} {d m result : DType} {dev : Device}
-    [DType.RealFloating d] [DType.Promotes d m result]
-    (logits : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
-    (targets : Tensor ⟨#[batch, seq], .Int64, dev⟩)
-    (mask : Tensor ⟨#[batch, seq], m, dev⟩)
-    : Except String (Tensor ⟨#[], (DType.promote d m).sumResult, dev⟩) := do
-  if !(mask.raw.dtype.isBool || mask.raw.dtype.isIntegral || mask.raw.dtype.isRealFloating) then
-    throw "maskedCrossEntropy requires a real numeric or Bool mask"
-  -- Flatten for cross-entropy
-  let batchSeq := batch * seq
-  let logitsFlat := logits.reshape #[batchSeq, vocab]
-  let targetsFlat := targets.reshape #[batchSeq]
-  -- Compute per-element loss
-  let lossesFlat ← Tensor.crossEntropyNone? logitsFlat targetsFlat
-  -- Apply mask and compute mean over valid positions
-  let maskFlat := mask.reshape #[batchSeq]
-  let maskedLosses : Tensor ⟨#[batchSeq], DType.promote d m, dev⟩ := Tensor.mul lossesFlat maskFlat
-  -- Sum losses and divide by number of valid tokens
-  let totalLoss := Tensor.sumAll maskedLosses
-  let numValid := Tensor.sumAll (maskFlat.castDType .Float32)
-  -- Divide by number of valid tokens to get mean loss
-  -- Use scalar multiplication with the reciprocal to avoid tensor division
-  let numValidFloat := Tensor.item numValid
-  let epsFloat : Float := 1e-8
-  let floating ← DType.realFloating? (DType.promote d m).sumResult
-  let _ := floating.down
-  pure (Tensor.mulScalar totalLoss (1.0 / (numValidFloat + epsFloat)))
-
-/-- Pure masked loss over real floating logits. Use `maskedCrossEntropy?` to
-recover invalid target labels or unsupported native kernels. -/
+/-- Cross entropy averaged over the positions where `mask` is nonzero, with the
+mask values as weights. The result dtype is the promoted sum-accumulation dtype
+of logits and mask. -/
 def maskedCrossEntropy {batch seq vocab : Nat} {d m result : DType} {dev : Device}
     [DType.RealFloating d] [DType.Promotes d m result]
     (logits : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
-    (targets : Tensor ⟨#[batch, seq], .Int64, dev⟩)
+    (targets : Indices #[batch, seq] vocab dev)
     (mask : Tensor ⟨#[batch, seq], m, dev⟩)
     (_maskDomain : (m.isBool || m.isIntegral || m.isRealFloating) = true := by first | rfl | decide) :
     Tensor ⟨#[], (DType.promote d m).sumResult, dev⟩ :=
-  match maskedCrossEntropy? logits targets mask with
-  | .ok loss => loss
-  | .error message => nativeInvariantFailure s!"{decl_name%}: {message}"
+  have : DType.RealFloating (DType.promote d m) := DType.Promotes.realFloating (lhs := d) _maskDomain
+  let batchSeq := batch * seq
+  let losses := Tensor.crossEntropyNone (logits.reshape #[batchSeq, vocab]) (targets.reshape #[batchSeq])
+  let maskFlat := mask.reshape #[batchSeq]
+  let maskedLosses : Tensor ⟨#[batchSeq], DType.promote d m, dev⟩ := Tensor.mul losses maskFlat
+  let numValid := Tensor.item (Tensor.sumAll (maskFlat.castDType .Float32))
+  Tensor.mulScalar (Tensor.sumAll maskedLosses) (1.0 / (numValid + 1e-8))
 
 /-! ## Training Functions -/
 
@@ -228,8 +194,9 @@ def evalValidationLoss [TensorStruct Params]
     let batch ← dataFn
     let batch := moveBatchToDevice batch device
     if batch.numValidTokens > 0 then
-      let ⟨_, logits⟩ ← forwardFn params batch.inputs
-      let loss ← IO.ofExcept (maskedCrossEntropy? logits batch.targets batch.mask)
+      let ⟨vocab, logits⟩ ← forwardFn params batch.inputs
+      let targets ← IO.ofExcept (Indices.ofTensor? batch.targets vocab)
+      let loss := maskedCrossEntropy logits targets batch.mask
       totalLoss := totalLoss + Tensor.item loss * batch.numValidTokens.toFloat
       totalValid := totalValid + batch.numValidTokens
 
@@ -322,7 +289,7 @@ def trainLoop [TensorStruct P] [FloatingTensorStruct P]
     (optState : Optim.AdamWState P)
     (forwardFn : P → {b s : Nat} → Tensor { shape := #[b, s], dtype := .Int64, device := device } →
       IO (Σ v : Nat, Tensor { shape := #[b, s, v], dtype := .Float32, device := device }))  -- params → inputs → logits
-    (lossFn : {b s v : Nat} → Tensor { shape := #[b, s, v], dtype := .Float32, device := device } → Tensor { shape := #[b, s], dtype := .Int64, device := device } →
+    (lossFn : {b s v : Nat} → Tensor { shape := #[b, s, v], dtype := .Float32, device := device } → Indices #[b, s] v device →
       Tensor { shape := #[b, s], dtype := .Float32, device := device } → Tensor { shape := #[], dtype := .Float32, device := device })  -- logits → targets → mask → loss
     (trainDataFn : IO (SFTBatch (device := .CPU)))
     (valDataFn : Option (IO (SFTBatch (device := .CPU))) := none)
@@ -373,9 +340,9 @@ def trainLoop [TensorStruct P] [FloatingTensorStruct P]
 
       if batch.numValidTokens > 0 then
         -- Forward pass
-        let ⟨_, logits⟩ ← forwardFn workingParams batch.inputs
-        -- Compute masked loss
-        let loss := lossFn logits batch.targets batch.mask
+        let ⟨vocab, logits⟩ ← forwardFn workingParams batch.inputs
+        let targets ← IO.ofExcept (Indices.ofTensor? batch.targets vocab)
+        let loss := lossFn logits targets batch.mask
         -- Scale loss for accumulation
         let scaledLoss := Tensor.mulScalar loss (1.0 / gradAccumSteps.toFloat)
         -- Backward pass (gradients accumulate)

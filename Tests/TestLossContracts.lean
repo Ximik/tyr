@@ -6,25 +6,17 @@ open Tyr
 
 namespace Tests.LossContracts
 
-private def checked {α : Type} (result : Except String α) : IO α :=
-  IO.ofExcept result
-
-private def expectError {α : Type} (result : Except String α) : IO Unit :=
-  match result with
-  | .error _ => pure ()
-  | .ok _ => LeanTest.fail "Invalid cross entropy input was accepted"
-
 example (_logits : Tensor ⟨#[1, 2, 2], .Float32, .CPU⟩)
-    (_targets : Tensor ⟨#[1, 2], .Int64, .CPU⟩)
+    (_targets : Indices #[1, 2] 2 .CPU)
     (_mask : Tensor ⟨#[1, 2], .Complex64, .CPU⟩) : True := by
   fail_if_success have _ := Train.ChatSFT.maskedCrossEntropy _logits _targets _mask
   trivial
 
 private def checkCrossEntropy (dtype : DType) [DType.RealFloating dtype] : IO Unit := do
   let input := (Tensor.zeros #[2, 2]).castDType dtype
-  let targets := Tensor.fromInt64Array #[0, 1]
-  let mean ← IO.ofExcept (Tensor.crossEntropy? input targets)
-  let losses ← IO.ofExcept (Tensor.crossEntropyNone? input targets)
+  let targets := Indices.ofFn (n := 2) fun i : Fin 2 => i
+  let mean := Tensor.crossEntropy input targets
+  let losses := Tensor.crossEntropyNone input targets
   LeanTest.assertEqual mean.raw.dtype dtype
   LeanTest.assertEqual losses.raw.dtype dtype
   LeanTest.assertTrue (Float.abs (mean.item - Float.log 2) < 1e-6)
@@ -37,30 +29,17 @@ private def checkCrossEntropy (dtype : DType) [DType.RealFloating dtype] : IO Un
   checkCrossEntropy .Float32
   checkCrossEntropy .Float64
 
-@[test] def testCrossEntropyIgnoreIndexAndGradient : IO Unit := do
-  let logits ← (Tensor.zeros #[2, 2]).parameter
-  let targets := Tensor.fromInt64Array #[-100, 1]
-  let losses ← IO.ofExcept (Tensor.crossEntropyNone? logits targets)
-  let values ← losses.toFloatArray
-  LeanTest.assertEqual values[0]! 0
-  let mean ← IO.ofExcept (Tensor.crossEntropy? logits targets)
-  LeanTest.assertTrue (Float.abs (mean.item - Float.log 2) < 1e-6)
-  Tensor.backwardLoss mean
-  LeanTest.assertEqual (← (← logits.gradOf).toFloatArray) #[0, 0, 0.5, -0.5]
-
-@[test] def testMaskedLossRejectsInvalidMasks : IO Unit := do
+@[test] def testMaskedLossNumericAndBoolMasks : IO Unit := do
   let logits := Tensor.zeros #[1, 2, 2]
-  let targets := (Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]
+  let targets := (Indices.ofFn (n := 2) fun i : Fin 2 => i).reshape #[1, 2]
   let mask := Tensor.ones #[1, 2]
-  expectError (Train.ChatSFT.maskedCrossEntropy? logits targets (mask.castDType .Complex64))
-  let loss ← checked (Train.ChatSFT.maskedCrossEntropy? logits targets mask)
+  let loss := Train.ChatSFT.maskedCrossEntropy logits targets mask
   LeanTest.assertTrue (Float.abs (loss.item - Float.log 2) < 1e-6)
-  let boolMask := mask.castDType .Bool
-  let boolLoss ← checked (Train.ChatSFT.maskedCrossEntropy? logits targets boolMask)
+  let boolLoss := Train.ChatSFT.maskedCrossEntropy logits targets (mask.castDType .Bool)
   LeanTest.assertTrue (Float.abs (boolLoss.item - Float.log 2) < 1e-6)
   let empty := Tensor.zeros #[1, 0, 2]
-  let emptyTargets := (Tensor.fromInt64Array #[]).reshape #[1, 0]
-  let emptyLoss ← checked (Train.ChatSFT.maskedCrossEntropy? empty emptyTargets (Tensor.zeros #[1, 0]))
+  let emptyTargets := (Indices.ofFn (n := 2) fun i : Fin 0 => i.elim0).reshape #[1, 0]
+  let emptyLoss := Train.ChatSFT.maskedCrossEntropy empty emptyTargets (Tensor.zeros #[1, 0])
   LeanTest.assertEqual emptyLoss.item 0
 
 @[test] def testSftGradAccumStepsRequireAFullPass : IO Unit := do

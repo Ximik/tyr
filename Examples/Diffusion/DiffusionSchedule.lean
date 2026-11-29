@@ -91,7 +91,7 @@ def maskedCrossEntropyLoss {batch seq vocab : Nat}
   let targetsFlat := Tensor.reshape targets #[batch * seq]
 
   -- Compute per-token loss (reduction=none)
-  let lossPerToken ← Tensor.crossEntropyNone? logitsFlat targetsFlat
+  let lossPerToken := Tensor.crossEntropyNone logitsFlat (← Indices.ofTensor? targetsFlat vocab)
 
   -- Get mask of which positions were masked
   let mask := Tensor.eqScalar x_t mask_token_id.toInt64  -- [batch, seq]

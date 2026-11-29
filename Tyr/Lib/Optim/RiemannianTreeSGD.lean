@@ -224,9 +224,10 @@ private def prepareCrossEntropyStep
   let predictionReq ← forward paramsReq
   let logitsFlat : Tensor { shape := #[batch * seq, vocab], dtype := .Float32, device := device } :=
     Tensor.reshape predictionReq #[batch * seq, vocab]
-  let targetsFlat : Tensor { shape := #[batch * seq], dtype := .Int64, device := device } :=
-    Tensor.reshape targets #[batch * seq]
-  let lossT ← IO.ofExcept (Tensor.crossEntropy? logitsFlat targetsFlat)
+  let targetsFlat ← IO.ofExcept (Indices.ofTensor? (Tensor.reshape targets #[batch * seq]) vocab)
+  let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
+    throw (IO.userError "cross entropy over an empty batch")
+  let lossT := Tensor.crossEntropy logitsFlat targetsFlat rows
   let outputCotangent ← Tensor.grad lossT predictionReq (Tensor.onesLike lossT)
   pure (paramsReq, predictionReq, lossT, Tensor.detach outputCotangent)
 

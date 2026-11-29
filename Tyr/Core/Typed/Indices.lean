@@ -128,6 +128,17 @@ def scatter2d {batch seq k : Nat} {d : DType} {dev : Device}
     Tensor ⟨#[batch, seq], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.scatter2d input.raw dim indices.storage.raw src.raw)
 
+/-- Cross entropy of each row of `logits` against its target class. -/
+def crossEntropyNone {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Indices #[n] c dev) : Tensor ⟨#[n], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.crossEntropyNone! logits.raw targets.storage.raw)
+
+/-- Mean cross entropy over a nonempty set of rows. -/
+def crossEntropy {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (logits : Tensor ⟨#[n, c], d, dev⟩) (targets : Indices #[n] c dev)
+    (_rows : 0 < n := by first | exact of_decide_eq_true rfl | omega) : Tensor ⟨#[], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.crossEntropy! logits.raw targets.storage.raw)
+
 /-- `input` with `src` added at `indices` along `dim`. -/
 def scatterAdd {s t : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (dim : Nat)
