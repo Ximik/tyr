@@ -11,7 +11,9 @@ reported and skipped. It also fails if `Tyr.lean` imports a `Tyr.Model` module
 or does not reach, through imports, every module of `Tyr.Core`, `Tyr.IO` and
 `Tyr.Lib` outside `Tyr.Core.FFI`; or if a constant declared in a module
 `Tyr.<layer>.<D>…` is named outside `Tyr.<D>` (`Tyr` for `Tyr.Core`) without
-being in the namespace of a type former declared in another module. -/
+being in the namespace of a type former declared in another module; or if a
+module under `Tyr/` outside `Tyr.Core.FFI` declares a constant whose name ends
+in `!`. -/
 
 open Lean
 
@@ -92,6 +94,20 @@ def misnamed (env : Environment) (modules : Array Name) : Array (Name × Name) :
     out := out.push (name, module)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 
+/-- Constants of the modules in `modules` outside `Tyr.Core.FFI` whose name ends in `!`, with their module. -/
+def bangOutsideFFI (env : Environment) (modules : Array Name) : Array (Name × Name) := Id.run do
+  let mut out := #[]
+  for (name, _) in env.constants.map₁.toList do
+    let userName := (privateToUserName? name).getD name
+    if userName.isInternalDetail then continue
+    let .str _ last := userName | continue
+    if !last.endsWith "!" then continue
+    let some idx := env.getModuleIdxFor? name | continue
+    let module := env.header.moduleNames[idx.toNat]!
+    if !modules.contains module || inFFI module then continue
+    out := out.push (userName, module)
+  return out.qsort (fun a b => a.1.toString < b.1.toString)
+
 private def parseImports (path : System.FilePath) : IO (Option (Array Name)) := do
   let (imports, _, messages) ← Elab.parseImports (← IO.FS.readFile path) path.toString
   return if messages.hasErrors then none else some (imports.map (·.module))
@@ -142,6 +158,9 @@ def main : IO UInt32 := do
   let env ← importModules ((tyrModules.push `Lean).map ({ module := · })) {}
   for (name, module) in misnamed env tyrModules do
     IO.eprintln s!"{module} declares {name} outside {(namespaceOf? module).getD .anonymous}"
+    failed := true
+  for (name, module) in bangOutsideFFI env tyrModules do
+    IO.eprintln s!"{module} declares {name} outside Tyr.Core.FFI"
     failed := true
   for module in built do
     if inFFI module then continue
