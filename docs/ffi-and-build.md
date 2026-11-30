@@ -464,7 +464,41 @@ Environment variables for a single build:
 | Variable | Effect |
 |---|---|
 | `TYR_MAKE_JOBS` | parallel jobs for the native `make` build (default: CPU count) |
+| `TYR_EXTERNAL_DIR` | shared external dependency root (`wheels/` and `git/`; default: `<tyr>/external`). Honored by `deps/fetch.sh`, `lakefile.lean`, and `cc/Makefile` so downstream Lake packages can share one fetched dependency tree |
 | `NCCL_ROOT` | NCCL discovery hint (Makefile) |
+
+### Using Tyr from another Lake package
+
+External Lean packages can depend on Tyr via `require tyr from ...` in their
+`lakefile.lean` / `lakefile.toml`:
+
+1. **Runtime library discovery (`lake exe` / `lake env`)**: `target libtyr`
+   stages a relative symlink from `cc/build/libTyrC.{dylib,so}` into
+   `.lake/build/lib/` (`pkg.sharedLibDir`), which Lake automatically adds to
+   `DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH`. Downstream executables launched via
+   `lake exe` or `lake env` therefore resolve `libTyrC` without extra rpath
+   configuration.
+2. **Linux runtime isolation for downstream executables**: Lake does not
+   propagate a dependency package's `package.moreLinkArgs` into downstream
+   `lean_exe` targets. On Linux, downstream packages that catch libtorch C++
+   exceptions or use Gloo `TCPStore` should add:
+
+   ```lean
+   moreLinkArgs :=
+     if System.Platform.isOSX then #[]
+     else #["-l:libgcc_s.so.1", "-Wl,--exclude-libs,libuv.a"]
+   ```
+
+3. **Sharing fetched native dependencies**: populate one tree with
+   `TYR_EXTERNAL_DIR=/path/to/external deps/fetch.sh cpu` (or `cuda`), then
+   build downstream packages with `TYR_EXTERNAL_DIR=/path/to/external lake build`.
+4. **Downstream native C/C++ extensions**: `libTyrC` exports a minimal C ABI
+   (`tyr_c_borrow_tensor_impl`, `tyr_c_give_tensor_impl`,
+   `tyr_c_tensor_external_class`) declared in `cc/include/tyr_c_api.h`, with
+   header-only C++ wrappers (`tyr::ext::borrowTensor` / `tyr::ext::giveTensor`)
+   in `cc/include/tyr_ext.h`. Downstream packages with their own CUDA/C++ shared
+   libraries can link against `libTyrC` and interoperate with `RawTensor`
+   handles without exposing C++ symbols from `libTyrC`.
 
 ### `scripts/` overview
 

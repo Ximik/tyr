@@ -6,10 +6,13 @@
 # hash. A repo already at its pinned commit is left alone.
 #
 # Usage: deps/fetch_git.sh
+# TYR_EXTERNAL_DIR=<dir> checks out git dependencies into <dir>/git instead of
+# <repo>/external/git.
 set -euo pipefail
 
 deps="$(cd "$(dirname "$0")" && pwd)"
-git_dir="$(dirname "${deps}")/external/git"
+external="${TYR_EXTERNAL_DIR:-$(dirname "${deps}")/external}"
+git_dir="${external}/git"
 mkdir -p "${git_dir}"
 
 # Fetch into <name>.tmp so an interrupted or failed run never leaves a

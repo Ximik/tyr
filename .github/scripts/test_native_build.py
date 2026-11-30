@@ -151,6 +151,28 @@ class NativeBuildTests(unittest.TestCase):
         flags = (self.cc / "build/build-flags.txt").read_text().splitlines()
         self.assertIn("EXTRA_CXX_FLAGS=" + value, flags)
 
+    def test_external_dir_override_and_c_api_exports(self):
+        external = self.root / "shared_external"
+        shutil.move(str(self.root / "external"), str(external))
+        (self.cc / "src/probe.cpp").write_text(
+            'extern "C" int lean_tyr_probe() { return 5; }\n'
+            'extern "C" int tyr_c_probe_helper() { return 19; }\n'
+            'extern "C" int private_hidden_helper() { return 23; }\n')
+        self.make(TYR_EXTERNAL_DIR=str(external))
+        self.assertEqual(self.probe(), "5")
+
+        flags = (self.cc / "build/build-flags.txt").read_text()
+        self.assertIn(f"TORCHDIR={external}/wheels/torch\n", flags)
+        self.assertIn(f"ARROW_DIR={external}/wheels/pyarrow\n", flags)
+        self.assertIn(f"SOXR_DIR={external}/git/soxr\n", flags)
+
+        nm_args = (["nm", "-gU", str(self.library)] if sys.platform == "darwin"
+                   else ["nm", "-D", "--defined-only", str(self.library)])
+        symbols = subprocess.check_output(nm_args, text=True)
+        self.assertIn("lean_tyr_probe", symbols)
+        self.assertIn("tyr_c_probe_helper", symbols)
+        self.assertNotIn("private_hidden_helper", symbols)
+
 
 if __name__ == "__main__":
     unittest.main()

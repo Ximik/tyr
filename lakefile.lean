@@ -54,19 +54,33 @@ require LeanTest from git "https://github.com/cpehle/lean_test.git" @ "b42cd3d78
 
 /-! ## C++ Library Build -/
 
+/-- Resolve the external dependency root (`wheels/` and `git/`). When
+    `TYR_EXTERNAL_DIR` is set, downstream packages can share one fetched
+    dependency tree instead of duplicating wheels inside each `.lake/packages/tyr`. -/
+def resolveExternalDir (pkgDir : FilePath) : IO (FilePath × Option String) := do
+  match (← IO.getEnv "TYR_EXTERNAL_DIR").bind nonEmptyTrimmed? with
+  | some raw =>
+    let path := FilePath.mk raw
+    let cwd ← IO.currentDir
+    let abs := if path.isAbsolute then path else cwd / path
+    pure (abs, some abs.toString)
+  | none =>
+    pure (pkgDir / "external", none)
+
 /-- Shared library holding the C++ bindings, built by `cc/Makefile` with the
     system compiler. It carries libtorch, Arrow, soxr and the CUDA libraries as
     its own dependencies, so Lean code links against it with Lake's bundled
-    toolchain (see `moreLinkLibs` on the package). -/
+    toolchain (see `moreLinkLibs` on the library targets). -/
 target libtyr pkg : Dynlib := do
+  let (externalDir, externalDirEnv?) ← resolveExternalDir pkg.dir
   -- The configured CUDA choice (`-Kcuda`) must match what `deps/fetch.sh`
-  -- put in external/; Make then builds exactly what it is told.
-  let fetchedCuda ← (pkg.dir / "external" / "wheels" / "torch" / "lib" / "libtorch_cuda.so").pathExists
+  -- put in `externalDir`; Make then builds exactly what it is told.
+  let fetchedCuda ← (externalDir / "wheels" / "torch" / "lib" / "libtorch_cuda.so").pathExists
   match cudaHome?, fetchedCuda with
   | some cuda, false =>
-    error s!"configured for CUDA (-Kcuda={cuda}) but external/ has the CPU libtorch; run: deps/fetch.sh cuda"
+    error s!"configured for CUDA (-Kcuda={cuda}) but {externalDir} has the CPU libtorch; run: deps/fetch.sh cuda"
   | none, true =>
-    error "configured for CPU but external/ has the CUDA libtorch; run: deps/fetch.sh cpu"
+    error s!"configured for CPU but {externalDir} has the CUDA libtorch; run: deps/fetch.sh cpu"
   | some cuda, true =>
     unless ← (FilePath.mk cuda / "bin" / "nvcc").pathExists do
       error s!"-Kcuda={cuda} has no bin/nvcc"
@@ -76,7 +90,8 @@ target libtyr pkg : Dynlib := do
   | none, some gpu => error s!"-Kgpu={gpu} needs -Kcuda=<toolkit>"
   | _, _ => pure ()
 
-  let tyrCLib := pkg.dir / "cc" / "build" / nameToSharedLib "TyrC"
+  let tyrCLibName := nameToSharedLib "TyrC"
+  let tyrCLib := pkg.dir / "cc" / "build" / tyrCLibName
   let sysroot ← getLeanSysroot
   let generatorEnv ← getAugmentedEnv
   let generatedDir := pkg.dir / "cc" / "src" / "generated"
@@ -84,9 +99,9 @@ target libtyr pkg : Dynlib := do
   -- 1. C prototypes of every `TyrFFI` extern, which `libTyrC`'s sources include.
   --    The generator leaves an unchanged header untouched, so Make recompiles
   --    only when the prototypes change.
-  let some ffiGenerator ← findLeanExe? `GenerateFfiHeader
+  let some ffiGenerator := pkg.findLeanExe? `GenerateFfiHeader
     | error "lakefile.lean: no GenerateFfiHeader executable"
-  let some ffiLib ← findLeanLib? `TyrFFI
+  let some ffiLib := pkg.findLeanLib? `TyrFFI
     | error "lakefile.lean: no TyrFFI library"
   let ffiModules ← ffiLib.getModuleArray
   let ffiHeader := generatedDir / "tyr_ffi.h"
@@ -114,7 +129,9 @@ target libtyr pkg : Dynlib := do
         ("LEAN_HOME", some sysroot.toString),
         -- Unset for a CPU build, so a `CUDA_HOME` in the caller's shell is ignored.
         ("CUDA_HOME", cudaHome?),
-        ("GPU", gpu?)
+        ("GPU", gpu?),
+        -- Unset unless explicitly configured, keeping relative rpaths for in-tree builds.
+        ("TYR_EXTERNAL_DIR", externalDirEnv?)
       ]
     }
     let libTrace ← computeTrace tyrCLib
@@ -133,6 +150,15 @@ target libtyr pkg : Dynlib := do
       }
   let doneJob ← (libJob.zipWith (fun libTrace _ => libTrace) checkJob).mapM fun libTrace => do
     setTrace libTrace
+    -- Stage a relative symlink in `pkg.sharedLibDir` (`.lake/build/lib`), which
+    -- Lake puts on `DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH` for `lake exe`,
+    -- `lake env`, and downstream Lake packages that `require tyr`.
+    IO.FS.createDirAll pkg.sharedLibDir
+    let stagedLib := pkg.sharedLibDir / tyrCLibName
+    proc {
+      cmd := "ln"
+      args := #["-sf", s!"../../../cc/build/{tyrCLibName}", stagedLib.toString]
+    }
     return tyrCLib
   return doneJob.map fun path => { path, name := "TyrC" }
 

@@ -81,6 +81,7 @@
 #include <torch/torch.h>
 #include <ATen/ATen.h>
 #include "tyr_attention.h"
+#include "tyr_c_api.h"
 #include "tyr_tensor_metadata.h"
 #include "tyr_try_result.h"
 
@@ -255,6 +256,39 @@ lean_object *giveTensor(torch::Tensor t) {
   }
   g_live_lean_tensors++; // Increment when a new tensor is given to Lean
   return lean_alloc_external(getTorchTensorClass(), impl);
+}
+
+extern "C" void* tyr_c_borrow_tensor_impl(b_lean_obj_arg o, const char** err_out) {
+  if (err_out != nullptr) {
+    *err_out = nullptr;
+  }
+  auto* obj = const_cast<lean_object*>(o);
+  if (lean_is_scalar(obj) || !lean_is_external(obj)) {
+    if (err_out != nullptr) {
+      *err_out = "tyr_c_borrow_tensor_impl: expected external object";
+    }
+    return nullptr;
+  }
+  if (lean_get_external_class(obj) != getTorchTensorClass()) {
+    if (err_out != nullptr) {
+      *err_out = "tyr_c_borrow_tensor_impl: unexpected external class";
+    }
+    return nullptr;
+  }
+  auto* impl = static_cast<c10::TensorImpl*>(lean_get_external_data(obj));
+  if (impl != nullptr) {
+    c10::raw::intrusive_ptr::incref(impl);
+  }
+  return static_cast<void*>(impl);
+}
+
+extern "C" lean_object* tyr_c_give_tensor_impl(void* impl) {
+  g_live_lean_tensors++;
+  return lean_alloc_external(getTorchTensorClass(), impl);
+}
+
+extern "C" lean_external_class* tyr_c_tensor_external_class(void) {
+  return getTorchTensorClass();
 }
 
 // Alias for backward compatibility

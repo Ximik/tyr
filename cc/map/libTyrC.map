@@ -2,11 +2,13 @@
    copies of C++ template code (std::, torch::, arrow::) and of soxr never
    stand in for another library's.
 
-   lean_<prefix>_*  the functions Lean calls */
+   lean_<prefix>_*  the functions Lean calls
+   tyr_c_*          stable C ABI for downstream native extensions */
 {
   global:
     lean_torch_*;
     lean_tyr_*;
     lean_parquet_*;
+    tyr_c_*;
   local: *;
 };

@@ -13,13 +13,22 @@ LEAN_INCLUDE := $(LEAN_HOME)/include
 # Detect LIBTORCH
 
 
+# External dependencies root (wheels/ and git/, populated by deps/fetch.sh).
+# Set TYR_EXTERNAL_DIR to share one fetched tree across multiple checkouts or
+# downstream Lake packages.
+ifneq ($(strip $(TYR_EXTERNAL_DIR)),)
+EXTERNAL_DIR := $(TYR_EXTERNAL_DIR)
+else
+EXTERNAL_DIR := ../external
+endif
+
 # TORCH FLAGS
-TORCHDIR=../external/wheels/torch
+TORCHDIR=$(EXTERNAL_DIR)/wheels/torch
 TORCH_INC_FLAGS=-isystem $(TORCHDIR)/include -isystem $(TORCHDIR)/include/torch/csrc/api/include -isystem $(TORCHDIR)/include/TH -isystem $(TORCHDIR)/include/THC
 TORCH_LIBPATH=$(TORCHDIR)/lib
-TORCH_CUDA_VENDOR_LIBPATH=../external/wheels/nvidia/cu13/lib
-GLOO_DIR ?= ../external/git/gloo
-SOXR_DIR=../external/git/soxr
+TORCH_CUDA_VENDOR_LIBPATH=$(EXTERNAL_DIR)/wheels/nvidia/cu13/lib
+GLOO_DIR ?= $(EXTERNAL_DIR)/git/gloo
+SOXR_DIR=$(EXTERNAL_DIR)/git/soxr
 SOXR_BUILD_DIR=build/soxr
 SOXR_INC_FLAGS=-I$(SOXR_DIR)/src -I$(SOXR_BUILD_DIR)
 SOXR_LIBPATH=$(SOXR_BUILD_DIR)/src
@@ -34,7 +43,7 @@ SOXR_CFLAGS := -std=gnu89 -O3 -fPIC -I$(SOXR_DIR)/src -I$(SOXR_BUILD_DIR) -DSOXR
 # The Arrow and Parquet libraries of the pyarrow wheel fetched by deps/fetch.sh,
 # linked by file name (they carry the version, e.g. libarrow.so.2500).
 UNAME_S := $(shell uname -s)
-ARROW_DIR := ../external/wheels/pyarrow
+ARROW_DIR := $(EXTERNAL_DIR)/wheels/pyarrow
 ifeq ($(UNAME_S),Darwin)
 ARROW_LIBS := $(wildcard $(ARROW_DIR)/libarrow.*.dylib $(ARROW_DIR)/libparquet.*.dylib)
 else
@@ -87,7 +96,7 @@ ifeq ($(HAS_CUDA_TOOLKIT),1)
 CUDA_LIB_FLAGS += $(CUBLASLT_LINK_FLAG)
 endif
 endif
-NCCL_ROOT ?= ../external/wheels/nvidia/nccl
+NCCL_ROOT ?= $(EXTERNAL_DIR)/wheels/nvidia/nccl
 NCCL_INC_FLAGS :=
 ifneq ($(wildcard $(NCCL_ROOT)/include/nccl.h),)
 NCCL_INC_FLAGS += -I$(NCCL_ROOT)/include
@@ -229,13 +238,22 @@ RPATH_ORIGIN := @loader_path
 DYLIB_EXPORTS := map/libTyrC.exports
 DYLIB_EXPORT_FLAGS := -Wl,-exported_symbols_list,$(DYLIB_EXPORTS)
 else
-DYLIB_LEAN_FLAGS :=
+DYLIB_LEAN_FLAGS := -Wl,-soname,$(DYLIB)
 RPATH_ORIGIN := \$$ORIGIN
 DYLIB_EXPORTS := map/libTyrC.map
 DYLIB_EXPORT_FLAGS := -Wl,--version-script=$(DYLIB_EXPORTS)
 endif
-# Vendored libraries, relative to $(OUT_DIR) so the checkout can move.
-DYLIB_RPATH_FLAGS := $(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../external/wheels/$(dir))
+# Vendored libraries: relative to both cc/build (2 levels down) and
+# .lake/build/lib (3 levels down, staged for downstream Lake packages) when
+# using the in-tree external/ directory; absolute when TYR_EXTERNAL_DIR is set.
+ifneq ($(strip $(TYR_EXTERNAL_DIR)),)
+EXTERNAL_RPATH_DIR := $(abspath $(TYR_EXTERNAL_DIR))
+DYLIB_RPATH_FLAGS := $(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(EXTERNAL_RPATH_DIR)/wheels/$(dir))
+else
+DYLIB_RPATH_FLAGS := \
+	$(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../external/wheels/$(dir)) \
+	$(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../../external/wheels/$(dir))
+endif
 DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 	-L$(TORCH_LIBPATH) -ltorch -ltorch_cpu -lc10 $(TORCH_CUDA_LINK_FLAGS) \
 	$(ARROW_LINK_FLAGS) \
@@ -251,7 +269,7 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 # them. It is rewritten only when its content changes (FORCE runs the recipe
 # every time; an unchanged timestamp leaves dependents alone).
 shell_quote = '$(subst ','"'"',$(1))'
-BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR \
+BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR ARROW_DIR \
 	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS \
 	TORCH_INC_FLAGS CUDA_INC_FLAGS NCCL_INC_FLAGS ARROW_INC_FLAGS \
 	GPU GPU_COMPUTE GPU_CODE HAS_NVCC HAS_CUDA_TOOLKIT \

@@ -9,14 +9,16 @@
 # script) produced external/wheels; when it matches, the script does nothing.
 #
 # Usage: deps/fetch_wheels.sh cpu|cuda [--dry-run]
+# TYR_EXTERNAL_DIR=<dir> writes wheels into <dir>/wheels instead of
+# <repo>/external/wheels.
 # TYR_DEPS_CACHE=<dir> keeps downloaded wheels in <dir> instead of
-# external/.cache, e.g. on a CI runner whose checkout wipes the workspace.
+# <external>/.cache, e.g. on a CI runner whose checkout wipes the workspace.
 set -euo pipefail
 
 deps="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "${deps}")"
 lock="${deps}/wheels.lock"
-external="${root}/external"
+external="${TYR_EXTERNAL_DIR:-${root}/external}"
 cache="${TYR_DEPS_CACHE:-${external}/.cache}"
 stamp="${external}/wheels/.stamp"
 
