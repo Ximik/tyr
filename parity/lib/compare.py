@@ -98,6 +98,44 @@ class TensorsClose:
 
 
 @dataclass(frozen=True)
+class TensorGroupsClose:
+    """For each name prefix in `atol`, the tensors whose names start with it are
+    the same set in both `tensors.safetensors` files, each with the same shape
+    and within the prefix's tolerance of the reference; on CPU, within its
+    tolerance in `cpu_atol` where that names it. Reports the largest difference
+    and the tensor it is in."""
+
+    atol: dict[str, float]
+    cpu_atol: dict[str, float] | None = None
+    name: str = "tensor_groups"
+
+    def __call__(self, case_dir: Path, device: str) -> dict:
+        _, ref_tensors = probe.read(case_dir / "reference")
+        _, tyr_tensors = probe.read(case_dir / "tyr")
+        groups = {}
+        for prefix, atol in self.atol.items():
+            if device == "cpu" and self.cpu_atol is not None:
+                atol = self.cpu_atol.get(prefix, atol)
+            names = sorted(n for n in ref_tensors if n.startswith(prefix))
+            tyr_names = sorted(n for n in tyr_tensors if n.startswith(prefix))
+            if not names:
+                raise ValueError(f"{prefix}: no reference tensors")
+            if names != tyr_names:
+                raise ValueError(f"{prefix}: reference {names}, tyr {tyr_names}")
+            worst_name, worst_diff = names[0], 0.0
+            for name in names:
+                ref, tyr = ref_tensors[name], tyr_tensors[name]
+                if ref.shape != tyr.shape:
+                    raise ValueError(f"{name}: reference {ref.shape}, tyr {tyr.shape}")
+                diff = float(np.abs(ref.astype(np.float64) - tyr).max())
+                if diff >= worst_diff:
+                    worst_name, worst_diff = name, diff
+            groups[prefix] = {"verdict": "PASS" if worst_diff <= atol else "FAIL", "count": len(names),
+                              "max_abs_diff": worst_diff, "in": worst_name, "atol": atol}
+        return {"verdict": worst(g["verdict"] for g in groups.values()), "groups": groups}
+
+
+@dataclass(frozen=True)
 class IntsEqual:
     """Each named integer list in both `result.json` files is the same and not
     empty; on a difference, the first differing flat index and both values."""
