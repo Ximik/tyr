@@ -454,6 +454,10 @@ lean_exe ParityFluxSample where
   root := `Examples.Parity.FluxSample
   supportInterpreter := true
 
+lean_exe ParityNanoChat where
+  root := `Examples.Parity.NanoChat
+  supportInterpreter := true
+
 lean_exe ParityTokenizer where
   root := `Examples.Parity.Tokenizer
   supportInterpreter := true
