@@ -33,6 +33,20 @@ open Tyr
   LeanTest.assertEqual empty.1 0
   LeanTest.assertEqual empty.2.runtimeShape #[0]
 
+@[test] def testIndicesAdmitExactlyTheRange : IO Unit := do
+  let values := Tensor.fromInt64Array #[0, 3]
+  LeanTest.assertTrue (Indices.ofTensor? values 4).toOption.isSome "3 lies below 4"
+  LeanTest.assertTrue (Indices.ofTensor? values 3).toOption.isNone "3 does not lie below 3"
+  LeanTest.assertTrue (Indices.ofTensor? (Tensor.fromInt64Array #[]) 0).toOption.isSome
+    "No value has to lie below 0"
+  LeanTest.assertTrue (Indices.ofTensor? (Tensor.fromInt64Array #[0]) 0).toOption.isNone
+    "0 does not lie below 0"
+
+@[test] def testMultinomialSamplesTheSupportedColumn : IO Unit := do
+  let probs := (Tensor.fromFloatArray #[0, 0, 1, 0, 1, 0, 0, 0]).reshape #[2, 4]
+  let samples ← Tensor.multinomial probs 1
+  LeanTest.assertEqual ((← samples.toFinArray).map (·.val)) #[2, 0]
+
 @[test] def testTypedNeuralConvAndExistentialConcat : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6, 7, 8, 9]).reshape #[1, 1, 3, 3]
   let kernel := Tensor.ones #[1, 1, 2, 2]
