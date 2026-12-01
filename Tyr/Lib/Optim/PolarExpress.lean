@@ -57,4 +57,42 @@ def muonOrthogonalize {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tenso
     IO (Tensor (σ.withDType .BFloat16)) := do
   Distributed.muonOrthogonalize G numIters hRank
 
+/-! ## nanochat's orthogonalization -/
+
+/-- `(a, b, c)` of each Polar Express iteration: `polar_express_coeffs` of
+nanochat's `nanochat/optim.py`. -/
+def coefficients : Array (Float × Float × Float) := #[
+  (8.156554524902461, -22.48329292557795, 15.878769915207462),
+  (4.042929935166739, -2.808917465908714, 0.5000178451051316),
+  (3.8916678022926607, -2.772484153217685, 0.5060648178503393),
+  (3.285753657755655, -2.3681294933425376, 0.46449024233003106),
+  (2.3465413258596377, -1.7097828382687081, 0.42323551169305323)]
+
+/-- The first `steps` iterations of `coefficients` on `g` in dtype `x`, after
+rescaling each row to the mean row norm (MuonEq) and dividing by 1.01 times the
+norm plus 1e-6. -/
+def orthogonalize {m n : Nat} {x : DType} {dev : Device}
+    [DType.RealFloating x] [DType.Promotes x x x] [DType.ScalarPromotes x .Float32 x]
+    (g : Tensor ⟨#[m, n], .Float32, dev⟩) (steps : Nat) : Tensor ⟨#[m, n], .Float32, dev⟩ :=
+  let X := Tensor.castDType g x
+  let Xf := X.toFloat32
+  let target := Tensor.divScalar (Tensor.matrixNorm Xf) (Float.sqrt m.toFloat)
+  let rowNorm : Tensor ⟨#[m, 1], .Float32, dev⟩ :=
+    Tensor.clampMin ((Tensor.rowNorms Xf).reshape #[m, 1]) 1e-6
+  let scaleRows : Tensor ⟨#[m, 1], .Float32, dev⟩ := Tensor.div (target.broadcastTo #[m, 1]) rowNorm
+  let X := X * (Tensor.castDType scaleRows x).broadcastTo #[m, n]
+  let norm : Tensor ⟨#[1, 1], x, dev⟩ := by simpa using Tensor.matrixNorm X
+  let norm := Tensor.addScalar (Tensor.mulScalar norm 1.01) 1e-6
+  let X : Tensor ⟨#[m, n], x, dev⟩ := by simpa using Tensor.div X (norm.broadcastTo #[m, n])
+  let X := (coefficients.extract 0 steps).foldl (init := X) fun X (a, b, c) =>
+    if n < m then
+      let A := Tensor.mm (Tensor.transpose2d X) X
+      let B := Tensor.mulScalar A b + Tensor.mulScalar (Tensor.mm A A) c
+      Tensor.mulScalar X a + Tensor.mm X B
+    else
+      let A := Tensor.mm X (Tensor.transpose2d X)
+      let B := Tensor.mulScalar A b + Tensor.mulScalar (Tensor.mm A A) c
+      Tensor.mulScalar X a + Tensor.mm B X
+  X.toFloat32
+
 end Tyr.Optim.PolarExpress

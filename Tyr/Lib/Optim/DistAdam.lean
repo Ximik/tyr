@@ -61,66 +61,30 @@ def initParamState {σ : StaticSpec} (param : Tensor σ) : ParamState σ := {
   step := 0
 }
 
-/-- Single Adam update step for one parameter.
-
-    Standard Adam with bias correction:
-    m_t = beta1 * m_{t-1} + (1 - beta1) * g
-    v_t = beta2 * v_{t-1} + (1 - beta2) * g^2
-    m_hat = m_t / (1 - beta1^t)
-    v_hat = v_t / (1 - beta2^t)
-    update = lr * m_hat / (sqrt(v_hat) + eps)
-    param = param - update - lr * wd * param  (decoupled WD)
--/
-def stepSingle {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Tensor σ) (grad : Tensor σ) (state : ParamState σ)
-    (cfg : Config) (lrMul : Float := 1.0) (wdMul : Float := 1.0) : IO (Tensor σ × ParamState σ) := do
+/-- One AdamW step, computed in Float32 whatever the parameter's dtype:
+`p ← p * (1 - lr * wd)`, then the moments move toward `g` and `g²` by
+`1 - beta1` and `1 - beta2`, and `p ← p - lr / (1 - beta1^t) * m / (sqrt (v / (1 - beta2^t)) + eps)`.
+The parameter and the moments keep their dtype. -/
+def update {s : Shape} {d : DType} {dev : Device} (cfg : Config) (lrMul wdMul : Float)
+    (param grad : Tensor ⟨s, d, dev⟩) (state : ParamState ⟨s, d, dev⟩) :
+    Tensor ⟨s, d, dev⟩ × ParamState ⟨s, d, dev⟩ :=
   let step := state.step + 1
-  let beta1 := cfg.beta1
-  let beta2 := cfg.beta2
-  let eps := cfg.eps
   let lr := cfg.lr * lrMul
-  let wd := cfg.weightDecay * wdMul
+  let g := (Tensor.detach grad).toFloat32
+  let p := Tensor.mulScalar (Tensor.detach param).toFloat32 (1.0 - lr * cfg.weightDecay * wdMul)
+  let m := Tensor.lerp state.expAvg.toFloat32 g (1.0 - cfg.beta1)
+  let v := Tensor.lerp state.expAvgSq.toFloat32 (g * g) (1.0 - cfg.beta2)
+  let bias1 := 1.0 - cfg.beta1 ^ step.toFloat
+  let bias2 := 1.0 - cfg.beta2 ^ step.toFloat
+  let denom := Tensor.addScalar (Tensor.sqrt (Tensor.divScalar v bias2)) cfg.eps
+  let p := p - Tensor.mulScalar (Tensor.div m denom) (lr / bias1)
+  (Tensor.castDType p d, { step, expAvg := Tensor.castDType m d, expAvgSq := Tensor.castDType v d })
 
-  -- Detach gradient for updates
-  let g := Tensor.detach grad
-
-  -- Update first moment: m = beta1 * m + (1 - beta1) * g
-  let expAvg := Tensor.add (Tensor.mulScalar state.expAvg beta1)
-    (Tensor.mulScalar g (1.0 - beta1))
-
-  -- Update second moment: v = beta2 * v + (1 - beta2) * g^2
-  let gSquared := Tensor.mul g g
-  let expAvgSq := Tensor.add (Tensor.mulScalar state.expAvgSq beta2)
-    (Tensor.mulScalar gSquared (1.0 - beta2))
-
-  -- Bias correction
-  let biasCorrection1 := 1.0 - Float.pow beta1 step.toFloat
-  let biasCorrection2 := 1.0 - Float.pow beta2 step.toFloat
-
-  -- Compute step: lr * m_hat / (sqrt(v_hat) + eps)
-  let mHat := Tensor.divScalar expAvg biasCorrection1
-  let vHat := Tensor.divScalar expAvgSq biasCorrection2
-  let denominator := Tensor.addScalar (Tensor.sqrt vHat) eps
-  let update : Tensor _ := by simpa using Tensor.div mHat denominator
-  let scaledUpdate := Tensor.mulScalar update lr
-
-  -- Apply weight decay (decoupled)
-  let paramDecayed := if wd > 0.0 then
-      let decay := Tensor.mulScalar (Tensor.detach param) (lr * wd)
-      Tensor.sub (Tensor.detach param) decay
-    else
-      Tensor.detach param
-
-  -- Apply update
-  let newParam := Tensor.sub paramDecayed scaledUpdate
-  let newParam ← Tensor.parameter newParam
-
-  let newState : ParamState σ := {
-    expAvg := expAvg
-    expAvgSq := expAvgSq
-    step := step
-  }
-
-  return (newParam, newState)
+/-- `update`, with the new parameter a fresh trainable leaf. -/
+def stepSingle {σ : StaticSpec} (param : Tensor σ) (grad : Tensor σ) (state : ParamState σ)
+    (cfg : Config) (lrMul : Float := 1.0) (wdMul : Float := 1.0) : IO (Tensor σ × ParamState σ) := do
+  let (p, state) := update cfg lrMul wdMul param grad state
+  return (← Tensor.parameter p, state)
 
 /-- Distributed Adam step with gradient aggregation.
 
@@ -168,13 +132,6 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
     let gradReduced ← Distributed.allReduce gradReduced .avg
     return (← stepSingle param gradReduced state cfg lrMul wdMul)
 
-  let step := state.step + 1
-  let beta1 := cfg.beta1
-  let beta2 := cfg.beta2
-  let eps := cfg.eps
-  let lr := cfg.lr * lrMul
-  let wd := cfg.weightDecay * wdMul
-
   let firstDim := σ.shape[0]!
   let localRows := firstDim / worldSize
   let start := rank * localRows
@@ -191,29 +148,12 @@ def stepDistributed {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Ten
   let gradLocal := (← Distributed.reduceScatter worldSize grad .avg)
   let gradLocal : Tensor (σ.withShape localShape) ←
     pure (Tensor.ofRaw! gradLocal.raw)
-  let g := Tensor.detach gradLocal
 
   -- 3) local Adam update on shard
-  let newExpAvg := Tensor.add (Tensor.mulScalar expAvgLocal beta1)
-    (Tensor.mulScalar g (1.0 - beta1))
-  let gSquared := Tensor.mul g g
-  let newExpAvgSq := Tensor.add (Tensor.mulScalar expAvgSqLocal beta2)
-    (Tensor.mulScalar gSquared (1.0 - beta2))
-  let biasCorrection1 := 1.0 - Float.pow beta1 step.toFloat
-  let biasCorrection2 := 1.0 - Float.pow beta2 step.toFloat
-  let mHat := Tensor.divScalar newExpAvg biasCorrection1
-  let vHat := Tensor.divScalar newExpAvgSq biasCorrection2
-  let denominator := Tensor.addScalar (Tensor.sqrt vHat) eps
-  let update : Tensor _ := by simpa using Tensor.div mHat denominator
-  let scaledUpdate := Tensor.mulScalar update lr
-
-  let paramDecayed :=
-    if wd > 0.0 then
-      let decay := Tensor.mulScalar paramLocal (lr * wd)
-      Tensor.sub paramLocal decay
-    else
-      paramLocal
-  let newLocalParam := Tensor.sub paramDecayed scaledUpdate
+  let localState : ParamState (σ.withShape localShape) :=
+    { step := state.step, expAvg := expAvgLocal, expAvgSq := expAvgSqLocal }
+  let (newLocalParam, ⟨newExpAvg, newExpAvgSq, step⟩) :=
+    update cfg lrMul wdMul paramLocal gradLocal localState
 
   -- 4) all-gather updated local shard and optimizer shards back to replicated form
   let gatherAs (label : String) (shard : Tensor (σ.withShape localShape)) : IO (Tensor σ) := do
