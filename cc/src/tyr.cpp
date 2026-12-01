@@ -929,12 +929,6 @@ lean_object* lean_torch_cross_entropy_none(b_lean_obj_arg logits, b_lean_obj_arg
   return giveTensor(result_);
 }
 
-lean_object* lean_torch_cross_entropy_none_try(b_lean_obj_arg logits, b_lean_obj_arg targets) {
-  return tyr::tryCall("crossEntropyNone", [&] {
-    return lean_torch_cross_entropy_none(logits, targets);
-  });
-}
-
 lean_object *lean_torch_to_string(b_lean_obj_arg t) {
   auto tensor = borrowTensor(t);
   std::ostringstream stream;
@@ -1703,13 +1697,6 @@ lean_object* lean_torch_index_select(
   return giveTensor(torch::index_select(data, dim, index));
 }
 
-lean_object* lean_torch_index_select_try(b_lean_obj_arg input,
-    b_lean_obj_arg dim_obj, b_lean_obj_arg indices) {
-  return tyr::tryCall("indexSelect", [&] {
-    return lean_torch_index_select(input, dim_obj, indices);
-  });
-}
-
 // Slice a tensor along a specified dimension: data.slice(dim, start, start+len)
 // Fully dependently typed - output shape is computed from input shape and slice params
 lean_object* lean_torch_slice_along_dim(
@@ -1877,12 +1864,6 @@ lean_object* lean_torch_cross_entropy_2d(
   auto targets_ = borrowTensor(targets);
   auto result_ = torch::nn::functional::cross_entropy(logits_, targets_);
   return giveTensor(result_);
-}
-
-lean_object* lean_torch_cross_entropy_2d_try(b_lean_obj_arg logits, b_lean_obj_arg targets) {
-  return tyr::tryCall("crossEntropy", [&] {
-    return lean_torch_cross_entropy_2d(logits, targets);
-  });
 }
 
 // Scaled dot-product attention for 4D tensors

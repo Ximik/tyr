@@ -136,10 +136,6 @@ Tyr's fatal libtorch error report. -/
 @[extern "lean_torch_cross_entropy_2d"] opaque crossEntropy!
     (logits targets : @& RawTensor) : RawTensor
 
-/-- `crossEntropy!` returning an invalid label as an error. -/
-@[extern "lean_torch_cross_entropy_2d_try"] opaque crossEntropy?
-    (logits targets : @& RawTensor) : Except String RawTensor
-
 end Tyr.RawTensor
 
 namespace Tyr.RawTensor
@@ -259,18 +255,10 @@ instead of triggering a device assertion. -/
 @[extern "lean_torch_index_select"] opaque indexSelect! (data : @& RawTensor)
     (dim : @& Nat) (indices : @& RawTensor) : RawTensor
 
-/-- `indexSelect!` returning its validation and native errors. -/
-@[extern "lean_torch_index_select_try"] opaque indexSelect? (data : @& RawTensor)
-    (dim : @& Nat) (indices : @& RawTensor) : Except String RawTensor
-
 /-- Per-element cross entropy (no reduction): logits [n, c], Int64 targets [n].
 An invalid label or a native failure aborts through Tyr's fatal libtorch error report. -/
 @[extern "lean_torch_cross_entropy_none"] opaque crossEntropyNone!
     (logits : @& RawTensor) (targets : @& RawTensor) : RawTensor
-
-/-- `crossEntropyNone!` returning an invalid label as an error. -/
-@[extern "lean_torch_cross_entropy_none_try"] opaque crossEntropyNone?
-    (logits : @& RawTensor) (targets : @& RawTensor) : Except String RawTensor
 
 /-- Extract an Int64 scalar. -/
 @[extern "lean_torch_item_int"] opaque itemInt (t : @& RawTensor) : Int64

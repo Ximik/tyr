@@ -50,17 +50,6 @@ void indexSelect(bool empty) {
   Object indices(lean_torch_full_int(shape({count}), 0), lean_dec);
   Object result(lean_torch_index_select(input.get(), Nat(0), indices.get()), lean_dec);
   values(result.get(), count, 3.25);
-  Object tried(lean_torch_index_select_try(input.get(), Nat(0), indices.get()), lean_dec);
-  values(exceptValue(tried.get()), count, 3.25);
-  require(input->m_rc == 1 && indices->m_rc == 1,
-          "Index selection changed borrowed references");
-}
-
-void tryIndexSelectError(uint64_t id) {
-  Object input(lean_torch_full(shape({2}), 3.25, 0, cpuDevice()), lean_dec);
-  Object indices(lean_torch_full_int(shape({1}), id), lean_dec);
-  Object result(lean_torch_index_select_try(input.get(), Nat(0), indices.get()), lean_dec);
-  exceptError(result.get(), "indexSelect");
   require(input->m_rc == 1 && indices->m_rc == 1,
           "Index selection changed borrowed references");
 }
@@ -372,8 +361,6 @@ int main() {
   };
   run("indexSelect/success", [] { indexSelect(false); });
   run("indexSelect/empty", [] { indexSelect(true); });
-  run("try/indexSelect-negative-error", [] { tryIndexSelectError(UINT64_MAX); });
-  run("try/indexSelect-bounds-error", [] { tryIndexSelectError(2); });
   run("randint/bounds-error", [] { randintError(false); });
   run("randint/device-error", [] { randintError(true); });
   run("randint/signed-success", randintSigned);
