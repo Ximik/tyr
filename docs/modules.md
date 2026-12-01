@@ -142,7 +142,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
 
 - `MetricFactor rank dim` (default Float32 and CPU placement) wraps `matrix : Tensor { shape := #[rank, dim], dtype := .Float32, device := .CPU }`, a factor `K` of the PSD metric `KᵀK`.
 - `DiagonalMass dim` with the same defaults wraps `diag : Tensor { shape := #[dim], dtype := .Float32, device := .CPU }` (`ones`, `ofScalar`, `toMatrix`, `invDiag`, `apply`, `applyInv`).
-- Operations: `pullback` along a Jacobian, `gram` (`KᵀK`), `denseMetric D K = D + KᵀK`, `apply` / `applyTranspose` / `applyRegularized`, and `solveWoodbury D K g` solving `(D + KᵀK)x = g` via the Woodbury identity with inner matrix `I + K D⁻¹ Kᵀ` (`MetricFactor.lean`).
+- Operations: `pullback` along a Jacobian, `gram` (`KᵀK`), `denseMetric D K = D + KᵀK`, `apply` / `applyTranspose` / `applyRegularized`, and `solveWoodbury? D K g` solving `(D + KᵀK)x = g` via the Woodbury identity with inner matrix `I + K D⁻¹ Kᵀ`, returning a singular inner matrix as an error (`MetricFactor.lean`).
 
 `Tyr/Lib/Optim/Modular/RiemannianModule.lean` turns a leaf module into a tape-based, locally-linearizable unit for recursive metric-factor propagation:
 

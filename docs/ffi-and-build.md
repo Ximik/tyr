@@ -168,7 +168,7 @@ gradient buffer. Use `Tensor.grad` for higher derivatives without accumulation.
 without gradient identity; use `Tensor.parameter` or
 `TensorStruct.makeLeafParams` to create independent trainable leaves. Repeating
 an equal pure allocation may share its result, so pure factories do not promise
-fresh storage. `data.cloneInferenceIO` supplies an independent detached copy
+fresh storage. `Data.cloneInferenceIO` supplies an independent detached copy
 when storage freshness is required.
 
 Pure forward computations may also be shared. Public backward operations and
@@ -251,7 +251,7 @@ target labels in the native call against the class range, allowing the default
 ignored label `-100`, before dispatching the loss kernel. The convolution
 adapters `conv1d`, `conv2dBias`, `conv1dGroups`, and `convTranspose1d` take their
 parameter requirements as `ConvValid`, `ConvGroups`, and `ConvTransposeValid`
-proofs; their `!` variants abort on a native error.
+proofs.
 
 Vector indexing validates index bounds natively before accelerator dispatch, so
 an invalid index never reaches a device-side indexing assertion; the plain

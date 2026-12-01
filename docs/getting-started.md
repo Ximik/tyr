@@ -223,7 +223,7 @@ def main : IO Unit := do
   }
 
   -- data/shakespeare_char/train.bin ships in the repo (nanoGPT u16 format)
-  let nTrain ← data.binFileTokenCount "data/shakespeare_char/train.bin"
+  let nTrain ← Data.binFileTokenCount "data/shakespeare_char/train.bin"
   let trainData ← Tensor.loadU16Bin nTrain "data/shakespeare_char/train.bin"
 
   let params ← GPTParams.init modelCfg trainCfg.device
