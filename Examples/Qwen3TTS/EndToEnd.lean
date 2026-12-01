@@ -663,7 +663,6 @@ def runEndToEnd (args : Args) : IO Unit := do
       subtalkerTopPsByGroup := args.subtalkerTopPsByGroup
       decodeChunkSize := args.streamChunkFrames
       decodeLeftContext := args.decodeLeftContext
-      emitEosFrame := false
     }
     let streamOut ←
       model.streamFromTalkerInputs talkerInputs streamOpts speechDecoder? callbacks
