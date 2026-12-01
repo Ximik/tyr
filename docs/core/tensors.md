@@ -91,12 +91,12 @@ Selection has its own scalar relocation rule; see
 `reshape` takes a proof that the element counts are equal; its default tactic
 finds it for most shapes. When the counts only agree under a runtime condition,
 check it with `if h : … then t.reshape s h else throw …`. `#[]` means a scalar. `slice` computes
-its result shape and requires axis and bound proofs; `slice!` skips the proofs. Other transforms include `transpose`,
+its result shape and requires axis and bound proofs. Other transforms include `transpose`,
 `permute`, `unsqueeze`, `squeeze`, and `unbind`.
 
 Use `Tensor.packShape` to package a runtime-dependent shape existentially.
 `catMany?` accepts indexed existential tensors and returns invalid inputs as
-errors; `catMany!` aborts on them.
+errors.
 A dynamic shape does not require pretending that a tensor is a scalar.
 
 Reduction indices follow native accumulation rules. For example, integer sums
@@ -140,7 +140,7 @@ the presence of a gradient function, not whether saved intermediates remain usab
 `copyInto : Tensor σ → Tensor σ → IO (Tensor σ)` returns the updated destination.
 Always use its result: retained aliases keep their original values. Native code
 consumes the destination reference and reuses storage only after proving native
-ownership permits it; otherwise it copies. Inference `data.copySliceIO` follows
+ownership permits it; otherwise it copies. Inference `Data.copySliceIO` follows
 the same returned-value contract. Reuse currently covers ordinary uniquely owned
 CPU storage; accelerator, view, autograd, and externally backed storage take the
 copying path.

@@ -256,8 +256,7 @@ rejects non-real or nonfinite outputs and checks that exponentiating the result
 reconstructs the input with a dtype-scaled relative tolerance. Defective or
 numerically unstable inputs can return an error even when a real logarithm
 exists; this is a solver limitation, not a restriction to positive definite
-matrices. Because success depends on the values, there is no plain `matrixLog`;
-`matrixLog!` aborts on these failures.
+matrices. Because success depends on the values, there is no plain `matrixLog`.
 
 ## Device compatibility
 
@@ -304,8 +303,7 @@ CPU/MPS/CUDA indices, and CPU numerical execution.
 Static promotion, domain, and shape evidence is separate from backend kernel
 availability. `relu?`, `sumDim?`, and `meanAll?` check their supported
 domains and valid reduction axes. `maxAll` requires an ordered dtype and a
-nonempty shape; `maxAll!` skips both checks, so libtorch rejects a violation and
-the process aborts through Tyr's fatal error report. `cat?` and `catMany?` validate placement
+nonempty shape. `cat?` and `catMany?` validate placement
 and the returned shape. These APIs and the arithmetic/matrix `?` families return
 native operation failures through `Except String`. Their pure convenience
 wrappers call `nativeInvariantFailure` on error: the native boundary prints a
@@ -319,28 +317,24 @@ implementation correct.
 `argmax` also requires a valid, nonempty reduction axis; scalar input permits
 axis zero. `maxLast3d` requires a nonempty last axis, while `topKLast2d` requires
 `k ≤ cols` and permits `k = 0`. Concrete dimensions usually discharge these
-proofs automatically, as do positivity hypotheses in scope (`numel_pos`). For
-runtime dimensions or dynamic dtypes, the matching `!` variants skip these checks:
-libtorch rejects a violation and the process aborts through Tyr's fatal error report.
-Selected values retain the actual input dtype; indices have dtype Int64.
+proofs automatically, as do positivity hypotheses in scope (`numel_pos`).
+Selected values retain the actual input dtype; the positions they return are
+`Indices` bounded by the reduced axis.
+
+`Indices s n` is an Int64 tensor of shape `s` whose values are all below `n`.
+Bound-preserving operations build it; `Indices.ofArray?` and
+`Indices.ofTensor?` check values that enter from outside and return an
+out-of-range value as an error.
 
 `crossEntropy` and `crossEntropyNone` require `DType.RealFloating` for logits
-of shape `[N, C]` and Int64 targets of shape `[N]` on the same device.
-The first returns a scalar mean loss; the second returns one loss per row.
-The native call validates labels before loss dispatch: each label
-must be in `[0, C)` or equal the default ignored label `-100`.
-`crossEntropy!` and `crossEntropyNone!` skip the dtype requirement. The native
-call validates labels in every variant; an invalid label aborts the process with
-a diagnostic.
-`ChatSFT.maskedCrossEntropy?` returns mask and arithmetic errors through `Except`;
-invalid labels abort. Its mask must have a real numeric or Bool
-dtype; the pure wrapper requires that domain as type-level evidence.
+of shape `[N, C]` and take targets `Indices #[N] C` on the same device.
+The first returns a scalar mean loss and requires `0 < N`; the second returns
+one loss per row.
+`ChatSFT.maskedCrossEntropy` takes `Indices` targets and a mask with a real
+numeric or Bool dtype, required as type-level evidence.
 
-`indexSelect` selects vector entries by Int64 indices and preserves the data
-dtype and device. Index values are runtime data: the native call validates them
-before accelerator dispatch, and an out-of-range index aborts the process.
-`indexSelect?` returns that failure as an error instead; `TokenBytes` uses it
-so invalid token IDs are recoverable. `sumAll?` and `item?` retain reduction
+`indexSelect` selects the entries of a vector of length `n` at `Indices #[k] n`
+and preserves the data dtype and device. `sumAll?` and `item?` retain reduction
 and host-scalar conversion failures for recoverable callers.
 
 `conv1d`, `conv2dBias`, `conv1dGroups`, and `convTranspose1d` require a floating
@@ -348,8 +342,7 @@ or complex dtype shared by input, weight, and any bias on one device; convolutio
 does not promote its operands. Stride, dilation, kernel, padding, groups, and
 output padding are checked by `ConvValid`, `ConvGroups`, and `ConvTransposeValid`
 proofs. Literal parameters discharge them by `decide`; `conv_valid` and
-`conv_groups` also use hypotheses in scope and `omega`. The `!` variants skip
-these requirements and abort on a native error. `conv2dBias` takes
+`conv_groups` also use hypotheses in scope and `omega`. `conv2dBias` takes
 `(height, width)` pairs for stride, padding, and dilation.
 Outputs are checked against the computed spatial shape and the input dtype/device.
 
@@ -366,8 +359,7 @@ dropout. They require a real floating dtype, and the
 grouped variants take an `AttentionHeads` proof: the query heads equal the K/V
 heads or, with GQA enabled, are a whole multiple of them. Literal head counts
 discharge it, and a divisibility fact gives it through `AttentionHeads.ofDvd`.
-The `!` variants skip these requirements and abort on a native error. To train
-with dropout, bind the corresponding IO operation:
+To train with dropout, bind the corresponding IO operation:
 
 ```lean
 let output ← Tensor.attentionIO query key value dropout training isCausal
@@ -411,7 +403,7 @@ allocation/casting. Native
 metadata, allocation, and the C ABI remain trusted and covered by parity tests
 and the generated FFI header.
 Pure factory calls may share allocations; distinct storage requires an effectful
-allocation boundary such as `data.cloneInferenceIO`.
+allocation boundary such as `Data.cloneInferenceIO`.
 Model and example code should compose typed operations instead of rebuilding
 indexed tensors from their raw handles. Input adapters check the input's
 metadata explicitly and report a mismatch as a contextual `IO.userError` before

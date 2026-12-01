@@ -109,7 +109,7 @@ Concrete families (all in `Tyr.Lib.Optim.Manifolds`, one file each under `Tyr/Li
 | `Sphere n` | unit-norm `coords : Tensor { shape := #[n], dtype := .Float32, device := .CPU }` | geodesic `exp`; normalize for `retract` |
 | `Oblique m n` | unit-norm columns | column normalization |
 | `Positive m n` | elementwise-positive | second-order step `x + v + v²/(2x)`, then clamp; `sharp` scales by `x²` |
-| `SymmetricPositiveDefinite n` | SPD | log-Euclidean: `project(matrix_log X + v)` |
+| `SymmetricPositiveDefinite n` | SPD | log-Euclidean: `project(log + v)` on the logarithm the point carries |
 | `PSDFixedRank n k` | `Y Yᵀ` factor, `Y : Tensor { shape := #[n, k], dtype := .Float32, device := .CPU }` | addition in factor space |
 | `Elliptope n k` | row-wise unit norms | row normalization |
 | `FixedRankEmbedded m n k` | rank ≤ `k` | slice-based low-rank projection |
@@ -227,7 +227,7 @@ prediction, input factor/cotangent, per-layer diagnostics, and loss.
 `RiemannianTreeSGD` (`Tyr/Lib/Optim/RiemannianTreeSGD.lean`) lifts the same idea to arbitrary
 `[TensorStruct Params]` models. `TreeMetricFactor Params rank` stores `rank` parameter-tree
 rows (VJPs of output cotangents) with a size proof; the regularized metric system is solved
-by Woodbury (`TreeMetricFactor.solveWoodbury`) and applied with `Optim.apply_updates`.
+by Woodbury (`TreeMetricFactor.solveWoodbury?`) and applied with `Optim.apply_updates`.
 Entry points:
 
 ```lean
