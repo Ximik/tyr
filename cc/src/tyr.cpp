@@ -2797,13 +2797,13 @@ lean_object* lean_torch_max_dim_3d(
   return result;
 }
 
-// Boolean any (returns true if any element is true)
 uint8_t lean_torch_all_in_range(b_lean_obj_arg input, b_lean_obj_arg max_obj) {
   auto input_ = borrowTensor(input);
   const auto maxValue = tyr::natTo<int64_t>(max_obj, "max");
   return input_.numel() == 0 || (input_.ge(0) & input_.le(maxValue)).all().item<bool>();
 }
 
+// Boolean any (returns true if any element is true)
 uint8_t lean_torch_any(b_lean_obj_arg input) {
   auto input_ = borrowTensor(input);
   return input_.any().item<bool>();
