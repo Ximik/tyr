@@ -75,9 +75,11 @@ class LmTokens:
 @dataclass(frozen=True)
 class TensorsClose:
     """Each named tensor in both `tensors.safetensors` files has the same shape
-    and differs from the reference by at most its tolerance in `atol`."""
+    and differs from the reference by at most its tolerance in `atol`; on CPU,
+    by at most its tolerance in `cpu_atol` where that names it."""
 
     atol: dict[str, float]
+    cpu_atol: dict[str, float] | None = None
     name: str = "tensors"
 
     def __call__(self, case_dir: Path, device: str) -> dict:
@@ -85,6 +87,8 @@ class TensorsClose:
         _, tyr_tensors = probe.read(case_dir / "tyr")
         tensors = {}
         for name, atol in self.atol.items():
+            if device == "cpu" and self.cpu_atol is not None:
+                atol = self.cpu_atol.get(name, atol)
             ref, tyr = ref_tensors[name], tyr_tensors[name]
             if ref.shape != tyr.shape:
                 raise ValueError(f"{name}: reference {ref.shape}, tyr {tyr.shape}")
