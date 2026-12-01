@@ -276,6 +276,10 @@
         "tokenizer.json": "807c53a95141e77c14e45f68c51db3f84d2ea6b555a6ea832bc99c88dae6a279",
         "tokenizer_config.json": "faf352639727d5f21d017ed014b28f2951557da280819b681c404fdc131101ee"
       }
+    },
+    "nanochat-92d63d4": {
+      "archive": "https://codeload.github.com/karpathy/nanochat/tar.gz/92d63d4e8bb4df75c3b71618f31ddde2378b2bcd",
+      "sha256": "aa9955ca5ba3f64792494706f8888bb9d1e43a57bdda371435e58e02a85eb8c2"
     }
   }
 }
