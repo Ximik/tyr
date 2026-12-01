@@ -166,7 +166,8 @@ def maskedCrossEntropy {batch seq vocab : Nat} {d m result : DType} {dev : Devic
   let losses := Tensor.crossEntropyNone (logits.reshape #[batchSeq, vocab]) (targets.reshape #[batchSeq])
   let maskFlat := mask.reshape #[batchSeq]
   let maskedLosses : Tensor ⟨#[batchSeq], DType.promote d m, dev⟩ := Tensor.mul losses maskFlat
-  let numValid := Tensor.item (Tensor.sumAll (maskFlat.castDType .Float32))
+  have : DType.Ordered m.sumResult := ⟨by cases m <;> first | rfl | cases _maskDomain⟩
+  let numValid := Tensor.item (Tensor.sumAll maskFlat)
   Tensor.mulScalar (Tensor.sumAll maskedLosses) (1.0 / (numValid + 1e-8))
 
 /-! ## Training Functions -/
