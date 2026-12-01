@@ -85,13 +85,14 @@ private def inForeignType (env : Environment) (moduleIdx : ModuleIdx) (name : Na
 def misnamed (env : Environment) (modules : Array Name) : Array (Name × Name) := Id.run do
   let mut out := #[]
   for (name, _) in env.constants.map₁.toList do
-    if name.isInternalDetail then continue
+    let userName := (privateToUserName? name).getD name
+    if userName.isInternalDetail then continue
     let some idx := env.getModuleIdxFor? name | continue
     let module := env.header.moduleNames[idx.toNat]!
     if !modules.contains module then continue
     let some ns := namespaceOf? module | continue
-    if ns.isPrefixOf name || inForeignType env idx name then continue
-    out := out.push (name, module)
+    if ns.isPrefixOf userName || inForeignType env idx userName then continue
+    out := out.push (userName, module)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 
 /-- Constants of the modules in `modules` outside `Tyr.Core.FFI` whose name ends in `!`, with their module. -/
