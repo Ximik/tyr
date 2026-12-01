@@ -92,8 +92,8 @@ def map (f : (i : Nat) → α i → β i) {start count : Nat} (xs : IndexedList 
     IndexedList β start count :=
   Id.run (xs.mapM fun i x => pure (f i x))
 
-def zipWith (f : (i : Nat) → α i → α i → α i) {start count : Nat} :
-    IndexedList α start count → IndexedList α start count → IndexedList α start count
+def zipWith {γ : Nat → Type} (f : (i : Nat) → α i → β i → γ i) {start count : Nat} :
+    IndexedList α start count → IndexedList β start count → IndexedList γ start count
   | .nil, .nil => .nil
   | .cons x xs, .cons y ys => .cons (f _ x y) (zipWith f xs ys)
 
