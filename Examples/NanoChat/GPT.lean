@@ -432,4 +432,25 @@ def GPT.load (src : Source) (cfg : Config) (dtype : DType) (device : Device) :
     smear_lambda := ← loadAs src "smear_lambda" _ .Float32 device
     backout_lambda := ← loadAs src "backout_lambda" _ .Float32 device }
 
+private def selectTensors {α : Type} {b : Bool} (f : α → Array (String × RawTensor)) :
+    Select Unit α b → Array (String × RawTensor)
+  | .ofFalse () => #[]
+  | .ofTrue x => f x
+
+/-- Every tensor under its upstream `state_dict` name, in `state_dict` order. -/
+def GPT.namedTensors {cfg : Config} {dtype : DType} (m : GPT (device := device) cfg dtype) :
+    Array (String × RawTensor) :=
+  let blocks := m.layers.foldl (init := #[]) fun acc i l =>
+    let p := s!"transformer.h.{i}"
+    acc ++ #[(s!"{p}.attn.c_q.weight", l.block.attn.c_q.raw), (s!"{p}.attn.c_k.weight", l.block.attn.c_k.raw),
+      (s!"{p}.attn.c_v.weight", l.block.attn.c_v.raw), (s!"{p}.attn.c_proj.weight", l.block.attn.c_proj.raw)]
+      ++ selectTensors (fun g => #[(s!"{p}.attn.ve_gate.weight", g.raw)]) l.block.attn.ve_gate
+      ++ #[(s!"{p}.mlp.c_fc.weight", l.block.mlp.c_fc.raw), (s!"{p}.mlp.c_proj.weight", l.block.mlp.c_proj.raw)]
+  let valueEmbeds := m.layers.foldl (init := #[]) fun acc i l =>
+    acc ++ selectTensors (fun t => #[(s!"value_embeds.{i}.weight", t.raw)]) l.value_embed
+  #[("resid_lambdas", m.resid_lambdas.raw), ("x0_lambdas", m.x0_lambdas.raw),
+    ("smear_lambda", m.smear_lambda.raw), ("backout_lambda", m.backout_lambda.raw),
+    ("transformer.wte.weight", m.wte.raw)] ++ blocks
+    ++ #[("lm_head.weight", m.lm_head.raw), ("smear_gate.weight", m.smear_gate.raw)] ++ valueEmbeds
+
 end Examples.NanoChat.GPT
