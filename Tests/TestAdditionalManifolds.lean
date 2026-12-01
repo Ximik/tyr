@@ -6,6 +6,7 @@ import Tyr.Lib.Optim.Manifolds.PoincareBall
 import Tyr.Lib.Optim.Manifolds.PositiveDefinite
 import Tyr.Lib.Optim.Manifolds.PSD
 import Tyr.Lib.Optim.Manifolds.FixedRank
+import Tyr.Lib.Optim.Manifolds.Grassmann
 
 namespace Tests.AdditionalManifolds
 
@@ -217,8 +218,12 @@ def testIndexedSPDMatrixFunctions : IO Unit := do
   let roundtrip := Tensor.matrixExp (← IO.ofExcept (Tensor.matrixLog? x.matrix))
   LeanTest.assertTrue (Tensor.frobeniusNorm (Sub.sub roundtrip x.matrix) < 1e-10)
     "Real SPD logarithm/exponential should roundtrip"
-  LeanTest.assertTrue ((← IO.ofExcept (SymmetricPositiveDefinite.distance? x x)) < 1e-10)
-    "SPD self-distance must be approximately zero"
+  let diagonal (a b : Float) : Tensor ⟨#[2, 2], .Float64, .CPU⟩ :=
+    ((Tensor.fromFloatArray #[a, 0, 0, b]).reshape #[2, 2]).castDType .Float64
+  let distance ← IO.ofExcept (SymmetricPositiveDefinite.distance?
+    (SymmetricPositiveDefinite.project 2 (diagonal 1 2)) (SymmetricPositiveDefinite.project 2 (diagonal 3 5)))
+  LeanTest.assertTrue (Float.abs (distance - Float.sqrt 13) < 1e-8)
+    s!"exp(diag(1, 2)) and exp(diag(3, 5)) are ‖diag(2, 3)‖ apart, got {distance}"
   let tangent := SPDTangent.project x (Tensor.mulScalar identity 0.1)
   let y : SymmetricPositiveDefinite 2 .Float64 (.CPU) :=
     DifferentiableManifold.retract x tangent
@@ -226,6 +231,26 @@ def testIndexedSPDMatrixFunctions : IO Unit := do
   LeanTest.assertTrue
     (Tensor.frobeniusNorm (Sub.sub y.matrix (Tensor.transpose2d y.matrix)) < 1e-10)
     "SPD retraction must stay symmetric"
+  LeanTest.assertTrue
+    (Tensor.frobeniusNorm (Sub.sub y.matrix (Tensor.mulScalar x.matrix (Float.exp 0.1))) < 1e-10)
+    "Retracting along 0.1·I scales the point by e^0.1"
+  let z : SymmetricPositiveDefinite 2 .Float64 (.CPU) := DifferentiableManifold.retract y tangent
+  LeanTest.assertTrue
+    (Tensor.frobeniusNorm (Sub.sub z.matrix (Tensor.mulScalar x.matrix (Float.exp 0.2))) < 1e-10)
+    "A second retraction starts from the first one's result"
+
+@[test]
+def testGrassmannLogPrincipalAngle : IO Unit := do
+  let angle : Float := 0.5
+  let frame (values : Array Float) (h : values.size = 6 := by rfl) : Tensor ⟨#[3, 2], .Float64, .CPU⟩ :=
+    (Tensor.fromFloatArrayShaped values #[3, 2] h).castDType .Float64
+  let x : Grassmann 3 2 .Float64 .CPU := ⟨frame #[1, 0, 0, 1, 0, 0], by decide, by decide⟩
+  let y : Grassmann 3 2 .Float64 .CPU :=
+    ⟨frame #[1, 0, 0, Float.cos angle, 0, Float.sin angle], by decide, by decide⟩
+  let tangent ← IO.ofExcept (Grassmann.log? x y)
+  let error := Tensor.frobeniusNorm (Sub.sub tangent.vec (frame #[0, 0, 0, 0, 0, angle]))
+  LeanTest.assertTrue (error < 1e-6)
+    s!"The log of a plane rotated by {angle} about e₁ is {angle}·e₃ in the second column, error {error}"
 
 @[test]
 def testIndexedPSDFactorShapeAndUpdate : IO Unit := do
