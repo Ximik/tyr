@@ -337,7 +337,6 @@ def testQwen3TTSStreamingApi : IO Unit := do
   let opts : Qwen3TTSForConditionalGeneration.StreamingOptions cfg := {
     maxFrames := 4
     minNewTokens := 1
-    emitEosFrame := true
   }
   let out ← model.streamFromTalkerInputs talkerInputs opts none callbacks
   LeanTest.assertEqual out.lengths.size 1 "stream lengths should have one value for batch=1"

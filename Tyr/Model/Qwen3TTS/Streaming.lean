@@ -33,7 +33,6 @@ structure StreamingOptions (cfg : Qwen3TTSConfig) (dtype : RealFloatingDType := 
   subtalkerTopPsByGroup : Option (Array Float) := none
   decodeChunkSize : Nat := 1
   decodeLeftContext : Nat := 25
-  emitEosFrame : Bool := false
 
 /-- Streaming callbacks for generated codec rows and decoded audio chunks. -/
 structure StreamingCallbacks where
@@ -78,8 +77,7 @@ def streamFromTalkerInputs {seq : Nat}
   let onFrame : Nat → Indices #[1, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device → IO Unit := fun step frame => do
     let rowVals := (← frame.toFinArray).map (·.val.toUInt64)
     let firstTok := rowVals.getD 0 cfg.talkerConfig.codecEosTokenId.toUInt64
-    let keepRow := opts.emitEosFrame || firstTok != cfg.talkerConfig.codecEosTokenId.toUInt64
-    if keepRow then
+    if firstTok != cfg.talkerConfig.codecEosTokenId.toUInt64 then
       codeRowsRef.modify (fun rows => rows.push rowVals)
       callbacks.onCodeFrame step rowVals
       match speechDecoder?, decodeStateRef? with
