@@ -16,6 +16,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.Typed.Neural
 import Tyr.Lib.Distributed
 import Tyr.Lib.Optim.PolarExpress
+import Tyr.Core.TensorStruct.Indexed
 
 namespace Tyr.Optim.NorMuon
 
@@ -354,5 +355,83 @@ def getMomentum (step totalSteps : Nat) (baseMomentum : Float := 0.95)
     minMomentum + progress * (baseMomentum - minMomentum)
   else
     baseMomentum
+
+/-! ## nanochat's Muon
+
+The Muon step of nanochat's `MuonAdamW` for one Float32 matrix: Nesterov
+momentum, `PolarExpress.orthogonalize`, Muon+ renormalization to the norm
+`sqrt (min m n)`, variance reduction by a factored second moment, and
+cautious weight decay. -/
+
+structure Muon where
+  lr : Float
+  momentum : Float
+  beta2 : Float
+  weightDecay : Float
+  nsSteps : Nat := 5
+  deriving Repr
+
+/-- The second moment of an `m × n` matrix: one value per row when `n ≤ m`,
+one per column otherwise. -/
+abbrev SecondMoment (m n : Nat) (dev : Device) :=
+  Select (Tensor ⟨#[1, n], .Float32, dev⟩) (Tensor ⟨#[m, 1], .Float32, dev⟩) (decide (n ≤ m))
+
+structure MatrixState (m n : Nat) (dev : Device) where
+  momentum : Tensor ⟨#[m, n], .Float32, dev⟩
+  second : SecondMoment m n dev
+  deriving TensorStruct
+
+def MatrixState.init {m n : Nat} {dev : Device} (p : Tensor ⟨#[m, n], .Float32, dev⟩) : MatrixState m n dev :=
+  { momentum := Tensor.zerosLike p
+    second := Id.run <| Select.build (decide (n ≤ m))
+      (pure (Tensor.zeros #[1, n] (device := dev))) (pure (Tensor.zeros #[m, 1] (device := dev))) }
+
+/-- Rescale `g` by the step size from the updated second moment, keeping the
+norm the old second moment estimate gives `g`. `vMean` holds `g²` averaged
+over `size` entries. -/
+private def varianceScale {m n : Nat} {s : Shape} {dev : Device}
+    (g : Tensor ⟨#[m, n], .Float32, dev⟩) (vMean second : Tensor ⟨s, .Float32, dev⟩)
+    (size : Nat) (beta2 : Float) (h : Shape.BroadcastToCompatible s #[m, n])
+    (h1 : Shape.BroadcastToCompatible #[] s := by broadcast_shape) :
+    Tensor ⟨#[m, n], .Float32, dev⟩ × Tensor ⟨s, .Float32, dev⟩ :=
+  let vNorm := Tensor.sqrt (Tensor.mulScalar (Tensor.sumAll vMean) size.toFloat)
+  let second := Tensor.lerp second vMean (1.0 - beta2)
+  let stepSize := Tensor.rsqrt (Tensor.clampMin second 1e-10)
+  let vNormNew := Tensor.sqrt (Tensor.sumAll (Tensor.mulScalar vMean size.toFloat * (stepSize * stepSize)))
+  let ratio : Tensor ⟨#[], .Float32, dev⟩ := Tensor.div vNorm (Tensor.clampMin vNormNew 1e-10)
+  let finalScale := stepSize * ratio.broadcastTo s h1
+  (g * finalScale.broadcastTo #[m, n] h, second)
+
+/-- `varianceScale` over rows (`.ofTrue`) or columns (`.ofFalse`). -/
+private def reduceVariance {m n : Nat} {dev : Device} {b : Bool} (g : Tensor ⟨#[m, n], .Float32, dev⟩) :
+    Select (Tensor ⟨#[1, n], .Float32, dev⟩) (Tensor ⟨#[m, 1], .Float32, dev⟩) b → Float →
+    Tensor ⟨#[m, n], .Float32, dev⟩ × Select (Tensor ⟨#[1, n], .Float32, dev⟩) (Tensor ⟨#[m, 1], .Float32, dev⟩) b
+  | .ofTrue second, beta2 =>
+    let vMean : Tensor ⟨#[m, 1], .Float32, dev⟩ := Tensor.meanDim (g * g) 1 true
+    let (g, second) := varianceScale g vMean second n beta2 (by broadcast_shape)
+    (g, .ofTrue second)
+  | .ofFalse second, beta2 =>
+    let vMean : Tensor ⟨#[1, n], .Float32, dev⟩ := Tensor.meanDim (g * g) 0 true
+    let (g, second) := varianceScale g vMean second m beta2 (by broadcast_shape)
+    (g, .ofFalse second)
+
+/-- One step on `p` from gradient `g`; `bfloat16` runs the orthogonalization in
+BFloat16. The learning rate is scaled by `sqrt (max 1 (m / n))`. -/
+def matrixStep {m n : Nat} {dev : Device} (h : Muon) (bfloat16 : Bool)
+    (p g : Tensor ⟨#[m, n], .Float32, dev⟩) (state : MatrixState m n dev) :
+    Tensor ⟨#[m, n], .Float32, dev⟩ × MatrixState m n dev :=
+  let momentum := Tensor.lerp state.momentum g (1.0 - h.momentum)
+  let g := Tensor.lerp g momentum h.momentum
+  let g := if bfloat16 then PolarExpress.orthogonalize (x := .BFloat16) g h.nsSteps
+    else PolarExpress.orthogonalize (x := .Float32) g h.nsSteps
+  let current := Tensor.clampMin (Tensor.matrixNorm g) 1e-6
+  let target := Tensor.full #[1, 1] (Float.sqrt (min m n).toFloat) (device := dev)
+  let rescale : Tensor ⟨#[1, 1], .Float32, dev⟩ := Tensor.div target current
+  let g := g * rescale.broadcastTo #[m, n]
+  let (g, second) := reduceVariance g state.second h.beta2
+  let lr := h.lr * Float.sqrt (max 1.0 (m.toFloat / n.toFloat))
+  let mask := Tensor.ge (g * p) (Tensor.zerosLike p)
+  let decay := Tensor.whereSelect mask (Tensor.mulScalar p (lr * h.weightDecay)) (Tensor.zerosLike p)
+  (p - (Tensor.mulScalar g lr + decay), { momentum, second })
 
 end Tyr.Optim.NorMuon
