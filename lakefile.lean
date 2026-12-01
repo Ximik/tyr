@@ -403,6 +403,10 @@ lean_exe ParityQwen3TTSTalker where
   root := `Examples.Parity.Qwen3TTSTalker
   supportInterpreter := true
 
+lean_exe ParityQwen3TTSStream where
+  root := `Examples.Parity.Qwen3TTSStream
+  supportInterpreter := true
+
 lean_exe ParityKittenTTS where
   root := `Examples.Parity.KittenTTS
   supportInterpreter := true
