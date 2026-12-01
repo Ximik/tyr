@@ -340,7 +340,9 @@ def testQwen3TTSStreamingApi : IO Unit := do
   }
   let out ← model.streamFromTalkerInputs talkerInputs opts none callbacks
   LeanTest.assertEqual out.lengths.size 1 "stream lengths should have one value for batch=1"
-  LeanTest.assertTrue (out.codeRows.size <= opts.maxFrames) "streamed rows should not exceed maxFrames"
+  LeanTest.assertEqual (some out.codeRows.size) out.lengths[0]? "the stream keeps the frames before EOS"
+  LeanTest.assertTrue (out.codeRows.all fun row => row[0]? != some cfg.talkerConfig.codecEosTokenId.toUInt64)
+    "no kept row starts with EOS"
   let callbacksSeen ← callbacksSeenRef.get
   LeanTest.assertEqual callbacksSeen out.codeRows.size "callback should fire once per emitted stream row"
 
