@@ -10,6 +10,7 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 /-- Symmetric positive definite manifold SPD(n). -/
 structure SymmetricPositiveDefinite (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   matrix : Tensor ⟨#[n, n], dtype, device⟩
   /-- A symmetric matrix whose exponential is `matrix`. -/
   log : Tensor ⟨#[n, n], dtype, device⟩
