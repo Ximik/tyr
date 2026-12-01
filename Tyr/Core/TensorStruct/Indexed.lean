@@ -103,6 +103,20 @@ def foldlM {m : Type → Type} [Monad m] {γ : Type} (f : γ → (i : Nat) → �
   | .nil => pure init
   | .cons head tail => do foldlM f (← f init _ head) tail
 
+private def foldlMInAux {m : Type → Type} [Monad m] {γ : Type} {lo hi : Nat}
+    (f : γ → (i : Nat) → lo ≤ i ∧ i < hi → α i → m γ) (init : γ) :
+    {start count : Nat} → lo ≤ start → start + count ≤ hi → IndexedList α start count → m γ
+  | _, _, _, _, .nil => pure init
+  | _, _, hlo, hhi, .cons head tail => do
+    foldlMInAux f (← f init _ ⟨hlo, by omega⟩ head) (by omega) (by omega) tail
+
+/-- Fold in order; `f` receives each element's position `i` with
+`start ≤ i < start + count`. -/
+def foldlMIn {m : Type → Type} [Monad m] {γ : Type} {start count : Nat}
+    (f : γ → (i : Nat) → start ≤ i ∧ i < start + count → α i → m γ) (init : γ)
+    (xs : IndexedList α start count) : m γ :=
+  foldlMInAux f init (Nat.le_refl _) (Nat.le_refl _) xs
+
 def foldl {γ : Type} (f : γ → (i : Nat) → α i → γ) (init : γ) {start count : Nat}
     (xs : IndexedList α start count) : γ :=
   Id.run (xs.foldlM (fun acc i x => pure (f acc i x)) init)
