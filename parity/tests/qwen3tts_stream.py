@@ -19,7 +19,7 @@ TEST = Test(
     env="qwen-tts",
 )
 
-CHECKS = [IntsEqual(keys=("codes",)), TensorsClose(atol={"wave": 4e-3}, cpu_atol={"wave": 1e-5})]
+CHECKS = [IntsEqual(keys=("codes",)), TensorsClose(atol={"wave": 1e-3}, cpu_atol={"wave": 5e-6})]
 
 
 def reference(case, weights, device, dtype, out):
