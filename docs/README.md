@@ -55,7 +55,7 @@ Two kinds of documentation exist:
   AdamW, Muon variants, Riemannian optimizers, schedulers, and the manifold
   library.
 - [Distributed & orchestration](distributed.md) — process groups, sharding,
-  the pipeline runner, run ledgers, ChatSFT, and GRPO.
+  the pipeline runner, run ledgers, and policy-gradient RL.
 
 ### Models
 
