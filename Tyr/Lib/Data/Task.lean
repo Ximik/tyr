@@ -147,4 +147,41 @@ def renderForCompletion (tok : ChatTokens) (encode : String → Array UInt32) (c
     { c with exchanges := c.exchanges.pop, next := some last.user, nonempty := .inr rfl }
   (render tok encode prompt).ids.push tok.assistantStart
 
+/-! ## Packing -/
+
+/-- A row of rendered conversations, padded at the end, and how many of its
+tokens precede the padding. -/
+structure PaddedRow where
+  ids : Array UInt32
+  mask : Array Bool
+  content : Nat
+
+/-- Fill a row of `capacity` tokens from `buffer`, which `fetch` tops up to
+`size` conversations before each choice: the longest conversation that fits
+in what is left (the first of equal ones), until none does; then the rest of
+the row is `pad` tokens, untrained. The row, the buffer and the number of
+conversations taken. -/
+def packRow (capacity size : Nat) (pad : UInt32) (fetch : IO Rendered) (buffer : Array Rendered) :
+    IO (PaddedRow × Array Rendered × Nat) := do
+  let mut buffer := buffer
+  let mut ids : Array UInt32 := #[]
+  let mut mask : Array Bool := #[]
+  let mut taken := 0
+  while ids.size < capacity do
+    while buffer.size < size do buffer := buffer.push (← fetch)
+    let remaining := capacity - ids.size
+    let fits (i : Fin buffer.size) := 0 < buffer[i].ids.size && buffer[i].ids.size ≤ remaining
+    let best := (Array.finRange buffer.size).foldl (init := (none : Option (Fin buffer.size))) fun best i =>
+      if fits i && best.all (buffer[·].ids.size < buffer[i].ids.size) then some i else best
+    match best with
+    | some i =>
+      ids := ids ++ buffer[i].ids
+      mask := mask ++ buffer[i].mask
+      buffer := buffer.eraseIdx i
+      taken := taken + 1
+    | none =>
+      return ({ ids := ids ++ Array.replicate remaining pad, mask := mask ++ Array.replicate remaining false
+                content := ids.size }, buffer, taken)
+  return ({ ids, mask, content := capacity }, buffer, taken)
+
 end Tyr.Data.Task
