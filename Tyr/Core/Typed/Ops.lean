@@ -117,6 +117,11 @@ def rowNorms {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m], d.realResult, dev⟩ :=
   Tensor.ofRaw! (RawTensor.rowNorms! t.raw)
 
+/-- Frobenius norm, kept as a `[1, 1]` tensor of the real dtype. -/
+def matrixNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
+    (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[1, 1], d.realResult, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.matrixNorm! t.raw)
+
 def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩)
     (_rows : 0 < m := by first | exact of_decide_eq_true rfl | omega | exact Nat.pos_of_ne_zero (NeZero.ne _)) : Float :=
@@ -275,6 +280,11 @@ instance {s : Shape} {l r result : DType} {dev : Device}
     HDiv (Tensor ⟨s, l, dev⟩) (Tensor ⟨s, r, dev⟩)
       (Tensor ⟨s, result.atLeastFloat, dev⟩) := ⟨div⟩
 
+/-- `a + weight * (b - a)`, as `torch.lerp`. -/
+def lerp {s : Shape} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
+    (a b : Tensor ⟨s, d, dev⟩) (weight : Float) : Tensor ⟨s, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.lerp! a.raw b.raw weight)
+
 /-- Generic homogeneous arithmetic must also carry promotion evidence. -/
 instance {σ : StaticSpec} [DType.Promotes σ.dtype σ.dtype σ.dtype] : Add (Tensor σ) :=
   ⟨add⟩
@@ -325,6 +335,12 @@ def clampFloat {σ : StaticSpec} {result : DType}
     [DType.ScalarPromotes σ.dtype .Float32 result] [DType.Ordered σ.dtype]
     (t : Tensor σ) (lo hi : Float) : Tensor (σ.withDType result) :=
   Tensor.ofRaw! (RawTensor.clampFloat t.raw lo hi)
+
+/-- `max t lo` elementwise. -/
+def clampMin {σ : StaticSpec} {result : DType}
+    [DType.ScalarPromotes σ.dtype .Float32 result] [DType.Ordered σ.dtype]
+    (t : Tensor σ) (lo : Float) : Tensor (σ.withDType result) :=
+  Tensor.ofRaw! (RawTensor.clampFloat t.raw lo (1.0 / 0.0))
 
 /-! ## Elementwise unary -/
 
