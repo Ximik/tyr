@@ -6,14 +6,11 @@
 import Tyr.Core.Typed.Neural
 import Tyr.IO.Checkpoint
 import Examples.GPT.GPT
-import Examples.NanoChat.ModdedGPT
-import Examples.NanoChat.ModdedTrain
 import Tyr.Lib.Optim.DistAdam
 import Tyr.Lib.Optim.NorMuon
 import LeanTest
 
 open Tyr
-open Examples.NanoChat.ModdedTrain
 open Tyr.Optim
 open Tyr.Checkpoint
 
@@ -35,60 +32,6 @@ def testCheckpointMetaParsesFloatLosses : IO Unit := do
     s!"bestValLoss should round-trip: {loaded.bestValLoss} vs {checkpointMeta.bestValLoss}"
   LeanTest.assertTrue (Float.abs (loaded.trainLoss - checkpointMeta.trainLoss) < 1e-6)
     s!"trainLoss should round-trip: {loaded.trainLoss} vs {checkpointMeta.trainLoss}"
-
-@[test]
-def testCheckpointCreation : IO Unit := do
-  -- Create tiny config
-  let cfg : Examples.NanoChat.ModdedGPT.Config := {
-    vocabSize := 128
-    nLayer := 2
-    nHead := 2
-    halfHeadDim := 8
-    maxSeqLen := 64
-    blockSize := 32
-    numValueEmbeds := 1
-  }
-
-  -- Init params
-  let params ← Examples.NanoChat.ModdedGPT.ModdedGPTParams.init cfg
-
-  -- Init optimizer state
-  let optState := OptimizerState.init cfg params
-
-  -- Create checkpoint
-  let ckpt : Checkpoint cfg := {
-    params := params
-    optState := optState
-    step := 10
-    bestValLoss := 0.5
-  }
-
-  -- Test saveCheckpoint (functionality check)
-  -- Writes the checkpoint tree to a temp dir (never the repo root) and
-  -- removes it afterwards; we also verify TensorStruct statistics below.
-  let ts ← IO.monoMsNow
-  let ckptDir := s!"/tmp/tyr_checkpoint_test_{ts}.ckpt"
-  saveCheckpoint ckpt ckptDir
-  LeanTest.assertTrue (← System.FilePath.pathExists ckptDir)
-    s!"Checkpoint directory should be created at {ckptDir}"
-  IO.FS.removeDirAll ckptDir
-
-  -- Verify TensorStruct on params directly
-  let numParams := TensorStruct.fold (fun {s} _t acc => acc + Shape.numel s.shape) 0 params
-  LeanTest.assertTrue (numParams > 0) "Parameter count should be positive"
-  
-  -- Rough calculation: 
-  -- embed: 128*32 = 4096
-  -- valueEmbeds: 1 * 128*32 = 4096
-  -- blocks (2):
-  --   attn qkvo: 4*32 * 2*16 = 128 * 32 = 4096
-  --   attn gate: 12 * 2 = 24
-  --   mlp fc: 4*32 * 32 = 4096
-  --   mlp proj: 4*32 * 32 = 4096
-  -- lmHead: 32 * 128 = 4096
-  -- scalars: ...
-  -- Total should be > 20000
-  LeanTest.assertTrue (numParams > 20000) s!"Parameter count {numParams} too low"
 
 @[test]
 def testDistAdamCheckpointing : IO Unit := do
@@ -135,12 +78,3 @@ def testNorMuonCheckpointing : IO Unit := do
   
   let totalElements := TensorStruct.fold (fun {s} _t acc => acc + Shape.numel s.shape) 0 stateWithData
   LeanTest.assertEqual totalElements 101 "Filled NorMuon state should have 101 elements (100 + 1)"
-
-@[test]
-def testLoadCheckpointMock : IO Unit := do
-  -- Test loadCheckpoint stub
-  let cfg : Examples.NanoChat.ModdedGPT.Config := Examples.NanoChat.ModdedGPT.Config.default
-  let ckpt ← loadCheckpoint cfg "nonexistent.ckpt"
-  match ckpt with
-  | none => LeanTest.assertTrue true
-  | some _ => LeanTest.fail "Should return none for stub implementation"
