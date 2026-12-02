@@ -62,9 +62,9 @@ def BpbSums.add {vocab n : Nat} {device : Device} (s : BpbSums device) (tb : Tok
   { nats := s.nats + Tensor.sumAll (loss * counted.castDType .Float32)
     bytes := s.bytes + Tensor.sumAll numBytes }
 
-/-- `nats / (ln 2 * bytes)`, infinite when no byte was counted. -/
-def BpbSums.bpb {device : Device} (s : BpbSums device) : Float :=
+/-- `nats / (ln 2 * bytes)`; `none` when no byte was counted. -/
+def BpbSums.bpb? {device : Device} (s : BpbSums device) : Option Float :=
   let bytes := Tensor.itemInt s.bytes
-  if bytes == 0 then 1.0 / 0.0 else Tensor.item s.nats / (Float.log 2.0 * bytes.toFloat)
+  if bytes == 0 then none else some (Tensor.item s.nats / (Float.log 2.0 * bytes.toFloat))
 
 end Tyr.Tokenizer

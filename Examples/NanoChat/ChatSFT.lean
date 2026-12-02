@@ -313,6 +313,7 @@ where
         let some valid := batch.valid | throw <| IO.userError "an SFT batch has a training mask"
         let loss := GPT.maskedLoss logits batch.targets valid
         trainLoss := Tensor.item loss
+        if !trainLoss.isFinite then throw <| IO.userError s!"step {step}: the training loss is {trainLoss}"
         Tensor.backwardLoss (Tensor.divScalar loss gradAccum.toFloat)
         let (nb, nl) ← loader.next trainData hTrain chat encode cfg.vocabSize world B T
         batch := nb

@@ -2,7 +2,8 @@
   Examples/NanoChat/Bpb.lean
 
   `evaluate_bpb` (`nanochat/loss_eval.py`): the bits per byte of the model's
-  targets over `steps` batches, summed over all ranks.
+  targets over `steps` batches, summed over all ranks; an error when they
+  count no byte.
 -/
 import Examples.NanoChat.GPT
 import Tyr.Lib.Tokenizer.TokenBytes
@@ -32,6 +33,8 @@ def evaluate {cfg : Config} {dtype : DType} [Compute dtype] {batch seq : Nat}
       (b.valid.map (·.reshape #[batch * seq]))
   if ← Distributed.isInitialized then
     sums := { nats := ← Distributed.allReduce sums.nats .sum, bytes := ← Distributed.allReduce sums.bytes .sum }
-  pure sums.bpb
+  match sums.bpb? with
+  | some bpb => pure bpb
+  | none => throw <| IO.userError s!"bits per byte: {steps} batches counted no byte"
 
 end Examples.NanoChat.Bpb
