@@ -80,15 +80,15 @@ def Meta.ofJson? (j : Json) : Except String Meta := do
               totalTrainingTime := ← loop.getObjValAs? Float "total_training_time" } }
 
 /-- Rank 0 writes the model and the metadata; every rank writes its optimizer state. -/
-def save {cfg : GPT.Config} {dtype : DType} {device : Device} (dir : System.FilePath) (rank : Nat)
-    (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg dtype) (m : Meta) :
+def save {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : Device} (dir : System.FilePath)
+    (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg sh dtype) (m : Meta) :
     IO Unit := do
   IO.FS.createDirAll dir
-  if rank == 0 then
+  if sh.rank == 0 then
     RawTensor.saveSafeTensors (modelPath dir m.step).toString
       (model.namedTensors.map fun (n, t) => (n, RawTensor.toDevice t .CPU))
     IO.FS.writeFile (metaPath dir m.step) m.toJson.pretty
-  Checkpoint.saveParams state (optimDir dir m.step rank).toString "optim"
+  Checkpoint.saveParams state (optimDir dir m.step sh.rank).toString "optim"
 
 def loadMeta (dir : System.FilePath) (step : Nat) : IO Meta := do
   IO.ofExcept (Meta.ofJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile (metaPath dir step)))))
@@ -97,10 +97,11 @@ def loadModel (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : D
     IO (GPT.GPT (device := device) cfg dtype) := do
   GPT.GPT.load (← SafeTensors.Source.open (modelPath dir step).toString) cfg dtype device
 
-/-- The optimizer state of `rank`, shaped like `template`, with every AdamW step count `steps`. -/
-def loadOptim {cfg : GPT.Config} {dtype : DType} {device : Device} (dir : System.FilePath) (step rank : Nat)
-    (template : Optim.State (device := device) cfg dtype) (steps : Nat) : IO (Optim.State (device := device) cfg dtype) := do
-  let state ← Checkpoint.loadParams template (optimDir dir step rank).toString "optim" (asParameters := false)
+/-- This rank's optimizer state, shaped like `template`, with every AdamW step count `steps`. -/
+def loadOptim {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : Device} (dir : System.FilePath)
+    (step : Nat) (template : Optim.State (device := device) cfg sh dtype) (steps : Nat) :
+    IO (Optim.State (device := device) cfg sh dtype) := do
+  let state ← Checkpoint.loadParams template (optimDir dir step sh.rank).toString "optim" (asParameters := false)
   pure (state.withAdamSteps steps)
 
 /-- The largest step with a model file in `dir`. -/
