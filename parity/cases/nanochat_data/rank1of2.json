@@ -1,0 +1,15 @@
+{
+ "split": "train",
+ "files": 3,
+ "row_groups_per_file": 5,
+ "docs_per_row_group": 70,
+ "seed": 1,
+ "vocab_size": 512,
+ "B": 2,
+ "T": 48,
+ "batches": 60,
+ "rank": 1,
+ "world": 2,
+ "resume_at": 40,
+ "resume_batches": 6
+}
