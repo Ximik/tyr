@@ -115,14 +115,14 @@ def Sharding.slice {cfg : GPT.Config} {c : Nat} {d : DType} (sh : Sharding cfg)
 /-! ## Optimizer state, shaped like `GPT` -/
 
 /-- The Muon state of a matrix, on the rank that owns it. -/
-abbrev Owned (m n : Nat) (owned : Bool) := Select Unit (NorMuon.MatrixState m n device) owned
+abbrev Owned (m n : Nat) (owned : Bool) := When (NorMuon.MatrixState m n device) owned
 
 structure AttentionState (cfg : GPT.Config) (sh : Sharding cfg) (i : Nat) where
   c_q : Owned (device := device) cfg.modelDim cfg.modelDim (sh.owns i .cq)
   c_k : Owned (device := device) cfg.kvDim cfg.modelDim (sh.owns i .ck)
   c_v : Owned (device := device) cfg.kvDim cfg.modelDim (sh.owns i .cv)
   c_proj : Owned (device := device) cfg.modelDim cfg.modelDim (sh.owns i .cproj)
-  ve_gate : Select Unit (Owned (device := device) cfg.nKvHead 12 (sh.owns i .veGate)) (cfg.hasVe i)
+  ve_gate : When (Owned (device := device) cfg.nKvHead 12 (sh.owns i .veGate)) (cfg.hasVe i)
   deriving TensorStruct
 
 structure MLPState (cfg : GPT.Config) (sh : Sharding cfg) (i : Nat) where
@@ -140,7 +140,7 @@ abbrev Adam (s : Shape) (dtype : DType) := DistAdam.ParamState ⟨s, dtype, devi
 
 structure LayerState (cfg : GPT.Config) (sh : Sharding cfg) (dtype : DType) (i : Nat) where
   block : BlockState (device := device) cfg sh i
-  value_embed : Select Unit (Adam (device := device) #[sh.vocabRows, cfg.kvDim] dtype) (cfg.hasVe i)
+  value_embed : When (Adam (device := device) #[sh.vocabRows, cfg.kvDim] dtype) (cfg.hasVe i)
   deriving TensorStruct
 
 structure State (cfg : GPT.Config) (sh : Sharding cfg) (dtype : DType) where
@@ -154,22 +154,18 @@ structure State (cfg : GPT.Config) (sh : Sharding cfg) (dtype : DType) where
   backout_lambda : Adam (device := device) #[1] .Float32
   deriving TensorStruct
 
-private def selectMap {α β : Type} {b : Bool} (f : α → β) : Select Unit α b → Select Unit β b
-  | .ofFalse () => .ofFalse ()
-  | .ofTrue x => .ofTrue (f x)
-
 private def owned {m n : Nat} (b : Bool) (p : Tensor ⟨#[m, n], .Float32, device⟩) : Owned (device := device) m n b :=
-  Id.run (Select.build b (pure ()) (pure (NorMuon.MatrixState.init p)))
+  Id.run (When.build b (pure (NorMuon.MatrixState.init p)))
 
 def State.init {cfg : GPT.Config} {dtype : DType} (sh : Sharding cfg) (m : GPT (device := device) cfg dtype) :
     State (device := device) cfg sh dtype :=
   let block {i : Nat} (b : Block (device := device) cfg i) : BlockState (device := device) cfg sh i :=
     { attn := { c_q := owned _ b.attn.c_q, c_k := owned _ b.attn.c_k, c_v := owned _ b.attn.c_v,
-                c_proj := owned _ b.attn.c_proj, ve_gate := selectMap (owned _) b.attn.ve_gate }
+                c_proj := owned _ b.attn.c_proj, ve_gate := b.attn.ve_gate.map (owned _) }
       mlp := { c_fc := owned _ b.mlp.c_fc, c_proj := owned _ b.mlp.c_proj } }
   { wte := DistAdam.initParamState (sh.slice m.wte)
     layers := m.layers.map fun _ l =>
-      { block := block l.block, value_embed := selectMap (fun t => DistAdam.initParamState (sh.slice t)) l.value_embed }
+      { block := block l.block, value_embed := l.value_embed.map fun t => DistAdam.initParamState (sh.slice t) }
     lm_head := DistAdam.initParamState (sh.slice m.lm_head)
     resid_lambdas := DistAdam.initParamState m.resid_lambdas
     x0_lambdas := DistAdam.initParamState m.x0_lambdas
@@ -183,7 +179,7 @@ def State.withAdamSteps {cfg : GPT.Config} {sh : Sharding cfg} {dtype : DType}
   let set {σ : StaticSpec} (a : DistAdam.ParamState σ) : DistAdam.ParamState σ := { a with step := steps }
   { s with
     wte := set s.wte
-    layers := s.layers.map fun _ l => { l with value_embed := selectMap set l.value_embed }
+    layers := s.layers.map fun _ l => { l with value_embed := l.value_embed.map set }
     lm_head := set s.lm_head, resid_lambdas := set s.resid_lambdas, x0_lambdas := set s.x0_lambdas
     smear_gate := set s.smear_gate, smear_lambda := set s.smear_lambda, backout_lambda := set s.backout_lambda }
 
@@ -240,10 +236,11 @@ private def wholeStep {cfg : GPT.Config} {s : Shape} {d : DType} (sh : Sharding 
   pure (DistAdam.update h 1.0 1.0 p g st)
 
 private def ownedStep {m n : Nat} {b : Bool} (h : NorMuon.Muon) (bfloat16 : Bool)
-    (p g : Tensor ⟨#[m, n], .Float32, device⟩) :
-    Owned (device := device) m n b → Tensor ⟨#[m, n], .Float32, device⟩ × Owned (device := device) m n b
-  | .ofTrue st => let (p', st') := NorMuon.matrixStep h bfloat16 p g st; (p', .ofTrue st')
-  | .ofFalse () => (Tensor.detach p, .ofFalse ())
+    (p g : Tensor ⟨#[m, n], .Float32, device⟩) (s : Owned (device := device) m n b) :
+    Tensor ⟨#[m, n], .Float32, device⟩ × Owned (device := device) m n b :=
+  match b, s with
+  | true, .some st => let (p', st') := NorMuon.matrixStep h bfloat16 p g st; (p', .some st')
+  | false, .none => (Tensor.detach p, .none)
 
 /-- One Muon step of a matrix: its owner updates it from the averaged gradient
 and sends it to the other ranks. -/
@@ -256,10 +253,10 @@ private def matrixStep {cfg : GPT.Config} {m n : Nat} {b : Bool} (sh : Sharding 
   let p' ← if distributed then Distributed.broadcast p' owner else pure p'
   pure (p', s')
 
-private def selectStepM {α σ : Type} {b : Bool} (f : α → α → σ → IO (α × σ)) :
-    Select Unit α b → Select Unit α b → Select Unit σ b → IO (Select Unit α b × Select Unit σ b)
-  | .ofFalse (), .ofFalse (), .ofFalse () => pure (.ofFalse (), .ofFalse ())
-  | .ofTrue p, .ofTrue g, .ofTrue s => do let (p, s) ← f p g s; pure (.ofTrue p, .ofTrue s)
+private def selectStepM {α σ : Type} {b : Bool} (f : α → α → σ → IO (α × σ))
+    (p g : When α b) (s : When σ b) : IO (When α b × When σ b) := do
+  let next ← ((p.zipWith Prod.mk g).zipWith Prod.mk s).mapM fun ((p, g), s) => f p g s
+  pure (next.map (·.1), next.map (·.2))
 
 def Block.step {cfg : GPT.Config} {i : Nat} (sh : Sharding cfg) (h : NorMuon.Muon) (bfloat16 : Bool)
     (p g : Block (device := device) cfg i) (s : BlockState (device := device) cfg sh i) :
