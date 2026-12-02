@@ -58,7 +58,6 @@ import Tyr.Lib.Train.GRPO
 import Tyr.Core.Typed.GatedDelta
 import Tyr.Lib.Attention
 import Tyr.Lib.RoPE
-import Tyr.Lib.Inference.KVCache
 import Tyr.Lib.Inference.StreamingConsensus
 
 -- Audio and text

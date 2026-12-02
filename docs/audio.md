@@ -43,32 +43,12 @@ frontend.
 
 ### Inference: a preallocated, shape-indexed KV cache
 
-`Tyr/Lib/Inference/KVCache.lean` provides a key/value cache for transformer decode
-loops. Each layer owns preallocated K and V buffers of shape
-`[batch, numKvHeads, maxSeqLen, headDim]`; a decode step writes the new token's
-K/V at position `cache.currentLen` (in place, via
-`torch.data.sliceScatterInplace`), slices the
-layer to the valid prefix, and runs attention through
-`Tensor.attentionGQAQKV` (libtorch scaled-dot-product attention).
-
-One namespace quirk: the module is named `Tyr.Lib.Inference.KVCache` but declares
-`namespace Tyr.Inference.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`), a
-leftover from its NanoChat origin. Call sites write
-`Tyr.Inference.Generator.KVCache.Cache`, or `open Tyr.Inference.Generator` and use
-`KVCache.Cache`.
-
-**Position bookkeeping is the caller's job.** `Cache.attendLayer` appends and
-attends but does *not* advance the sequence position. Call
-`cache.incrementSeqLens` exactly once per generated token, after every layer of
-that step has been processed. `Cache.currentLen` reads `seqLens[0]` and assumes
-uniform lengths across the batch.
-
-Both cache structures have `TensorStruct` instances
-(`Tyr/Lib/Inference/KVCache.lean`), so generic traversals (`map`, `mapM`,
-`zipWith`, `fold`) preserve each leaf specification. Device conversion requires
-a destination type and `TensorTreeCast` instance; dtype conversion uses the
-checked cast APIs. See
-[TensorStruct](core/tensorstruct.md).
+`Tyr.Attention.GroupedQueryAttention.KVCache` (`Tyr/Lib/Attention.lean`) is one
+layer's key/value cache for decode loops:
+`KVCache batch numKvHeads headDim cap len dtype` holds K and V buffers of shape
+`[batch, numKvHeads, cap, headDim]` whose first `len` positions are filled. The
+position is in the type: `appendIO` of `t` positions needs `len + t ≤ cap` and
+returns the cache at `len + t`, and `lastKV n` needs `n ≤ len`.
 
 ## Key APIs
 
@@ -116,37 +96,17 @@ tone — do not mix it with synchronous `beep` in the same run unless you know
 the async tone has finished (hazard documented at
 `Tyr/Core/FFI/AppleAudioOutput.lean`).
 
-### `Tyr.Inference.Generator.KVCache` (`Tyr/Lib/Inference/KVCache.lean`)
-
-`LayerCache batch maxSeqLen numKvHeads headDim dtype device` stores indexed key
-and value tensors of shape `#[batch, numKvHeads, maxSeqLen, headDim]`.
-`Cache` adds a layer count, an array of layer caches, sequence lengths, and capacity.
-The default dtype is BFloat16. The device parameter is concrete; `Cache.init`
-defaults to CPU and indexes its result by the requested device.
+### `Tyr.Attention.GroupedQueryAttention.KVCache` (`Tyr/Lib/Attention.lean`)
 
 | Operation | Behavior |
 | --- | --- |
-| `Cache.init` | Allocates independent BF16 buffers in `IO`, on the requested device |
-| `Cache.attendLayer` | Appends one token and returns the updated cache and indexed attention output in `IO` |
-| `Cache.appendLayer` | Appends without attending, in `IO` |
-| `Cache.incrementSeqLens` | Validates and advances positions in `IO`; call once per token after all layers |
-| `Cache.currentLen` | Inspect the current position |
-| `LayerCache.append` | Writes a token through the explicit inference copy boundary |
-| `LayerCache.attentionView` | Returns indexed K/V views with runtime-dependent `validLen`, in `IO` |
+| `KVCache.allocIO` | Allocates independent K and V buffers of capacity `cap` on a device, in `IO` |
+| `KVCache.appendIO` | Writes `t` positions of K and V at `len` and returns the cache at `len + t` |
+| `KVCache.lastKV` | The K and V of the last `n` filled positions |
+| `KVCache.expandBatchIO` | A cache of `n` rows, each a copy of a one-row cache |
 
-The cache's runtime device must match Q/K/V. Although the structure can represent
-other dtype policies, the convenience initializer creates BF16 buffers. Appends
-use the returned tensors from `copySliceIO`; an earlier cache or attention view
-keeps its original values. Thread the returned cache into the next decode step.
-Uniquely owned eligible CPU buffers can be reused; accelerator updates currently
-copy. `Cache.init` allocates independent K/V storage for every layer.
-Invalid capacity, position, and layer accesses produce IO errors.
-
-The CPU/GPU parity harness compares cached decoding with full-sequence attention.
-Model families may use their own cache implementations; this shared cache does
-not automatically replace them.
-
-## Usage examples
+Appends use the tensors `copySliceIO` returns; an earlier cache or `lastKV` view
+keeps its values. Thread the returned cache into the next decode step.
 
 ### Recording with voice-activity detection
 
@@ -196,30 +156,23 @@ both the success and `catch` branches — see
 
 ### Cached decode step
 
-One indexed BF16 decode step with GQA:
+One decode step of a layer with GQA, attending to every filled position:
 
 ```lean
-import Tyr.Lib.Inference.KVCache
-open Tyr Tyr.Inference.Generator
+import Tyr.Lib.Attention
+open Tyr Tyr.Attention.GroupedQueryAttention
 
-def decodeStep {batch maxLen kvHeads : UInt64}
-    (cache : KVCache.Cache 1 batch maxLen kvHeads 128)
+def decodeStep {batch cap len kvHeads : Nat}
+    (cache : KVCache (device := .CPU) batch kvHeads 128 cap len .BFloat16) (h : len < cap)
     (q : Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU })
-    (k v : Tensor { shape := #[batch, kvHeads, 1, 128], dtype := .BFloat16, device := .CPU }) :
-    IO (KVCache.Cache 1 batch maxLen kvHeads 128 ×
+    (k v : Tensor { shape := #[batch, kvHeads, 1, 128], dtype := .BFloat16, device := .CPU })
+    (heads : Tensor.AttentionHeads 32 kvHeads true) :
+    IO (KVCache (device := .CPU) batch kvHeads 128 cap (len + 1) .BFloat16 ×
       Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU }) := do
-  let (cache', out) ← cache.attendLayer (numQHeads := 32) 0 q k v (enableGqa := true)
-  let cache' ← cache'.incrementSeqLens
-  pure (cache', out)
-
--- let device ← Device.cuda 0
--- let cache ← KVCache.Cache.init 1 batch maxLen kvHeads 128 (device := device)
+  let cache ← cache.appendIO k v h
+  let (keys, values) := cache.lastKV (len + 1) (Nat.le_refl _)
+  pure (cache, Tensor.attentionGQAQKV q keys values false true heads)
 ```
-
-The harness checks this token-by-token path against a single dense
-`Tensor.attentionGQAQKV` over the full sequence and expects agreement
-within BF16 tolerance — the canonical way to catch off-by-one append positions
-and stale slice bounds when wiring a cache into a new model.
 
 ## Related guides
 
