@@ -40,38 +40,38 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     LeanTest.assertEqual encoded.runtimeShape #[1, 3, 8]
     LeanTest.assertEqual encoded.actualSpec.dtype (if bf16 then .BFloat16 else .Float32)
     let expected ← model.decode tokens encoded
-    let cross ← model.precomputeCrossCaches encoded
-    let initial := model.initLayerKVCaches (batch := 1) 4 .CPU
+    let cross := model.precomputeCrossCaches encoded
+    let initial ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype) 1 4 .CPU (by decide)
     let step : {n : Nat} → WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) (dtype := dtype) cfg 1 4 n →
         n < 4 → IO (WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) (dtype := dtype) cfg 1 4 (n + 1)) :=
       fun {n} caches hn => do
         let tok := tokens.slice 1 n 1 (_bounds := by simp; omega)
-        let (actual, next) ← model.decodeStepWithCache (encSeq := 3) tok cross caches hn (by decide)
+        let (actual, next) := model.decodeWithCache (encSeq := 3) tok cross caches hn (by decide)
         close actual ((expected.slice 1 n 1 (_bounds := by simp; omega)).reshape #[1, 16]) (if bf16 then 0.08 else 1e-4)
         LeanTest.assertEqual actual.actualSpec.dtype expected.actualSpec.dtype
         pure next
     let _ ← step (← step (← step (← step initial (by decide)) (by decide)) (by decide)) (by decide)
-    let some untouched := initial.layers[0]? | throw (IO.userError "missing initial cache")
+    let untouched := initial.get 0 (by decide)
     let stored ← untouched.kStore.toFloatArray
     LeanTest.assertTrue (stored.all (· == 0)) "incremental updates must preserve the input cache snapshot"
-    let (again, _) ← model.decodeStepWithCache (encSeq := 3) (tokens.slice 1 0 1) cross initial (by decide) (by decide)
+    let (again, _) := model.decodeWithCache (encSeq := 3) (tokens.slice 1 0 1) cross initial (by decide) (by decide)
     close again ((expected.slice 1 0 1).reshape #[1, 16]) (if bf16 then 0.08 else 1e-4)
 
 set_option linter.unusedVariables false in
 example (model : WhisperForConditionalGeneration (device := .CPU) cfg)
     (tok : Indices #[1, 1] cfg.vocabSize .CPU)
-    (cross : Array (WhisperForConditionalGeneration.LayerCrossCache (device := .CPU) cfg 1 3))
+    (cross : WhisperForConditionalGeneration.CrossCaches (device := .CPU) cfg 1 3)
     (fresh : WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 0)
     (full : WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 2) : True := by
   -- A step on a fresh cache writes slot 0; no position can be skipped.
-  have : IO (_ × WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 1) :=
-    model.decodeStepWithCache tok cross fresh (by decide) (by decide)
+  have : _ × WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 1 :=
+    model.decodeWithCache tok cross fresh (by decide) (by decide)
   fail_if_success
-    have : IO (_ × WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 2) :=
-      model.decodeStepWithCache tok cross fresh (by decide) (by decide)
+    have : _ × WhisperForConditionalGeneration.SelfKVCaches (device := .CPU) cfg 1 2 2 :=
+      model.decodeWithCache tok cross fresh (by decide) (by decide)
   -- A full cache has no slot left.
   fail_if_success
-    have := model.decodeStepWithCache tok cross full (by decide) (by decide)
+    have := model.decodeWithCache tok cross full (by decide) (by decide)
   trivial
 
 @[test] def testWhisperConfigRejectsZeroTargetPositions : IO Unit := IO.FS.withTempDir fun dir => do
@@ -104,12 +104,6 @@ example : True := by
     have : WhisperDecodeOptions := { topK := 0 }
   fail_if_success
     have : WhisperDecodeOptions := { maxNewTokens := some 0 }
-  trivial
-
-set_option linter.unusedVariables false in
-example : True := by
-  fail_if_success
-    have := WhisperAttention.initKVCache (batch := 1) (nHeads := 1) (headDim := 4) 0
   trivial
 
 @[test] def testWhisperLengthAndHeadValidation : IO Unit := do

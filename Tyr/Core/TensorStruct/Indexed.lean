@@ -134,6 +134,18 @@ def ofFnM {m : Type → Type} [Monad m] (f : (i : Nat) → m (α i)) :
     let head ← f start
     pure (.cons head (← ofFnM f (start + 1) count))
 
+private def ofFnInAux {lo hi : Nat} (f : (i : Nat) → lo ≤ i ∧ i < hi → α i) :
+    (start count : Nat) → lo ≤ start → start + count ≤ hi → IndexedList α start count
+  | _, 0, _, _ => .nil
+  | start, count + 1, hlo, hhi =>
+    .cons (f start ⟨hlo, by omega⟩) (ofFnInAux f (start + 1) count (by omega) (by omega))
+
+/-- `f start, f (start + 1), …`, where `f` receives each position `i` with
+`start ≤ i < start + count`. -/
+def ofFnIn {start count : Nat} (f : (i : Nat) → start ≤ i ∧ i < start + count → α i) :
+    IndexedList α start count :=
+  ofFnInAux f start count (Nat.le_refl _) (Nat.le_refl _)
+
 def mapM {m : Type → Type} [Monad m] (f : (i : Nat) → α i → m (β i)) {start count : Nat} :
     IndexedList α start count → m (IndexedList β start count)
   | .nil => pure .nil
