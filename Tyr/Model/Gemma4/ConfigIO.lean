@@ -98,7 +98,7 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
     else
       throw s!"Invalid Gemma4 config: layer_types needs one entry per layer ({numLayers}), ending in full_attention"
   let shared ← fieldD? textCfg "num_kv_shared_layers" d.num_kv_shared_layers
-  let ⟨hSharing⟩ ← if h : kvSharingValid layerTypes numLayers shared = true then pure (PLift.up h) else
+  let ⟨hSharing⟩ ← if h : kvSharingValid layerTypes numLayers shared then pure (PLift.up h) else
     throw s!"Invalid Gemma4 config: num_kv_shared_layers={shared} needs fewer shared than total layers ({numLayers}) and an earlier source layer of each shared kind"
   let enableMoe ← fieldD? textCfg "enable_moe_block" d.enable_moe_block
   -- `null` leaves a MoE size unset, as the reference does without a MoE block;

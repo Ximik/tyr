@@ -73,22 +73,26 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[test] def testGemma4SharedCacheAndPerLayerInputs : IO Unit := do
   let m := textModel cfg
-  LeanTest.assertEqual ((Config.sharedSourceLayer? cfg 2).map (·.val)) (some 1)
-  LeanTest.assertEqual ((Config.sharedSourceLayer? cfg 3).map (·.val)) (some 0)
+  LeanTest.assertEqual (cfg.sharedSource 2 (by decide) (by decide)).val 1
+  LeanTest.assertEqual (cfg.sharedSource 3 (by decide) (by decide)).val 0
   let expected := m.model.forward cfg ids
   let perLayer := m.model.computePerLayerInputs cfg ids (m.embedTokens cfg ids)
   LeanTest.assertTrue perLayer.isSome
   let (sc, ss) := Tensor.rotaryFreqs 7 cfg.half_head_dim cfg.sliding_rope_theta
   let (fc, fs) := Tensor.rotaryFreqs 7 (Config.fullHalfHeadDim cfg) cfg.full_rope_theta
-  let cache := m.model.initCache cfg 7 .CPU
-  let (prefill, initial) := m.model.forwardWithCache cfg (ids.slice 1 0 3) cache (by decide) sc ss fc fs
-  close prefill (expected.slice 1 0 3)
-  let step : {n : Nat} → Gemma4Cache (device := .CPU) cfg 1 7 n → n < 7 → IO (Gemma4Cache (device := .CPU) cfg 1 7 (n + 1)) :=
-    fun {n} cache hn => do
-      let (out, next) := m.model.forwardStep cfg (ids.slice 1 n 1 (_bounds := by simp; omega)) cache hn sc ss fc fs
-      close out (expected.slice 1 n 1 (_bounds := by simp; omega))
-      pure next
-  let _ ← step (← step (← step (← step initial (by decide)) (by decide)) (by decide)) (by decide)
+  let block {len : Nat} (n : Nat) (caches : Gemma4Cache (device := .CPU) cfg 1 7 len) (fits : len + n ≤ 7) :
+      IO (Gemma4Cache (device := .CPU) cfg 1 7 (len + n)) := do
+    let part := ids.slice 1 len n (_bounds := by simp; omega)
+    let (out, next) := m.model.forwardCached cfg (m.embedTokens cfg part)
+      (m.model.computePerLayerInputs cfg part (m.embedTokens cfg part)) caches fits sc ss fc fs
+    close out (expected.slice 1 len n (_bounds := by simp; omega))
+    pure next
+  -- The sliding window is 3: the second block and the steps after it wrap the ring.
+  let caches ← Gemma4Model.allocCacheIO (dtype := .Float32) cfg 1 7 .CPU (by decide)
+  let caches ← block 3 caches (by decide)
+  let caches ← block 2 caches (by decide)
+  let caches ← block 1 caches (by decide)
+  let _ ← block 1 caches (by decide)
 
 @[test] def testGemma4GenerationDTypesAndStreaming : IO Unit := do
   for bf16 in #[false, true] do
@@ -124,7 +128,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
   let perLayer := m.model.computePerLayerInputs cfg (← IO.ofExcept (Indices.ofTensor? empty _)) embeds
   let noMask : Tensor { shape := #[1, 0, 0], dtype := .Int64, device := .CPU } := Tensor.fullInt #[1, 0, 0] 0
   LeanTest.assertEqual
-    (m.forwardEmbedsWithPerLayerInputsBidirectionalVision cfg (← IO.ofExcept (Indices.ofTensor? empty _)) embeds perLayer noMask noMask).runtimeShape
+    (m.forwardEmbedsWithPerLayerInputsBidirectionalVision cfg embeds perLayer noMask noMask).runtimeShape
     #[1, 0, cfg.vocab_size]
 
 @[noinline, nospecialize]

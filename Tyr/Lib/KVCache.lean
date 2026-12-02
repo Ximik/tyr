@@ -88,10 +88,39 @@ private def blockMask (batch len n : Nat) (device : Device) :
     Tensor.fromInt64ArrayShaped edges #[n, width] (by simp [edges])
   ((mask.reshape #[1, n, width]).broadcastTo #[batch, n, width]).to device
 
-/-- Attention of a block of `n` queries at positions `[len, len + n)` over the
-cached positions and the block itself, each query attending the positions up
-to its own; the block's keys and values are written into the cache at
-`[len, len + n)`. -/
+/-- Attention of a block's `n` queries, at `heads` query heads, over a fixed
+set of keys and values. -/
+abbrev Attend (batch heads headDim n : Nat) (dtype : DType) :=
+  Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } →
+    Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype }
+
+/-- The attention of a block at positions `[len, len + n)` over the cached
+positions and the block itself, each query attending the positions up to its
+own; the block's keys and values are written into the cache at `[len, len + n)`. -/
+def attendWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+    (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
+    (hkv : kvHeads ∣ heads)
+    (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
+    (fits : len + n ≤ cap) :
+    Attend (device := device) batch heads headDim n dtype ×
+    KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
+  let ⟨kStore, vStore, capPos⟩ := cache
+  let kStore := Tensor.sliceScatter kStore 2 len k (by simp) (by simpa using fits)
+  let vStore := Tensor.sliceScatter vStore 2 len v (by simp) (by simpa using fits)
+  let attend : Attend (device := device) batch heads headDim n dtype :=
+    if len = 0 then
+      fun q => Tensor.attentionGQA q k v true true (_heads := .ofDvd hkv)
+    else
+      let keys := kStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
+      let values := vStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
+      if n = 1 then
+        fun q => Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv)
+      else
+        let mask := blockMask batch len n device
+        fun q => Tensor.attentionGQAMaskQKV q keys values mask true (_heads := .ofDvd hkv)
+  (attend, ⟨kStore, vStore, capPos⟩)
+
+/-- `attendWith` applied to the block's queries `q`. -/
 def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
@@ -100,21 +129,23 @@ def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dty
     (fits : len + n ≤ cap) :
     Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } ×
     KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
+  let (attend, cache) := cache.attendWith hkv k v fits
+  (attend q, cache)
+
+/-- `attendWith` for a first block whose query `i` attends key `j` exactly when
+`mask[b, i, j]` is nonzero. -/
+def attendMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype]
+    (cache : KVCache (device := device) batch kvHeads headDim cap 0 dtype)
+    (hkv : kvHeads ∣ heads)
+    (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
+    (mask : Tensor { device := device, shape := #[batch, n, n], dtype := dm })
+    (fits : n ≤ cap) :
+    Attend (device := device) batch heads headDim n dtype ×
+    KVCache (device := device) batch kvHeads headDim cap (0 + n) dtype :=
   let ⟨kStore, vStore, capPos⟩ := cache
-  let kStore := Tensor.sliceScatter kStore 2 len k (by simp) (by simpa using fits)
-  let vStore := Tensor.sliceScatter vStore 2 len v (by simp) (by simpa using fits)
-  let out :=
-    if len = 0 then
-      Tensor.attentionGQA q k v true true (_heads := .ofDvd hkv)
-    else
-      let keys := kStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
-      let values := vStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
-      if n = 1 then
-        Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv)
-      else
-        Tensor.attentionGQAMaskQKV q keys values (blockMask batch len n device) true
-          (_heads := .ofDvd hkv)
-  (out, ⟨kStore, vStore, capPos⟩)
+  let kStore := Tensor.sliceScatter kStore 2 0 k (by simp) (by simpa using fits)
+  let vStore := Tensor.sliceScatter vStore 2 0 v (by simp) (by simpa using fits)
+  (fun q => Tensor.attentionGQAMaskQKV q k v mask true (_heads := .ofDvd hkv), ⟨kStore, vStore, capPos⟩)
 
 /-- `cache` with positions `[len, len + n)` written to slot `p % cap` each; of a
 block longer than the ring only its last `cap` positions remain. -/
@@ -166,9 +197,34 @@ private def windowMask (batch cap len n : Nat) (device : Device) :
     Tensor.fromInt64ArrayShaped edges #[n, width] (by simp [edges])
   ((mask.reshape #[1, n, width]).broadcastTo #[batch, n, width]).to device
 
-/-- Attention of a block of `n` queries at positions `[len, len + n)` over a
-ring of `cap` slots and the block itself, query `q` attending the positions in
-`(q - cap, q]`; the block's keys and values are then written into the ring. -/
+/-- The attention of a block at positions `[len, len + n)` over a ring of `cap`
+slots and the block itself, query `q` attending the positions in `(q - cap, q]`;
+the block's keys and values are then written into the ring. -/
+def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+    (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
+    (hkv : kvHeads ∣ heads)
+    (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype }) :
+    Attend (device := device) batch heads headDim n dtype ×
+    KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
+  have capPos := cache.cap_pos
+  if len = 0 then
+    (fun q => Tensor.attentionWindow q k v true true cap (_heads := .ofDvd hkv), writeRing cache k v)
+  else if n = 1 then
+    let cache := writeRing cache k v
+    let valid := min (len + n) cap
+    let keys := cache.kStore.slice 2 0 valid (by simp) (by simp; omega)
+    let values := cache.vStore.slice 2 0 valid (by simp) (by simp; omega)
+    (fun q => Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv), cache)
+  else
+    let cached := min len cap
+    let keys := (Tensor.cat (cache.kStore.slice 2 0 cached (by simp) (by simp; omega)) k 2).reshape
+      #[batch, kvHeads, cached + n, headDim]
+    let values := (Tensor.cat (cache.vStore.slice 2 0 cached (by simp) (by simp; omega)) v 2).reshape
+      #[batch, kvHeads, cached + n, headDim]
+    let mask := windowMask batch cap len n device
+    (fun q => Tensor.attentionGQAMaskQKV q keys values mask true (_heads := .ofDvd hkv), writeRing cache k v)
+
+/-- `attendWindowWith` applied to the block's queries `q`. -/
 def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
@@ -176,25 +232,19 @@ def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloati
     (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype }) :
     Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } ×
     KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
-  have capPos := cache.cap_pos
-  if len = 0 then
-    let out := Tensor.attentionWindow q k v true true cap (_heads := .ofDvd hkv)
-    (out, writeRing cache k v)
-  else if n = 1 then
-    let cache := writeRing cache k v
-    let valid := min (len + n) cap
-    let keys := cache.kStore.slice 2 0 valid (by simp) (by simp; omega)
-    let values := cache.vStore.slice 2 0 valid (by simp) (by simp; omega)
-    (Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv), cache)
-  else
-    let cached := min len cap
-    let keys := (Tensor.cat (cache.kStore.slice 2 0 cached (by simp) (by simp; omega)) k 2).reshape
-      #[batch, kvHeads, cached + n, headDim]
-    let values := (Tensor.cat (cache.vStore.slice 2 0 cached (by simp) (by simp; omega)) v 2).reshape
-      #[batch, kvHeads, cached + n, headDim]
-    let out := Tensor.attentionGQAMaskQKV q keys values (windowMask batch cap len n device) true
-      (_heads := .ofDvd hkv)
-    (out, writeRing cache k v)
+  let (attend, cache) := cache.attendWindowWith hkv k v
+  (attend q, cache)
+
+/-- `attendWindowWith` for a first block whose query `i` attends key `j` exactly
+when `mask[b, i, j]` is nonzero. -/
+def attendWindowMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype]
+    (cache : KVCache (device := device) batch kvHeads headDim cap 0 dtype)
+    (hkv : kvHeads ∣ heads)
+    (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
+    (mask : Tensor { device := device, shape := #[batch, n, n], dtype := dm }) :
+    Attend (device := device) batch heads headDim n dtype ×
+    KVCache (device := device) batch kvHeads headDim cap (0 + n) dtype :=
+  (fun q => Tensor.attentionGQAMaskQKV q k v mask true (_heads := .ofDvd hkv), writeRing cache k v)
 
 end KVCache
 
