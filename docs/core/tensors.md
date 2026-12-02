@@ -141,9 +141,9 @@ the presence of a gradient function, not whether saved intermediates remain usab
 Always use its result: retained aliases keep their original values. Native code
 consumes the destination reference and reuses storage only after proving native
 ownership permits it; otherwise it copies. Inference `Data.copySliceIO` follows
-the same returned-value contract. Reuse currently covers ordinary uniquely owned
-CPU storage; accelerator, view, autograd, and externally backed storage take the
-copying path.
+the same returned-value contract. Reuse covers uniquely owned CPU and CUDA
+storage from LibTorch's allocator; other devices, views, autograd, and
+externally backed storage take the copying path.
 
 ```lean
 import Tyr.Core.Typed

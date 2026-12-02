@@ -254,9 +254,31 @@ int main() {
     expectError(lean_torch_dist_wait(id));
     clearFakeState();
   });
+  // The backend here retains nothing, so any extra reference is tyr's own.
+  test("async collective tensors held until wait or teardown", [] {
+    Counts counts;
+    g_process_group = c10::make_intrusive<FakeBackend>(counts); g_initialized = true;
+    Object out(unitGiveTensor(torch::ones({2})), lean_dec);
+    Object in(unitGiveTensor(torch::ones({2})), lean_dec);
+    auto refs = [](const Object& value) {
+      return static_cast<torch::Tensor*>(lean_get_external_data(value.get()))->use_count();
+    };
+    const auto reduced = uintResult(lean_torch_dist_all_reduce(out.get(), 0, 1));
+    require(refs(out) == 2, "async all-reduce released its tensor");
+    expectSuccess(lean_torch_dist_wait(reduced));
+    require(refs(out) == 1, "wait retained the all-reduce tensor");
+    const auto scattered = uintResult(lean_torch_dist_reduce_scatter_tensor(out.get(), in.get(), 0, 1));
+    uintResult(lean_torch_dist_all_gather_into_tensor(out.get(), in.get(), 1));
+    require(refs(out) == 3 && refs(in) == 3, "async reduce-scatter or all-gather released a tensor");
+    expectSuccess(lean_torch_dist_wait(scattered));
+    require(refs(out) == 2 && refs(in) == 2, "wait retained reduce-scatter tensors");
+    expectSuccess(lean_torch_dist_destroy_process_group());
+    require(refs(out) == 1 && refs(in) == 1, "teardown retained all-gather tensors");
+    require(counts.waits == 3, "teardown did not wait");
+  });
   test("false async wait returns error and releases once", [] {
     Counts counts;
-    g_pending_work[40] = c10::make_intrusive<FakeWork>(counts, 0, 0, true, false);
+    g_pending_work[40] = {c10::make_intrusive<FakeWork>(counts, 0, 0, true, false), {}};
     expectError(lean_torch_dist_wait(40));
     require(g_pending_work.empty() && counts.waits == 1 && counts.destroyed == 1,
       "aborted wait did not release work once");
@@ -273,8 +295,8 @@ int main() {
   test("false teardown wait still drains all and resets", [] {
     Counts counts;
     g_process_group = c10::make_intrusive<FakeBackend>(counts); g_initialized = true;
-    g_pending_work[1] = c10::make_intrusive<FakeWork>(counts, 0, 0, true, false);
-    g_pending_work[2] = c10::make_intrusive<FakeWork>(counts);
+    g_pending_work[1] = {c10::make_intrusive<FakeWork>(counts, 0, 0, true, false), {}};
+    g_pending_work[2] = {c10::make_intrusive<FakeWork>(counts), {}};
     expectError(lean_torch_dist_destroy_process_group());
     require(counts.waits == 2 && counts.destroyed == 2, "aborted teardown skipped other work");
     require(!g_initialized && !g_process_group && g_pending_work.empty(), "aborted teardown retained state");
@@ -282,14 +304,14 @@ int main() {
   for (int error : {1, 2}) {
     test(error == 1 ? "standard wait exception contained and erased" : "unknown wait exception contained and erased", [=] {
       Counts counts;
-      g_pending_work[41] = c10::make_intrusive<FakeWork>(counts, error);
+      g_pending_work[41] = {c10::make_intrusive<FakeWork>(counts, error), {}};
       expectError(lean_torch_dist_wait(41));
       require(g_pending_work.empty() && counts.waits == 1 && counts.destroyed == 1, "failed wait leaked work");
       clearFakeState();
     });
     test(error == 1 ? "standard poll exception contained" : "unknown poll exception contained", [=] {
       Counts counts;
-      g_pending_work[42] = c10::make_intrusive<FakeWork>(counts, 0, error);
+      g_pending_work[42] = {c10::make_intrusive<FakeWork>(counts, 0, error), {}};
       expectError(lean_torch_dist_is_completed(42));
       require(g_pending_work.size() == 1, "failed poll lost retry/drain handle");
       expectSuccess(lean_torch_dist_destroy_process_group());
@@ -301,9 +323,9 @@ int main() {
       g_process_group = c10::make_intrusive<FakeBackend>(counts); g_initialized = true;
       auto store = c10::make_intrusive<c10d::HashStore>(); g_store = store;
       g_rank = 2; g_world_size = 3;
-      g_pending_work[1] = c10::make_intrusive<FakeWork>(counts, error);
-      g_pending_work[2] = c10::make_intrusive<FakeWork>(counts);
-      g_pending_work[3] = c10::make_intrusive<FakeWork>(counts, error);
+      g_pending_work[1] = {c10::make_intrusive<FakeWork>(counts, error), {}};
+      g_pending_work[2] = {c10::make_intrusive<FakeWork>(counts), {}};
+      g_pending_work[3] = {c10::make_intrusive<FakeWork>(counts, error), {}};
       expectError(lean_torch_dist_destroy_process_group());
       require(counts.waits == 3 && counts.destroyed == 3, "teardown stopped after failure");
       require(!g_initialized && !g_process_group && !g_store && g_pending_work.empty(), "teardown retained state");
@@ -315,7 +337,7 @@ int main() {
   test("idle teardown releases residual store and work", [] {
     Counts counts;
     auto store = c10::make_intrusive<c10d::HashStore>(); g_store = store;
-    g_pending_work[7] = c10::make_intrusive<FakeWork>(counts);
+    g_pending_work[7] = {c10::make_intrusive<FakeWork>(counts), {}};
     require(!g_initialized, "fixture should be idle");
     expectSuccess(lean_torch_dist_destroy_process_group());
     require(!g_store && store.use_count() == 1 && g_pending_work.empty(), "residual resources retained");
@@ -324,7 +346,7 @@ int main() {
   test("poll is observational and successful poll then wait consumes once", [] {
     Counts counts;
     auto work = c10::make_intrusive<FakeWork>(counts, 0, 0, false);
-    g_pending_work[9] = work;
+    g_pending_work[9] = {work, {}};
     Object pending(lean_torch_dist_is_completed(9), lean_dec);
     require(lean_io_result_is_ok(pending.get()) &&
       lean_unbox(lean_io_result_get_value(pending.get())) == 0, "pending Bool carrier");
@@ -340,7 +362,7 @@ int main() {
   });
   test("completed failed work reports error and remains drainable", [] {
     Counts counts;
-    g_pending_work[10] = c10::make_intrusive<FakeWork>(counts, 1, 0, true, true, false);
+    g_pending_work[10] = {c10::make_intrusive<FakeWork>(counts, 1, 0, true, true, false), {}};
     expectError(lean_torch_dist_is_completed(10));
     require(g_pending_work.size() == 1, "failed poll consumed the wait handle");
     expectError(lean_torch_dist_wait(10));
@@ -352,7 +374,7 @@ int main() {
   });
   test("completed failure without exception reports error and remains drainable", [] {
     Counts counts;
-    g_pending_work[11] = c10::make_intrusive<FakeWork>(counts, 0, 0, true, false, false, false);
+    g_pending_work[11] = {c10::make_intrusive<FakeWork>(counts, 0, 0, true, false, false, false), {}};
     expectError(lean_torch_dist_is_completed(11));
     require(g_pending_work.size() == 1, "failed poll without exception consumed the handle");
     expectError(lean_torch_dist_wait(11));

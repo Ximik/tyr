@@ -47,7 +47,10 @@ Collectives preserve input values and return independent results. Private native
 collectives write only into fresh effectfully allocated buffers. `ReduceOp` is
 `sum | avg | product | min | max`. An asynchronous reduction returns an awaiting
 action; execute that action once to wait and obtain the completed tensor. A tensor
-whose storage is still being written is never exposed to the caller.
+whose storage is still being written is never exposed to the caller. Native code
+also holds the tensors of every pending operation until it is waited on, so an
+in-place value update copies them instead of writing into them
+([FFI and build](ffi-and-build.md#consuming-tensor-updates)).
 
 ```lean
 def allReduce {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum) : IO (Tensor σ)
