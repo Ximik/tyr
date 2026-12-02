@@ -206,22 +206,17 @@ def train (o : Options) (data : System.FilePath → IO (Dataset Tasks.Example ×
   let tok ← Tokenizer.load (base / "tokenizer" / "tokenizer.tiktoken")
   let (trainData, valData) ← data base
   match o.dtype with
-  | .Float32 =>
-    run (dtype := .Float32) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
-      (some ⟨inferInstance⟩)
+  | .Float32 => run (dtype := .Float32) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
   | .BFloat16 =>
-    if device == .CPU then
-      run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world .CPU base tok trainData valData print0 report
-        (some ⟨inferInstance⟩)
-    else if o.chatcoreEvery.isSome then
-      throw <| IO.userError "ChatCORE generates with a KV cache, which allocates bfloat16 on the CPU only"
-    else run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report none
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (ckpt : Checkpoint.Meta) (dir : System.FilePath)
-      (modelStep rank : Nat) (world : PosNat) (device : Device) (base : System.FilePath) (tok : BPETokenizer)
-      (trainData valData : Dataset Tasks.Example) (print0 : String → IO Unit) (report : Event → IO Unit)
-      (constants : Option (PLift (DType.ConstantSupported dtype device))) : IO Unit := do
+      (modelStep rank : Nat) (world : PosNat) (device : Device) [DType.ConstantSupported dtype device]
+      (base : System.FilePath) (tok : BPETokenizer) (trainData valData : Dataset Tasks.Example)
+      (print0 : String → IO Unit) (report : Event → IO Unit) : IO Unit := do
     let cfg := ckpt.modelConfig
     let inherit {α : Type} (name : String) (given : Option α) (pretrained : Option α) (fallback : α) [ToString α] :
         IO α := do
@@ -292,7 +287,6 @@ where
         valBpb := some bpb
       if let some every := o.chatcoreEvery then
         if lastStep || (step > 0 && step % every.val == 0) then
-          let some ⟨_⟩ := constants | throw <| IO.userError "ChatCORE needs constants of the compute dtype"
           let mut accuracies : List (String × Float) := []
           for (name, _) in ChatEval.tasks do
             let data ← ChatEval.load base name

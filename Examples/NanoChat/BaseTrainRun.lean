@@ -134,20 +134,16 @@ def train (o : Options) (report : Event → IO Unit := fun _ => pure ()) : IO Un
   let tok ← Tokenizer.load (base / "tokenizer" / "tokenizer.tiktoken")
   let plan ← IO.ofExcept (BaseTrain.plan o.args tok.vocabSize)
   match o.dtype with
-  | .Float32 =>
-    run (dtype := .Float32) o plan launch.rank world device base tok print0 report (some ⟨inferInstance⟩)
+  | .Float32 => run (dtype := .Float32) o plan launch.rank world device base tok print0 report
   | .BFloat16 =>
-    if device == .CPU then
-      run (dtype := .BFloat16) o plan launch.rank world .CPU base tok print0 report (some ⟨inferInstance⟩)
-    else if o.sampleEvery.isSome then
-      throw <| IO.userError "sampling uses a KV cache, which allocates bfloat16 on the CPU only"
-    else run (dtype := .BFloat16) o plan launch.rank world device base tok print0 report none
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    run (dtype := .BFloat16) o plan launch.rank world device base tok print0 report
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (plan : BaseTrain.Plan) (rank : Nat) (world : PosNat)
-      (device : Device) (base : System.FilePath) (tok : BPETokenizer) (print0 : String → IO Unit)
-      (report : Event → IO Unit) (constants : Option (PLift (DType.ConstantSupported dtype device))) :
-      IO Unit := do
+      (device : Device) [DType.ConstantSupported dtype device] (base : System.FilePath) (tok : BPETokenizer)
+      (print0 : String → IO Unit) (report : Event → IO Unit) : IO Unit := do
     let cfg := plan.config
     let tokenBytes ← TokenBytes.load (base / "tokenizer" / "token_bytes.safetensors") cfg.vocabSize device
     let B := o.deviceBatchSize
@@ -214,7 +210,6 @@ where
           report (.coreMetric step r.coreMetric)
       if let some every := o.sampleEvery then
         if rank == 0 && (last || (step > 0 && step % every.val == 0)) then
-          let some ⟨_⟩ := constants | throw <| IO.userError "sampling needs constants of the compute dtype"
           for sample in ← BaseEval.samples model rope tok do print0 sample
       if last || (step > 0 && some step != o.resumeFromStep && o.saveEvery.any (step % ·.val == 0)) then
         Checkpoint.save ckptDir model state applied {

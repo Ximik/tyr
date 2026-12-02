@@ -149,8 +149,9 @@ def run (o : Options) : IO Unit := Train.Pipeline.withTorchrun fun launch => do
   match (← IO.getEnv "NANOCHAT_DTYPE").getD "float32" with
   | "float32" => evaluate o (← Checkpoint.loadModel dir step cfg .Float32 device) tok base step launch.rank world
   | "bfloat16" =>
-    if device == .CPU then evaluate o (← Checkpoint.loadModel dir step cfg .BFloat16 .CPU) tok base step launch.rank world
-    else throw <| IO.userError "sampling uses a KV cache, which allocates bfloat16 on the CPU only"
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    evaluate o (← Checkpoint.loadModel dir step cfg .BFloat16 device) tok base step launch.rank world
   | other => throw <| IO.userError s!"NANOCHAT_DTYPE: '{other}' is neither float32 nor bfloat16"
 
 end Examples.NanoChat.BaseEval
