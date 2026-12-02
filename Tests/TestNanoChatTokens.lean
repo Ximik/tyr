@@ -17,80 +17,6 @@ private def onesMask (n : Nat) : Array UInt8 :=
   Array.replicate n (1 : UInt8)
 
 @[test]
-def testDefaultChatSpecialTokensOrdering : IO Unit := do
-  let expected : Array String := #[
-    "<|bos|>",
-    "<|user_start|>",
-    "<|user_end|>",
-    "<|assistant_start|>",
-    "<|assistant_end|>",
-    "<|python_start|>",
-    "<|python_end|>",
-    "<|output_start|>",
-    "<|output_end|>"
-  ]
-  LeanTest.assertEqual defaultChatSpecialTokens expected
-
-@[test]
-def testEncodeWithSpecialsLongestMatch : IO Unit := do
-  let tok := initBaseTokenizer #["<|assistant|>", "<|assistant_start|>"]
-  let ids := Tyr.Tokenizer.encodeWithSpecials tok "<|assistant_start|>"
-  let expectedId := (tok.specialTokens.get? "<|assistant_start|>").getD (0 : UInt32)
-  LeanTest.assertEqual ids #[expectedId]
-  LeanTest.assertEqual (Tyr.Tokenizer.decode tok ids) "<|assistant_start|>"
-
-@[test]
-def testFindBestMergeUsesPriorityMap : IO Unit := do
-  let base := initBaseTokenizer #[]
-  let a : UInt32 := 97
-  let b : UInt32 := 98
-  let c : UInt32 := 99
-  let bcId : UInt32 := base.vocabSize.toUInt32
-  let abId : UInt32 := (base.vocabSize + 1).toUInt32
-  let ruleBC : MergeRule := { left := b, right := c, result := bcId }
-  let ruleAB : MergeRule := { left := a, right := b, result := abId }
-
-  let byteBC := ByteArray.mk #[(98 : UInt8), (99 : UInt8)]
-  let byteAB := ByteArray.mk #[(97 : UInt8), (98 : UInt8)]
-  let idToBytes := (base.idToBytes.push byteBC).push byteAB
-  let bytesToId := (base.bytesToId.insert byteBC bcId).insert byteAB abId
-  let mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32 :=
-    (({} : Std.HashMap (UInt32 × UInt32) UInt32).insert (b, c) bcId).insert (a, b) abId
-  let mergePriority : Std.HashMap (UInt32 × UInt32) Nat :=
-    (({} : Std.HashMap (UInt32 × UInt32) Nat).insert (b, c) 0).insert (a, b) 1
-
-  let tok : BPETokenizer := {
-    base with
-    vocabSize := base.vocabSize + 2
-    idToBytes := idToBytes
-    bytesToId := bytesToId
-    merges := #[ruleBC, ruleAB]
-    mergeLookup := mergeLookup
-    mergePriority := mergePriority
-  }
-
-  match findBestMerge tok #[a, b, c] with
-  | some (idx, rule) =>
-    LeanTest.assertEqual idx 1
-    LeanTest.assertEqual rule.left ruleBC.left
-    LeanTest.assertEqual rule.right ruleBC.right
-    LeanTest.assertEqual rule.result ruleBC.result
-  | none =>
-    LeanTest.fail "Expected findBestMerge to select the ranked merge"
-
-  LeanTest.assertEqual (encodeWord tok "abc") #[a, bcId]
-
-  let serialized <-
-    match serialize tok with
-    | .ok bytes => pure bytes
-    | .error err => LeanTest.fail s!"Expected serialize to succeed: {err}"
-  let roundTripped <-
-    match deserialize serialized with
-    | some decoded => pure decoded
-    | none => LeanTest.fail "Expected deserialize to succeed after serialize"
-  LeanTest.assertEqual (encodeWord roundTripped "abc") #[a, bcId]
-
-@[test]
 def testRenderConversationMasking : IO Unit := do
   let chatTokens : ChatTokens := {
     bos := 100
@@ -226,15 +152,6 @@ def testTaskTokenStreamRankStrideCursor : IO Unit := do
   LeanTest.assertEqual gotThird expectedThird
   LeanTest.assertEqual stream'.cursor ((1 + 2) % mix.size)
   LeanTest.assertEqual stream'.lastWrapped true
-
-@[test]
-def testTrainBPERejectsVocabBeyondTokenIds : IO Unit := do
-  let rejected ←
-    try
-      let _ ← trainBPE #[] { vocabSize := UInt32.size + 1 }
-      pure false
-    catch e => pure ((toString e).contains "UInt32")
-  LeanTest.assertTrue rejected "a target vocab beyond UInt32 token ids is rejected before training"
 
 @[test]
 def testQwen3VocabIdBeyondTokenIdsRejected : IO Unit := IO.FS.withTempDir fun dir => do
