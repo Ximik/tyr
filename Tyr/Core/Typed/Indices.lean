@@ -174,6 +174,11 @@ def indexSelect {n k : Nat} {d : DType} {dev : Device}
     (data : Tensor ⟨#[n], d, dev⟩) (indices : Indices #[k] n dev) : Tensor ⟨#[k], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.storage.raw)
 
+/-- The rows of `data` at `indices`. -/
+def indexSelectRows {n c k : Nat} {d : DType} {dev : Device}
+    (data : Tensor ⟨#[n, c], d, dev⟩) (indices : Indices #[k] n dev) : Tensor ⟨#[k, c], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.storage.raw)
+
 /-- `numSamples` columns per row of a probability matrix, drawn from the row. -/
 def multinomial {n v : Nat} {d : DType} {dev : Device}
     (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) (replacement : Bool := false) :
