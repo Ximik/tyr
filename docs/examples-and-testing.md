@@ -101,7 +101,7 @@ There is also `lean_exe ffi_crash_probe` (root
 its argument: `libtorch` triggers a libtorch error in an unguarded native call,
 `admission` passes `Tensor.ofRaw!` a handle that contradicts its spec, and
 `admission-ok` admits a matching one. It is deliberately not part of any suite;
-`.github/scripts/check_ffi_crash_probe.sh`, run by the Linux CI job, requires the
+`tests/suites/lean/check_ffi_crash_probe.py`, run by the CPU CI job, requires the
 first two to abort (SIGABRT) with Tyr's report and the third to exit normally.
 
 ### Fixtures

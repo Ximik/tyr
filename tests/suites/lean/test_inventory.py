@@ -2,7 +2,7 @@
 """Check test routing and build/run the required CPU suites from one manifest.
 
 The executables rooted in `Tests` come from Lake's configuration (the lakefile
-script `testExecutables`); each module's imports and LeanTest tests come from
+script `executables`); each module's imports and LeanTest tests come from
 its `.olean` (`TestModules`), so every module of `tests/Tests` must be built
 before the check: `--build` builds them first.
 """
@@ -21,9 +21,10 @@ MANIFEST = "tests/suites/lean/test_suites.json"
 
 def executables() -> dict[str, str]:
     """Each executable whose root is a `Tests` module, with that root."""
-    out = subprocess.run(["lake", "script", "run", "testExecutables"], cwd=REPO,
+    out = subprocess.run(["lake", "script", "run", "executables"], cwd=REPO,
                          capture_output=True, text=True, check=True).stdout
-    return dict(line.split() for line in out.splitlines())
+    return {name: root for name, root in map(str.split, out.splitlines())
+            if root.split(".")[0] == "Tests"}
 
 
 def modules() -> dict[str, dict]:

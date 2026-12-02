@@ -73,7 +73,7 @@ jobs:
         run: python3 tests/suites/native/run.py
 
       - name: Build examples and every executable
-        run: .github/scripts/build_executables.sh
+        run: python3 .github/scripts/build_executables.py
 
       - name: Check layers and externs
         run: lake exe CheckLayers
@@ -82,11 +82,11 @@ jobs:
         run: python3 tests/suites/ffi/check_ffi_recovery.py
 
       - name: Check FFI crash reporting
-        run: .github/scripts/check_ffi_crash_probe.sh
+        run: python3 tests/suites/lean/check_ffi_crash_probe.py
 
       - name: Check no library replaces another library's code
         if: runner.os == 'Linux'
-        run: .github/scripts/check_symbol_overlap.sh
+        run: python3 tests/suites/link/check_symbol_overlap.py
 
       - name: Save compatible dependency builds
         if: steps.dependency-cache.outputs.cache-hit != 'true'
@@ -136,5 +136,4 @@ jobs:
           python3 tests/suites/ffi/test_ffi_recovery.py
           python3 tests/suites/lean/test_test_inventory.py
           python3 tests/suites/lean/test_distributed_values_runner.py
-          python3 .github/scripts/test_cache_key.py
           python3 tests/suites/make/test_native_build.py

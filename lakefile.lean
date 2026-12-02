@@ -214,12 +214,10 @@ lean_lib Examples where
   roots := #[`Examples]
   precompileModules := false
 
-/-- Print `<executable> <root module>` for each executable whose root is a
-`Tests` module. -/
-script testExecutables do
+/-- Print `<executable> <root module>` for each executable of this package. -/
+script executables do
   for exe in (← getRootPackage).leanExes do
-    if (`Tests).isPrefixOf exe.config.root then
-      IO.println s!"{exe.name} {exe.config.root}"
+    IO.println s!"{exe.name} {exe.config.root}"
   return 0
 
 /-! ## Executables -/
