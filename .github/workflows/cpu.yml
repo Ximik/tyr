@@ -130,10 +130,10 @@ jobs:
 
       - name: Run tooling tests
         run: |
-          python3 scripts/check_ffi_recovery.py
-          python3 scripts/test_ffi_recovery.py
+          python3 tests/suites/ffi/check_ffi_recovery.py
+          python3 tests/suites/ffi/test_ffi_recovery.py
           python3 tests/suites/lean/test_inventory.py
           python3 tests/suites/lean/test_test_inventory.py
           python3 tests/suites/lean/test_distributed_values_runner.py
           python3 .github/scripts/test_cache_key.py
-          python3 .github/scripts/test_native_build.py
+          python3 tests/suites/make/test_native_build.py

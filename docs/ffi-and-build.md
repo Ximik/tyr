@@ -235,7 +235,7 @@ The Lean regressions cover returned-value use, metadata checks, and effect order
 ### Error strategy
 
 Native result carriers must match the Lean declaration on every path.
-`scripts/check_ffi_recovery.py` inventories recoverable declarations in
+`tests/suites/ffi/check_ffi_recovery.py` inventories recoverable declarations in
 `Tyr/Core/FFI/`, except `OwnedKV` and the Apple audio bindings. It requires every native implementation, including
 inactive platform branches, to enter the common exception guard before doing
 C++ work. The CPU tooling job runs this check alongside ABI and runtime
@@ -392,7 +392,7 @@ header changes rebuild their consumers. `cc/build/build-flags.txt` lists every
 value that affects compiled output (compilers, flags, GPU, selected
 objects); objects depend on it, and it is rewritten only when its content
 changes, so a changed flag rebuilds and an unchanged one does not. The inexpensive regression command
-`python3 .github/scripts/test_native_build.py` exercises these rules with tiny sources
+`python3 tests/suites/make/test_native_build.py` exercises these rules with tiny sources
 in a temporary checkout: header edits, architecture switches, renamed headers, and
 clean/incremental output agreement. It does
 not compile LibTorch or CUDA and does not modify workspace build artifacts.

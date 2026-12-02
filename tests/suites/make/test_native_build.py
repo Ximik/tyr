@@ -13,7 +13,7 @@ import time
 import unittest
 
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 
 
 class NativeBuildTests(unittest.TestCase):

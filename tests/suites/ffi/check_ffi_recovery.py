@@ -25,7 +25,7 @@ import re
 import sys
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 NATIVE_SUFFIXES = {".cpp", ".cc", ".cxx", ".cu", ".mm", ".c", ".h", ".hpp"}
 # The existing pure result constructors are deliberately explicit. A new result
 # alias must not silently hide an IO/Except export from the inventory.
