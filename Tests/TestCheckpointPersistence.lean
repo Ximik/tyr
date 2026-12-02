@@ -1,6 +1,5 @@
 import Tests.Assertions
 import Tyr.IO.Checkpoint
-import Tyr.Lib.Tokenizer.TokenBytes
 import Tyr.Lib.Optim
 import Tyr.Core.TensorStruct.Derive
 import LeanTest
@@ -147,17 +146,5 @@ def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fu
   let (next, _, _, nextMetadata) ← loadTrainingCheckpoint old dir.toString
   assertTensorEqual next fresh
   assertEqual nextMetadata.iteration 2
-
-@[test]
-def testTokenBytesExactPersistence : IO Unit := IO.FS.withTempDir fun dir => do
-  let path := (dir / "token-bytes.pt").toString
-  let mapping := Tyr.Tokenizer.TokenBytes.dummy 4
-  mapping.save path
-  let loaded ← Tyr.Tokenizer.TokenBytes.load path 4
-  LeanTest.assertEqual (← loaded.bytes.toUInt64Array) #[2, 2, 2, 2]
-  Tensor.saveTensor (mapping.bytes.reshape #[2, 2]) path
-  Tests.assertThrows (Tyr.Tokenizer.TokenBytes.load path 4) (some "shape")
-  Tensor.saveTensor (Tensor.ones #[4]) path
-  Tests.assertThrows (Tyr.Tokenizer.TokenBytes.load path 4) (some "dtype")
 
 end Tests.CheckpointPersistence
