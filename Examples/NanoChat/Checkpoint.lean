@@ -35,52 +35,70 @@ structure LoopState where
   smoothTrainLoss : Float
   totalTrainingTime : Float
 
-structure Meta where
-  step : Nat
-  valBpb : Option Float
-  modelConfig : GPT.Config
-  userConfig : Json
+/-- What base training records besides the model: its batch shape and where
+to resume. -/
+structure TrainState where
   deviceBatchSize : Nat
   maxSeqLen : Nat
   totalBatchSize : Nat
   dataloader : Option Data.Loader.DocumentPosition
   loop : LoopState
 
+structure Meta where
+  step : Nat
+  valBpb : Option Float
+  modelConfig : GPT.Config
+  userConfig : Json
+  /-- Absent from SFT and RL checkpoints. -/
+  train : Option TrainState := none
+
 private def optFloat : Option Float → Except String Json
   | some x => floatJson x
   | none => pure Json.null
 
 def Meta.toJson (m : Meta) : Except String Json := do
-  pure <| Json.mkObj [
-    ("step", Lean.toJson m.step), ("val_bpb", ← optFloat m.valBpb), ("model_config", m.modelConfig.toJson),
-    ("user_config", m.userConfig), ("device_batch_size", Lean.toJson m.deviceBatchSize),
-    ("max_seq_len", Lean.toJson m.maxSeqLen), ("total_batch_size", Lean.toJson m.totalBatchSize),
-    ("dataloader_state_dict", match m.dataloader with
-      | some p => Json.mkObj [("pq_idx", Lean.toJson p.file), ("rg_idx", Lean.toJson p.rowGroup), ("epoch", Lean.toJson p.epoch)]
-      | none => Json.null),
-    ("loop_state", Json.mkObj [("min_val_bpb", ← optFloat m.loop.minValBpb),
-      ("smooth_train_loss", ← floatJson m.loop.smoothTrainLoss),
-      ("total_training_time", ← floatJson m.loop.totalTrainingTime)])]
+  let common := [("step", Lean.toJson m.step), ("val_bpb", ← optFloat m.valBpb),
+    ("model_config", m.modelConfig.toJson), ("user_config", m.userConfig)]
+  let train ← match m.train with
+    | none => pure []
+    | some t => pure [
+      ("device_batch_size", Lean.toJson t.deviceBatchSize), ("max_seq_len", Lean.toJson t.maxSeqLen),
+      ("total_batch_size", Lean.toJson t.totalBatchSize),
+      ("dataloader_state_dict", match t.dataloader with
+        | some p => Json.mkObj [("pq_idx", Lean.toJson p.file), ("rg_idx", Lean.toJson p.rowGroup),
+                                ("epoch", Lean.toJson p.epoch)]
+        | none => Json.null),
+      ("loop_state", Json.mkObj [("min_val_bpb", ← optFloat t.loop.minValBpb),
+        ("smooth_train_loss", ← floatJson t.loop.smoothTrainLoss),
+        ("total_training_time", ← floatJson t.loop.totalTrainingTime)])]
+  pure (Json.mkObj (common ++ train))
 
 private def optFloat? (j : Json) (key : String) : Except String (Option Float) :=
   match j.getObjVal? key with
   | .ok Json.null | .error _ => pure none
   | .ok v => some <$> fromJson? v
 
-def Meta.ofJson? (j : Json) : Except String Meta := do
+private def TrainState.ofJson? (j : Json) : Except String TrainState := do
   let loop ← j.getObjVal? "loop_state"
   let dataloader ← match j.getObjVal? "dataloader_state_dict" with
     | .ok Json.null | .error _ => pure none
     | .ok d => pure (some { file := ← d.getObjValAs? Nat "pq_idx", rowGroup := ← d.getObjValAs? Nat "rg_idx",
                             epoch := (d.getObjValAs? Nat "epoch").toOption.getD 1 })
   pure {
-    step := ← j.getObjValAs? Nat "step", valBpb := ← optFloat? j "val_bpb"
-    modelConfig := ← GPT.Config.ofJson? (← j.getObjVal? "model_config")
-    userConfig := (j.getObjVal? "user_config").toOption.getD Json.null
     deviceBatchSize := ← j.getObjValAs? Nat "device_batch_size", maxSeqLen := ← j.getObjValAs? Nat "max_seq_len"
     totalBatchSize := ← j.getObjValAs? Nat "total_batch_size", dataloader
     loop := { minValBpb := ← optFloat? loop "min_val_bpb", smoothTrainLoss := ← loop.getObjValAs? Float "smooth_train_loss"
               totalTrainingTime := ← loop.getObjValAs? Float "total_training_time" } }
+
+/-- A checkpoint's metadata; base training's fields are read when `loop_state` is present. -/
+def Meta.ofJson? (j : Json) : Except String Meta := do
+  pure {
+    step := ← j.getObjValAs? Nat "step", valBpb := ← optFloat? j "val_bpb"
+    modelConfig := ← GPT.Config.ofJson? (← j.getObjVal? "model_config")
+    userConfig := (j.getObjVal? "user_config").toOption.getD Json.null
+    train := ← match j.getObjVal? "loop_state" with
+      | .ok _ => some <$> TrainState.ofJson? j
+      | .error _ => pure none }
 
 def scheduleToJson (s : Optim.Schedule) : Except String Json := do
   pure <| Json.mkObj [("lr_multiplier", ← floatJson s.lrMultiplier), ("muon_momentum", ← floatJson s.muonMomentum),

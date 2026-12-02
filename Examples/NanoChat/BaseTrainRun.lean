@@ -168,10 +168,11 @@ where
       (state, applied) ← Checkpoint.loadOptim ckptDir s (Optim.State.init sh model) m.step
       step := m.step
       valBpb := m.valBpb
-      minValBpb := m.loop.minValBpb
-      smoothLoss := m.loop.smoothTrainLoss
-      trainingTime := m.loop.totalTrainingTime
-      resumeAfter := m.dataloader
+      let some t := m.train | throw <| IO.userError s!"step {s} is not a base training checkpoint"
+      minValBpb := t.loop.minValBpb
+      smoothLoss := t.loop.smoothTrainLoss
+      trainingTime := t.loop.totalTrainingTime
+      resumeAfter := t.dataloader
     print0 s!"Total batch size {plan.totalBatchSize} => gradient accumulation steps: {gradAccum}"
     let mut loader ← Data.loader base tok .train rank world resumeAfter
     let (x0, y0, p0, l0) ← Data.batch loader B T
@@ -197,9 +198,10 @@ where
           if minValBpb.all (bpb < ·) then minValBpb := some bpb
       if last || (step > 0 && some step != o.resumeFromStep && o.saveEvery.any (step % ·.val == 0)) then
         Checkpoint.save ckptDir model state applied {
-          step, valBpb, modelConfig := cfg, userConfig := o.user, deviceBatchSize := B, maxSeqLen := T
-          totalBatchSize := plan.totalBatchSize, dataloader := some position
-          loop := { minValBpb, smoothTrainLoss := smoothLoss, totalTrainingTime := trainingTime } }
+          step, valBpb, modelConfig := cfg, userConfig := o.user
+          train := some { deviceBatchSize := B, maxSeqLen := T, totalBatchSize := plan.totalBatchSize
+                          dataloader := some position
+                          loop := { minValBpb, smoothTrainLoss := smoothLoss, totalTrainingTime := trainingTime } } }
       if last then break
       let t0 ← IO.monoNanosNow
       let mut trainLoss := 0.0
