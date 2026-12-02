@@ -28,6 +28,7 @@ nvidia-nvshmem-cu13==3.4.5
 nvidia-nvtx==13.0.85
 psutil==7.2.2
 pyarrow==26.0.1
+pyyaml==6.0.3
 regex==2026.11.30
 requests==2.34.2
 rustbpe==0.1.0
