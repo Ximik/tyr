@@ -502,8 +502,8 @@ External Lean packages can depend on Tyr via `require tyr from ...` in their
 
 ### `scripts/` overview
 
-- `scripts/nanochat/` — `torchrun` launchers for distributed NanoChat training
-  (`run_train_torchrun.sh`, `bench_distributed.sh`) and `ENV_INVENTORY.md`.
+- `scripts/nanochat/speedrun.sh` — nanochat's speedrun with Tyr's executables
+  under `torchrun`.
 - Conventional-commit hooks and their checker live in `.githooks/`.
 - Python converters — `kokoro_to_safetensors.py`, `qwen3tts_*.py` (run them in
   the repo's `.venv`, not a global Python).

@@ -70,6 +70,11 @@ def applyFinishedEos (tokens : Tensor { shape := #[n], dtype := .Int64, device :
     (eosToken : UInt64) : Tensor { shape := #[n], dtype := .Int64, device := device }
 ```
 
+`sampleNextToken logits temperature topK hVocab` returns one token per row as
+`Indices #[batch, 1] vocab`: the argmax at temperature 0, otherwise one draw
+from the softmax of the logits (the `topK` largest when given) divided by the
+temperature.
+
 `sampleFromLogits` semantics (`Generation.lean`): greedy is `Tensor.argmax`; multinomial throws unless `temperature > 0`, scales logits by `1/temperature` (skipped at exactly 1.0), applies a top-K filter when `topK` is `some k` (`TopK := Option PosNat`), then a top-P filter unless `topP >= 1.0`, then softmax + `Tensor.multinomial`. Qwen3.5 and Gemma 4 decode through this; Qwen3 (and therefore Qwen2.5-Omni) has its own private greedy loops and supports **greedy decoding only** — no temperature/top-k/top-p.
 
 ### KV caches
@@ -79,19 +84,17 @@ The shared incremental cache is `GroupedQueryAttention.KVCache` (`Tyr/Lib/Attent
 ```lean
 variable {device : Device}
 
-structure KVCache (batch num_kv_heads head_dim : UInt64) (dtype : DType := .Float32) where
-  kStoreDyn : Σ (s : Shape), Tensor { shape := s, dtype := dtype, device := device }
-  vStoreDyn : Σ (s : Shape), Tensor { shape := s, dtype := dtype, device := device }
-  seq : UInt64 := 0
-  maxLen : UInt64 := 0
+structure KVCache (batch num_kv_heads head_dim cap len : Nat) (dtype : DType := .Float32) where
+  kStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
+  vStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
+  cap_pos : 0 < cap
+  len_le : len ≤ cap
 ```
 
-Buffers are preallocated at `[batch, num_kv_heads, maxLen, head_dim]`
-(`initKVCache maxLen device dtype`) and packaged with their actual shape as
-existential indexed tensors. The cache retains dtype while its outer type stays
-stable as the sequence grows. Decode restores the capacity shape with checked
-reshape adapters, writes K/V with indexed slice-scatter, and attends over the
-filled prefix. No scalar shape is used as a stand-in for an unknown shape.
+Buffers are preallocated at capacity `cap` (`initKVCache maxLen device dtype`,
+or `KVCache.allocIO` with its own storage); the filled length `len` is in the
+type, so `appendIO` of `t` positions requires `len + t ≤ cap`. See
+[audio.md](../audio.md) for the cache operations.
 
 Two families extend it: Qwen3.5's `HybridCache` (`Qwen35/Model.lean`) adds per-layer depthwise-conv states `[batch, convDim, kernel]` and recurrent states `[batch, vHeads, kDim, vDim]` for the gated-delta linear-attention layers; Gemma 4's `Gemma4Cache` (`Gemma4/Model.lean`) is one KV cache per layer. `GroupedQueryAttention.forwardStep` attends over the cache with libtorch scaled-dot-product attention.
 
@@ -165,6 +168,7 @@ Native kernels behind the layer forwards:
 | `SamplingStrategy` | `.greedy` or `.multinomial (temperature := 1.0) (topK := none) (topP := 1.0)`; `topK = none` / `topP >= 1` disable those filters |
 | `StreamCallback batch` | `UInt64 → Tensor { shape := #[batch], dtype := .Int64, device := device } → IO Unit`, invoked per decode step |
 | `sampleFromLogits` | `Tensor { shape := #[batch, vocab], dtype := .Float32, device := device } → SamplingStrategy → IO (Tensor { shape := #[batch], dtype := .Int64, device := device })` |
+| `sampleNextToken` | `(logits : Tensor { shape := #[batch, vocab], dtype := .Float32, device := device }) (temperature : Float) (topK : TopK) (hVocab : 0 < vocab) : IO (Indices #[batch, 1] vocab device)` |
 | `tokenInSet` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Array UInt64 → Tensor { shape := #[n], dtype := .Bool, device := device }` boolean membership mask |
 | `applyFinishedEos` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Tensor { shape := #[n], dtype := .Bool, device := device } → UInt64 → Tensor { shape := #[n], dtype := .Int64, device := device }` overwrite finished rows with EOS |
 

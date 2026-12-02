@@ -15,53 +15,40 @@ elsewhere. The design is heavily modeled on Karpathy's nanochat.
 
 ### Namespaces and imports
 
-The data layer predates the `Tyr.*` naming convention, so it lives under three
-unrelated roots:
+The data layer lives under these namespaces:
 
-- `tokenizer` (global, no `Tyr` prefix) — the BPE stack in `Tyr/Lib/Tokenizer/`.
-  Umbrella import: `import Tyr.Lib.Tokenizer` (re-exports all 13 submodules).
-- `Tyr.Data.Loader` (`Tyr/Lib/Data/Loader.lean`) and `Tyr.Data.*`
-  (`Tyr/Lib/Data/{Task,TaskClass,Tasks,Download,HuggingFace}.lean`).
-  Umbrella `import Tyr.Lib.Data` re-exports all of them.
-- `Tyr.Text` (`Tyr/Text/`) — streaming-ASR utilities; no umbrella module and
-  not re-exported by `import Tyr`.
+- `Tyr.Tokenizer` — the BPE stack in `Tyr/Lib/Tokenizer/`.
+  Umbrella import: `import Tyr.Lib.Tokenizer`.
+- `Tyr.Data.Loader` (`Tyr/Lib/Data/Loader.lean`) and `Tyr.Data.Task`,
+  `Tyr.Data.TaskClass` (`Tyr/Lib/Data/{Task,TaskClass}.lean`). Umbrella
+  `import Tyr.Lib.Data` imports `Task`, `TaskClass`, `Tyr.IO.Download` and
+  `Tyr.IO.HuggingFace`.
+- `Tyr.Text.*` (`Tyr/Lib/Text/`) — Unicode NFC, UTF-8, Base64, and `Decimal`
+  (correctly rounded Float conversion and the shortest Float text).
+- `Tyr.Inference` and `Tyr.SileroVAD` — the streaming-ASR text utilities below.
 
 Token tensors use `Tensor { shape := shape, dtype := .Int64, device := .CPU }`; training masks use `Tensor { shape := shape, dtype := .Float32, device := .CPU }` (see [core/tensors.md](core/tensors.md)).
 
 ### BPE tokenizer stack
 
-The core type is `Tyr.Tokenizer.BPETokenizer` (`Tyr/Lib/Tokenizer/Types.lean`), a
-purely functional structure of arrays and `Std.HashMap`s:
+The core type is `Tyr.Tokenizer.BPETokenizer` (`Tyr/Lib/Tokenizer/Types.lean`),
+a byte-pair tokenizer in tiktoken's form: a rank for each mergeable byte string,
+special tokens numbered after them, and the digit-run limit `maxDigits` of the
+`WordSplit` pre-tokenizer. `BPETokenizer.ofRanks ranks specials maxDigits`
+builds one.
 
-```lean
-structure BPETokenizer where
-  vocabSize : UInt32
-  idToBytes : Array ByteArray
-  bytesToId : Std.HashMap ByteArray UInt32
-  merges : Array MergeRule
-  mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32
-  mergePriority : Std.HashMap (UInt32 × UInt32) Nat
-  specialTokens : Std.HashMap String UInt32
-  idToSpecial : Std.HashMap UInt32 String
-```
+`encode` (`Tyr/Lib/Tokenizer/Encode.lean`) is tiktoken's ordinary encoding:
+pieces from `WordSplit`, each merged pairwise by lowest rank; text that spells
+a special token is encoded as ordinary text. `decode?` / `decodeBytes?`
+(`Tyr/Lib/Tokenizer/Decode.lean`) map ids back, invalid UTF-8 becoming U+FFFD.
 
-Encoding pipeline (`Tyr/Lib/Tokenizer/Encode.lean`): text is split by the
-hand-rolled GPT-style pretokenizer (`pretokenizeFull`,
-`Tyr/Lib/Tokenizer/Pretokenize.lean`), each chunk is mapped to one token per
-byte, then merge rules are applied greedily by priority (`encodeWord`,
-`Encode.lean`). Special tokens are split out first and matched
-longest-first (`encodeWithSpecials`, `Encode.lean`). Decoding concatenates
-token bytes with a lossy UTF-8 fallback (`decode`,
-`Tyr/Lib/Tokenizer/Decode.lean`).
-
-Lifecycle: `trainBPE docs cfg` (`Tyr/Lib/Tokenizer/Training.lean`) runs a
-pair-counting merge loop and returns a `TrainResult` (tokenizer, `TokenBytes`
-table for bits-per-byte evaluation, statistics). `save`/`load`
-(`Tyr/Lib/Tokenizer/IO.lean`) persist to a little-endian binary format
-with magic `TYR_BPE1`, version 1.
-
-`Tyr/Lib/Tokenizer/SpecialTokens.lean` provides `addSpecialTokens`; `Training.lean`
-defines `defaultChatSpecialTokens`, the nanochat chat set.
+Training (`Tyr/Lib/Tokenizer/Training.lean`) follows rustbpe: `PieceCounts.add`
+counts the pieces of each text, `trainMerges counts numMerges` picks merges by
+most occurrences (smallest pair on a tie), and `mergeableRanks` turns them into
+ranks. `saveTiktoken` / `loadTiktoken` (`Tyr/Lib/Tokenizer/IO.lean`) persist
+the mergeable ranks as a `.tiktoken` file; special tokens and the split are not
+stored. `TokenBytes` (`Tyr/Lib/Tokenizer/TokenBytes.lean`) holds each token's
+byte count for bits-per-byte evaluation, with `BpbSums` accumulating it.
 
 ### Hugging Face tokenizer codecs
 
@@ -121,11 +108,12 @@ checked before fixed-width arithmetic, and invalid sizes report errors through `
 `DistributedDataGenerator.cursor` records the file index, logical token
 position, epoch, seed, BOS policy, rank/world size, paths and partition length.
 `restoreCursor` reconstructs document order and rejects incompatible metadata;
-the underlying shard contents must remain unchanged. ModdedTrain embeds this
-versioned cursor in checkpoint metadata. Legacy cursor-only checkpoints are
-rejected for exact data resume because their offsets addressed the old truncated,
-unshuffled stream. ModdedTrain also rejects multi-rank exact data resume until
-its checkpoints collect every rank's cursor instead of only rank 0's.
+the underlying shard contents must remain unchanged.
+
+For parquet corpora, `DocumentStream` reads the `text` column in batches of
+documents, rank `rank` of `world` taking every `world`-th row group, and can
+resume after a `DocumentPosition`; `BestFit.rows` packs its tokenized documents
+into BOS-aligned rows by best fit and returns the position to resume after.
 
 Batch shapes remain indexed even when their dimensions come from runtime state.
 `BatchIterator.next` returns an optional Int64 tensor with shape
@@ -162,7 +150,8 @@ their markers (a system message joined to the first), assistant replies
 between theirs; only the assistant's tokens, tool calls included, and its end
 marker are trained; the result is cut to `maxTokens` (2048 by default).
 `renderForCompletion` renders a conversation without its last reply and adds
-the assistant start marker.
+the assistant start marker. `packRow` fills a row with rendered conversations
+by best fit and pads the rest, untrained.
 
 `Tyr.Data.TaskClass` (`Tyr/Lib/Data/TaskClass.lean`) has `Dataset α`, `size`
 examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
@@ -170,7 +159,7 @@ examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
 
 ### Streaming text utilities
 
-`Tyr.Text` (`Tyr/Text/`) serves streaming ASR, not training:
+These serve streaming ASR, not training:
 
 - `updateWithSignals` (`Tyr/Lib/Inference/StreamingConsensus.lean`) stabilizes
   streaming hypotheses into an append-only stable prefix plus a mutable tail,
@@ -187,14 +176,12 @@ examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
 
 | API | Signature | Location |
 | --- | --- | --- |
-| `trainBPE` | `(docs : Array String) (config : TrainConfig) (log : Handlers := {}) : IO TrainResult` | `Tyr/Lib/Tokenizer/Training.lean` |
-| `save` / `load` | `(tok : BPETokenizer) (path : String) : IO Unit` / `(path : String) : IO BPETokenizer` | `Tyr/Lib/Tokenizer/IO.lean` |
-| `encode` / `encodeWithSpecials` | `(tok : BPETokenizer) (text : String) : Array UInt32` | `Tyr/Lib/Tokenizer/Encode.lean` |
-| `decode` / `decodeToBytes` | `(tok : BPETokenizer) (ids : Array UInt32) : String` / `: ByteArray` | `Tyr/Lib/Tokenizer/Decode.lean` |
-| `countTokens` | `(tok : BPETokenizer) (text : String) : Nat` | `Tyr/Lib/Tokenizer/Encode.lean` |
-| `TrainConfig` | `{ vocabSize := 32768, maxChars, docCap, splitPattern, specialTokens, seed }` | `Tyr/Lib/Tokenizer/Training.lean` |
-| `defaultChatSpecialTokens` | `Array String` (nanochat chat token set) | `Tyr/Lib/Tokenizer/Training.lean` |
-| `TokenBytes.fromTokenizer` / `.totalBytes` | `BPETokenizer → TokenBytes` / `TokenBytes → Array UInt32 → IO UInt64` | `Tyr/Lib/Tokenizer/TokenBytes.lean` |
+| `BPETokenizer.ofRanks` | `(ranks : Array (ByteArray × UInt32)) (specials : Array String) (maxDigits : PosNat) : BPETokenizer` | `Tyr/Lib/Tokenizer/Types.lean` |
+| `encode` | `(tok : BPETokenizer) (text : String) : Array UInt32` | `Tyr/Lib/Tokenizer/Encode.lean` |
+| `decode?` / `decodeBytes?` | `(tok : BPETokenizer) (ids : Array UInt32) : Except String String` / `ByteArray` | `Tyr/Lib/Tokenizer/Decode.lean` |
+| `PieceCounts.add` / `trainMerges` / `mergeableRanks` | piece counting, rustbpe merges, ranks of the merges | `Tyr/Lib/Tokenizer/Training.lean` |
+| `saveTiktoken` / `loadTiktoken` | `(tok) (path) : IO Unit` / `(path) (specials) (maxDigits) : IO BPETokenizer` | `Tyr/Lib/Tokenizer/IO.lean` |
+| `TokenBytes.ofTokenizer` / `BpbSums.add` / `.bpb` | per-token byte counts and bits-per-byte sums | `Tyr/Lib/Tokenizer/TokenBytes.lean` |
 
 ### HF codecs — `Tyr.Qwen.Tokenizer` / `qwen35` / `qwen36` / `gemma4`
 
@@ -219,7 +206,8 @@ examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
 | `Config` | `{ dataPath, valPath, seqLen, bosToken, seed, shuffle }`; synchronous compatibility fields `numWorkers`, `bufferSize` | `Tyr/Lib/Data/Loader.lean` |
 | `resolveShardPaths` | `(pathSpec : String) (kind : ShardKind) : IO (Array String)` | `Tyr/Lib/Data/Loader.lean` |
 | `DataShard.loadFromFile` | `(path) (shardIdx numShards bosToken : UInt64) : IO (Σ n, DataShard n)` | `Tyr/Lib/Data/Loader.lean` |
-| `DataShard.load` / `loadValidationData` | Return `IO (Σ n, DataShard n)` with the real partition length | `Tyr/Lib/Data/Loader.lean` |
+| `DataShard.load` | Returns `IO (Σ n, DataShard n)` with the real partition length | `Tyr/Lib/Data/Loader.lean` |
+| `DocumentStream.new` / `.next`, `BestFit.rows` | parquet documents per rank, resumable at a `DocumentPosition`; BOS-aligned best-fit rows | `Tyr/Lib/Data/Loader.lean` |
 | `DistributedDataGenerator.cursor` / `.restoreCursor` | Versioned `StreamCursor` capture and validated restore | `Tyr/Lib/Data/Loader.lean` |
 | `BatchIterator.new` / `.next` | `(shard) : BatchIterator` / `(iter) (batchSize seqLen : Nat) : IO (Option (Tensor { shape := #[batchSize, seqLen], dtype := .Int64, device := .CPU }) × BatchIterator)` | `Tyr/Lib/Data/Loader.lean` |
 | `DistributedDataGenerator.init` | `(config : Config) : IO DistributedDataGenerator` | `Tyr/Lib/Data/Loader.lean` |
@@ -246,9 +234,10 @@ examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
 | `ChatTokens` | special-token ids for rendering | `Task.lean` |
 | `render` | `(tok : ChatTokens) (encode : String → Array UInt32) (c : Conversation) (maxTokens := 2048) : Rendered` | `Task.lean` |
 | `renderForCompletion` | `(tok) (encode) (c) (h : c.next = none) : Array UInt32` | `Task.lean` |
+| `packRow` | `(capacity size : Nat) (pad : UInt32) (fetch : IO Rendered) (buffer : Array Rendered) : IO (PaddedRow × Array Rendered × Nat)` | `Task.lean` |
 | `Dataset.slice` / `.shuffle` / `mixture` / `sequence` | views over `Dataset α` | `Tyr/Lib/Data/TaskClass.lean` |
 
-### Streaming text — `namespace Tyr.Text`
+### Streaming text — `Tyr.Inference`, `Tyr.SileroVAD`
 
 | API | Signature | Location |
 | --- | --- | --- |
@@ -260,27 +249,25 @@ examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
 ## Usage examples
 
 Train, persist, and use a BPE tokenizer — reconstructed example (from
-`Examples/NanoChat/Pipeline.lean`):
+`Examples/NanoChat/Tokenizer.lean`):
 
 ```lean
 import Tyr.Lib.Tokenizer
+open Tyr.Tokenizer
 
--- texts : Array String, e.g. loaded from parquet shards
-let trainConfig : Tyr.Tokenizer.TrainConfig := {
-  vocabSize := 32768
-  specialTokens := Tyr.Tokenizer.defaultChatSpecialTokens
-}
-let result ← Tyr.Tokenizer.trainBPE texts trainConfig
-Tyr.Tokenizer.save result.tokenizer "tokenizer.bin"
+-- texts : Array String, specials : Array String, maxDigits : Tyr.PosNat
+let counts := texts.foldl (fun c t => c.add t maxDigits) {}
+let merges := trainMerges counts 32000
+let tok := BPETokenizer.ofRanks (mergeableRanks merges) specials maxDigits
+saveTiktoken tok "tokenizer.tiktoken"
 
-let tok ← Tyr.Tokenizer.load "tokenizer.bin"
-let ids := Tyr.Tokenizer.encodeWithSpecials tok "<|user_start|>hello<|user_end|>"
-let text := Tyr.Tokenizer.decode tok ids
-let n := Tyr.Tokenizer.countTokens tok someText
+let tok ← loadTiktoken "tokenizer.tiktoken" specials maxDigits
+let ids := encode tok "hello world"
+let text ← IO.ofExcept (decode? tok ids)
 ```
 
 Pretraining batches from fineweb shards — reconstructed example (from
-`Tests/TestDataLoader.lean`, `Examples/NanoChat/ModdedTrain.lean`):
+`Tests/TestDataLoader.lean`):
 
 ```lean
 import Tyr.Lib.Data.Loader
@@ -325,13 +312,6 @@ let ids := (Tyr.Qwen35.Tokenizer.encodeText tok text).map (·.toUInt64)
 let out := Tyr.Qwen35.Tokenizer.decodeText tok generatedIds
 ```
 
-## Caveats
-
-Behavior verified against source that the module docs do not advertise:
-
-- `trainBPE` never pretokenizes and ignores `TrainConfig.{maxChars, docCap,
-  splitPattern, seed}` (`Tyr/Lib/Tokenizer/Training.lean`).
-
 ## Related guides
 
 - [getting-started.md](getting-started.md) — install and first model
@@ -340,7 +320,7 @@ Behavior verified against source that the module docs do not advertise:
 - [serialization.md](serialization.md) — checkpoints and weights (tokenizer save/load is separate, above)
 - [distributed.md](distributed.md) — rank/world-size detection used by the loaders
 - [models/llms.md](models/llms.md) — models consuming the Qwen/Gemma codecs
-- [audio.md](audio.md) — ASR stack behind `Tyr.Text`
+- [audio.md](audio.md) — ASR stack behind the streaming text utilities
 - [examples-and-testing.md](examples-and-testing.md) — NanoChat/GPT examples and data tests
 
 For exhaustive symbol-level documentation of these definitions, see the API reference generated by doc-gen4 (built from `docbuild/`).
