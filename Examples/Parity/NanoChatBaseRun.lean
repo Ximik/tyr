@@ -42,7 +42,9 @@ def probe (_ : Examples.Parity.Args) (_ : Device) (json : Json) : IO Output := d
   let dir := (← Data.baseDir) / "base_checkpoints" / (o.modelTag.getD s!"d{o.args.depth}")
   let m0 ← Checkpoint.loadMeta dir 0
   let model ← Checkpoint.loadModel dir 0 m0.modelConfig o.dtype .CPU
-  Checkpoint.save dir model (Optim.State.init (Optim.Sharding.single m0.modelConfig) model) m0
+  let plan ← IO.ofExcept (BaseTrain.plan o.args m0.modelConfig.vocabSize)
+  Checkpoint.save dir model (Optim.State.init (Optim.Sharding.single m0.modelConfig) model)
+    (BaseTrain.initialSchedule plan) m0
   let (lossFull, bpbFull) ← runFrom o 0
   let full ← modelTensors dir r.steps m0.modelConfig o.dtype "param.full."
   let (lossResumed, bpbResumed) ← runFrom o r.resume_at

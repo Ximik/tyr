@@ -5,18 +5,21 @@
   in a checkpoint directory, step `s` (six digits) has the model as
   `model_s.safetensors` under upstream's `state_dict` names, the metadata as
   `meta_s.json` with upstream's keys, and each rank's optimizer state in
-  `optim_s_rank<r>/`. The AdamW step counts are not stored: every AdamW
-  parameter has taken one step per optimizer step.
+  `optim_s_rank<r>/` with `schedule.json`, the learning rate multiplier, Muon
+  momentum and weight decay the optimizer last stepped with (upstream keeps
+  them in its param groups). The AdamW step counts are not stored: every
+  AdamW parameter has taken one step per optimizer step.
 -/
 import Examples.NanoChat.GPT
 import Examples.NanoChat.Optim
 import Tyr.IO.Checkpoint
 import Tyr.IO.SafeTensors.File
 import Tyr.Lib.Data.Loader
+import Tyr.Lib.Text.Decimal
 
 namespace Examples.NanoChat.Checkpoint
 
-open Lean Tyr Examples.NanoChat
+open Lean Tyr Tyr.Text.Decimal Examples.NanoChat
 
 def stepName (step : Nat) : String :=
   let s := toString step
@@ -43,21 +46,21 @@ structure Meta where
   dataloader : Option Data.Loader.DocumentPosition
   loop : LoopState
 
-private def optFloat : Option Float → Json
-  | some x => Lean.toJson x
-  | none => Json.null
+private def optFloat : Option Float → Except String Json
+  | some x => floatJson x
+  | none => pure Json.null
 
-def Meta.toJson (m : Meta) : Json :=
-  Json.mkObj [
-    ("step", Lean.toJson m.step), ("val_bpb", optFloat m.valBpb), ("model_config", m.modelConfig.toJson),
+def Meta.toJson (m : Meta) : Except String Json := do
+  pure <| Json.mkObj [
+    ("step", Lean.toJson m.step), ("val_bpb", ← optFloat m.valBpb), ("model_config", m.modelConfig.toJson),
     ("user_config", m.userConfig), ("device_batch_size", Lean.toJson m.deviceBatchSize),
     ("max_seq_len", Lean.toJson m.maxSeqLen), ("total_batch_size", Lean.toJson m.totalBatchSize),
     ("dataloader_state_dict", match m.dataloader with
       | some p => Json.mkObj [("pq_idx", Lean.toJson p.file), ("rg_idx", Lean.toJson p.rowGroup), ("epoch", Lean.toJson p.epoch)]
       | none => Json.null),
-    ("loop_state", Json.mkObj [("min_val_bpb", optFloat m.loop.minValBpb),
-      ("smooth_train_loss", Lean.toJson m.loop.smoothTrainLoss),
-      ("total_training_time", Lean.toJson m.loop.totalTrainingTime)])]
+    ("loop_state", Json.mkObj [("min_val_bpb", ← optFloat m.loop.minValBpb),
+      ("smooth_train_loss", ← floatJson m.loop.smoothTrainLoss),
+      ("total_training_time", ← floatJson m.loop.totalTrainingTime)])]
 
 private def optFloat? (j : Json) (key : String) : Except String (Option Float) :=
   match j.getObjVal? key with
@@ -79,16 +82,26 @@ def Meta.ofJson? (j : Json) : Except String Meta := do
     loop := { minValBpb := ← optFloat? loop "min_val_bpb", smoothTrainLoss := ← loop.getObjValAs? Float "smooth_train_loss"
               totalTrainingTime := ← loop.getObjValAs? Float "total_training_time" } }
 
-/-- Rank 0 writes the model and the metadata; every rank writes its optimizer state. -/
+def scheduleToJson (s : Optim.Schedule) : Except String Json := do
+  pure <| Json.mkObj [("lr_multiplier", ← floatJson s.lrMultiplier), ("muon_momentum", ← floatJson s.muonMomentum),
+    ("muon_weight_decay", ← floatJson s.muonWeightDecay)]
+
+def scheduleOfJson? (j : Json) : Except String Optim.Schedule := do
+  pure { lrMultiplier := ← j.getObjValAs? Float "lr_multiplier", muonMomentum := ← j.getObjValAs? Float "muon_momentum"
+         muonWeightDecay := ← j.getObjValAs? Float "muon_weight_decay" }
+
+/-- Rank 0 writes the model and the metadata; every rank writes its optimizer
+state and `sched`, what the optimizer last stepped with. -/
 def save {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : Device} (dir : System.FilePath)
-    (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg sh dtype) (m : Meta) :
-    IO Unit := do
+    (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg sh dtype)
+    (sched : Optim.Schedule) (m : Meta) : IO Unit := do
   IO.FS.createDirAll dir
   if sh.rank == 0 then
     RawTensor.saveSafeTensors (modelPath dir m.step).toString
       (model.namedTensors.map fun (n, t) => (n, RawTensor.toDevice t .CPU))
-    IO.FS.writeFile (metaPath dir m.step) m.toJson.pretty
+    IO.FS.writeFile (metaPath dir m.step) (← IO.ofExcept m.toJson).pretty
   Checkpoint.saveParams state (optimDir dir m.step sh.rank).toString "optim"
+  IO.FS.writeFile (optimDir dir m.step sh.rank / "schedule.json") (← IO.ofExcept (scheduleToJson sched)).compress
 
 def loadMeta (dir : System.FilePath) (step : Nat) : IO Meta := do
   IO.ofExcept (Meta.ofJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile (metaPath dir step)))))
@@ -97,12 +110,15 @@ def loadModel (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : D
     IO (GPT.GPT (device := device) cfg dtype) := do
   GPT.GPT.load (← SafeTensors.Source.open (modelPath dir step).toString) cfg dtype device
 
-/-- This rank's optimizer state, shaped like `template`, with every AdamW step count `steps`. -/
+/-- This rank's optimizer state, shaped like `template`, with every AdamW step
+count `steps`, and the schedule it last stepped with. -/
 def loadOptim {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : Device} (dir : System.FilePath)
     (step : Nat) (template : Optim.State (device := device) cfg sh dtype) (steps : Nat) :
-    IO (Optim.State (device := device) cfg sh dtype) := do
+    IO (Optim.State (device := device) cfg sh dtype × Optim.Schedule) := do
   let state ← Checkpoint.loadParams template (optimDir dir step sh.rank).toString "optim" (asParameters := false)
-  pure (state.withAdamSteps steps)
+  let sched ← IO.ofExcept (scheduleOfJson? (← IO.ofExcept (Json.parse
+    (← IO.FS.readFile (optimDir dir step sh.rank / "schedule.json")))))
+  pure (state.withAdamSteps steps, sched)
 
 /-- The checkpoints `checkpoint_manager.load_model` reads. -/
 inductive Source where
