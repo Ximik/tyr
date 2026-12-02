@@ -235,11 +235,13 @@ The Lean regressions cover returned-value use, metadata checks, and effect order
 ### Error strategy
 
 Native result carriers must match the Lean declaration on every path.
-`tests/suites/ffi/check_ffi_recovery.py` inventories recoverable declarations in
-`Tyr/Core/FFI/`, except `OwnedKV` and the Apple audio bindings. It requires every native implementation, including
+`tests/suites/ffi/check_ffi_recovery.py` checks every extern of `TyrFFI` whose
+result is `IO` or `Except`, except those of `OwnedKV` and the Apple audio
+bindings. It reads them from `.lake/build/ffi/tyr_ffi_results.tsv`, which
+`GenerateFfiHeader --results` writes from the compiled declarations during
+`lake build`, so it runs after a build. It requires every native implementation, including
 inactive platform branches, to enter the common exception guard before doing
-C++ work. The CPU tooling job runs this check alongside ABI and runtime
-regressions; reviewed fixed platform-unavailable stubs are checked separately.
+C++ work; reviewed fixed platform-unavailable stubs are checked separately.
 Both Arrow-enabled and Arrow-disabled Parquet implementations use the guard,
 including error-message construction. Other native subsystems remain outside
 this source gate's reviewed scope.

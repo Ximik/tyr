@@ -105,6 +105,7 @@ target libtyr pkg : Dynlib := do
     | error "lakefile.lean: no TyrFFI library"
   let ffiModules ← ffiLib.getModuleArray
   let ffiHeader := generatedDir / "tyr_ffi.h"
+  let ffiResults := pkg.buildDir / "ffi" / "tyr_ffi_results.tsv"
   let mut ffiInputs := (← ffiGenerator.exe.fetch).map fun _ => ()
   for mod in ffiModules do
     ffiInputs := ffiInputs.mix (← mod.olean.fetch)
@@ -113,6 +114,15 @@ target libtyr pkg : Dynlib := do
       proc {
         cmd := ffiGenerator.file.toString
         args := #[ffiHeader.toString] ++ ffiModules.map (·.name.toString)
+        env := generatorEnv
+      }
+  -- The result kind of every `TyrFFI` extern, read by checks of the native
+  -- exception guards; nothing in the build reads it.
+  let resultsJob ← ffiInputs.mapM fun _ => do
+    buildUnlessUpToDate ffiResults (← getTrace) (pkg.buildDir / "codegen" / "ffi-results.trace") do
+      proc {
+        cmd := ffiGenerator.file.toString
+        args := #["--results", ffiResults.toString] ++ ffiModules.map (·.name.toString)
         env := generatorEnv
       }
 
@@ -148,7 +158,7 @@ target libtyr pkg : Dynlib := do
         args := #["--check-exports", tyrCLib.toString] ++ ffiModules.map (·.name.toString)
         env := generatorEnv
       }
-  let doneJob ← (libJob.zipWith (fun libTrace _ => libTrace) checkJob).mapM fun libTrace => do
+  let doneJob ← (libJob.zipWith (fun libTrace _ => libTrace) (checkJob.mix resultsJob)).mapM fun libTrace => do
     setTrace libTrace
     -- Stage a relative symlink in `pkg.sharedLibDir` (`.lake/build/lib`), which
     -- Lake puts on `DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH` for `lake exe`,
@@ -196,12 +206,21 @@ lean_lib Tools where
 lean_lib Tests where
   srcDir := "tests"
   roots := #[`Tests]
+  globs := #[.andSubmodules `Tests]
   precompileModules := false
 
 /-- Examples library -/
 lean_lib Examples where
   roots := #[`Examples]
   precompileModules := false
+
+/-- Print `<executable> <root module>` for each executable whose root is a
+`Tests` module. -/
+script testExecutables do
+  for exe in (← getRootPackage).leanExes do
+    if (`Tests).isPrefixOf exe.config.root then
+      IO.println s!"{exe.name} {exe.config.root}"
+  return 0
 
 /-! ## Executables -/
 
@@ -230,6 +249,10 @@ lean_exe GenerateSafeTensorsRecord where
     Unicode Character Database directory. -/
 lean_exe GenerateUnicodeTables where
   root := `Tools.GenerateUnicodeTables
+
+/-- Describe the compiled modules under a directory: imports and LeanTest tests. -/
+lean_exe TestModules where
+  root := `Tools.TestModules
 
 /-- Write the C prototypes of `TyrFFI`'s extern declarations. Imports only
     `Lean`, so it does not link `libTyrC`. -/

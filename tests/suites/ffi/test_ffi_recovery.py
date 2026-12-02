@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_ffi_recovery import audit, lean_exports
+from check_ffi_recovery import RESULTS, audit
 
 
 class RecoveryTests(unittest.TestCase):
@@ -13,19 +13,19 @@ class RecoveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="tyr-ffi-recovery-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "Tyr/Core/FFI").mkdir(parents=True)
+        (self.root / RESULTS).parent.mkdir(parents=True)
         (self.root / "cc/src").mkdir(parents=True)
-        self.write("Tyr/Core/FFI/Basic.lean", "")
-        self.write("Tyr/Core/FFI/ConstantSupport.lean", "")
+        self.results = {}
         self.declare()
         self.native('return tyr::ioCall("example", [&] { return run(); });')
 
     def write(self, path, source):
         (self.root / path).write_text(source)
 
-    def declare(self, carrier="IO RawTensor", symbol="lean_torch_example"):
-        self.write("Tyr/Core/FFI/RawTensor.lean",
-                   f'@[extern "{symbol}"] opaque example (value : @& RawTensor) : {carrier}\n')
+    def declare(self, carrier="IO", symbol="lean_torch_example", module="Tyr.Core.FFI.RawTensor"):
+        """Record `symbol` as GenerateFfiHeader would, as the one export of `module`."""
+        self.results[module] = f"{symbol}\t{carrier}\t{module}"
+        self.write(RESULTS, "\n".join(self.results.values()) + "\n")
 
     def native(self, body, path="cc/src/example.cpp", symbol="lean_torch_example"):
         self.write(path, f'extern "C" LEAN_EXPORT lean_object* {symbol}(b_lean_obj_arg x) {{\n{body}\n}}\n')
@@ -35,69 +35,27 @@ class RecoveryTests(unittest.TestCase):
 
     def test_guarded_io_and_except_exports(self):
         self.assertEqual(self.errors(), [])
-        self.declare("Except String (Array RawTensor)")
+        self.declare("Except")
         self.native('return tyr::tryCall("example", [&] { return run(); });')
         self.assertEqual(self.errors(), [])
 
     def test_data_checked_guard_is_except_only(self):
-        self.declare("Except String RawTensor")
+        self.declare("Except")
         self.native('return tyr::tryCall("example", [&] { return run(); });')
         self.assertEqual(self.errors(), [])
-        self.declare("IO RawTensor")
+        self.declare("IO")
         self.assertTrue(self.errors())
 
     def test_new_declaration_is_not_silently_omitted(self):
-        self.write("Tyr/Core/FFI/New.lean",
-                   '@[extern "new_export"] private opaque fresh : IO Unit\n')
+        self.declare(symbol="new_export", module="Tyr.Core.FFI.New")
         errors = self.errors()
         self.assertEqual(len(errors), 1)
-        self.assertIn("Tyr/Core/FFI/New.lean:1", errors[0])
+        self.assertIn("Tyr.Core.FFI.New", errors[0])
         self.assertIn("no recognized native definition for new_export", errors[0])
-
-    def test_pretraining_io_declarations_are_in_scope_without_symbol_list(self):
-        self.write("Tyr/Core/FFI/Parquet.lean", '''
-@[extern "lean_parquet_get_metadata"] opaque metadata : IO ParquetMetadata
-@[extern "lean_parquet_future_operation"] opaque futureOperation : IO Unit
-''')
-        self.native('return read_metadata();', "cc/src/tyr_parquet.cpp",
-                    "lean_parquet_get_metadata")
-        errors = self.errors()
-        self.assertTrue(any("lean_parquet_get_metadata from Tyr/Core/FFI/Parquet.lean:2" in error
-                            and "must contain only" in error for error in errors))
-        self.assertTrue(any("no recognized native definition for lean_parquet_future_operation" in error
-                            for error in errors))
-
-    def test_torch_runtime_io_declarations_are_in_scope_without_symbol_list(self):
-        self.write("Tyr/Core/FFI/Runtime.lean", '''
-@[extern "lean_torch_resample_soxr_hq"] opaque resample : IO (Array Float)
-@[extern "lean_torch_future_runtime_operation"] opaque future : IO Unit
-''')
-        self.native('return resample();', "cc/src/tyr.cpp", "lean_torch_resample_soxr_hq")
-        errors = self.errors()
-        self.assertTrue(any("lean_torch_resample_soxr_hq from Tyr/Core/FFI/Runtime.lean:2" in error
-                            and "must contain only" in error for error in errors))
-        self.assertTrue(any("no recognized native definition for lean_torch_future_runtime_operation" in error
-                            for error in errors))
-
-    def test_distributed_and_polar_io_are_in_scope_without_symbol_list(self):
-        self.write("Tyr/Core/FFI/Distributed.lean", '''
-@[extern "lean_torch_dist_get_rank"] opaque rank : IO UInt64
-@[extern "lean_torch_xxt"] opaque xxt (t : @& RawTensor) : IO RawTensor
-@[extern "lean_torch_dist_future"] opaque future : IO Unit
-''')
-        self.native('std::lock_guard lock(mutex); return tyr::ioCall("rank", [&] { return rank(); });',
-                    "cc/src/tyr_distributed.cpp", "lean_torch_dist_get_rank")
-        self.native('return xxt();', "cc/src/tyr_polar.cpp", "lean_torch_xxt")
-        errors = self.errors()
-        for symbol in ["lean_torch_dist_get_rank", "lean_torch_xxt"]:
-            self.assertTrue(any(symbol in error and "must contain only" in error for error in errors))
-        self.assertTrue(any("no recognized native definition for lean_torch_dist_future" in error
-                            for error in errors))
 
     def test_parquet_arrow_and_disabled_variants_are_both_checked(self):
         symbol = "lean_parquet_get_metadata"
-        self.write("Tyr/Core/FFI/Parquet.lean",
-                   f'@[extern "{symbol}"] opaque metadata : IO ParquetMetadata\n')
+        self.declare(symbol=symbol, module="Tyr.Core.FFI.Parquet")
         guarded = 'return tyr::ioCall("metadata", [&] { return read_metadata(); });'
         unavailable = 'return tyr::ioCall("metadata", [&] { return parquet_unavailable(); });'
 
@@ -116,44 +74,8 @@ class RecoveryTests(unittest.TestCase):
                 variants(guarded, disabled)
                 self.assertTrue(any("cc/src/tyr_parquet.cpp:4" in error for error in self.errors()))
 
-    def test_unreviewed_native_modules_are_not_silently_claimed_in_scope(self):
-        (self.root / "Tyr/GPU").mkdir()
-        self.write("Tyr/GPU/Unreviewed.lean",
-                   '@[extern "unreviewed_gpu_export"] opaque launch : IO Unit\n')
-        self.native('return unguarded();', "cc/src/unreviewed.cpp", "unreviewed_gpu_export")
-        self.assertEqual(self.errors(), [])
-
-    def test_io_in_argument_and_comments_is_not_a_result(self):
-        declarations = lean_exports('''
-/- @[extern "comment"] opaque bogus : IO Unit
-   /- nested comment -/ -/
-@[extern "pure"] opaque plain (callback : IO Unit) : RawTensor
-@[extern "checked", inline] private opaque foo
-    (f : IO RawTensor → Except String RawTensor) (s : String := "IO") :
-    (_root_.Except String (Array RawTensor))
-''', "fixture.lean")
-        self.assertEqual([(item.symbol, item.carrier) for item in declarations],
-                         [("checked", "Except")])
-
-    def test_unsupported_extern_syntax_fails_closed(self):
-        self.write("Tyr/Core/FFI/RawTensor.lean", '@[extern nativeName] opaque example : IO Unit\n')
-        self.assertTrue(any("literal C symbol" in error for error in self.errors()))
-        self.write("Tyr/Core/FFI/RawTensor.lean", '@[extern "example"] opaque example := IO Unit\n')
-        self.assertTrue(any("explicit result type" in error for error in self.errors()))
-
-    def test_result_alias_cannot_hide_recoverable_export(self):
-        self.write("Tyr/Core/FFI/RawTensor.lean", '''
-abbrev NativeResult := IO RawTensor
-@[extern "lean_torch_example"] opaque example : NativeResult
-''')
-        self.assertTrue(any("unrecognized extern result constructor NativeResult" in error
-                            for error in self.errors()))
-
     def test_polymorphic_invariant_failure_must_only_report_and_abort(self):
-        self.write("Tyr/Core/FFI/Basic.lean", '''
-@[extern "lean_torch_native_invariant_failure"]
-opaque nativeInvariantFailure {α : Type} [Nonempty α] (message : @& String) : α
-''')
+        self.declare("NoReturn", "lean_torch_native_invariant_failure", "Tyr.Core.FFI.Basic")
         body = ('std::fprintf(stderr, "failure: %s\\n", lean_string_cstr(message)); '
                 'std::fflush(stderr); std::abort();')
         self.native(body, "cc/src/tyr.cpp", "lean_torch_native_invariant_failure")
@@ -164,27 +86,6 @@ opaque nativeInvariantFailure {α : Type} [Nonempty α] (message : @& String) : 
             with self.subTest(body=invalid):
                 self.native(invalid, "cc/src/tyr.cpp", "lean_torch_native_invariant_failure")
                 self.assertTrue(any("must contain only" in error for error in self.errors()))
-
-    def test_polymorphic_result_exception_is_specific_to_the_abort_export(self):
-        for path, symbol in [("Tyr/Core/FFI/Basic.lean", "lean_torch_other"),
-                             ("Tyr/Core/FFI/RawTensor.lean", "lean_torch_native_invariant_failure")]:
-            with self.subTest(path=path, symbol=symbol):
-                self.write(path, f'@[extern "{symbol}"] opaque other {{α : Type}} : α\n')
-                self.assertTrue(any("unrecognized extern result constructor α" in error
-                                    for error in self.errors()))
-
-    def test_except_error_type_must_match_native_string_payload(self):
-        for result in ["Except UInt64 RawTensor", "Except String.Custom RawTensor"]:
-            with self.subTest(result=result):
-                self.declare(result)
-                self.native('return tyr::tryCall("example", [&] { return run(); });')
-                self.assertTrue(any("tryCall constructs Except String" in error
-                                    for error in self.errors()))
-
-    def test_qualified_result_alias_cannot_look_like_pure_constructor(self):
-        self.declare("RawTensor.Recovery")
-        self.assertTrue(any("qualified extern result constructor" in error
-                            for error in self.errors()))
 
     def test_work_before_guard_is_rejected_including_release(self):
         for prelude in ['auto tensor = borrowTensor(x);', 'lean_dec(x);',

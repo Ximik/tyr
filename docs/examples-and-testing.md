@@ -62,8 +62,11 @@ structure LeanTest.RunConfig where
 
 **A test file that no runner imports never executes.**
 `python3 tests/suites/lean/test_inventory.py` checks that every LeanTest module is
-reachable from a required suite or an explicitly optional suite. It also checks
-standalone test executables for a `main` and an assigned suite.
+reachable from a required suite or an explicitly optional suite, that every
+module of `tests/Tests` is built by some target, and that every other test
+executable is assigned a suite. It reads the executables from Lake's
+configuration and each module's imports and tests from its `.olean`, so it runs
+after `lake build Tests` (`--build` does both).
 
 ### Test tiers
 
@@ -176,7 +179,7 @@ def testSafeTensorsIntrospectionSingle : IO Unit := do
 
 To make a new test file actually run, add `import Tests.MyNewTest` to
 `tests/Tests.lean` — the runner discovers tests by scanning the imported environment.
-Run `python3 tests/suites/lean/test_inventory.py` before committing. GPU-only or
+Run `python3 tests/suites/lean/test_inventory.py --build` before committing. GPU-only or
 intentional-crash executables belong in the manifest's `optional` map with a
 reason; focused runners that import already-routed LeanTest modules are checked
 automatically.

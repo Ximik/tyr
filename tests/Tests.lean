@@ -96,3 +96,4 @@ import Tests.TestConstantSupport
 
 import Tests.TestNoPreserving
 import Tests.TestTensorStructConstraints
+import Tests.TestFfiResultKinds

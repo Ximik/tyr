@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Require complete exception guards on audited recoverable native exports.
+"""Require complete exception guards on recoverable native exports.
 
-Inventory is derived from IO/Except result types in Tyr/Core/FFI/ except OwnedKV
-and the Apple audio bindings.
-Other native subsystems are outside this explicitly reviewed scope.
-Every source definition, including inactive
-platform branches, must contain only a tryCall (Except) or ioCall (IO) return
-with a literal context and reference-capture lambda. tryCall converts only data
+The exports and their results come from `.lake/build/ffi/tyr_ffi_results.tsv`,
+which `GenerateFfiHeader` writes from the compiled extern declarations during
+`lake build`. Every extern returning `IO` or `Except` is in scope, except those of
+`OUT_OF_SCOPE`. Every native definition of one, including inactive platform
+branches, must contain only a tryCall (Except) or ioCall (IO) return with a
+literal context and reference-capture lambda. tryCall converts only data
 failures and lets the rest abort. This forbids throwable work in argument
-evaluation before the guard as well as statements before/after it.
+evaluation before the guard as well as statements before/after it. An extern
+returning a type variable cannot return; its definition must only report and
+abort.
 
 This is a conservative source convention check, complementary to the generated FFI header
 and native runtime tests. It does not prove C++ exception interoperability or
-the implementation of tyr_try_result.h. Macro-generated exports and result
-type aliases require explicit scanner support rather than silently passing.
-No compiler, LibTorch installation, or generated build output is required.
+the implementation of tyr_try_result.h. Macro-generated exports require explicit
+scanner support rather than silently passing.
 """
 
 import argparse
@@ -27,15 +28,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE_SUFFIXES = {".cpp", ".cc", ".cxx", ".cu", ".mm", ".c", ".h", ".hpp"}
-# The existing pure result constructors are deliberately explicit. A new result
-# alias must not silently hide an IO/Except export from the inventory.
-PURE_RESULT_HEADS = {"RawTensor", "DType", "Bool", "Float", "String", "Shape", "Device",
-                     "FloatArray", "Int64", "Array"}
-
-# This one polymorphic extern never returns a value. Audit its complete native
-# body instead of permitting arbitrary type variables to hide IO/Except aliases.
-POLYMORPHIC_ABORT = ("Tyr/Core/FFI/Basic.lean", "lean_torch_native_invariant_failure", "α")
-OUT_OF_SCOPE = {"OwnedKV.lean", "AppleAudioInput.lean", "AppleAudioOutput.lean"}
+# Modules whose IO externs are not yet held to this convention.
+OUT_OF_SCOPE = {"Tyr.Core.FFI.OwnedKV", "Tyr.Core.FFI.AppleAudioInput", "Tyr.Core.FFI.AppleAudioOutput"}
+RESULTS = Path(".lake/build/ffi/tyr_ffi_results.tsv")
 FIXED_ABORT_BODY = [
     "std", "::", "fprintf", "(", "stderr", ",", "<string>", ",",
     "lean_string_cstr", "(", "message", ")", ")", ";",
@@ -69,8 +64,7 @@ class Token:
 class Export:
     symbol: str
     carrier: str
-    path: str
-    line: int
+    module: str
 
 
 @dataclass(frozen=True)
@@ -81,7 +75,7 @@ class Definition:
     body: tuple[Token, ...]
 
 
-def tokens(source: str, language: str) -> list[Token]:
+def tokens(source: str) -> list[Token]:
     """Lex delimiters without interpreting comments or quoted text as code."""
     result = []
     i = 0
@@ -90,25 +84,15 @@ def tokens(source: str, language: str) -> list[Token]:
         start, start_line = i, line
         if source[i].isspace():
             i += 1
-        elif source.startswith("--" if language == "lean" else "//", i):
+        elif source.startswith("//", i):
             end = source.find("\n", i)
             i = len(source) if end < 0 else end
-        elif source.startswith("/-" if language == "lean" else "/*", i):
-            opening, closing = ("/-", "-/") if language == "lean" else ("/*", "*/")
-            i += 2
-            depth = 1
-            while depth:
-                if i >= len(source):
-                    raise ValueError(f"line {start_line}: unterminated comment")
-                if language == "lean" and source.startswith(opening, i):
-                    depth += 1
-                    i += 2
-                elif source.startswith(closing, i):
-                    depth -= 1
-                    i += 2
-                else:
-                    i += 1
-        elif language == "cpp" and source.startswith('R"', i):
+        elif source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            if end < 0:
+                raise ValueError(f"line {start_line}: unterminated comment")
+            i = end + 2
+        elif source.startswith('R"', i):
             match = re.match(r'R"([^\s()\\]{0,16})\(', source[i:])
             if not match:
                 raise ValueError(f"line {line}: unsupported C++ raw string")
@@ -118,7 +102,7 @@ def tokens(source: str, language: str) -> list[Token]:
                 raise ValueError(f"line {line}: unterminated C++ raw string")
             i = end + len(closing)
             result.append(Token("<string>", line))
-        elif source[i] == '"' or (language == "cpp" and source[i] == "'"):
+        elif source[i] in "\"'":
             quote = source[i]
             i += 1
             while i < len(source) and source[i] != quote:
@@ -126,9 +110,7 @@ def tokens(source: str, language: str) -> list[Token]:
             if i >= len(source):
                 raise ValueError(f"line {line}: unterminated quoted literal")
             i += 1
-            # Keep Lean strings for the extern name; C++ strings are never code.
-            result.append(Token(source[start:i] if language == "lean" else
-                                "<string>" if quote == '"' else "<char>", line))
+            result.append(Token("<string>" if quote == '"' else "<char>", line))
         else:
             match = re.match(r"[\w']+|::|:=|=>|->|[^\s]", source[i:])
             if not match:
@@ -154,68 +136,21 @@ def group_end(ts: list[Token] | tuple[Token, ...], start: int) -> int:
     raise ValueError(f"line {ts[start].line}: unclosed delimiter {ts[start].text}")
 
 
-def lean_exports(source: str, path: str) -> list[Export]:
-    ts = tokens(source, "lean")
-    exports = []
-    for i in range(len(ts) - 1):
-        if (ts[i].text, ts[i + 1].text) != ("@", "["):
-            continue
-        end = group_end(ts, i + 1)
-        attribute = ts[i + 2:end]
-        external = [j for j, token in enumerate(attribute) if token.text == "extern"]
-        if not external:
-            continue
-        if len(external) != 1 or external[0] + 1 >= len(attribute):
-            raise ValueError(f"{path}:{ts[i].line}: unsupported extern attribute")
-        symbol = attribute[external[0] + 1].text
-        if not re.fullmatch(r'"[A-Za-z_][A-Za-z_0-9]*"', symbol):
-            raise ValueError(f"{path}:{ts[i].line}: extern needs a literal C symbol")
-        j = end + 1
-        while j < len(ts) and ts[j].text in {"private", "protected", "noncomputable", "unsafe"}:
-            j += 1
-        if j >= len(ts) or ts[j].text not in {"opaque", "def"}:
-            raise ValueError(f"{path}:{ts[i].line}: unsupported extern declaration syntax")
-        j += 2  # declaration keyword and name
-        while j < len(ts) and ts[j].text != ":":
-            if ts[j].text in {"(", "[", "{"}:
-                j = group_end(ts, j) + 1
-            elif ts[j].text in {"@", ":=", "end", "namespace", "opaque", "def"}:
-                break
-            else:
-                j += 1  # qualified name or universe annotation
-        if j >= len(ts) or ts[j].text != ":":
-            raise ValueError(f"{path}:{ts[i].line}: extern needs an explicit result type")
-        j += 1
-        while j < len(ts) and ts[j].text == "(":
-            j += 1
-        if j < len(ts) and ts[j].text == "_root_":
-            j += 2
-        if j >= len(ts):
-            raise ValueError(f"{path}:{ts[i].line}: missing extern result type")
-        carrier = ts[j].text
-        if j + 1 < len(ts) and ts[j + 1].text == ".":
-            raise ValueError(f"{path}:{ts[i].line}: qualified extern result constructor; "
-                             "resolve its carrier explicitly for the recovery audit")
-        if (path, symbol[1:-1], carrier) == POLYMORPHIC_ABORT:
-            exports.append(Export(symbol[1:-1], "NoReturn", path, ts[i].line))
-        elif carrier in {"IO", "Except"}:
-            if carrier == "Except":
-                error_type = j + 1
-                if error_type < len(ts) and ts[error_type].text == "_root_":
-                    error_type += 2
-                if (error_type >= len(ts) or ts[error_type].text != "String"
-                        or error_type + 1 < len(ts) and ts[error_type + 1].text == "."):
-                    raise ValueError(f"{path}:{ts[i].line}: tryCall constructs Except String; "
-                                     "other error types require a separate recovery adapter")
-            exports.append(Export(symbol[1:-1], carrier, path, ts[i].line))
-        elif carrier not in PURE_RESULT_HEADS:
-            raise ValueError(f"{path}:{ts[i].line}: unrecognized extern result constructor {carrier}; "
-                             "resolve any type alias and extend the recovery audit")
+def read_exports(root: Path) -> dict[str, Export]:
+    """The in-scope exports whose result is IO, Except or NoReturn."""
+    path = root / RESULTS
+    if not path.exists():
+        raise FileNotFoundError(f"{RESULTS} is missing; run lake build first")
+    exports = {}
+    for line in path.read_text().splitlines():
+        symbol, carrier, module = line.split("\t")
+        if carrier != "pure" and module not in OUT_OF_SCOPE:
+            exports[symbol] = Export(symbol, carrier, module)
     return exports
 
 
 def native_definitions(source: str, path: str, symbols: set[str]) -> list[Definition]:
-    ts = tokens(source, "cpp")
+    ts = tokens(source)
     definitions = []
     for i, token in enumerate(ts):
         if token.text not in symbols:
@@ -268,19 +203,7 @@ def guarded_body(body: tuple[Token, ...], carrier: str) -> bool:
 
 def audit(root: Path) -> tuple[list[str], Counter]:
     errors = []
-    exports = {}
-    lean_paths = sorted(path for path in (root / "Tyr/Core/FFI").rglob("*.lean")
-                        if path.name not in OUT_OF_SCOPE)
-    for path in lean_paths:
-        label = path.relative_to(root).as_posix()
-        try:
-            for export in lean_exports(path.read_text(), label):
-                previous = exports.get(export.symbol)
-                if previous and previous.carrier != export.carrier:
-                    errors.append(f"{label}:{export.line}: conflicting carriers for {export.symbol}")
-                exports[export.symbol] = export
-        except (OSError, ValueError) as error:
-            errors.append(f"{label}: {error}")
+    exports = read_exports(root)
     if not exports:
         errors.append("No recoverable extern declarations found")
     implementations = {symbol: [] for symbol in exports}
@@ -295,7 +218,7 @@ def audit(root: Path) -> tuple[list[str], Counter]:
             errors.append(f"{label}: {error}")
     counts = Counter(export.carrier for export in exports.values())
     for symbol, export in sorted(exports.items()):
-        source = f"{export.path}:{export.line} ({export.carrier})"
+        source = f"{export.module} ({export.carrier})"
         if not implementations[symbol]:
             errors.append(f"{source}: no recognized native definition for {symbol}")
         for definition in implementations[symbol]:
@@ -326,7 +249,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
     args = parser.parse_args()
-    errors, counts = audit(args.root.resolve())
+    try:
+        errors, counts = audit(args.root.resolve())
+    except FileNotFoundError as error:
+        print(error, file=sys.stderr)
+        return 1
     if errors:
         print("FFI recovery check failed:\n" + "\n".join(errors), file=sys.stderr)
         return 1

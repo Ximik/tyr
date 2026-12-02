@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Check test routing and build/run the required CPU suites from one manifest."""
+"""Check test routing and build/run the required CPU suites from one manifest.
+
+The executables rooted in `Tests` come from Lake's configuration (the lakefile
+script `testExecutables`); each module's imports and LeanTest tests come from
+its `.olean` (`TestModules`), so every module of `tests/Tests` must be built
+before the check: `--build` builds them first.
+"""
 
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -12,35 +17,36 @@ import time
 
 REPO = Path(__file__).resolve().parents[3]
 MANIFEST = "tests/suites/lean/test_suites.json"
-IMPORT = re.compile(r"^import\s+(\S+)", re.MULTILINE)
-TEST = re.compile(r"^\s*@\[test(?:_ignore|_should_error)?(?:\s|,|\])", re.MULTILINE)
-MAIN = re.compile(r"^\s*(?:unsafe\s+)?def main\b", re.MULTILINE)
-EXECUTABLE = re.compile(r"^lean_exe\s+(\w+)\s+where\s*\n\s*root\s*:=\s*`(Tests[\w.]*)", re.MULTILINE)
 
 
-def source(root: Path, module: str) -> Path:
-    """The file of `module`; `Tests` modules are under the `srcDir` that
-    lakefile.lean gives them."""
-    base = root / "tests" if module.split(".")[0] == "Tests" else root
-    return base / (module.replace(".", "/") + ".lean")
+def executables() -> dict[str, str]:
+    """Each executable whose root is a `Tests` module, with that root."""
+    out = subprocess.run(["lake", "script", "run", "testExecutables"], cwd=REPO,
+                         capture_output=True, text=True, check=True).stdout
+    return dict(line.split() for line in out.splitlines())
 
 
-def closure(root: Path, modules: set[str]) -> set[str]:
+def modules() -> dict[str, dict]:
+    """`Tests` and its submodules: whether built, their imports and test count."""
+    out = subprocess.run(["lake", "exe", "TestModules", "tests/Tests", "Tests"], cwd=REPO,
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def closure(modules: dict[str, dict], roots: set[str]) -> set[str]:
+    """`roots` and the modules of `modules` they import, transitively."""
     seen: set[str] = set()
-    pending = list(modules)
+    pending = list(roots)
     while pending:
         module = pending.pop()
-        if module in seen:
+        if module in seen or module not in modules:
             continue
         seen.add(module)
-        path = source(root, module)
-        if path.exists():
-            pending.extend(IMPORT.findall(path.read_text()))
+        pending.extend(modules[module].get("imports", []))
     return seen
 
 
-def validate(root: Path, manifest: dict) -> list[str]:
-    executables = dict(EXECUTABLE.findall((root / "lakefile.lean").read_text()))
+def validate(executables: dict[str, str], modules: dict[str, dict], manifest: dict) -> list[str]:
     required = set(manifest["required"])
     optional = set(manifest["optional"])
     errors = []
@@ -52,24 +58,21 @@ def validate(root: Path, manifest: dict) -> list[str]:
     for target, reason in manifest["optional"].items():
         if not reason.strip():
             errors.append(f"Optional suite {target} needs a reason")
+    for module, description in sorted(modules.items()):
+        if not description["built"]:
+            errors.append(f"Module built by no target: {module}")
 
-    required_modules = closure(root, {executables[t] for t in required if t in executables})
-    optional_modules = closure(root, {executables[t] for t in optional if t in executables})
-    test_modules = {
-        str(path.relative_to(root / "tests").with_suffix("")).replace("/", ".")
-        for path in (root / "tests/Tests").rglob("*.lean") if TEST.search(path.read_text())
-    }
+    required_modules = closure(modules, {executables[t] for t in required if t in executables})
+    optional_modules = closure(modules, {executables[t] for t in optional if t in executables})
+    test_modules = {module for module, description in modules.items() if description.get("tests")}
     for module in sorted(test_modules - required_modules - optional_modules):
         errors.append(f"Unrouted @[test] module: {module}")
-    for target, module in executables.items():
-        path = source(root, module)
-        if not path.exists() or not MAIN.search(path.read_text()):
-            errors.append(f"Test executable {target} has no main in {module}")
+    for target, root in executables.items():
         if target in required | optional:
             continue
         # Focused runners are covered by their imported tests. Standalone
         # assertions (e.g. Laguna's mains) need an explicit suite assignment.
-        imported_tests = closure(root, {module}) & test_modules
+        imported_tests = closure(modules, {root}) & test_modules
         if not imported_tests or not imported_tests <= required_modules | optional_modules:
             errors.append(f"Standalone test executable needs a suite assignment: {target}")
     return errors
@@ -84,14 +87,17 @@ def main() -> int:
     parser.add_argument("--wfail", action="store_true", help="Fail the build on any warning (with --build)")
     args = parser.parse_args()
     manifest = json.loads((REPO / MANIFEST).read_text())
-    errors = validate(REPO, manifest)
+    targets = manifest["required"]
+    if args.build:
+        status = subprocess.call(["lake", "build", *(["--wfail"] if args.wfail else []), "Tests", *targets],
+                                 cwd=REPO)
+        if status:
+            return status
+    errors = validate(executables(), modules(), manifest)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    targets = manifest["required"]
     print(f"Test inventory: {len(targets)} required, {len(manifest['optional'])} optional suites", flush=True)
-    if args.build:
-        return subprocess.call(["lake", "build", *(["--wfail"] if args.wfail else []), *targets], cwd=REPO)
     if args.run:
         report = {"suites": {target: {"status": "not_run"} for target in targets}}
         if args.report:
