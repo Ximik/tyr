@@ -2,12 +2,14 @@
   Tyr/Lib/Tokenizer/WordSplit.lean
 
   The pre-tokenizer split
-  `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|
+  `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,k}|
    ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-  with Unicode character classes, each match its own piece.
+  with Unicode character classes, each match its own piece; `k` is
+  `maxDigits`.
 -/
 
 import Tyr.Lib.Text.Unicode
+import Tyr.Core.FFI.Basic.PosNat
 
 namespace Tyr.Tokenizer.WordSplit
 
@@ -117,8 +119,15 @@ private def matchWhitespace (chars : Array Char) (i : Nat) : Option Nat := Id.ru
     j := j + 1
   return some (j - i)
 
+/-- Match `\p{N}{1,maxDigits}`. -/
+private def matchDigits (chars : Array Char) (i : Nat) (maxDigits : Tyr.PosNat) : Option Nat := Id.run do
+  let mut j := i
+  while j < chars.size && j - i < maxDigits.val && Text.Unicode.isNumber chars[j]! do
+    j := j + 1
+  if j == i then none else some (j - i)
+
 /-- Split `chars` from `start` by the pattern above, each match its own piece. -/
-def splitWords (chars : Array Char) (start : Nat := 0) : Array String := Id.run do
+def splitWords (chars : Array Char) (start : Nat := 0) (maxDigits : Tyr.PosNat := 1) : Array String := Id.run do
   let mut out : Array String := #[]
   let mut i : Nat := start
   while i < chars.size do
@@ -129,7 +138,9 @@ def splitWords (chars : Array Char) (start : Nat := 0) : Array String := Id.run 
         match matchWord chars i with
         | some n => n
         | none =>
-          if i < chars.size && Text.Unicode.isNumber chars[i]! then 1 else
+          match matchDigits chars i maxDigits with
+          | some n => n
+          | none =>
           match matchPunct chars i with
           | some n => n
           | none =>

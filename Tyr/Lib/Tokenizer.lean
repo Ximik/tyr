@@ -1,9 +1,7 @@
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Lib.Tokenizer.ByteLevel
-import Tyr.Lib.Tokenizer.Pretokenize
 import Tyr.Lib.Tokenizer.Encode
 import Tyr.Lib.Tokenizer.Decode
-import Tyr.Lib.Tokenizer.SpecialTokens
 import Tyr.Lib.Tokenizer.TokenBytes
 import Tyr.Lib.Tokenizer.Training
 import Tyr.Lib.Tokenizer.IO
@@ -17,8 +15,8 @@ training helpers, and model-specific tokenizer support.
 
 ## Major Components
 
-- Core/token metadata: `Types`, `SpecialTokens`, `TokenBytes`.
-- Text processing: `ByteLevel` and `Pretokenize`.
+- Core/token metadata: `Types`, `TokenBytes`.
+- Text processing: `ByteLevel` and `WordSplit`.
 - Encoding/decoding paths: `Encode`, `Decode`, and `IO` helpers.
 - Tokenizer training routines plus Qwen3/Qwen3.5/Qwen3.6 and Gemma4 support.
 
