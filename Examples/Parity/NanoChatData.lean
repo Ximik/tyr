@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatData.lean
 
-  Parity probe for `parity/tests/nanochat_data.py`. `--weights` is the
+  Parity probe for `tests/suites/parity/tests/nanochat_data.py`. `--weights` is the
   reference's directory: `base_data_climbmix` and `tokenizer/tokenizer.tiktoken`. The
   request is the case; the result holds the batches' inputs, targets and
   positions, and the batches read after resuming.

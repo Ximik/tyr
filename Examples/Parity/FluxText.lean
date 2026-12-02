@@ -1,7 +1,7 @@
 /-
   Examples/Parity/FluxText.lean
 
-  Parity probe for `parity/tests/flux_text.py`. `--weights` is a FLUX.2-klein
+  Parity probe for `tests/suites/parity/tests/flux_text.py`. `--weights` is a FLUX.2-klein
   directory with `tokenizer/` and `text_encoder/`. Request:
   `{"prompt", "input_ids", "attention_mask"}`, the ids and mask being the
   reference's (512 each). Writes tyr's own `input_ids` and `attention_mask` for

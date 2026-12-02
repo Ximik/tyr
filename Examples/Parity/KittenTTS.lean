@@ -1,7 +1,7 @@
 /-
   Examples/Parity/KittenTTS.lean
 
-  Parity probe for `parity/tests/kittentts.py`. `--weights` is a Kokoro
+  Parity probe for `tests/suites/parity/tests/kittentts.py`. `--weights` is a Kokoro
   directory with `config.json` and `model.safetensors`. Request:
   `{"phonemes", "voice": <voice safetensors path>, "speed", "seed"}`; the
   generator's noise is drawn after `torch.manual_seed(seed)`. Writes each

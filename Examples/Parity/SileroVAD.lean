@@ -1,7 +1,7 @@
 /-
   Examples/Parity/SileroVAD.lean
 
-  Parity probe for `parity/tests/silerovad.py`. `--weights` is the safetensors
+  Parity probe for `tests/suites/parity/tests/silerovad.py`. `--weights` is the safetensors
   file. Request: `{"audio": <16 kHz PCM16 WAV path>}`. Writes the speech segments
   in samples (`segments`, `[[start, end]]`) and the speech probability of each
   512-sample window (`probs`, Float32 `[windows]`).

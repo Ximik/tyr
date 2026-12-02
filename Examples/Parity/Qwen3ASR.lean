@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3ASR.lean
 
-  Parity probe for `parity/tests/qwen3asr.py`. `--weights` is the model
+  Parity probe for `tests/suites/parity/tests/qwen3asr.py`. `--weights` is the model
   directory with its tokenizer files. Request:
   `{"dtype", "audio": <16 kHz PCM16 WAV path>, "language", "max_new_tokens", "forced": [token]}`.
   Features and the prompt, forcing `language`, are built as transcription

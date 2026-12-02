@@ -88,27 +88,27 @@ lake exe test_runner --filter GPT    # with arguments
 
 ### Parity Tests
 
-`parity/` checks each model on its published weights against the original
+`tests/suites/parity/` checks each model on its published weights against the original
 Python implementation: the same input must give the same output. Each test
 writes its raw files to `output/parity/<sha>/{cpu,gpu}/`; the exit code is
 nonzero if any case is FAIL or ERROR.
 
 Locally (venvs, weights and results go under `output/parity/`):
 ```bash
-python parity/run.py                 # all tests; CPU, plus CUDA if built for and available
-python parity/run.py --tests qwen3 --device cpu
+python tests/suites/parity/run.py                 # all tests; CPU, plus CUDA if built for and available
+python tests/suites/parity/run.py --tests qwen3 --device cpu
 ```
 
 On Modal, for the current commit, which must be on a remote branch with no
 changes besides Markdown files. `start` returns once the CPU and H100 runs
 have started:
 ```bash
-python parity/modal/run_modal.py start [--tests qwen3]
-python parity/modal/run_modal.py status <id>                # running or exit code, verdicts so far
-python parity/modal/run_modal.py download <id> [--tensors]  # to output/parity/<id>/
+python tests/modal/run_modal.py start [--tests qwen3]
+python tests/modal/run_modal.py status <id>                # running or exit code, verdicts so far
+python tests/modal/run_modal.py download <id> [--tensors]  # to output/parity/<id>/
 ```
-On first run it creates `parity/modal/.venv` with the pinned `modal` package
-(`parity/modal/requirements.txt`) and runs itself there. It needs only the
+On first run it creates `tests/modal/.venv` with the pinned `modal` package
+(`tests/modal/requirements.txt`) and runs itself there. It needs only the
 tokens in `.env` (see below), not the Modal CLI.
 
 ## Environment Variables
@@ -149,7 +149,7 @@ root (gitignored; `KEY=VALUE` lines):
 
 | Variable | Effect |
 |---|---|
-| `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | Modal API token (modal.com → Settings → API Tokens), for `parity/modal/run_modal.py` |
+| `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | Modal API token (modal.com → Settings → API Tokens), for `tests/modal/run_modal.py` |
 | `HF_TOKEN` | Hugging Face read token, for gated repositories such as Gemma |
 
 ## Documentation
@@ -288,7 +288,7 @@ Monitor tensor leaks via `get_live_tensors` which tracks outstanding C++ tensors
 - `cc/` - C++ FFI bindings (LibTorch wrapper)
 - `Tyr/` - Core framework (tensors, modules, optimizers, distributed)
 - `Examples/` - Training scripts and model implementations
-- `Tests/` - Test suites
+- `tests/` - Lean tests (`tests/Tests/`), suites run by scripts (`tests/suites/`: `lean`, `native`, `parity`) and the Modal launcher (`tests/modal/`)
 
 ### Commit Template
 

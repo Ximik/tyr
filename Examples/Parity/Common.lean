@@ -2,7 +2,7 @@
   Examples/Parity/Common.lean
 
   Command line, request and result files shared by the parity probes that
-  `parity/run.py` launches. Every probe takes
+  `tests/suites/parity/run.py` launches. Every probe takes
   `--request <file> --weights <dir> --device <device> --out <dir>`, reads the
   JSON request, and writes `result.json` and, when it has tensors,
   `tensors.safetensors` into the output directory.

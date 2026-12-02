@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Whisper.lean
 
-  Parity probe for `parity/tests/whisper.py`. Request:
+  Parity probe for `tests/suites/parity/tests/whisper.py`. Request:
   `{"dtype", "audio": <16 kHz PCM16 WAV path>, "prompt": [token], "max_new_tokens", "forced": [token]}`.
   Writes the greedy tokens after the decoder prompt (`tokens`, `[[token]]`) and
   the Float32 tensors `mel` (`[1, mels, frames]`), `encoder` (`[1, encSeq, dModel]`)

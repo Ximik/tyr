@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatCore.lean
 
-  Parity probe for `parity/tests/nanochat_core.py`. `--weights` is the base
+  Parity probe for `tests/suites/parity/tests/nanochat_core.py`. `--weights` is the base
   directory with `model.safetensors`, `config.json`, the tokenizer and
   `eval_bundle/`. The request gives the dtype and, per task label, the order
   of its examples and each example's few-shot examples; the result is each

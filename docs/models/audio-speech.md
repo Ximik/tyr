@@ -407,7 +407,7 @@ let out ← transcribeWav bundle.model bundle.tok bundle.preprocessor
 IO.println out.text
 ```
 
-Reconstructed example (from `Tests/TestSileroVAD.lean`):
+Reconstructed example (from `tests/Tests/TestSileroVAD.lean`):
 
 ```lean
 import Tyr.Model.SileroVAD

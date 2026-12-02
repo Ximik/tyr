@@ -4,7 +4,7 @@
 
 `Examples/` is the collection of runnable end-to-end demonstrations: training
 scripts (char-GPT, NanoChat, discrete diffusion) and
-pretrained-model demos (Flux, Whisper, Qwen, Gemma, KittenTTS). `Tests/` is the
+pretrained-model demos (Flux, Whisper, Qwen, Gemma, KittenTTS). `tests/Tests/` is the
 LeanTest-based test suite. Read this chapter when you want to run something rather than
 build it, or when you are adding a test or example of your own.
 
@@ -16,7 +16,7 @@ Everything is declared in `lakefile.lean`:
 
 - `lean_lib Tests` (roots `Tests`, no precompile),
   `lean_lib Examples`.
-- Test-side `lean_exe` targets root under `Tests/`, example
+- Test-side `lean_exe` targets root under `tests/Tests/`, example
   executables root under `Examples/`.
 - `@[test_driver] lean_exe test_runner` is Lake's test driver, so
   `lake test` builds and runs it.
@@ -61,7 +61,7 @@ structure LeanTest.RunConfig where
 ```
 
 **A test file that no runner imports never executes.**
-`python3 scripts/test_inventory.py` checks that every LeanTest module is
+`python3 tests/suites/lean/test_inventory.py` checks that every LeanTest module is
 reachable from a required suite or an explicitly optional suite. It also checks
 standalone test executables for a `main` and an assigned suite.
 
@@ -70,31 +70,31 @@ standalone test executables for a `main` and an assigned suite.
 Tests are organized in two tiers:
 
 1. **Main suite** — `lake test`. `test_runner`'s root is
-   `Tests/RunTests.lean`, which imports the umbrella module `Tests.lean`
+   `tests/Tests/RunTests.lean`, which imports the umbrella module `tests/Tests.lean`
    plus `Tests.TestAdditionalManifolds` (special-cased there, not
-   in `Tests.lean`). It parses `--filter PATTERN`, `--ignored`, `--fail-fast`,
+   in `tests/Tests.lean`). It parses `--filter PATTERN`, `--ignored`, `--fail-fast`,
    `--help` into a `LeanTest.RunConfig`.
 2. **Standalone executables** — focused or heavy suites built and run
    individually: `TestDataLoader`, `TestDiffusion`, and `RunRiemannianNanoGPTTests`. Each is
    a thin runner module
-   (`Tests/RunTest*.lean`, `Tests/Run*.lean` — the prefix split is historical)
+   (`tests/Tests/RunTest*.lean`, `tests/Tests/Run*.lean` — the prefix split is historical)
    with a `parseArgs` → `runTestsAndExit` body in most runners. `TestDiffusion`
-   has a dedicated `Tests/RunTestDiffusion.lean` driver.
+   has a dedicated `tests/Tests/RunTestDiffusion.lean` driver.
 
 Hosted CI (`.github/workflows/cpu.yml`) builds and runs the manifest in
-`scripts/test_suites.json`: the main runner plus Laguna's
+`tests/suites/lean/test_suites.json`: the main runner plus Laguna's
 NVFP4, MoE, model, and rotary suites.
 These Laguna suites run CPU checks against tracked fixtures; their CUDA branches
 remain conditional. Diffusion tests are in the main suite. Add new standalone
 CPU assertion suites to the same manifest.
 
 Model outputs are compared with the upstream Python implementations on the
-published weights by the parity tests in `parity/` (see "Parity Tests" in the
+published weights by the parity tests in `tests/suites/parity/` (see "Parity Tests" in the
 root `Readme.md`),
 run by hand on CPU and on a GPU.
 
 There is also `lean_exe ffi_crash_probe` (root
-`Tests/FfiCrashProbe.lean`), a probe of Tyr's fatal failure paths selected by
+`tests/Tests/FfiCrashProbe.lean`), a probe of Tyr's fatal failure paths selected by
 its argument: `libtorch` triggers a libtorch error in an unguarded native call,
 `admission` passes `Tensor.ofRaw!` a handle that contradicts its spec, and
 `admission-ok` admits a matching one. It is deliberately not part of any suite;
@@ -103,7 +103,7 @@ first two to abort (SIGABRT) with Tyr's report and the third to exit normally.
 
 ### Fixtures
 
-- `Tests/fixtures/safetensors/` — `single.safetensors`, `sharded/`,
+- `tests/Tests/fixtures/safetensors/` — `single.safetensors`, `sharded/`,
   `indexed.safetensors`, `indexed_dir/`, `provider_errors/` for the SafeTensors
   loader and type-provider tests (see [serialization.md](serialization.md)).
 
@@ -127,7 +127,7 @@ Shared infrastructure:
   `forwardRaw` and `lossRaw` validate legacy loader shapes/dtypes on entry.
   `Examples/GPT/TensorOps.lean` contains FFI adapters and checked optimizer
   traversal. Dynamic head reshapes validate element counts; the embedding width
-  must be divisible by a nonzero head count. `Tests/TestGPTTyped.lean` covers
+  must be divisible by a nonzero head count. `tests/Tests/TestGPTTyped.lean` covers
   compile-time rejection of malformed projection weights, CPU training and
   generation, and rejection of invalid raw inputs.
 
@@ -159,7 +159,7 @@ FFI header, is covered in [ffi-and-build.md](ffi-and-build.md).
 
 ## Usage example
 
-Reconstructed example (from `Tests/TestSafeTensorsRecord.lean`):
+Reconstructed example (from `tests/Tests/TestSafeTensorsRecord.lean`):
 
 ```lean
 import Tyr.IO.SafeTensors
@@ -169,14 +169,14 @@ open Tyr
 
 @[test]
 def testSafeTensorsIntrospectionSingle : IO Unit := do
-  let schema ← safetensors.introspect "Tests/fixtures/safetensors/single.safetensors"
+  let schema ← safetensors.introspect "tests/Tests/fixtures/safetensors/single.safetensors"
   LeanTest.assertEqual schema.sourceIsDirectory false "single source should not be a directory"
   LeanTest.assertEqual schema.tensors.size 1 "single fixture should have one tensor"
 ```
 
 To make a new test file actually run, add `import Tests.MyNewTest` to
-`Tests.lean` — the runner discovers tests by scanning the imported environment.
-Run `python3 scripts/test_inventory.py` before committing. GPU-only or
+`tests/Tests.lean` — the runner discovers tests by scanning the imported environment.
+Run `python3 tests/suites/lean/test_inventory.py` before committing. GPU-only or
 intentional-crash executables belong in the manifest's `optional` map with a
 reason; focused runners that import already-routed LeanTest modules are checked
 automatically.
@@ -187,8 +187,8 @@ Running tests and examples:
 lake test                                  # main suite (test_runner)
 lake test -- --filter qwen --fail-fast     # subset, stop on first failure
 lake exe ffi_crash_probe                   # manual FFI failure-mode probe
-python3 scripts/test_inventory.py --build # build every required CPU suite
-lake env python3 scripts/test_inventory.py --run # run that same suite list
+python3 tests/suites/lean/test_inventory.py --build # build every required CPU suite
+lake env python3 tests/suites/lean/test_inventory.py --run # run that same suite list
 
 lake exe TrainGPT --device cpu             # char-GPT on Shakespeare
 lake exe Qwen35RunHF --device cpu --source Qwen/Qwen3.5-0.8B --prompt "Summarize dependent types." --stream
@@ -196,7 +196,7 @@ lake exe Qwen35RunHF --device cpu --source Qwen/Qwen3.5-0.8B --prompt "Summarize
 
 ## What is covered vs uncovered
 
-The main suite (`Tests.lean`) is deepest in:
+The main suite (`tests/Tests.lean`) is deepest in:
 model configs and pretrained-weight loading (Qwen3/3.5/3.6, Qwen2.5-Omni,
 KittenTTS, Qwen3TTS, Qwen3ASR, SileroVAD), the SafeTensors type
 provider, checkpoints, manifolds/optimizers, and NanoChat tokenizer/tasks.
@@ -205,12 +205,12 @@ No test file imports these modules directly (verified by grep): `Tyr.Core.FFI.Ap
 `Tyr.IO.Hub`, `Tyr.RL`, `Tyr.Lib.Widget`, `Tyr.IO.Log`, `Tyr.Text`,
 `Tyr.Inference`. Coverage is thin (one or two files) for `Tyr.Lib.Distributed`,
 `Tyr.Lib.Distributed.Sharding`, and `Tyr.Lib.Data`. Multi-process collective behavior is
-tested on a two-rank Gloo group by `Tests/TestDistributedValues.lean` (run by
+tested on a two-rank Gloo group by `tests/Tests/TestDistributedValues.lean` (run by
 `RunDistributedValues`).
 
 Caveats to be aware of when extending the suite:
 
-- `Tests/Test.lean` defines helpers (`encode`, `decode`, `charToInt`, ...) at
+- `tests/Tests/Test.lean` defines helpers (`encode`, `decode`, `charToInt`, ...) at
   global scope and imports `Examples.GPT.*`, so the test library depends on the
   examples library and those generic names leak into downstream test modules.
 

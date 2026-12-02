@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSTalker.lean
 
-  Parity probe for `parity/tests/qwen3tts_talker.py`. Request:
+  Parity probe for `tests/suites/parity/tests/qwen3tts_talker.py`. Request:
   `{"dtype", "tensors": <safetensors path>, "max_frames", "repetition_penalty"}`,
   the file holding the reference's talker inputs: `inputs_embeds`
   (`[1, seq, hidden]`), `trailing_text_hidden` (`[1, steps, hidden]`) and

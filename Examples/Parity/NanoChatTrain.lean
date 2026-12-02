@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatTrain.lean
 
-  Parity probe for `parity/tests/nanochat_train.py`. `--weights` holds
+  Parity probe for `tests/suites/parity/tests/nanochat_train.py`. `--weights` holds
   `model.safetensors` and `config.json` as for `Examples.Parity.NanoChat`.
   The request gives `dtype`, `tokens`, `targets`, `steps`, the `setup` of the
   optimizer and the Muon `momentum` and `weight_decay`. Each step computes the

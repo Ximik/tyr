@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSSpeaker.lean
 
-  Parity probe for `parity/tests/qwen3tts_speaker.py`. Request:
+  Parity probe for `tests/suites/parity/tests/qwen3tts_speaker.py`. Request:
   `{"dtype", "mel": <safetensors path>}`, the file holding `mel`
   (`[1, frames, mels]`). Writes the speaker embedding (`embedding`, Float32
   `[1, dim]`).

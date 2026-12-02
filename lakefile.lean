@@ -194,6 +194,7 @@ lean_lib Tools where
 
 /-- Test library containing all tests -/
 lean_lib Tests where
+  srcDir := "tests"
   roots := #[`Tests]
   precompileModules := false
 
@@ -208,11 +209,13 @@ lean_lib Examples where
 @[test_driver]
 lean_exe test_runner where
   root := `Tests.RunTests
+  srcDir := "tests"
   supportInterpreter := true
 
-/-- Two-rank CPU collective value regressions; launched by scripts/test_distributed_values.py. -/
+/-- Two-rank CPU collective value regressions; launched by tests/suites/lean/test_distributed_values.py. -/
 lean_exe RunDistributedValues where
   root := `Tests.RunDistributedValues
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Fail on an import from a later layer under `Tyr/` (`docs/architecture.md`). -/
@@ -238,11 +241,13 @@ lean_exe GenerateFfiHeader where
     intelligible message instead of a bare SIGABRT/SIGSEGV. -/
 lean_exe ffi_crash_probe where
   root := `Tests.FfiCrashProbe
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Focused LeanTest runner for the Riemannian nanoGPT tests. -/
 lean_exe RunRiemannianNanoGPTTests where
   root := `Tests.RunRiemannianNanoGPTTests
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- GPT training executable -/
@@ -273,36 +278,43 @@ lean_exe Qwen3ASRLiveMicTrueStream where
 /-- Diffusion tests executable -/
 lean_exe TestDiffusion where
   root := `Tests.RunTestDiffusion
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- DataLoader test executable -/
 lean_exe TestDataLoader where
   root := `Tests.RunTestDataLoader
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna NVFP4 dequantization tests. -/
 lean_exe LagunaNvFp4Test where
   root := `Tests.RunLagunaNvFp4
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna MoE block (router + packed experts) tests. -/
 lean_exe LagunaMoeTest where
   root := `Tests.RunLagunaMoe
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna attention/model forward tests. -/
 lean_exe LagunaModelTest where
   root := `Tests.RunLagunaModel
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna fused NVFP4 MoE kernel tests. -/
 lean_exe LagunaFusedTest where
   root := `Tests.RunLagunaFused
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna rotary (YaRN + plain) table tests. -/
 lean_exe LagunaRopeTest where
   root := `Tests.RunLagunaRope
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna-S-2.1 model loader/generation demo with HF repo-id resolution. -/
@@ -360,7 +372,7 @@ lean_exe Gemma4RunHF where
   root := `Examples.Gemma4.RunHF
   supportInterpreter := true
 
-/-! Parity probes run by `parity/run.py`: `Parity<Name>` is `Examples/Parity/<Name>.lean`. -/
+/-! Parity probes run by `tests/suites/parity/run.py`: `Parity<Name>` is `Examples/Parity/<Name>.lean`. -/
 
 lean_exe ParityQwen3 where
   root := `Examples.Parity.Qwen3
@@ -425,6 +437,7 @@ lean_exe ParityKittenTTS where
 /-- Focused native acceptance path while model tensor migration is in progress. -/
 lean_exe test_typed_models where
   root := `Tests.RunTypedModels
+  srcDir := "tests"
   supportInterpreter := true
 
 lean_exe ParityFluxText where

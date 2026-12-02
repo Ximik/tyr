@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChat.lean
 
-  Parity probe for `parity/tests/nanochat.py`. `--weights` holds
+  Parity probe for `tests/suites/parity/tests/nanochat.py`. `--weights` holds
   `model.safetensors` and `config.json` (the `model_config` of a nanochat
   checkpoint). The request gives `dtype`, `tokens` and `targets`; the result is
   `logits` (`[batch, seq, vocab]`), the mean `loss` and `bpb` (as the bit

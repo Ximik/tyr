@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen25Omni.lean
 
-  Parity probe for `parity/tests/qwen25omni.py`, the thinker's text model only;
+  Parity probe for `tests/suites/parity/tests/qwen25omni.py`, the thinker's text model only;
   request and result as in `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM

@@ -66,40 +66,40 @@ jobs:
 
       - name: Build required test runners
         run: |
-          python3 scripts/test_inventory.py --build --wfail
+          python3 tests/suites/lean/test_inventory.py --build --wfail
           lake build --wfail RunDistributedValues
 
       - name: Test native attention CPU semantics
         run: |
-          bash scripts/test_native_attention.sh cpu
-          bash scripts/test_attention_effects.sh
+          bash tests/suites/native/test_native_attention.sh cpu
+          bash tests/suites/native/test_attention_effects.sh
 
       - name: Test native tensor metadata boundaries
         run: |
-          bash scripts/test_native_tensor_metadata.sh
+          bash tests/suites/native/test_native_tensor_metadata.sh
 
       - name: Check dtype promotion against pinned libtorch
         run: |
-          bash scripts/test_dtype_promotion.sh
+          bash tests/suites/native/test_dtype_promotion.sh
 
       - name: Test native tensor argument ownership
         run: |
-          bash scripts/test_native_tensor_ownership.sh
+          bash tests/suites/native/test_native_tensor_ownership.sh
 
       - name: Test tensor value updates and native storage reuse
         run: |
-          bash scripts/test_native_tensor_values.sh
+          bash tests/suites/native/test_native_tensor_values.sh
 
       - name: Test autograd graph release and explicit retention
         run: |
-          bash scripts/test_native_autograd_lifetime.sh
+          bash tests/suites/native/test_native_autograd_lifetime.sh
 
       - name: Check recoverable native tensor errors
         run: |
-          bash scripts/test_native_tensor_errors.sh
-          bash scripts/test_native_torch_recovery.sh
-          bash scripts/test_native_distributed_recovery.sh
-          bash scripts/test_functional_grad_callback.sh
+          bash tests/suites/native/test_native_tensor_errors.sh
+          bash tests/suites/native/test_native_torch_recovery.sh
+          bash tests/suites/native/test_native_distributed_recovery.sh
+          bash tests/suites/native/test_functional_grad_callback.sh
 
       - name: Build examples and every executable
         run: .github/scripts/build_executables.sh
@@ -133,10 +133,10 @@ jobs:
 
       - name: Run required CPU test suites
         run: |
-          lake env python3 scripts/test_inventory.py --run --report output/ci/suites.json
+          lake env python3 tests/suites/lean/test_inventory.py --run --report output/ci/suites.json
 
       - name: Test two-rank Gloo collective values
-        run: lake env python3 scripts/test_distributed_values.py --log-dir output/ci/distributed
+        run: lake env python3 tests/suites/lean/test_distributed_values.py --log-dir output/ci/distributed
 
       - name: Upload CPU test diagnostics
         if: always()
@@ -161,8 +161,8 @@ jobs:
         run: |
           python3 scripts/check_ffi_recovery.py
           python3 scripts/test_ffi_recovery.py
-          python3 scripts/test_inventory.py
-          python3 scripts/test_test_inventory.py
-          python3 scripts/test_distributed_values_runner.py
+          python3 tests/suites/lean/test_inventory.py
+          python3 tests/suites/lean/test_test_inventory.py
+          python3 tests/suites/lean/test_distributed_values_runner.py
           python3 .github/scripts/test_cache_key.py
           python3 .github/scripts/test_native_build.py

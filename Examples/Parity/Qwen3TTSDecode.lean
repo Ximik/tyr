@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSDecode.lean
 
-  Parity probe for `parity/tests/qwen3tts_decode.py`. `--weights` is the model
+  Parity probe for `tests/suites/parity/tests/qwen3tts_decode.py`. `--weights` is the model
   directory; its `speech_tokenizer/` is read. Request: `{"codes": [[code]]}`,
   `[frames, 16]`, decoded in chunks as the reference does. Writes the decoded
   waveform (`wave`, Float32 `[samples]`).

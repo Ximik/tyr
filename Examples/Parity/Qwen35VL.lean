@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen35VL.lean
 
-  Parity probe for `parity/tests/qwen35_vl.py`. Request as in
+  Parity probe for `tests/suites/parity/tests/qwen35_vl.py`. Request as in
   `Examples.Parity.LM`, plus `"inputs"` holding the processor's `image_grid_thw`
   and `"tensors"`: a safetensors path holding its `pixel_values`
   (`[patches, patch_dim]`). Result as in

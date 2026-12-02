@@ -1,7 +1,7 @@
 /-
   Examples/Parity/FluxSample.lean
 
-  Parity probe for `parity/tests/flux_sample.py`: text encoding, denoising and
+  Parity probe for `tests/suites/parity/tests/flux_sample.py`: text encoding, denoising and
   VAE decoding of a 256x256 image. `--weights` is a FLUX.2-klein directory with
   `model_index.json`, `scheduler/`, `text_encoder/`, `transformer/config.json`,
   `flux-2-klein-4b.safetensors` and `vae/`. Request:

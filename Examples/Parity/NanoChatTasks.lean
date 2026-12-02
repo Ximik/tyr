@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatTasks.lean
 
-  Parity probe for `parity/tests/nanochat_tasks.py`. `--weights` is the base
+  Parity probe for `tests/suites/parity/tests/nanochat_tasks.py`. `--weights` is the base
   directory with `tokenizer/tokenizer.tiktoken` and the tasks' hub files. The
   request gives, per task, its hub dataset and the order of its rows, and
   `replies` per generative task; the result has, per task, each row's

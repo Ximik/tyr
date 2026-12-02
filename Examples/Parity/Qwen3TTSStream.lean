@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSStream.lean
 
-  Parity probe for `parity/tests/qwen3tts_stream.py`. Request:
+  Parity probe for `tests/suites/parity/tests/qwen3tts_stream.py`. Request:
   `{"dtype", "tensors": <safetensors path>, "max_frames", "repetition_penalty",
   "chunk_frames", "left_context"}`, the file holding the reference's talker
   inputs as for `Examples/Parity/Qwen3TTSTalker.lean`. Streams greedily from

@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatTokenizer.lean
 
-  Parity probe for `parity/tests/nanochat_tokenizer.py`. The request gives the
+  Parity probe for `tests/suites/parity/tests/nanochat_tokenizer.py`. The request gives the
   training `texts`, `vocab_size`, strings to `encode` and id lists to `decode`;
   `--weights` holds the reference's `tokenizer.tiktoken`. The result holds the
   ranks tyr trains (as `.tiktoken` lines), and the encodings, decodings,
