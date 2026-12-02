@@ -167,10 +167,10 @@ def humanEvalOfRow? (row : Json) : Except String Example := do
 
 /-! ## Scoring -/
 
-def EvalType.ofGrading : Grading → Option EvalType
+def Grading.evalType : Grading → Option EvalType
   | .choice .. => some .categorical
   | .gsm8k _ | .program .. => some .generative
-  | .none => none
+  | .none => Option.none
 
 /-- `evaluate`: whether `reply` is correct. A choice reply must be one of the letters. -/
 def evaluate (e : Example) (reply : String) : IO Bool := do
