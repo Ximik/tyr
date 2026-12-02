@@ -2,8 +2,8 @@
 
 Tyr's distributed stack covers four layers: raw c10d collectives (`Tyr.Lib.Distributed`),
 type-level shard arithmetic (`Tyr.Lib.Distributed.Sharding`), staged pipeline orchestration with
-checkpoint/resume (`Tyr.Lib.Train.Pipeline`), and reusable training-loop recipes
-(`Tyr.Lib.Train.ChatSFT`, `Tyr.Lib.Train.GRPO`) that write to a JSONL run ledger
+checkpoint/resume (`Tyr.Lib.Train.Pipeline`), and a reusable training-loop recipe
+(`Tyr.Lib.Train.GRPO`) that writes to a JSONL run ledger
 (`Tyr.Lib.Train.RunLedger`). Use it when one GPU is not enough — data-parallel
 training with averaged gradients is the well-trodden path — or when you want a
 resumable, multi-stage training run with structured artifacts. All of it is
@@ -12,8 +12,8 @@ exercised end-to-end by the NanoChat example (`Examples/NanoChat/Pipeline.lean`)
 ## Architecture and main abstractions
 
 ```
-Tyr.Lib.Train.GRPO        Tyr.Lib.Train.ChatSFT            -- recipe training loops
-        \          /
+Tyr.Lib.Train.GRPO                                         -- recipe training loop
+        |
          Tyr.Lib.Train.RunLedger                    -- config.json / metrics.jsonl / checkpoints.jsonl
          Tyr.Lib.Train.Pipeline                           -- PipelineM: stages, retry, resume, report
 Tyr.Lib.Distributed.Sharding       Tyr.Lib.Distributed              -- ShardedTensor over collectives
@@ -255,61 +255,6 @@ def runDueEvaluators (evaluators : Array (Evaluator α)) (ctx : α) (step : Nat)
     : IO MetricFields   -- metrics prefixed with "<name>/"
 ```
 
-### Chat SFT: `Tyr.Train.ChatSFT` (`Tyr/Lib/Train/ChatSFT.lean`)
-
-A nanochat-style supervised fine-tuning loop: masked cross-entropy over
-assistant tokens only, gradient accumulation, linear LR decay, one AdamW
-step per iteration. Each batch carries its runtime dimensions as fields, and
-its tensor types depend on those fields:
-
-```lean
-variable {device : Device}
-
-structure SFTBatch where
-  batchSize seqLen : UInt64
-  inputs targets : Tensor { shape := #[batchSize, seqLen], dtype := .Int64, device := device }
-  mask : Tensor { shape := #[batchSize, seqLen], dtype := .Float32, device := device }
-  numValidTokens : Nat
-
-def maskedCrossEntropy {batch seq vocab : UInt64} {d m result : DType} {dev : Device}
-    [DType.Promotes d m result]
-    (logits : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
-    (targets : Tensor ⟨#[batch, seq], .Int64, dev⟩)
-    (mask : Tensor ⟨#[batch, seq], m, dev⟩)
-    : Tensor ⟨#[], (DType.promote d m).sumResult, dev⟩
-```
-
-The main entry is generic over the parameter tree:
-
-```lean
-def trainLoop {device : Device} [TensorStruct P]
-    (cfg : SFTConfig) (params : P) (optState : Optim.AdamWState P)
-    (forwardFn : P → {b s : UInt64} → Tensor { shape := #[b, s], dtype := .Int64, device := device } →
-      IO (Σ v : UInt64, Tensor { shape := #[b, s, v], dtype := .Float32, device := device }))
-    (lossFn : {b s v : UInt64} → Tensor { shape := #[b, s, v], dtype := .Float32, device := device } →
-      Tensor { shape := #[b, s], dtype := .Int64, device := device } → Tensor { shape := #[b, s], dtype := .Float32, device := device } → Tensor { shape := #[], dtype := .Float32, device := device })
-    (trainDataFn : IO (SFTBatch (device := .CPU)))
-    (valDataFn : Option (IO (SFTBatch (device := .CPU))) := none)
-    (numTrainExamples : Nat := 10000) (callbacks : Callbacks := {})
-    : IO (P × Optim.AdamWState P × SFTState)
-```
-
-`SFTConfig` (`Tyr/Lib/Train/ChatSFT.lean`) holds epochs/iterations, batch
-geometry (`deviceBatchSize`, `targetExamplesPerStep` — `gradAccumSteps` is
-derived per world size), LRs, `maxSeqLen`, eval cadences, `device`, and
-`logInterval`. The loop checks that `cfg.device` matches the forward function’s
-concrete device, then moves CPU data batches to that device. Inside the loop (`Tyr/Lib/Train/ChatSFT.lean`):
-`gradAccumSteps` micro-batches accumulate gradients, averaged via
-`dist.allReduceGrads .avg` when distributed, then one `Optim.adamw` step at
-`cfg.embeddingLr * cfg.initLrFrac * linearLRMultiplier ...`. Note the loop
-uses one AdamW over the whole tree — the `matrixLr`, `unembeddingLr`,
-`weightDecay`, and `gradClip` fields are not consumed by `trainLoop`, despite
-the file header advertising a dual Muon/Adam optimizer.
-
-`Callbacks` (`onTrainStep`, `onValidation`)
-compose via `Callbacks.combine`; `artifactCallbacks artifacts "sft"` logs to
-the ledger under `sft/train` and `sft/eval`.
-
 ### GRPO: `Tyr.Train.GRPO` (`Tyr/Lib/Train/GRPO.lean`)
 
 A simplified, REINFORCE-like GRPO ported from nanochat's `chat_rl.py`: no
@@ -360,7 +305,6 @@ at `config.matrixLr * getLrMultiplier ...` (`Tyr/Lib/Train/GRPO.lean`).
 | Shard size and offset | `Sharding.shardSize`, `Sharding.shardOffset` | `Tyr/Lib/Distributed/Sharding.lean` |
 | Run a staged pipeline | `Pipeline.withDistributedWithHandlers`, `stage`, `recordMetrics`, `log`, `PipelineConfig.resumeFromCheckpoint` | `Tyr/Lib/Train/Pipeline.lean` |
 | Run artifacts | `RunLedger.RunArtifacts.ofBaseDir`, `prepare`, `appendMetricEvent`, `appendCheckpointEvent` | `Tyr/Lib/Train/RunLedger.lean` |
-| Chat SFT | `ChatSFT.trainLoop`, `SFTConfig`, `artifactCallbacks` | `Tyr/Lib/Train/ChatSFT.lean` |
 | RL fine-tuning | `GRPO.trainOnPromptsWithUpdates`, `GRPOConfig`, `mathReward`, `artifactCallbacks` | `Tyr/Lib/Train/GRPO.lean` |
 
 ## Usage example
@@ -376,21 +320,11 @@ open Tyr Tyr.Train.Pipeline Tyr.Distributed
 
 def main : IO Unit :=
   withDistributedWithHandlers pipelineCfg consolePipelineLogHandlers do
-    stage "sft" do
-      -- trainDataFn : IO (ChatSFT.SFTBatch ..), one batch per call
-      let callbacks := consoleSFTCallbacks.combine (ChatSFT.artifactCallbacks runArtifacts "sft")
-      let optState := (Optim.adamw (lr := sftCfg.embeddingLr)).init params
-      -- forwardFn/lossFn preserve batch dimensions; grads all-reduced inside when distributed
-      let (params', optState', sftState) ← ChatSFT.trainLoop sftCfg
-        params optState forwardFn lossFn trainDataFn none numTrainExamples callbacks
-      if (← get).isMaster then
-        recordMetrics [("total_tokens", toString sftState.totalTokens)]
-
     stage "rl" do
       -- per-rank prompt sharding: keep idx % worldSize == rank
       let rewardFn := fun expected response => (GRPO.mathReward expected response).reward
-      let (params'', _, result) ← GRPO.trainOnPromptsWithUpdates 1 256
-        gsm8kPrompts generateOneFn forwardNLLFn params' optState'
+      let (params', _, result) ← GRPO.trainOnPromptsWithUpdates 1 256
+        gsm8kPrompts generateOneFn forwardNLLFn params optState
         decodeFn rewardFn grpoCfg numEpochs (GRPO.artifactCallbacks runArtifacts "grpo")
       log s!"best pass@1 = {result.bestPass1}"
 ```

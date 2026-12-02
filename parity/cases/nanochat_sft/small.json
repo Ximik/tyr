@@ -1,0 +1,15 @@
+{
+ "files": 2,
+ "row_groups_per_file": 2,
+ "docs_per_row_group": 60,
+ "seed": 3,
+ "vocab_size": 512,
+ "rows": {"smoltalk_train": 40, "smoltalk_test": 12, "mmlu_aux": 30, "mmlu_test": 5200, "gsm8k_train": 30, "gsm8k_test": 420},
+ "base_args": ["--device-type", "cpu", "--depth", "2", "--aspect-ratio", "64", "--head-dim", "64", "--max-seq-len", "128",
+               "--window-pattern", "SSSL", "--device-batch-size", "2", "--total-batch-size", "256", "--num-iterations", "3",
+               "--warmup-steps", "1", "--eval-every", "-1", "--core-metric-every", "-1", "--sample-every", "-1",
+               "--model-tag", "d2"],
+ "args": ["--device-type", "cpu", "--model-tag", "d2", "--model-step", "3", "--load-optimizer", "0",
+          "--num-iterations", "6", "--max-seq-len", "128", "--device-batch-size", "2", "--total-batch-size", "512",
+          "--eval-every", "2", "--eval-tokens", "512", "--chatcore-every", "-1", "--mmlu-epochs", "1", "--gsm8k-epochs", "2"]
+}

@@ -51,7 +51,6 @@ import Tyr.Lib.Train.Pipeline
 
 -- Training loops
 import Tyr.Lib.Train.RunLedger
-import Tyr.Lib.Train.ChatSFT
 import Tyr.Lib.Train.GRPO
 
 -- Building blocks shared by models

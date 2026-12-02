@@ -443,6 +443,10 @@ lean_exe ParityFluxSample where
 lean_exe TrainNanoChat where
   root := `Examples.NanoChat.TrainNanoChat
 
+/-- nanochat's chat_sft. -/
+lean_exe NanoChatSFT where
+  root := `Examples.NanoChat.TrainChatSFT
+
 lean_exe NanoChatChat where
   root := `Examples.NanoChat.Chat
   supportInterpreter := true
@@ -465,6 +469,10 @@ lean_exe ParityNanoChatData where
 
 lean_exe ParityNanoChatEngine where
   root := `Examples.Parity.NanoChatEngine
+  supportInterpreter := true
+
+lean_exe ParityNanoChatSFT where
+  root := `Examples.Parity.NanoChatSFT
   supportInterpreter := true
 
 lean_exe ParityNanoChatTasks where

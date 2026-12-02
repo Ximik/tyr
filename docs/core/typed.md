@@ -330,8 +330,6 @@ out-of-range value as an error.
 of shape `[N, C]` and take targets `Indices #[N] C` on the same device.
 The first returns a scalar mean loss and requires `0 < N`; the second returns
 one loss per row.
-`ChatSFT.maskedCrossEntropy` takes `Indices` targets and a mask with a real
-numeric or Bool dtype, required as type-level evidence.
 
 `indexSelect` selects the entries of a vector of length `n` at `Indices #[k] n`
 and preserves the data dtype and device. `sumAll?` and `item?` retain reduction
