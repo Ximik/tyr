@@ -2,9 +2,9 @@
 
 Tyr's distributed stack covers four layers: raw c10d collectives (`Tyr.Lib.Distributed`),
 type-level shard arithmetic (`Tyr.Lib.Distributed.Sharding`), staged pipeline orchestration with
-checkpoint/resume (`Tyr.Lib.Train.Pipeline`), and a reusable training-loop recipe
-(`Tyr.Lib.Train.GRPO`) that writes to a JSONL run ledger
-(`Tyr.Lib.Train.RunLedger`). Use it when one GPU is not enough — data-parallel
+checkpoint/resume (`Tyr.Lib.Train.Pipeline`) with a JSONL run ledger
+(`Tyr.Lib.Train.RunLedger`), and the policy-gradient pieces of group-relative
+RL (`Tyr.Lib.Train.GRPO`). Use it when one GPU is not enough — data-parallel
 training with averaged gradients is the well-trodden path — or when you want a
 resumable, multi-stage training run with structured artifacts. All of it is
 exercised end-to-end by the NanoChat example (`Examples/NanoChat/Pipeline.lean`).
@@ -12,8 +12,6 @@ exercised end-to-end by the NanoChat example (`Examples/NanoChat/Pipeline.lean`)
 ## Architecture and main abstractions
 
 ```
-Tyr.Lib.Train.GRPO                                         -- recipe training loop
-        |
          Tyr.Lib.Train.RunLedger                    -- config.json / metrics.jsonl / checkpoints.jsonl
          Tyr.Lib.Train.Pipeline                           -- PipelineM: stages, retry, resume, report
 Tyr.Lib.Distributed.Sharding       Tyr.Lib.Distributed              -- ShardedTensor over collectives
@@ -257,41 +255,22 @@ def runDueEvaluators (evaluators : Array (Evaluator α)) (ctx : α) (step : Nat)
 
 ### GRPO: `Tyr.Train.GRPO` (`Tyr/Lib/Train/GRPO.lean`)
 
-A simplified, REINFORCE-like GRPO ported from nanochat's `chat_rl.py`: no
-trust region, no importance weights, no clipping, advantage
-`A = r - mean(r)` applied uniformly to all tokens of a sequence.
+On-policy policy gradient over groups of sampled completions, without a trust
+region, importance weights or clipping:
 
 ```lean
-def computeAdvantages (rewards : Array Float) : Array Float
-def computePGLoss {device : Device} (logProbs : Tensor { shape := #[b, t], dtype := .Float32, device := device })
-    (advantages : Tensor { shape := #[b], dtype := .Float32, device := device }) (mask : Tensor { shape := #[b, t], dtype := .Float32, device := device })
-    (numPasses : UInt64 := 1) (examplesPerRank : UInt64 := 1) : Tensor { shape := #[], dtype := .Float32, device := device }
+def advantages {n : Nat} (rewards : Tensor ⟨#[n], .Float32, device⟩) : Tensor ⟨#[n], .Float32, device⟩
+def loss {batch seq : Nat} (logProbs : Tensor ⟨#[batch, seq], .Float32, device⟩)
+    (advantages : Tensor ⟨#[batch], .Float32, device⟩) (trained : Tensor ⟨#[batch, seq], .Bool, device⟩)
+    (passes examples : PosNat) : Tensor ⟨#[], .Float32, device⟩
+def passCounts (outcomes : Array (Array Bool)) (n : Nat) : Array Nat
 ```
 
-Rewards are pluggable; `mathReward` parses the GSM8K `#### <answer>` marker. Rollout generation is callback-driven
-— you supply `generateOneFn : Array UInt64 → IO UInt64` (context → next
-token); `createRolloutBatch` samples `numSamples` completions per prompt and
-scores them. `GRPOConfig.temperature`/`topK` are plumbed but never applied —
-sampling is entirely your callback's business.
-
-The update-capable training loop:
-
-```lean
-def trainOnPromptsWithUpdates (b t : UInt64) [TensorStruct P]
-    (prompts : Array (Array UInt64 × String × String))   -- (tokens, text, answer)
-    (generateOneFn : P → Array UInt64 → IO UInt64)
-    (forwardFn : P → Tensor { shape := #[b, t], dtype := .Int64, device := .CPU } → Tensor { shape := #[b, t], dtype := .Int64, device := .CPU } → IO (Tensor { shape := #[b, t], dtype := .Float32, device := .CPU }))  -- (params, input, target) → per-token NLL
-    (params : P) (optState : Optim.AdamWState P)
-    (decodeFn : Array UInt64 → String) (rewardFn : String → String → Float)
-    (config : GRPOConfig) (numEpochs : Nat := 1) (callbacks : Callbacks := {})
-    : IO (P × Optim.AdamWState P × TrainResult)
-```
-
-Each step generates rollouts, accumulates the per-sample PG losses into one
-backward, all-reduces gradients when distributed, and applies one AdamW step
-at `config.matrixLr * getLrMultiplier ...` (`Tyr/Lib/Train/GRPO.lean`).
-`grpoStepWithModelUpdate` currently requires `b = 1`. Evaluation is pass@k via
-`computePassK`; `Callbacks` + `artifactCallbacks` mirror the SFT design.
+`advantages` subtracts the group's mean reward; `loss` is the negated sum of
+log-probability times advantage over the trained tokens, divided by their
+count (at least one) and by the passes and examples accumulated into one
+step; `passCounts` counts, for each `k`, the problems with a correct sample
+among their first `k`.
 
 ## Key APIs
 
@@ -305,29 +284,9 @@ at `config.matrixLr * getLrMultiplier ...` (`Tyr/Lib/Train/GRPO.lean`).
 | Shard size and offset | `Sharding.shardSize`, `Sharding.shardOffset` | `Tyr/Lib/Distributed/Sharding.lean` |
 | Run a staged pipeline | `Pipeline.withDistributedWithHandlers`, `stage`, `recordMetrics`, `log`, `PipelineConfig.resumeFromCheckpoint` | `Tyr/Lib/Train/Pipeline.lean` |
 | Run artifacts | `RunLedger.RunArtifacts.ofBaseDir`, `prepare`, `appendMetricEvent`, `appendCheckpointEvent` | `Tyr/Lib/Train/RunLedger.lean` |
-| RL fine-tuning | `GRPO.trainOnPromptsWithUpdates`, `GRPOConfig`, `mathReward`, `artifactCallbacks` | `Tyr/Lib/Train/GRPO.lean` |
+| Policy-gradient RL | `GRPO.advantages`, `GRPO.loss`, `GRPO.passCounts` | `Tyr/Lib/Train/GRPO.lean` |
 
 ## Usage example
-
-Reconstructed example (from `Examples/NanoChat/Pipeline.lean
-2117`). The real entry point builds its config from environment variables;
-this sketch keeps the essential shape — torchrun env drives distributed
-setup, each stage runs on every rank, only rank 0 writes checkpoints:
-
-```lean
-import Tyr
-open Tyr Tyr.Train.Pipeline Tyr.Distributed
-
-def main : IO Unit :=
-  withDistributedWithHandlers pipelineCfg consolePipelineLogHandlers do
-    stage "rl" do
-      -- per-rank prompt sharding: keep idx % worldSize == rank
-      let rewardFn := fun expected response => (GRPO.mathReward expected response).reward
-      let (params', _, result) ← GRPO.trainOnPromptsWithUpdates 1 256
-        gsm8kPrompts generateOneFn forwardNLLFn params optState
-        decodeFn rewardFn grpoCfg numEpochs (GRPO.artifactCallbacks runArtifacts "grpo")
-      log s!"best pass@1 = {result.bestPass1}"
-```
 
 Without the pipeline layer, the raw data-parallel pattern (from
 `Examples/NanoChat/TrainNanoChat.lean`, `Examples/NanoChat/ModdedTrain.lean`):
