@@ -170,6 +170,22 @@ def foldlMIn {m : Type → Type} [Monad m] {γ : Type} {start count : Nat}
     (xs : IndexedList α start count) : m γ :=
   foldlMInAux f init (Nat.le_refl _) (Nat.le_refl _) xs
 
+private def mapMInAux {m : Type → Type} [Monad m] {lo hi : Nat}
+    (f : (i : Nat) → lo ≤ i ∧ i < hi → α i → m (β i)) :
+    {start count : Nat} → lo ≤ start → start + count ≤ hi → IndexedList α start count →
+      m (IndexedList β start count)
+  | _, _, _, _, .nil => pure .nil
+  | _, _, hlo, hhi, .cons head tail => do
+    let head ← f _ ⟨hlo, by omega⟩ head
+    pure (.cons head (← mapMInAux f (by omega) (by omega) tail))
+
+/-- `mapM` in which `f` receives each element's position `i` with
+`start ≤ i < start + count`. -/
+def mapMIn {m : Type → Type} [Monad m] {start count : Nat}
+    (f : (i : Nat) → start ≤ i ∧ i < start + count → α i → m (β i))
+    (xs : IndexedList α start count) : m (IndexedList β start count) :=
+  mapMInAux f (Nat.le_refl _) (Nat.le_refl _) xs
+
 def foldl {γ : Type} (f : γ → (i : Nat) → α i → γ) (init : γ) {start count : Nat}
     (xs : IndexedList α start count) : γ :=
   Id.run (xs.foldlM (fun acc i x => pure (f acc i x)) init)

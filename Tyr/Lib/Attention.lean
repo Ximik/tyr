@@ -270,11 +270,7 @@ def forwardStep {batch hidden_size num_heads num_kv_heads half cap len : Nat}
   let kNew := transposeForAttention k
   let vNew := transposeForAttention v
 
-  let kStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, 2 * half], dtype := dtype } :=
-    Tensor.castLike kNew cache.kStore
-  let vStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, 2 * half], dtype := dtype } :=
-    Tensor.castLike vNew cache.vStore
-
+  let ⟨kStore, vStore, capPos, _⟩ := cache
   let kStore' := sliceScatterAlong kStore 2 len kNew
   let vStore' := sliceScatterAlong vStore 2 len vNew
   let kvLen : Nat := len + 1
@@ -290,7 +286,7 @@ def forwardStep {batch hidden_size num_heads num_kv_heads half cap len : Nat}
   let out := Tensor.linear3d attnOut attn.o_proj
 
   let cache' : KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype := {
-    cap_pos := cache.cap_pos
+    cap_pos := capPos
     len_le := hlen
     kStore := kStore'
     vStore := vStore'
