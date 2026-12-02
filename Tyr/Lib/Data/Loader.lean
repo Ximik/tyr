@@ -3,6 +3,7 @@ import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
 import Tyr.Lib.Distributed
 import Lean.Data.Json.FromToJson
+import Tyr.Core.FFI.Parquet
 
 /-!
 # Tyr.Lib.Data.Loader
@@ -17,6 +18,8 @@ for language-model style training corpora.
 - Path resolution helpers for file, directory, and prefix-based shard specs.
 - BOS-aware batch extraction (`BOSFinder`) for document boundary handling.
 - Iteration and sharding utilities for distributed training setups.
+- Documents from parquet files, split and resumed per rank (`DocumentStream`),
+  packed into BOS-aligned rows by best fit (`BestFit`).
 
 ## Scope
 
@@ -491,11 +494,138 @@ def DistributedDataGenerator.nextBatch (gen : DistributedDataGenerator) (batchSi
   let (tokens, gen') ← gen.nextTokens count
   return (some (tokens.reshape #[batchSize, seqLen] (by simp [hCount])), gen')
 
-/-! ## Validation and Utilities -/
+/-! ## Parquet documents
 
-def loadValidationData (path : String) (_seqLen : Nat) (bosToken : UInt64)
-    : IO (Σ n, DataShard n) := do
-  let valPaths ← resolveShardPaths path .val
-  DataShard.load valPaths[0]! 0 1 bosToken
+The `text` column of a list of parquet files, in batches of `chunk` documents.
+Rank `rank` of `world` reads row groups `rank, rank + world, …` of each file in
+turn, then starts again with the next epoch (the first is 1). A stream can
+resume after a position: it continues with that rank's first row group after
+the position's row group, in the same file. -/
+
+/-- Where a batch of documents came from. -/
+structure DocumentPosition where
+  file : Nat
+  rowGroup : Nat
+  epoch : Nat
+  deriving Repr, BEq, Lean.ToJson, Lean.FromJson
+
+structure DocumentStream where
+  files : Array String
+  rank : Nat
+  world : PosNat
+  chunk : PosNat
+  private file : Nat
+  /-- The next row group to read in `file`; `none` before the file is opened. -/
+  private rowGroup : Option Nat
+  private epoch : Nat
+  private firstPass : Bool
+  private resumeAfter : Option DocumentPosition
+  private pending : Array (Array String × DocumentPosition)
+
+/-- A stream over `files` from the start, or after `resumeAfter`. -/
+def DocumentStream.new (files : Array String) (rank : Nat) (world chunk : PosNat)
+    (resumeAfter : Option DocumentPosition := none) : DocumentStream :=
+  { files, rank, world, chunk
+    file := resumeAfter.map (·.file) |>.getD 0
+    rowGroup := none
+    epoch := resumeAfter.map (·.epoch) |>.getD 1
+    firstPass := true
+    resumeAfter
+    pending := #[] }
+
+/-- The next batch of documents. Throws if no file has a row group for this rank. -/
+partial def DocumentStream.next (s : DocumentStream) :
+    IO (Array String × DocumentPosition × DocumentStream) := do
+  if h : 0 < s.pending.size then
+    let (docs, pos) := s.pending[0]
+    return (docs, pos, { s with pending := s.pending.extract 1 s.pending.size })
+  if s.files.isEmpty then throw <| IO.userError "no parquet files"
+  let mut s := s
+  let mut emptyPasses := 0
+  repeat
+    if s.file ≥ s.files.size then
+      if emptyPasses > 0 then
+        throw <| IO.userError s!"rank {s.rank} of {s.world.val} has no row group with documents"
+      emptyPasses := emptyPasses + 1
+      s := { s with file := 0, rowGroup := none, firstPass := false, epoch := s.epoch + 1 }
+    let path := s.files[s.file]!
+    let numRowGroups := (← Data.Parquet.getParquetMetadata path).numRowGroups
+    let start ← match s.rowGroup, s.resumeAfter with
+      | some r, _ => pure r
+      | none, some r =>
+        if s.firstPass && r.file == s.file then
+          s := { s with resumeAfter := none }
+          pure ((r.rowGroup / s.world.val + 1) * s.world.val + s.rank)
+        else pure s.rank
+      | none, none => pure s.rank
+    if start ≥ numRowGroups then
+      s := { s with file := s.file + 1, rowGroup := none }
+      continue
+    let docs := (← Data.Parquet.readRowGroup path start).documents
+    let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
+    let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
+      (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)
+    s := { s with rowGroup := some (start + s.world.val), pending := chunks }
+    if h : 0 < s.pending.size then
+      emptyPasses := 0
+      let (docs, pos) := s.pending[0]
+      return (docs, pos, { s with pending := s.pending.extract 1 s.pending.size })
+  unreachable!
+
+/-! ## Best-fit rows
+
+Rows of `T + 1` tokens built from tokenized documents, each starting with
+BOS: a buffer is kept at `bufferSize` documents or more; each row takes the
+longest buffered document that still fits (the first on a tie) until none
+fits, then the first shortest document, cut to fill the row. -/
+
+structure BestFit where
+  stream : DocumentStream
+  encode : String → Array UInt32
+  bos : UInt32
+  bufferSize : PosNat
+  private buffer : Array (Array UInt32) := #[]
+  /-- The position of the last batch of documents read. -/
+  position : DocumentPosition := { file := 0, rowGroup := 0, epoch := 1 }
+
+private def BestFit.refill (b : BestFit) : IO BestFit := do
+  let mut b := b
+  while b.buffer.size < b.bufferSize.val do
+    let (docs, pos, stream) ← b.stream.next
+    b := { b with stream, position := pos,
+                  buffer := b.buffer ++ docs.map fun d => #[b.bos] ++ b.encode d }
+  pure b
+
+/-- One row of `capacity` tokens. -/
+def BestFit.row (b : BestFit) (capacity : Nat) : IO (Array UInt32 × BestFit) := do
+  let mut b := b
+  let mut row : Array UInt32 := Array.mkEmpty capacity
+  while row.size < capacity do
+    b ← b.refill
+    let remaining := capacity - row.size
+    let mut best : Option Nat := none
+    let mut bestLen := 0
+    let mut shortest := 0
+    for h : i in [:b.buffer.size] do
+      let len := b.buffer[i].size
+      if len ≤ remaining && len > bestLen then
+        best := some i
+        bestLen := len
+      if len < b.buffer[shortest]!.size then shortest := i
+    let i := best.getD shortest
+    row := row ++ b.buffer[i]!.extract 0 remaining
+    b := { b with buffer := b.buffer.eraseIdxIfInBounds i }
+  pure (row, b)
+
+/-- `rows` rows of `capacity` tokens and the position to resume after. -/
+def BestFit.rows (b : BestFit) (rows capacity : Nat) :
+    IO (Array (Array UInt32) × DocumentPosition × BestFit) := do
+  let mut b := b
+  let mut out := #[]
+  for _ in [:rows] do
+    let (row, b') ← b.row capacity
+    out := out.push row
+    b := b'
+  pure (out, b.position, b)
 
 end Tyr.Data.Loader
