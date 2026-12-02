@@ -73,22 +73,21 @@ def window (cfg : Config) (i : Nat) : Nat :=
 /-- The layer whose output the final residual subtracts. -/
 def backoutLayer (cfg : Config) : Nat := cfg.nLayer / 2
 
-private def parseWindowPattern (s : String) : Except String (Array Window) :=
+/-- A `window_pattern` string: `S` or `L` per layer, in either case. -/
+def parseWindowPattern (s : String) : Except String (Array Window) :=
   s.toList.toArray.mapM fun c =>
     match c.toUpper with
     | 'L' => .ok .long
     | 'S' => .ok .short
     | _ => .error s!"window_pattern: '{c}' is neither S nor L"
 
-/-- The `model_config` object of a nanochat checkpoint's metadata. -/
-def ofJson? (j : Lean.Json) : Except String Config := do
-  let sequenceLen ← j.getObjValAs? Nat "sequence_len"
-  let vocabSize ← j.getObjValAs? Nat "vocab_size"
-  let nLayer ← j.getObjValAs? Nat "n_layer"
-  let nHead ← j.getObjValAs? Nat "n_head"
-  let nKvHead ← j.getObjValAs? Nat "n_kv_head"
-  let nEmbd ← j.getObjValAs? Nat "n_embd"
-  let windowPattern ← parseWindowPattern (← j.getObjValAs? String "window_pattern")
+def windowPatternString (pattern : Array Window) : String :=
+  String.ofList (pattern.toList.map fun | .long => 'L' | .short => 'S')
+
+/-- The configuration of upstream's `GPTConfig` fields, with the facts the model
+relies on checked. -/
+def make? (sequenceLen vocabSize nLayer nHead nKvHead nEmbd : Nat) (windowPattern : Array Window) :
+    Except String Config := do
   let ⟨vocabPos⟩ ← if h : 0 < vocabSize then pure (PLift.up h) else
     throw "vocab_size must be positive"
   let ⟨headsValid⟩ ← if h : 0 < nKvHead ∧ nKvHead ∣ nHead then pure (PLift.up h) else
@@ -102,6 +101,54 @@ def ofJson? (j : Lean.Json) : Except String Config := do
     throw s!"n_embd {nEmbd} must be at least 24"
   pure { sequenceLen, vocabSize, nLayer, nHead, nKvHead, halfHeadDim, windowPattern,
          vocabPos, headsValid, patternNonempty, smearChannels }
+
+/-- The `model_config` object of a nanochat checkpoint's metadata. -/
+def ofJson? (j : Lean.Json) : Except String Config := do
+  make? (← j.getObjValAs? Nat "sequence_len") (← j.getObjValAs? Nat "vocab_size")
+    (← j.getObjValAs? Nat "n_layer") (← j.getObjValAs? Nat "n_head") (← j.getObjValAs? Nat "n_kv_head")
+    (← j.getObjValAs? Nat "n_embd") (← parseWindowPattern (← j.getObjValAs? String "window_pattern"))
+
+def toJson (cfg : Config) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("sequence_len", Lean.toJson cfg.sequenceLen), ("vocab_size", Lean.toJson cfg.vocabSize),
+    ("n_layer", Lean.toJson cfg.nLayer), ("n_head", Lean.toJson cfg.nHead),
+    ("n_kv_head", Lean.toJson cfg.nKvHead), ("n_embd", Lean.toJson cfg.modelDim),
+    ("window_pattern", Lean.toJson (windowPatternString cfg.windowPattern))]
+
+/-- The parameter counts of `GPT.num_scaling_params`. -/
+structure ScalingParams where
+  wte : Nat
+  valueEmbeds : Nat
+  lmHead : Nat
+  transformerMatrices : Nat
+  scalars : Nat
+  deriving Repr
+
+def ScalingParams.total (p : ScalingParams) : Nat :=
+  p.wte + p.valueEmbeds + p.lmHead + p.transformerMatrices + p.scalars
+
+private def veLayers (cfg : Config) : Nat := (List.range cfg.nLayer).countP (cfg.hasVe ·)
+
+def numScalingParams (cfg : Config) : ScalingParams :=
+  let d := cfg.modelDim
+  let perLayer := d * d + 2 * (cfg.kvDim * d) + d * d + 4 * d * d + d * (4 * d)
+  { wte := cfg.paddedVocab * d
+    valueEmbeds := veLayers cfg * (cfg.paddedVocab * cfg.kvDim)
+    lmHead := cfg.paddedVocab * d
+    transformerMatrices := cfg.nLayer * perLayer + veLayers cfg * (cfg.nKvHead * 12)
+    scalars := 2 * cfg.nLayer + 24 + 1 + 1 }
+
+/-- The weights that multiply the token stream (`GPT.num_matmul_params`): the
+blocks, `lm_head` and `smear_gate`. -/
+def numMatmulParams (cfg : Config) : Nat :=
+  let p := cfg.numScalingParams
+  p.transformerMatrices + p.lmHead + 24
+
+/-- `GPT.estimate_flops`: forward and backward FLOPs per token. -/
+def estimateFlops (cfg : Config) : Nat :=
+  let attention := (List.range cfg.nLayer).foldl (init := 0) fun acc i =>
+    acc + 12 * cfg.nHead * cfg.headDim * min (cfg.window i) cfg.sequenceLen
+  6 * cfg.numMatmulParams + attention
 
 end Config
 
