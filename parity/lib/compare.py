@@ -136,6 +136,33 @@ class TensorGroupsClose:
 
 
 @dataclass(frozen=True)
+class FloatsClose:
+    """Each named list in both `result.json` files holds float64 values as
+    their IEEE-754 bit patterns (unsigned 64-bit integers); the lists have the
+    same length and each value is within the name's tolerance in `atol` of the
+    reference."""
+
+    atol: dict[str, float]
+    name: str = "floats"
+
+    def __call__(self, case_dir: Path, device: str) -> dict:
+        ref, _ = probe.read(case_dir / "reference")
+        tyr, _ = probe.read(case_dir / "tyr")
+        fields = {}
+        for key, atol in self.atol.items():
+            a = np.asarray(ref[key], dtype=np.uint64).view(np.float64)
+            b = np.asarray(tyr[key], dtype=np.uint64).view(np.float64)
+            if a.size == 0:
+                raise ValueError(f"{key}: empty in the reference")
+            if a.shape != b.shape:
+                fields[key] = {"verdict": "FAIL", "reference_count": int(a.size), "tyr_count": int(b.size)}
+                continue
+            diff = float(np.abs(a - b).max())
+            fields[key] = {"verdict": "PASS" if diff <= atol else "FAIL", "max_abs_diff": diff, "atol": atol}
+        return {"verdict": worst(f["verdict"] for f in fields.values()), "fields": fields}
+
+
+@dataclass(frozen=True)
 class IntsEqual:
     """Each named integer list in both `result.json` files is the same and not
     empty; on a difference, the first differing flat index and both values."""
