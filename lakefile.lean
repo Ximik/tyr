@@ -443,6 +443,10 @@ lean_exe ParityFluxSample where
 lean_exe TrainNanoChat where
   root := `Examples.NanoChat.TrainNanoChat
 
+lean_exe NanoChatChat where
+  root := `Examples.NanoChat.Chat
+  supportInterpreter := true
+
 lean_exe ParityNanoChat where
   root := `Examples.Parity.NanoChat
   supportInterpreter := true
@@ -457,6 +461,10 @@ lean_exe ParityNanoChatBaseTrain where
 
 lean_exe ParityNanoChatData where
   root := `Examples.Parity.NanoChatData
+  supportInterpreter := true
+
+lean_exe ParityNanoChatEngine where
+  root := `Examples.Parity.NanoChatEngine
   supportInterpreter := true
 
 lean_exe ParityNanoChatTokenizer where

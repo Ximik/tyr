@@ -104,6 +104,45 @@ def loadOptim {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {devi
   let state ← Checkpoint.loadParams template (optimDir dir step sh.rank).toString "optim" (asParameters := false)
   pure (state.withAdamSteps steps)
 
+/-- The checkpoints `checkpoint_manager.load_model` reads. -/
+inductive Source where
+  | base
+  | sft
+  | rl
+
+def Source.ofString? : String → Option Source
+  | "base" => some .base
+  | "sft" => some .sft
+  | "rl" => some .rl
+  | _ => none
+
+def Source.dirName : Source → String
+  | .base => "base_checkpoints"
+  | .sft => "chatsft_checkpoints"
+  | .rl => "chatrl_checkpoints"
+
+/-- The depth of a model tag that `re.match(r"d(\d+)")` accepts. -/
+private def tagDepth? (tag : String) : Option Nat :=
+  if !tag.startsWith "d" then none else
+  let digits := ((tag.drop 1).takeWhile Char.isDigit).toString
+  digits.toNat?
+
+/-- `find_largest_model`: the subdirectory `d<n>…` with the largest `n`, else
+the most recently modified one. -/
+def largestModel (dir : System.FilePath) : IO String := do
+  let mut tags : Array (String × IO.FS.SystemTime) := #[]
+  for e in ← dir.readDir do
+    if ← e.path.isDir then tags := tags.push (e.fileName, (← e.path.metadata).modified)
+  if tags.isEmpty then throw <| IO.userError s!"no checkpoints in {dir}"
+  let depths := tags.filterMap fun (t, _) => (tagDepth? t).map (·, t)
+  match depths.foldl (fun best c => match best with
+      | some b => if c.1 > b.1 then some c else some b
+      | none => some c) none with
+  | some (_, t) => pure t
+  | none =>
+    let newest := tags.foldl (fun b c => if c.2 > b.2 then c else b) tags[0]!
+    pure newest.1
+
 /-- The largest step with a model file in `dir`. -/
 def lastStep (dir : System.FilePath) : IO Nat := do
   let entries ← dir.readDir
@@ -113,5 +152,17 @@ def lastStep (dir : System.FilePath) : IO Nat := do
   match steps.foldl (fun acc s => some (max s (acc.getD s))) none with
   | some s => pure s
   | none => throw <| IO.userError s!"no checkpoints in {dir}"
+
+/-- `load_model_from_dir`'s checkpoint directory and step: the largest model
+without a tag, its last step without a step. -/
+def locate (base : System.FilePath) (source : Source) (tag : Option String) (step : Option Nat) :
+    IO (System.FilePath × Nat) := do
+  let root := base / source.dirName
+  let dir := root / (← match tag with
+    | some t => pure t
+    | none => largestModel root)
+  pure (dir, ← match step with
+    | some s => pure s
+    | none => lastStep dir)
 
 end Examples.NanoChat.Checkpoint

@@ -2,7 +2,8 @@
   Examples/NanoChat/Cli.lean
 
   Command lines of nanochat's scripts: `--name value` or `--name=value` for
-  each option the script declares; any other argument is an error.
+  each option the script declares, or `-x value` for a short name it maps to
+  an option; any other argument is an error.
 -/
 import Std.Data.HashMap
 
@@ -11,7 +12,11 @@ namespace Examples.NanoChat.Cli
 structure Args where
   private values : Std.HashMap String String
 
-def parse (argv : List String) (options : List String) : Except String Args := do
+def parse (argv : List String) (options : List String) (short : List (String × String) := []) :
+    Except String Args := do
+  let argv := argv.map fun a => match short.lookup a with
+    | some name => s!"--{name}"
+    | none => a
   let rec go : List String → Std.HashMap String String → Except String (Std.HashMap String String)
     | [], m => pure m
     | arg :: rest, m =>
