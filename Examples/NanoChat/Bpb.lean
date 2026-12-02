@@ -28,7 +28,7 @@ def evaluate {cfg : Config} {dtype : DType} [Compute dtype] {batch seq : Nat}
   for _ in [:steps] do
     let b ← next
     let loss := lossPerToken (← m.forward rope b.inputs hseq) b.targets
-    sums := sums.add tokenBytes loss (b.targets.reshape #[batch * seq])
+    sums := sums.add tokenBytes (Tensor.detach loss) (b.targets.reshape #[batch * seq])
       (b.valid.map (·.reshape #[batch * seq]))
   if ← Distributed.isInitialized then
     sums := { nats := ← Distributed.allReduce sums.nats .sum, bytes := ← Distributed.allReduce sums.bytes .sum }
