@@ -1,0 +1,221 @@
+{
+ "vocab_size": 400,
+ "corpus": [
+  "Hello! How can I help? Multiple Choice question: Respond only with the letter of the correct answer. Hello! How can I help? Multiple Choice question: Respond only with the letter of the correct answer. Hello! How can I help? Multiple Choice question: Respond only with the letter of the correct answer. ",
+  "def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 ",
+  "Once upon a time naïve café 日本 Once upon a time naïve café 日本 Once upon a time naïve café 日本 Once upon a time naïve café 日本 "
+ ],
+ "tasks": {
+  "smoltalk": {
+   "repo": "HuggingFaceTB/smol-smoltalk",
+   "subset": "default",
+   "split": "train",
+   "shards": [
+    [
+     {
+      "messages": [
+       {
+        "role": "user",
+        "content": "Hi there!"
+       },
+       {
+        "role": "assistant",
+        "content": "Hello! How can I help?"
+       }
+      ],
+      "source": "a"
+     },
+     {
+      "messages": [
+       {
+        "role": "system",
+        "content": "You are terse."
+       },
+       {
+        "role": "user",
+        "content": "2+2?"
+       },
+       {
+        "role": "assistant",
+        "content": "4"
+       },
+       {
+        "role": "user",
+        "content": "And 3+3?"
+       },
+       {
+        "role": "assistant",
+        "content": "6, naïve café 日本"
+       }
+      ],
+      "source": "b"
+     },
+     {
+      "messages": [
+       {
+        "role": "user",
+        "content": "Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story Tell me a long story "
+       },
+       {
+        "role": "assistant",
+        "content": "Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time Once upon a time "
+       }
+      ],
+      "source": "c"
+     }
+    ],
+    [
+     {
+      "messages": [
+       {
+        "role": "user",
+        "content": "Second shard"
+       },
+       {
+        "role": "assistant",
+        "content": "Yes, from the second file."
+       }
+      ],
+      "source": "d"
+     }
+    ]
+   ]
+  },
+  "arc": {
+   "repo": "allenai/ai2_arc",
+   "subset": "ARC-Easy",
+   "split": "train",
+   "shards": [
+    [
+     {
+      "id": "x1",
+      "question": "Which is a mammal?",
+      "choices": {
+       "text": [
+        "Shark",
+        "Dolphin",
+        "Trout",
+        "Eel"
+       ],
+       "label": [
+        "A",
+        "B",
+        "C",
+        "D"
+       ]
+      },
+      "answerKey": "B"
+     },
+     {
+      "id": "x2",
+      "question": "Pick one",
+      "choices": {
+       "text": [
+        "one",
+        "two",
+        "three"
+       ],
+       "label": [
+        "1",
+        "2",
+        "3"
+       ]
+      },
+      "answerKey": "3"
+     }
+    ]
+   ]
+  },
+  "mmlu": {
+   "repo": "cais/mmlu",
+   "subset": "all",
+   "split": "auxiliary_train",
+   "shards": [
+    [
+     {
+      "question": "What is 2*3?",
+      "subject": "elementary_mathematics",
+      "choices": [
+       "5",
+       "6",
+       "7",
+       "8"
+      ],
+      "answer": 1
+     },
+     {
+      "question": "Capital of France?",
+      "subject": "geography",
+      "choices": [
+       "Paris",
+       "Rome",
+       "Berlin",
+       "Madrid"
+      ],
+      "answer": 0
+     }
+    ]
+   ]
+  },
+  "gsm8k": {
+   "repo": "openai/gsm8k",
+   "subset": "main",
+   "split": "train",
+   "shards": [
+    [
+     {
+      "question": "Weng earns $12 an hour. She worked 50 minutes. How much did she earn?",
+      "answer": "Weng earns 12/60 = $<<12/60=0.2>>0.2 per minute.\nWorking 50 minutes, she earned 0.2 x 50 = $<<0.2*50=10>>10.\n#### 10"
+     },
+     {
+      "question": "A total?",
+      "answer": "First <<3+4>> then <<a=b=7>>7 and <<>> or <<<x>>.\n#### 1,234"
+     },
+     {
+      "question": "Negative?",
+      "answer": "It drops by <<5-8=-3>>-3.\n#### -3"
+     }
+    ]
+   ]
+  },
+  "humaneval": {
+   "repo": "openai/openai_humaneval",
+   "subset": "openai_humaneval",
+   "split": "test",
+   "shards": [
+    [
+     {
+      "task_id": "HumanEval/0",
+      "prompt": "from typing import List\nimport math\n\n\ndef add(a: int, b: int) -> int:\n    \"\"\"Add two numbers.\"\"\"\n",
+      "canonical_solution": "    return a + b\n",
+      "test": "def check(candidate):\n    assert candidate(1, 2) == 3\n    assert candidate(-1, 1) == 0\n",
+      "entry_point": "add"
+     },
+     {
+      "task_id": "HumanEval/1",
+      "prompt": "def double(x):\n    # twice x\n",
+      "canonical_solution": "    return 2 * x\n",
+      "test": "def check(candidate):\n    assert candidate(4) == 8\n",
+      "entry_point": "double"
+     }
+    ]
+   ]
+  }
+ },
+ "replies": {
+  "gsm8k": [
+   "The answer is #### 10",
+   "#### 1,234",
+   "#### -3",
+   "no marker",
+   "#### -",
+   "#### 0.2,"
+  ],
+  "humaneval": [
+   "```python\ndef add(a, b):\n    return a + b\n\ndef double(x):\n    return 2 * x\n```",
+   "def add(a, b):\n    return a - b\ndef double(x):\n    return x",
+   "Sure:\n```\ndef add(a, b):\n    return a + b\ndef double(x):\n    return x + x\n```\nDone.",
+   "import os\nos.system('true')\ndef add(a, b): return a + b\ndef double(x): return 2*x"
+  ]
+ }
+}
