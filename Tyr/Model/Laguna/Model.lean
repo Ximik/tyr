@@ -3,15 +3,12 @@
 
   Full poolside Laguna text causal-LM (Laguna-S-2.1, NVFP4 variant):
   gated attention (per-head softplus output gate), dense SwiGLU / sparse MoE
-  FFN, interleaved full + sliding-window attention layers, static KV cache,
+  FFN, interleaved full + sliding-window attention layers, KV caches,
   and cached greedy/sampled generation.
 
   Mirrors the HuggingFace reference in `modeling_laguna.py` of `poolside/Laguna-XS-2.1` (revision c5f36269)
   (`LagunaAttention`, `LagunaMLP`, `LagunaDecoderLayer`, `LagunaModel`,
-  `LagunaForCausalLM`) and follows the structural idioms of
-  `Tyr/Model/Qwen35/Model.lean` (KV cache, `forwardWithCache`/`forwardStep`,
-  `decodeLoopCached`) and `Tyr/Model/Gemma4/Model.lean` (sliding-window decode
-  KV truncation: `useLen = min kvLen sliding_window`).
+  `LagunaForCausalLM`).
 
   Attention math per layer (H = 48 full / 72 sliding, KV = 8, head_dim = 128,
   no biases anywhere):
