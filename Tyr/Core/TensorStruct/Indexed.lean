@@ -1,10 +1,12 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Cast
+import Tyr.Core.TensorStruct.Schema
 
 /-!
 # Index-determined containers
 
 `Select α β b` holds an `α` when `b` is `false` and a `β` when `b` is `true`.
+`When α b` is the case with nothing on `false`.
 
 `IndexedList α start count` holds `count` values; the value at position `i` has
 type `α i`.
@@ -63,7 +65,58 @@ instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
     | .ofFalse x => return .ofFalse (← TensorTreeCast.castAt path x)
     | .ofTrue x => return .ofTrue (← TensorTreeCast.castAt path x)
 
+instance [ToTensorStructSchema α] [ToTensorStructSchema β] : ToTensorStructSchema (Select α β b) where
+  describeLeaves
+    | .ofFalse x, path => ToTensorStructSchema.describeLeaves x path
+    | .ofTrue x, path => ToTensorStructSchema.describeLeaves x path
+
+instance [TensorStructFlatten α] [TensorStructFlatten β] : TensorStructFlatten (Select α β b) where
+  flattenAt
+    | .ofFalse x, path, selection => TensorStructFlatten.flattenAt x path selection
+    | .ofTrue x, path, selection => TensorStructFlatten.flattenAt x path selection
+  rebuildAt
+    | .ofFalse x, path, selection, leaves => return .ofFalse (← TensorStructFlatten.rebuildAt x path selection leaves)
+    | .ofTrue x, path, selection, leaves => return .ofTrue (← TensorStructFlatten.rebuildAt x path selection leaves)
+
+instance [TensorStructBuild α] [TensorStructBuild β] : TensorStructBuild (Select α β b) where
+  buildAt leaf path := build b (TensorStructBuild.buildAt leaf path) (TensorStructBuild.buildAt leaf path)
+
 end Select
+
+/-- An `α` when `b` holds, nothing otherwise. -/
+abbrev When (α : Type) (b : Bool) := Select Unit α b
+
+namespace When
+
+variable {α β γ : Type} {b : Bool}
+
+@[match_pattern] abbrev none : When α false := .ofFalse ()
+
+@[match_pattern] abbrev some (x : α) : When α true := .ofTrue x
+
+/-- Run `x` when `b` holds. -/
+def build {m : Type → Type} [Monad m] (b : Bool) (x : m α) : m (When α b) :=
+  Select.build b (pure ()) x
+
+def mapM {m : Type → Type} [Monad m] (f : α → m β) (x : When α b) : m (When β b) :=
+  match b, x with
+  | false, .none => pure .none
+  | true, .some x => return .some (← f x)
+
+def map (f : α → β) (x : When α b) : When β b :=
+  Id.run (x.mapM fun x => pure (f x))
+
+def zipWith (f : α → β → γ) (x : When α b) (y : When β b) : When γ b :=
+  match b, x, y with
+  | false, .none, .none => .none
+  | true, .some x, .some y => .some (f x y)
+
+def toOption (x : When α b) : Option α :=
+  match b, x with
+  | false, .none => Option.none
+  | true, .some x => Option.some x
+
+end When
 
 inductive IndexedList (α : Nat → Type) : (start count : Nat) → Type where
   | nil {start : Nat} : IndexedList α start 0
@@ -139,6 +192,19 @@ instance {P : StaticSpec → Prop} {start count : Nat} [∀ i, TensorStructFor P
   mapM f xs := xs.mapM fun _ x => TensorStructFor.mapM f x
   zipWith f xs ys := xs.zipWith (fun _ x y => TensorStructFor.zipWith f x y) ys
   fold f init xs := xs.foldl (fun acc _ x => TensorStructFor.fold f acc x) init
+
+instance {start count : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (IndexedList α start count) where
+  describeLeaves xs path :=
+    xs.foldl (fun acc i x => acc ++ ToTensorStructSchema.describeLeaves x (path.pushIndex i)) #[]
+
+instance {start count : Nat} [∀ i, TensorStructFlatten (α i)] : TensorStructFlatten (IndexedList α start count) where
+  flattenAt xs path selection :=
+    xs.foldl (fun acc i x => acc ++ TensorStructFlatten.flattenAt x (path.pushIndex i) selection) #[]
+  rebuildAt xs path selection leaves :=
+    xs.mapM fun i x => TensorStructFlatten.rebuildAt x (path.pushIndex i) selection leaves
+
+instance {start count : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (IndexedList α start count) where
+  buildAt leaf path := ofFnM (fun i => TensorStructBuild.buildAt leaf (path.pushIndex i)) start count
 
 instance {start count : Nat} [∀ i, TensorTreeCast (α i) (β i)] :
     TensorTreeCast (IndexedList α start count) (IndexedList β start count) where
