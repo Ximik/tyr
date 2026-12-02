@@ -146,8 +146,8 @@ Per-example details live in `Examples/README.md`; the common pattern is
 |---|---|---|
 | `TrainGPT` | char-level GPT on Shakespeare | `lake exe TrainGPT --device cpu`; reads `data/shakespeare_char/{train,val}.bin` (in repo), falls back to random tokens; checkpoints to `checkpoints/gpt` |
 | `TrainDiffusion` | discrete masked diffusion on ASCII text | flags `--generate/-g`, `--checkpoint/-c`, `--prompt/-p`, `--blocks/-n`, `--temperature/-t` |
-| `TrainNanoChat` | modded-nanogpt distributed training | flags `--device` (required), `--data`, `--val`, `--checkpoint-dir`, `--resume`, `--debug` |
-| `NanoChatPipeline` / `NanoChatChat` | multi-stage pipeline / checkpoint chat | `--device` (required); the rest via env, see `scripts/nanochat/ENV_INVENTORY.md` |
+| `TrainNanoChat` | nanochat's `base_train.py`, torchrun-capable | `base_train.py`'s options; data and checkpoints under `NANOCHAT_BASE_DIR` |
+| `NanoChatChat` | nanochat's `chat_cli.py` | `chat_cli.py`'s options |
 | `FluxDemo` | Flux Klein 4B image generation | needs weights under `weights/`; writes `output.ppm` |
 
 ## Distributed NanoChat scripts
