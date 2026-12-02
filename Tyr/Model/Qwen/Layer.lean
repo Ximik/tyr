@@ -14,6 +14,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen.Config
 import Tyr.Lib.Attention
+import Tyr.Core.TensorStruct.Indexed
 import Tyr.Model.Qwen.MLP
 open Tyr.Attention Tyr.Module
 
@@ -88,6 +89,28 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_
   let (attnOut, cache) := layer.self_attn.forwardCached hkv (layer.input_layernorm.forward3d x) cos sin cache fits
   let h := Tensor.add x attnOut
   (Tensor.add h (layer.mlp.forward (layer.post_attention_layernorm.forward3d h)), cache)
+
+/-- `forwardCached` through `layers` in order, each layer extending its own
+cache. -/
+def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat}
+    (layers : Vector (QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype) count)
+    (hkv : num_kv_heads ∣ num_heads)
+    (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
+    (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
+    (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
+    (caches : IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype) 0 count)
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
+      IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) 0 count :=
+  let step (i : Nat) (hi : 0 ≤ i ∧ i < 0 + count)
+      (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype) :
+      StateM (Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
+        (KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) := do
+    let (hidden, cache) := layers[i].forwardCached hkv (← get) cos sin cache fits
+    set hidden
+    pure cache
+  let (caches, hidden) := (caches.mapMIn step).run x
+  (hidden, caches)
 
 def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat}
     {maskDtype : DType}

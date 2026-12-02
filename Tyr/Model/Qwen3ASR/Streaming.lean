@@ -117,7 +117,7 @@ private def detachDecodeCache (cache : StreamingDecodeCache (device := device) (
         promptEmbeds := prompt.promptEmbeds.detach
         cosAll := prompt.cosAll.detach
         sinAll := prompt.sinAll.detach
-        kvCaches := prompt.kvCaches.map fun kv =>
+        kvCaches := prompt.kvCaches.map fun _ kv =>
           { kv with kStore := kv.kStore.detach
                     vStore := kv.vStore.detach }
         lastLogits := prompt.lastLogits.detach }
