@@ -4,10 +4,13 @@
   Parity probe for `parity/tests/nanochat.py`. `--weights` holds
   `model.safetensors` and `config.json` (the `model_config` of a nanochat
   checkpoint). The request gives `dtype`, `tokens` and `targets`; the result is
-  `logits` (`[batch, seq, vocab]`) and the mean `loss`.
+  `logits` (`[batch, seq, vocab]`), the mean `loss` and `bpb` (as the bit
+  pattern of its Float64 value) with the byte counts of
+  `token_bytes.safetensors`.
 -/
 import Examples.Parity.LM
 import Examples.NanoChat.GPT
+import Examples.NanoChat.Bpb
 
 namespace Examples.Parity.NanoChat
 
@@ -34,7 +37,10 @@ def run (cfg : Config) (dtype : DType) [Compute dtype] (request : Request) (args
   let model ← GPT.load src cfg dtype device
   let logits ← model.forward rope tokens hSeq
   let loss := Examples.NanoChat.GPT.loss logits targets hRows
-  pure { json := Json.mkObj [], tensors := #[("logits", (logits.to .CPU).raw), ("loss", (loss.to .CPU).raw)] }
+  let tokenBytes ← Tyr.Tokenizer.TokenBytes.load (args.weights / "token_bytes.safetensors") cfg.vocabSize device
+  let bpb ← Examples.NanoChat.Bpb.evaluate model rope hSeq tokenBytes (pure { inputs := tokens, targets }) 1
+  pure { json := Json.mkObj [("bpb", toJson #[bpb.toBits.toNat])],
+         tensors := #[("logits", (logits.to .CPU).raw), ("loss", (loss.to .CPU).raw)] }
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)

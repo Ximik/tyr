@@ -436,6 +436,12 @@ def loss {batch seq vocab : Nat}
     (h : 0 < batch * seq) : Tensor ⟨#[], .Float32, device⟩ :=
   Tensor.crossEntropy (logits.reshape #[batch * seq, vocab]) (targets.reshape #[batch * seq]) h
 
+/-- Cross entropy of each position, flattened (`loss_reduction='none'`). -/
+def lossPerToken {batch seq vocab : Nat}
+    (logits : Tensor ⟨#[batch, seq, vocab], .Float32, device⟩) (targets : Indices #[batch, seq] vocab device) :
+    Tensor ⟨#[batch * seq], .Float32, device⟩ :=
+  Tensor.crossEntropyNone (logits.reshape #[batch * seq, vocab]) (targets.reshape #[batch * seq])
+
 /-! ## Weights
 
 Tensors are named as in the `state_dict` of upstream's `GPT`; each is cast to
