@@ -24,6 +24,7 @@ namespace Tyr
 variable {device : Device}
 
 structure KVCache (batch heads headDim cap len : Nat) (dtype : DType := .Float32) where
+  private mk ::
   kStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   vStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   cap_pos : 0 < cap
@@ -76,6 +77,12 @@ def expandBatchIO {heads headDim cap len : Nat}
     Data.cloneInferenceIO (t.broadcastTo #[n, heads, cap, headDim])
   pure { kStore := ← grow cache.kStore, vStore := ← grow cache.vStore,
          cap_pos := cache.cap_pos }
+
+/-- The cache with its buffers detached from autograd. -/
+def detach {batch heads headDim cap len : Nat}
+    (cache : KVCache (device := device) batch heads headDim cap len dtype) :
+    KVCache (device := device) batch heads headDim cap len dtype :=
+  { cache with kStore := cache.kStore.detach, vStore := cache.vStore.detach }
 
 /-- `[batch, n, len + n]`: query `i` of a block at positions `[len, len + n)`
 attends key `j` when `j ≤ len + i`. -/

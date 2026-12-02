@@ -362,7 +362,7 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
 
 /-- Check the public attention-cache block before the residual/FFN. Inputs,
 normalization and RoPE rows are shared between all three operation shapes.
-Return numeric violations and undetected erased-history controls separately;
+Return numeric violations and undetected other-history controls separately;
 the caller reports every layer before asserting their aggregate counts. -/
 private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat}
     (cfg : Config) (lbl : String) (attention : LagunaAttention (device := device) cfg numHeads .BFloat16)
@@ -370,6 +370,8 @@ private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat}
     (inputs : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 })
     (cos sin : Tensor { shape := #[20, rotaryHalf], dtype := .Float32, device := device }) (window : Option Nat)
     (fresh : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap 0 .BFloat16) : IO (Nat × Nat) := do
+  let support ← DType.BFloat16.acquireConstantSupport device
+  let _ := support.down
   let run {len n : Nat} (cache : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap len .BFloat16)
       (input : Tensor { shape := #[1, n, cfg.hidden_size], device := device, dtype := .BFloat16 })
       (c s : Tensor { shape := #[n, rotaryHalf], dtype := .Float32, device := device }) :
@@ -397,11 +399,12 @@ private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat}
     let cosStep : Tensor { shape := #[1, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice cos 0 pos 1 (_bounds := by simp; omega)
     let sinStep : Tensor { shape := #[1, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice sin 0 pos 1 (_bounds := by simp; omega)
     let mut undetected := undetected
-    if pos == 12 then
-      let erased := { cache with vStore := Tensor.zerosLike cache.vStore }
-      let (bad, _) ← run (len := pos) erased input cosStep sinStep
+    if h12 : pos = 12 then
+      let (_, other) ← run (len := 0) (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim cap device .BFloat16 fresh.cap_pos)
+        (Tensor.zerosLike inputsPre) cosPre sinPre
+      let (bad, _) ← run (len := pos) (h12 ▸ other) input cosStep sinStep
       let badStats ← mixedErrorStats (bad) (expected)
-      IO.println s!"  (a) [{lbl}] erased cached history: violations={badStats.violations} (must be positive)"
+      IO.println s!"  (a) [{lbl}] another cached history: violations={badStats.violations} (must be positive)"
       if badStats.violations == 0 then undetected := undetected + 1
     let (out, next) ← run (len := pos) cache input cosStep sinStep
     decodeFrom (pos + 1) next (stepStats.merge (← mixedErrorStats (out) (expected))) undetected
@@ -440,7 +443,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
           s!"{lbl} layer {layerIdx} sliding" attention cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le normalized cos sin (some cfg.sliding_window)
           (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim (min 20 cfg.sliding_window) device .BFloat16 (by omega))
     pure (← layer.forward cfg inputs tables, violations + count, undetected + missed)) (inputs0, 0, 0)
-  check (undetected == 0) s!"(a) [{lbl}] every attention layer rejects erased cached history"
+  check (undetected == 0) s!"(a) [{lbl}] every attention layer's output depends on its cached history"
   check (violations == 0) s!"(a) [{lbl}] every attention cache output satisfies the BF16 mixed bound ({violations} violations)"
 
 private def runCacheParity (cfg : Config) (device : Device) (bf16 : Bool) (tol : Float) : IO Unit := do

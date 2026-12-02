@@ -32,8 +32,6 @@
   Deviations from the HF reference (all below BF16 rounding or documented):
   - RMSNorm multiplies by the weight in FP32 and casts back once, instead of
     casting first and multiplying in BF16 (same idiom as Qwen35).
-  - `forwardWithCache` is a PREFILL entry point: it writes the KV cache at
-    offset 0 and assumes a fresh cache (chunked prefill is not supported).
   - The random-init path (`*.init`) synthesizes NVFP4 expert banks from int64
     "bytes" + F32 scales (dequant only needs `toLong`/`toFloat32`); checkpoint
     loading replaces them with real U8 / F8_E4M3 tensors (see Weights.lean).
@@ -42,9 +40,6 @@
     dispatcher consults available backends without changing global flags;
     its math fallback avoids materialized K/V head repeats. These bounds apply
     to inference; autograd may retain chunk intermediates for backward.
-  - Generation uses an owned inference session: full layers append in place,
-    sliding layers store one window in a ring, and fork explicitly clones
-    storage. The functional cache APIs retain snapshot semantics.
 -/
 import Tyr.Model.Laguna.TypedOps
 import Tyr.Core.Typed.Inplace
