@@ -6,6 +6,7 @@
   an option; any other argument is an error.
 -/
 import Std.Data.HashMap
+import Tyr.Core.Torch
 
 namespace Examples.NanoChat.Cli
 
@@ -80,5 +81,19 @@ def Args.float (a : Args) (name : String) (default : Float) : Except String Floa
   | some v => match parseFloat? v with
     | some x => pure x
     | none => throw s!"--{name}: '{v}' is not a number"
+
+/-- `--device-type`: a device, or `none` when empty. -/
+def Args.deviceType (a : Args) : Except String (Option Tyr.DeviceKind) :=
+  match a.string "device-type" "" with
+  | "" => pure none
+  | name => match Tyr.DeviceKind.ofString? name with
+    | some d => pure (some d)
+    | none => throw s!"--device-type: unknown device '{name}'"
+
+/-- `autodetect_device_type`: CUDA, else MPS, else the CPU. -/
+def autodetect : IO Tyr.DeviceKind := do
+  if ← Tyr.cuda_is_available then pure (.CUDA 0)
+  else if ← Tyr.mps_is_available_stable then pure .MPS
+  else pure .CPU
 
 end Examples.NanoChat.Cli
