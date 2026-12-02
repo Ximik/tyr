@@ -580,26 +580,33 @@ def runPipelineWithHandlers (config : PipelineConfig) (logHandlers : Log.Handler
 
 /-! ## Distributed Execution Helpers -/
 
-/-- Run with torchrun-style distributed setup and explicit log handlers. -/
-def withDistributedWithHandlers (config : PipelineConfig) (logHandlers : Log.Handlers := {})
-    (action : PipelineM α) : IO α := do
-  -- Initialize distributed if env vars are set
+/-- Rank, local rank and world size of a torchrun-style launch. -/
+structure Launch where
+  rank : Nat
+  localRank : Nat
+  worldSize : Nat
+
+/-- Run `action` with the process group of `WORLD_SIZE`, `RANK`, `LOCAL_RANK`,
+`MASTER_ADDR` and `MASTER_PORT` initialized when the world has more than one
+process, and destroyed afterwards. -/
+def withTorchrun (action : Launch → IO α) : IO α := do
   let worldSize := (← IO.getEnv "WORLD_SIZE").bind (·.toNat?) |>.getD 1
   let rank := (← IO.getEnv "RANK").bind (·.toNat?) |>.getD 0
   let localRank := (← IO.getEnv "LOCAL_RANK").bind (·.toNat?) |>.getD rank
   let masterAddr := (← IO.getEnv "MASTER_ADDR").getD "localhost"
   let masterPort := (← IO.getEnv "MASTER_PORT").bind (·.toNat?) |>.getD 29500
-
   if worldSize > 1 then
     if ← cuda_is_available then
       Distributed.setCudaDevice localRank
     Distributed.initProcessGroup "nccl" masterAddr masterPort rank worldSize
-
-  let result ← runPipelineWithHandlers config logHandlers action
-
+  let result ← action { rank, localRank, worldSize }
   if worldSize > 1 then
     Distributed.destroyProcessGroup
-
   return result
+
+/-- Run with torchrun-style distributed setup and explicit log handlers. -/
+def withDistributedWithHandlers (config : PipelineConfig) (logHandlers : Log.Handlers := {})
+    (action : PipelineM α) : IO α :=
+  withTorchrun fun _ => runPipelineWithHandlers config logHandlers action
 
 end Tyr.Train.Pipeline
