@@ -90,22 +90,30 @@ lake exe test_runner --filter GPT    # with arguments
 
 `tests/suites/parity/` checks each model on its published weights against the original
 Python implementation: the same input must give the same output. Each test
-writes its raw files to `output/parity/<sha>/{cpu,gpu}/`; the exit code is
+writes its raw files to `output/results/parity/<sha>/{cpu,gpu}/`; the exit code is
 nonzero if any case is FAIL or ERROR.
 
-Locally (venvs, weights and results go under `output/parity/`):
+Locally (venvs under `output/parity/envs/`, weights under `output/cache/parity/weights/`):
 ```bash
 python tests/suites/parity/run.py                 # all tests; CPU, plus CUDA if built for and available
 python tests/suites/parity/run.py --tests qwen3 --device cpu
 ```
 
-On Modal, for the current commit, which must be on a remote branch with no
-changes besides Markdown files. `start` returns once the CPU and H100 runs
-have started:
+### On Modal
+
+`tests/modal/run_modal.py` runs any of these commands on Modal, for the current
+commit, which must be on a remote branch with no changes besides Markdown
+files: it builds the commit, runs `--prepare` on the build, then the command on
+a CPU machine and on an H100 (`{device}` becomes `cpu` or `cuda`). `output/cache/`
+persists between runs; `output/results/` and the output are kept per run.
+`start` returns once the runs have started:
 ```bash
-python tests/modal/run_modal.py start [--tests qwen3]
-python tests/modal/run_modal.py status <id>                # running or exit code, verdicts so far
-python tests/modal/run_modal.py download <id> [--tensors]  # to output/parity/<id>/
+python tests/modal/run_modal.py start \
+  --prepare 'python3 tests/suites/parity/run.py --tests qwen3 --prepare' \
+  'python3 tests/suites/parity/run.py --tests qwen3 --device {device}'
+python tests/modal/run_modal.py start 'python3 tests/suites/native/run.py'
+python tests/modal/run_modal.py status <id>                # running or exit code, end of the output
+python tests/modal/run_modal.py download <id> [--tensors]  # to output/modal/<id>/
 ```
 On first run it creates `tests/modal/.venv` with the pinned `modal` package
 (`tests/modal/requirements.txt`) and runs itself there. It needs only the

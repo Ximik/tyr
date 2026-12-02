@@ -4,7 +4,7 @@
 
 Runs itself in the venv `<envs>/orchestrator` from `requirements.txt`. Each
 test names an environment, `envs/<name>.txt`; its stages run in the venv
-`<envs>/<name>`, on the Python `lib/venv.py` names. Venvs are created on first
+`<envs>/<name>`, on the Python `tests/common/venv.py` names. Venvs are created on first
 use and reinstalled when their lock changes. `HF_TOKEN`, for gated
 repositories, is read from the environment or the repository's `.env`. Steps:
 1. the venvs of the selected tests;
@@ -17,8 +17,8 @@ available. Results go to `<out>/<sha>/<cpu|gpu>/` (`-dirty` after the sha if
 the tree has changes): `<test>/<case>/{reference,tyr}/`, their logs,
 `<test>/<case>/result.json` (with each stage's `seconds`), `build.log`,
 `run.json`. Exits 1 if any case is
-FAIL or ERROR. `--envs-only`, `--weights-only` and `--build-only` do only steps
-1, 2 and 3.
+FAIL or ERROR. `--prepare` does only steps 1 to 3 and exits 1 if any of them
+failed.
 
 A test module in `tests/` defines `TEST` (`lib.test.Test`), `CHECKS` (callables
 `(case_dir, device) -> {"verdict", ...}` with distinct `name`s) and
@@ -40,8 +40,9 @@ REPO = PARITY.parents[2]
 ENVS = PARITY / "envs"
 DEFAULT_VENVS = REPO / "output" / "parity" / "envs"
 sys.path.insert(0, str(PARITY))
+sys.path.insert(0, str(PARITY.parents[1]))
 
-from lib import venv  # noqa: E402
+from common import venv  # noqa: E402
 
 
 def venvs_root(argv: list[str]) -> Path:
@@ -54,7 +55,7 @@ def venvs_root(argv: list[str]) -> Path:
 if "--stage" not in sys.argv[1:]:
     venv.ensure(venvs_root(sys.argv[1:]) / "orchestrator", PARITY / "requirements.txt")
 
-from lib import env  # noqa: E402
+from common import env  # noqa: E402
 from lib import weights as weight_files  # noqa: E402
 from lib.compare import worst  # noqa: E402
 
@@ -220,12 +221,10 @@ def main() -> int:
     parser.add_argument("--tests", help="comma-separated test names; default: all")
     parser.add_argument("--device", choices=("cpu", "cuda"), action="append",
                         help="repeatable; default: cpu, and cuda if built for and available")
-    parser.add_argument("--weights", type=Path, default=REPO / "output" / "parity" / "weights")
-    parser.add_argument("--out", type=Path, default=REPO / "output" / "parity")
+    parser.add_argument("--weights", type=Path, default=REPO / "output" / "cache" / "parity" / "weights")
+    parser.add_argument("--out", type=Path, default=REPO / "output" / "results" / "parity")
     parser.add_argument("--envs", type=Path, default=DEFAULT_VENVS, help="where the venvs live")
-    parser.add_argument("--envs-only", action="store_true")
-    parser.add_argument("--weights-only", action="store_true")
-    parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--prepare", action="store_true", help="only the venvs, weights and probe builds")
     parser.add_argument("--stage", choices=STAGES, help=argparse.SUPPRESS)
     parser.add_argument("--test", help=argparse.SUPPRESS)
     parser.add_argument("--case", help=argparse.SUPPRESS)
@@ -248,17 +247,12 @@ def main() -> int:
         print("\n".join(problems), file=sys.stderr)
         return 2
 
-    if args.build_only:
-        errors, log = build_probes(tests)
-        print(log)
-        return 1 if errors else 0
     pythons, env_errors = prepare_envs(tests, args.envs)
-    if args.envs_only:
-        return 1 if env_errors else 0
     weight_errors = fetch_weights(tests, args.weights)
-    if args.weights_only:
-        return 1 if weight_errors else 0
     build_errors, build_log = build_probes(tests)
+    if args.prepare:
+        print(build_log)
+        return 1 if env_errors or weight_errors or build_errors else 0
     failures = {}
     for name, module in tests.items():
         failure = env_errors.get(module.TEST.env) or next(

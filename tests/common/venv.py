@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The locks in `tests/suites/parity/envs` are resolved for this Python.
+# Requirement locks given to `prepare` are resolved for this Python.
 PYTHON = "3.12"
 
 

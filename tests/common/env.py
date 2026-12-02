@@ -5,7 +5,7 @@ are removed, empty values are skipped, and variables already set are kept."""
 import os
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 def load(path: Path = ENV_FILE) -> None:
