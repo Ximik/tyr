@@ -60,8 +60,8 @@ Schedules are bare functions `Nat → Float`, so they compose without any framew
 Constructors: `constant`, `cosine_decay`, `linear_decay`, `step_decay`, `one_cycle`,
 `warmup_plateau_cosine`, `exponential_decay`, `polynomial_decay`, `warmup`
 (`Scheduler.lean`). Combinators: `join`, `sequence`, `scale_schedule`, `multiply`,
-`add`, `clamp` (`Scheduler.lean`), plus weight-decay schedules
-`linear_weight_decay` / `cosine_weight_decay`.
+`add`, `clamp` (`Scheduler.lean`), plus `linear start stop a b` and the
+weight-decay schedules `linearWeightDecay` / `cosineWeightDecay`.
 
 ### The manifold layer (`Tyr/Lib/Optim/Manifolds/Basic.lean`, namespace `Tyr.Lib.Optim.Manifolds`)
 
@@ -147,7 +147,9 @@ Frobenius-normalized dual map), `Hyperbolic` (Minkowski metric + L2 normalizatio
 `PolarExpress` (`Tyr/Lib/Optim/PolarExpress.lean`) is a thin wrapper over the `Tyr.Lib.Distributed`
 FFI kernels: `apply G cfg` → `dist.polarExpress` (Newton–Schulz matrix-sign approximation)
 and `muonOrthogonalize G (numIters := 5)`, which orthogonalizes along the short dimension.
-Both run in `IO`.
+Both run in `IO`. `PolarExpress.orthogonalize g steps` is nanochat's orthogonalization
+of a Float32 matrix, outside `IO`: row rescaling (MuonEq), normalization, then the
+first `steps` iterations of `coefficients`, computed in a chosen dtype.
 
 `NorMuon` (`Tyr/Lib/Optim/NorMuon.lean`) is the Muon-family optimizer for weight matrices. The
 per-parameter idiom, shared with the other first-order optimizers:
@@ -165,13 +167,16 @@ scaled subtract. Distributed variants: `stepDistributedOwner` (one rank updates,
 then broadcast) and `stepDistributedGroup` (block-cyclic ownership, reduce-scatter +
 all-gather over homogeneous `Array (Tensor σ)` groups). `ParamLabel` classifies parameters
 (`attn`, `mlp`, `embed`, `lmHead`, `scalars`, …), and `getMomentum` implements
-nanochat's 0.85→base momentum warmup.
+nanochat's 0.85→base momentum warmup. `NorMuon.matrixStep` is the Muon step of
+nanochat's `MuonAdamW` for one Float32 matrix (`Muon` hyperparameters,
+`MatrixState`): Nesterov momentum, `PolarExpress.orthogonalize`, renormalization,
+variance reduction by a factored second moment, and cautious weight decay.
 
 `DistAdam` (`Tyr/Lib/Optim/DistAdam.lean`) is AdamW for embeddings, heads, and scalars:
-`ParamState s` holds `expAvg`/`expAvgSq`/`step`, `stepSingle` is textbook bias-corrected
-Adam with decoupled weight decay (`DistAdam.lean`), and `stepDistributed`
-(`DistAdam.lean`) reduce-scatters gradients and all-gathers updated shards when the
-first dimension shards evenly, otherwise falls back to all-reduce + local step.
+`ParamState s` holds `expAvg`/`expAvgSq`/`step`, and `update cfg lrMul wdMul param grad state`
+is one bias-corrected AdamW step with decoupled weight decay, computed in Float32
+whatever the parameter's dtype. It has no collectives; `Examples/NanoChat/Optim.lean`
+shards its state across ranks.
 
 ### DualOptimizer: the matrix/embedding split
 
@@ -278,8 +283,9 @@ First-order / split optimizers (`Tyr.Optim.*`):
 | `NorMuon.Config` | `lr := 0.023`, `weightDecay := 1.2` (decoupled, scaled by `wdMul`), `momentum := 0.95`, `beta2 := 0.95`, `numIters := 5`, `distributed`, `worldSize` |
 | `NorMuon.initParamState` / `stepSingle` / `stepDistributedOwner` / `stepDistributedGroup` | per-param and distributed Muon steps |
 | `NorMuon.getMomentum step totalSteps (baseMomentum := 0.95) (warmupSteps := 300)` | momentum warmup schedule |
-| `DistAdam.Config` | `lr := 0.008`, `beta1 := 0.65`, `beta2 := 0.95`, `eps := 1e-8`, `weightDecay := 0.005`, `distributed` |
-| `DistAdam.initParamState` / `stepSingle` / `stepDistributed` | AdamW steps, optionally ZeRO-style sharded |
+| `NorMuon.Muon` / `MatrixState.init` / `matrixStep` | nanochat's Muon step on one Float32 matrix |
+| `DistAdam.Config` | `lr := 0.008`, `beta1 := 0.65`, `beta2 := 0.95`, `eps := 1e-8`, `weightDecay := 0.005` |
+| `DistAdam.initParamState` / `update` | AdamW step in Float32 |
 | `DualOptimizer.Config` | group LRs, Muon hyperparams, `matrixOptimizer`, `matrixManifold`, solver tolerances |
 | `DualOptimizer.initMatrixParamState cfg param` / `stepMatrixSingle … cfg step (lrMul := 1.0) (wdMul := 1.0)` | backend-dispatched matrix steps |
 | `DualOptimizer.matrixBackendOps` | `MatrixBackendOps m n` closure bundle |
@@ -324,22 +330,13 @@ let (params', optState') ← Optim.step opt params grads optState
 schedule-native alternative `Optim.adamw_schedule (Scheduler.cosine_decay …)` reads the LR
 from the optimizer's internal step counter instead.
 
-### Dual split: DistAdam for embeddings, NorMuon for matrices
+### nanochat's split: AdamW and Muon
 
-Reconstructed example (from `Examples/NanoChat/ModdedTrain.lean`):
+Reconstructed example (from `Examples/NanoChat/Optim.lean`):
 
 ```lean
-let adamCfgBase : DistAdam.Config := {
-  lr := 1.0, beta1 := hp.adamBeta1, beta2 := hp.adamBeta2
-  eps := 1e-10, weightDecay := hp.adamWeightDecay, distributed := isDistributed }
-let muonCfg : NorMuon.Config := {
-  lr := lrMatrix, weightDecay := 0.0, momentum := muMomentum
-  beta2 := 0.95, numIters := 5, distributed := isDistributed, worldSize := worldSize }
-
-let (embed', embedSt') ← DistAdam.stepDistributed
-  params.embed grads.embed optState.dualState.embed { adamCfgBase with lr := lrEmbed } 1.0 1.0
-let (wQs', wQSts') ← NorMuon.stepDistributedGroup
-  #[params.wQ] #[grads.wQ] #[optState.dualState.wQ] muonCfg   -- lrMul/wdMul default to 1.0
+let (p', s') := DistAdam.update adamCfg 1.0 1.0 param grad adamState
+let (w', st') := NorMuon.matrixStep muon false weight weightGrad (NorMuon.MatrixState.init weight)
 ```
 
 ### Manifold matrix backend via DualOptimizer
@@ -403,7 +400,7 @@ pure (step.params, step.loss, step.diagnostics)
 - [Autodiff](autodiff.md) — gradient computation feeding `step`/`stepSingle`
 - [Modules](modules.md) — parameter structures the optimizer state mirrors
 - [Serialization](serialization.md) — checkpointing optimizer state trees
-- [Distributed](distributed.md) — the collectives behind `stepDistributed*` and Polar Express
+- [Distributed](distributed.md) — the collectives behind `NorMuon.stepDistributed*` and Polar Express
 - [Getting started](getting-started.md) — a first training loop
 - [Examples and testing](examples-and-testing.md) — where these optimizers are exercised
 

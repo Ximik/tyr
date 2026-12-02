@@ -117,7 +117,9 @@ Runtime variables a user actually sets:
 
 | Variable | Used by | Effect |
 |---|---|---|
-| `RANK` / `LOCAL_RANK` / `WORLD_SIZE` / `MASTER_ADDR` / `MASTER_PORT` | distributed trainers | set by `torchrun`; see `scripts/nanochat/ENV_INVENTORY.md` |
+| `RANK` / `LOCAL_RANK` / `WORLD_SIZE` / `MASTER_ADDR` / `MASTER_PORT` | distributed trainers | set by `torchrun` |
+| `NANOCHAT_BASE_DIR` | NanoChat executables | directory of data, tokenizer and checkpoints (default `~/.cache/nanochat`) |
+| `NANOCHAT_DTYPE` | `NanoChatChat`, `NanoChatEval`, `NanoChatBaseEval`, `scripts/nanochat/speedrun.sh` | compute dtype, `float32` (default) or `bfloat16` |
 
 ## Running tests
 
@@ -152,40 +154,14 @@ Per-example details live in `Examples/README.md`; the common pattern is
 
 ## Distributed NanoChat scripts
 
-`TrainNanoChat` runs multi-GPU under `torchrun`. The wrappers in
-`scripts/nanochat/` avoid hand-managing the module stack:
+`scripts/nanochat/speedrun.sh` runs nanochat's speedrun order on one node of
+`NPROC_PER_NODE` GPUs (8 by default): `NanoChatDataset`, `NanoChatTokTrain`,
+then `TrainNanoChat`, `NanoChatBaseEval`, `NanoChatSFT` and `NanoChatEval`
+under `torchrun`. A single executable runs under `torchrun` the same way:
 
 ```bash
-# smoke run: 2 processes, --debug --iterations 2 --data data/nanochat --val data/nanochat
-./scripts/nanochat/run_train_torchrun.sh
-
-# explicit 4-GPU run
-NPROC_PER_NODE=4 ./scripts/nanochat/run_train_torchrun.sh \
-  --debug --iterations 2 --data data/nanochat --val data/nanochat
-
-# scaling check over 1/2/4 GPUs; prints a throughput table
-./scripts/nanochat/bench_distributed.sh
-```
-
-Knobs (all verified in the scripts):
-
-- `TORCHRUN_BIN` — torchrun launcher (default: `torchrun` from `PATH`).
-- `NPROC_PER_NODE` (default 2), `SKIP_BUILD=1` (skip the `lake build
-  TrainNanoChat` step). The wrappers pass `--device cuda`.
-- `bench_distributed.sh`: `SIZES="1 2 4"`, `RUN_ARGS`, `LOG_DIR` (default
-  `/tmp`); it greps for `Training complete!` and fails otherwise.
-- `run_pipeline_torchrun.sh` — the multi-stage pipeline variant
-  (`NPROC_PER_NODE` default 4, `PIPELINE_EXE`, `QUICK_MODE_FLAG`,
-  `ENABLE_RL_FLAG`, `NANOCHAT_DIR`).
-- `test_distributed_resume.sh` — checkpoint/resume smoke test
-  (`CHECKPOINT_DIR`, `FRESH_ITERS`, `RESUME_ITERS`, `CUDA_VISIBLE_DEVICES`).
-
-The full environment surface of the pipeline and trainers is inventoried in
-`scripts/nanochat/ENV_INVENTORY.md`. You can also bypass the wrappers entirely:
-
-```bash
-torchrun --standalone --nnodes=1 --nproc_per_node=8 --no_python \
-  .lake/build/bin/TrainNanoChat --device cuda --data data/fineweb10B --val data/fineweb_val
+torchrun --standalone --nproc_per_node=8 --no_python \
+  .lake/build/bin/TrainNanoChat --device-type cuda --depth=24
 ```
 
 ## Usage example
@@ -243,7 +219,7 @@ framework.
 - [FFI and build internals](ffi-and-build.md) — `cc/` reference counting and link layout
 - [Examples and testing](examples-and-testing.md) — full example catalog and test conventions
 - [Distributed training](distributed.md) — the collectives behind `TrainNanoChat`
-- [LLM models](models/llms.md) — GPT/NanoChat model definitions
+- [LLM models](models/llms.md) — shared sampling and KV caches, the Qwen and Gemma models
 
 Exhaustive symbol-level documentation is generated separately by doc-gen4; see
 `docbuild/`.

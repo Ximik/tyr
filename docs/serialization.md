@@ -201,18 +201,10 @@ to write all artifacts into one private directory, then call `resolveSnapshot`
 once when loading. These callbacks use the same publication protocol as the
 combined Adam helper.
 
-NanoChat's `ModdedTrain.saveCheckpoint` uses this protocol for its model, legacy
-Adam state, dual optimizer state, counters, and optional training metadata.
-`state_meta.json` stores exact scalar bits, per-parameter optimizer steps, and
-optional Muon-buffer layout so resumed updates retain their original state.
-New snapshots reject missing or corrupted state metadata; legacy flat directories
-retain their previous best-effort optimizer loading behavior.
-For streaming training, every rank writes its cursor to unpublished staging first.
-The master includes all rank cursor files in the model snapshot before publication;
-resume uses that same pinned directory and requires the saved world size to match.
-Distributed training assumes one writer per checkpoint directory and no concurrent
-publisher during distributed resume. Each rank pins its own read directory;
-rank cursor I/O failures are exchanged before publication so peers fail together.
+NanoChat (`Examples/NanoChat/Checkpoint.lean`) does not use this protocol: for
+step `s` (six digits) it writes the model as `model_s.safetensors` under
+upstream's `state_dict` names, the metadata as `meta_s.json`, and each rank's
+optimizer state with `saveParams` in `optim_s_rank<r>/`.
 
 This is a Tyr-native format, not interchangeable with HF weights — note it is
 libtorch `.pt` persistence. `Tensor.saveSafeTensor` is available for single-tensor
@@ -309,11 +301,6 @@ def resume (initParams : α) [TensorStruct α] :
     IO (α × α × α × CheckpointMeta) := do
   loadTrainingCheckpoint initParams "checkpoints/gpt"
 ```
-
-NanoChat publishes its heterogeneous optimizer state with the same protocol.
-Its versioned `state_meta.json` preserves exact scalar values, per-parameter
-optimizer counters, and optional buffer layout. New snapshots reject missing or
-invalid state; legacy flat directories retain their compatibility loader.
 
 ## Caveats
 

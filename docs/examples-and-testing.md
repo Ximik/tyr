@@ -88,9 +88,6 @@ These Laguna suites run CPU checks against tracked fixtures; their CUDA branches
 remain conditional. Diffusion tests are in the main suite. Add new standalone
 CPU assertion suites to the same manifest.
 
-NanoChat checkpoint tests in the main suite compare the next optimizer update
-after restoring a snapshot.
-
 Model outputs are compared with the upstream Python implementations on the
 published weights by the parity tests in `parity/` (see "Parity Tests" in the
 root `Readme.md`),
@@ -147,7 +144,7 @@ and is the authoritative source for running them.
 |---|---|---|
 | `Examples/GPT/` | Char-level GPT-2 on Shakespeare (nanoGPT configs), shape-indexed model code, Riemannian variant | `TrainGPT`, `RunRiemannianNanoGPT` |
 | `Examples/Diffusion/` | Masked discrete diffusion on ASCII text, checkpoint save/load, terminal animation | `TrainDiffusion` |
-| `Examples/NanoChat/` | Modded-nanogpt port: NorMuon + DistAdam training, SFT (`ChatSFT`), GRPO, tool-augmented generation, eval tasks | `TrainNanoChat` (torchrun-capable), `NanoChatPipeline`, `NanoChatChat` |
+| `Examples/NanoChat/` | Port of karpathy/nanochat: dataset download, tokenizer training, base training with MuonAdamW (torchrun-capable), CORE and bits-per-byte eval, SFT, chat eval, RL on GSM8K, chat CLI with the calculator tool | `NanoChatDataset`, `NanoChatTokTrain`, `TrainNanoChat`, `NanoChatBaseEval`, `NanoChatSFT`, `NanoChatEval`, `NanoChatRL`, `NanoChatChat` |
 | `Examples/Flux/` | Flux Klein 4B image generation (text encode → diffusion → VAE decode) | `FluxDemo` |
 | `Examples/Qwen35/`, `Qwen25Omni/`, `Gemma4/` | Pretrained HF-hub inference with a shared CLI (`--source`, `--prompt[-file]`, `--image`, `--video`, `--batch-size`, `--max-new-tokens`, `--stream`, `--device`, ...) | `Qwen35RunHF`, `Qwen25OmniRunHF`, `Gemma4RunHF` |
 | `Examples/Qwen3ASR/` | Speech transcription, live microphone streaming | `Qwen3ASRTranscribe`, `Qwen3ASRLiveMic`, `Qwen3ASRLiveMicTrueStream` |
@@ -207,8 +204,9 @@ provider, checkpoints, manifolds/optimizers, and NanoChat tokenizer/tasks.
 No test file imports these modules directly (verified by grep): `Tyr.Core.FFI.AppleAudioInput`, `Tyr.Core.FFI.AppleAudioOutput`,
 `Tyr.IO.Hub`, `Tyr.RL`, `Tyr.Lib.Widget`, `Tyr.IO.Log`, `Tyr.Text`,
 `Tyr.Inference`. Coverage is thin (one or two files) for `Tyr.Lib.Distributed`,
-`Tyr.Lib.Distributed.Sharding`, and `Tyr.Lib.Data`. Multi-process collective behavior is only
-smoke-tested through the FFI surface in `Tests/TestModdedGPT.lean`.
+`Tyr.Lib.Distributed.Sharding`, and `Tyr.Lib.Data`. Multi-process collective behavior is
+tested on a two-rank Gloo group by `Tests/TestDistributedValues.lean` (run by
+`RunDistributedValues`).
 
 Caveats to be aware of when extending the suite:
 

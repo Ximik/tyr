@@ -6,8 +6,9 @@ checkpoint/resume (`Tyr.Lib.Train.Pipeline`) with a JSONL run ledger
 (`Tyr.Lib.Train.RunLedger`), and the policy-gradient pieces of group-relative
 RL (`Tyr.Lib.Train.GRPO`). Use it when one GPU is not enough — data-parallel
 training with averaged gradients is the well-trodden path — or when you want a
-resumable, multi-stage training run with structured artifacts. All of it is
-exercised end-to-end by the NanoChat example (`Examples/NanoChat/Pipeline.lean`).
+resumable, multi-stage training run with structured artifacts. The NanoChat
+training and evaluation executables (`Examples/NanoChat/`) launch through
+`Pipeline.withTorchrun` and use the collectives; `ChatRL` uses `GRPO`.
 
 ## Architecture and main abstractions
 
@@ -82,8 +83,9 @@ def allReduceGradsAsync [TensorStruct α] (grads : α) (op := .avg) : IO (IO α)
 
 The standard data-parallel recipe: `broadcastParams` once after init, local
 forward/backward per rank, `allReduceGrads .avg` after backward, one
-identical optimizer step on every rank using the returned gradient tree (see
-`Examples/NanoChat/ModdedTrain.lean`).
+identical optimizer step on every rank using the returned gradient tree.
+`Examples/NanoChat/Optim.lean` instead averages each gradient inside its
+optimizer step and shards the optimizer state across ranks.
 
 `Tests/RunDistributedValues.lean` checks retained inputs and earlier outputs,
 repeated list collectives, actual integer dtypes behind dynamic specifications,
@@ -160,9 +162,8 @@ This is the ZeRO pattern: keep one shard of each parameter (and optimizer
 state) per rank, `gather` lazily for the forward pass, `scatterGrad` the
 gradients back after backward. `MaybeSharded` (`Tyr/Lib/Distributed/Sharding.lean`) models
 a parameter that is either sharded or replicated, with `updateWithGrad`
-choosing all-reduce vs reduce-scatter accordingly. The production consumer is
-`Tyr.Optim.DistAdam` (`Tyr/Lib/Optim/DistAdam.lean`); `ShardedEmbedding` and
-`ShardedAdamState` here are sketches.
+choosing all-reduce vs reduce-scatter accordingly. No other module uses it;
+`ShardedEmbedding` and `ShardedAdamState` here are sketches.
 
 Caveats: `fromFull` and `gather` slice and reassemble along dimension 0
 regardless of `shardDim` (`Tyr/Lib/Distributed/Sharding.lean`), so non-`.first`
@@ -209,15 +210,19 @@ Entry points:
 
 ```lean
 def runPipelineWithHandlers (config) (logHandlers : Log.Handlers := {}) (action) : IO α
+def withTorchrun (action : Launch → IO α) : IO α
 def withDistributedWithHandlers (config) (logHandlers := {}) (action) : IO α
 ```
 
-`Pipeline.withDistributedWithHandlers` (not to be confused with `dist.withDistributed`)
+`Pipeline.withTorchrun` (not to be confused with `dist.withDistributed`)
 reads the torchrun environment — `WORLD_SIZE`, `RANK`, `LOCAL_RANK`,
-`MASTER_ADDR`, `MASTER_PORT` — and initializes NCCL only when `WORLD_SIZE > 1`
-(`Tyr/Lib/Train/Pipeline.lean`). `acquireTrainingDevice`
-(`Tyr/Lib/Train/Pipeline.lean`) acquires the device passed with `--device`; in a
-distributed run `cuda` takes `LOCAL_RANK` as its ordinal. Logging is silent unless you pass
+`MASTER_ADDR`, `MASTER_PORT` — initializes NCCL only when `WORLD_SIZE > 1`,
+passes the rank, local rank and world size to the action as a `Launch`, and
+destroys the process group afterwards; `withDistributedWithHandlers` runs a
+pipeline inside it (`Tyr/Lib/Train/Pipeline.lean`).
+`acquireTrainingDevice kind localRank isDistributed`
+(`Tyr/Lib/Train/Pipeline.lean`) acquires a device of `kind`; in a distributed
+run `cuda` takes `LOCAL_RANK` as its ordinal and a nonzero ordinal is an error. Logging is silent unless you pass
 `Log.Handlers` (`onInfo`/`onWarn`/`onError` callbacks, `Tyr/IO/Log.lean`).
 
 There is a background-task API (`background`, `await`, `Tyr/Lib/Train/Pipeline.lean`). `spawnBackground`
@@ -282,25 +287,22 @@ among their first `k`.
 | Average gradients across ranks | `dist.allReduceGrads grads .avg` | `Tyr/Lib/Distributed.lean` |
 | Raw collectives | `dist.allReduce`, `dist.broadcast`, `dist.reduceScatter`, `dist.allGather` (+ `*Async`, `WorkHandle`) | `Tyr/Lib/Distributed.lean` |
 | Shard size and offset | `Sharding.shardSize`, `Sharding.shardOffset` | `Tyr/Lib/Distributed/Sharding.lean` |
+| Torchrun launch | `Pipeline.withTorchrun`, `acquireTrainingDevice` | `Tyr/Lib/Train/Pipeline.lean` |
 | Run a staged pipeline | `Pipeline.withDistributedWithHandlers`, `stage`, `recordMetrics`, `log`, `PipelineConfig.resumeFromCheckpoint` | `Tyr/Lib/Train/Pipeline.lean` |
 | Run artifacts | `RunLedger.RunArtifacts.ofBaseDir`, `prepare`, `appendMetricEvent`, `appendCheckpointEvent` | `Tyr/Lib/Train/RunLedger.lean` |
 | Policy-gradient RL | `GRPO.advantages`, `GRPO.loss`, `GRPO.passCounts` | `Tyr/Lib/Train/GRPO.lean` |
 
 ## Usage example
 
-Without the pipeline layer, the raw data-parallel pattern (from
-`Examples/NanoChat/TrainNanoChat.lean`, `Examples/NanoChat/ModdedTrain.lean`):
+The raw data-parallel pattern inside a torchrun launch:
 
 ```lean
-if worldSize > 1 then
-  if ← cuda_is_available then dist.setCudaDevice localRank
-  dist.initProcessGroup "nccl" masterAddr masterPort rank worldSize
-let params ← dist.broadcastParams params        -- identical starting point
--- per step: local forward/backward, then
-let grads ← TensorStruct.grads params
-let grads ← dist.allReduceGrads grads .avg      -- use the returned reduced values
--- ... identical optimizer step on every rank; teardown at the end:
-if isDistributed then dist.barrier; dist.destroyProcessGroup
+Tyr.Train.Pipeline.withTorchrun fun launch => do
+  let device ← Tyr.Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
+  let params ← Tyr.Distributed.broadcastParams params    -- identical starting point
+  -- per step: local forward/backward, then
+  let grads ← Tyr.Distributed.allReduceGrads (← TensorStruct.grads params) .avg
+  -- ... identical optimizer step on every rank
 ```
 
 A lighter-weight path for tests — no distributed init, no report — is
@@ -309,30 +311,25 @@ A lighter-weight path for tests — no distributed init, no report — is
 ## Running under torchrun
 
 The binaries read torchrun's environment directly; launch them with
-`torchrun --no_python` so env vars are set per process. The wrappers in
-`scripts/nanochat/` handle the module stack:
+`torchrun --no_python` so env vars are set per process:
 
 ```bash
-./scripts/nanochat/run_train_torchrun.sh        # TrainNanoChat, NPROC_PER_NODE=2 default
-NPROC_PER_NODE=4 ./scripts/nanochat/run_pipeline_torchrun.sh   # NanoChatPipeline
-torchrun --standalone --nnodes=1 --nproc_per_node=8 --no_python \
-  .lake/build/bin/TrainNanoChat --device cuda --data data/fineweb10B --val data/fineweb_val
+torchrun --standalone --nproc_per_node=8 --no_python \
+  .lake/build/bin/TrainNanoChat --device-type cuda --depth=24
 ```
 
-Script knobs (`TORCHRUN_BIN`, `NPROC_PER_NODE`, `SKIP_BUILD`,
-`PIPELINE_EXE`, resume smoke test): see
-[Getting started](getting-started.md#distributed-nanochat-scripts) and
-`scripts/nanochat/ENV_INVENTORY.md`.
+`scripts/nanochat/speedrun.sh` runs the NanoChat stages this way; see
+[Getting started](getting-started.md#distributed-nanochat-scripts).
 
 ## Related guides
 
-- [Getting started](getting-started.md) — torchrun wrappers, build prerequisites.
+- [Getting started](getting-started.md) — the NanoChat speedrun script, build prerequisites.
 - [Tensors](core/tensors.md) — `Tensor σ`, `Shape`, `Device`, the ops used by the collectives.
 - [TensorStruct](core/tensorstruct.md) — the traversal that powers `broadcastParams` / `allReduceGrads`.
 - [Optimization](optimization.md) — `Optim.adamw` / `AdamWState` used by both recipe loops, and the Polar Express kernels hosted in `Tyr/Lib/Distributed.lean`.
 - [Data](data.md) — conversations and tasks.
 - [Serialization](serialization.md) — checkpoint files referenced by `checkpoints.jsonl`.
-- [Examples and testing](examples-and-testing.md) — the NanoChat pipeline and `Tests/TestPipeline.lean` / `Tests/TestRunLedger.lean`.
+- [Examples and testing](examples-and-testing.md) — the NanoChat executables and `Tests/TestPipeline.lean` / `Tests/TestRunLedger.lean`.
 
 For exhaustive, per-symbol documentation of every definition in these modules,
 see the doc-gen4 API reference generated from `docbuild/`.
