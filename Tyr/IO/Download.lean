@@ -11,6 +11,7 @@
 -/
 import Tyr.IO.Log
 import Tyr.IO.Path
+import Lean.Data.Json
 open Tyr.Path
 
 namespace Tyr.Download
@@ -139,50 +140,40 @@ def ensureCOREData (cacheDir : String := "~/.cache/nanochat") (log : Handlers :=
 
   return (← resolveBundleRoot extractedRoot)
 
-/-- Ensure word list is downloaded for spelling tasks.
-    Returns path to words_alpha.txt. -/
-def ensureWordList (cacheDir : String := "~/.cache/nanochat") (log : Handlers := {}) : IO String := do
-  let expandedCacheDir ← expandHome cacheDir
-  let wordListPath := s!"{expandedCacheDir}/words_alpha.txt"
-  let wordListUrl := "https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt"
+/-! ## Hugging Face datasets -/
 
-  -- Download if needed
-  let _ ← downloadWithRetry wordListUrl wordListPath 3 1000 log
+/-- The text at `url`. -/
+def fetchText (url : String) : IO String := do
+  let out ← IO.Process.output { cmd := "curl", args := #["-fsSL", url] }
+  if out.exitCode != 0 then throw <| IO.userError s!"fetching {url}: {out.stderr}"
+  pure out.stdout
 
-  return wordListPath
-
-/-! ## HuggingFace Utilities -/
-
-/-- Ensure HuggingFace dataset parquet file is downloaded.
-    Returns local file path. -/
-def ensureHFParquet (repoId : String) (subset : String) (split : String)
-    (cacheDir : String := "~/.cache/huggingface") (_fileIdx : Nat := 0)
-    (log : Handlers := {})
-    : IO String := do
-  let expandedCacheDir ← expandHome cacheDir
-  let safeRepoId := repoId.replace "/" "_"
-  let localDir := s!"{expandedCacheDir}/datasets/{safeRepoId}/{subset}"
-  let localPath := s!"{localDir}/{split}.parquet"
-
-  -- Try downloading the file
-  -- HuggingFace URLs can have multiple patterns, try common ones
-  let urls := #[
-    s!"https://huggingface.co/datasets/{repoId}/resolve/main/{subset}/{split}-00000-of-00001.parquet",
-    s!"https://huggingface.co/datasets/{repoId}/resolve/main/{split}.parquet",
-    s!"https://huggingface.co/datasets/{repoId}/resolve/main/data/{split}.parquet",
-    s!"https://huggingface.co/datasets/{repoId}/resolve/main/data/{split}-00000-of-00001.parquet"
-  ]
-
-  -- Check if already downloaded
-  if ← System.FilePath.pathExists localPath then
-    return localPath
-
-  -- Try each URL pattern
-  for url in urls do
-    let success ← downloadWithRetry url localPath 3 1000 log
-    if success then
-      return localPath
-
-  throw $ IO.userError s!"Failed to download HuggingFace dataset: {repoId}/{subset}/{split}"
+/-- The parquet export of split `split` of subset `subset` of the hub dataset
+`repoId`, downloaded once into `dir`: the shards listed by the hub's parquet
+API as `00000.parquet`, … and `manifest.json` naming them, written last. One
+process downloads while others holding `manifest.json.lock` wait. -/
+def ensureHubParquet (dir : System.FilePath) (repoId subset split : String) (log : Handlers := {}) :
+    IO (Array System.FilePath) := do
+  let manifest := dir / "manifest.json"
+  if !(← manifest.pathExists) then
+    IO.FS.createDirAll dir
+    let lock ← IO.FS.Handle.mk (dir / "manifest.json.lock") .append
+    lock.lock
+    try
+      if !(← manifest.pathExists) then
+        let listing ← fetchText s!"https://huggingface.co/api/datasets/{repoId}/parquet/{subset}/{split}"
+        let urls ← IO.ofExcept ((Lean.Json.parse listing).bind (Lean.fromJson? (α := Array String)))
+        let mut names : Array String := #[]
+        for h : i in [:urls.size] do
+          let s := toString i
+          let name := "".pushn '0' (5 - s.length) ++ s ++ ".parquet"
+          if !(← downloadWithRetry urls[i] (dir / name).toString (log := log)) then
+            throw <| IO.userError s!"downloading {urls[i]} failed"
+          names := names.push name
+        IO.FS.writeFile manifest (Lean.toJson names).compress
+    finally
+      lock.unlock
+  let names ← IO.ofExcept ((Lean.Json.parse (← IO.FS.readFile manifest)).bind (Lean.fromJson? (α := Array String)))
+  pure (names.map fun (n : String) => dir / n)
 
 end Tyr.Download

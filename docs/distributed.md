@@ -306,9 +306,7 @@ uses one AdamW over the whole tree — the `matrixLr`, `unembeddingLr`,
 `weightDecay`, and `gradClip` fields are not consumed by `trainLoop`, despite
 the file header advertising a dual Muon/Adam optimizer.
 
-Data plumbing: `makeTaskDataGenerator (iter : TaskIterator) (maxLen)
-(padTokenId) : IO (IO (SFTBatch (device := .CPU)))` adapts the task-mixture iterator from
-`Tyr.Lib.Data.Task` (see [Data](data.md)). `Callbacks` (`onTrainStep`, `onValidation`)
+`Callbacks` (`onTrainStep`, `onValidation`)
 compose via `Callbacks.combine`; `artifactCallbacks artifacts "sft"` logs to
 the ledger under `sft/train` and `sft/eval`.
 
@@ -362,7 +360,7 @@ at `config.matrixLr * getLrMultiplier ...` (`Tyr/Lib/Train/GRPO.lean`).
 | Shard size and offset | `Sharding.shardSize`, `Sharding.shardOffset` | `Tyr/Lib/Distributed/Sharding.lean` |
 | Run a staged pipeline | `Pipeline.withDistributedWithHandlers`, `stage`, `recordMetrics`, `log`, `PipelineConfig.resumeFromCheckpoint` | `Tyr/Lib/Train/Pipeline.lean` |
 | Run artifacts | `RunLedger.RunArtifacts.ofBaseDir`, `prepare`, `appendMetricEvent`, `appendCheckpointEvent` | `Tyr/Lib/Train/RunLedger.lean` |
-| Chat SFT | `ChatSFT.trainLoop`, `SFTConfig`, `makeTaskDataGenerator`, `artifactCallbacks` | `Tyr/Lib/Train/ChatSFT.lean` |
+| Chat SFT | `ChatSFT.trainLoop`, `SFTConfig`, `artifactCallbacks` | `Tyr/Lib/Train/ChatSFT.lean` |
 | RL fine-tuning | `GRPO.trainOnPromptsWithUpdates`, `GRPOConfig`, `mathReward`, `artifactCallbacks` | `Tyr/Lib/Train/GRPO.lean` |
 
 ## Usage example
@@ -379,8 +377,7 @@ open Tyr Tyr.Train.Pipeline Tyr.Distributed
 def main : IO Unit :=
   withDistributedWithHandlers pipelineCfg consolePipelineLogHandlers do
     stage "sft" do
-      -- rank-sharded task mixture → batch generator
-      let trainDataFn ← ChatSFT.makeTaskDataGenerator taskIterator sftCfg.maxSeqLen chatTokens.assistantEnd
+      -- trainDataFn : IO (ChatSFT.SFTBatch ..), one batch per call
       let callbacks := consoleSFTCallbacks.combine (ChatSFT.artifactCallbacks runArtifacts "sft")
       let optState := (Optim.adamw (lr := sftCfg.embeddingLr)).init params
       -- forwardFn/lossFn preserve batch dimensions; grads all-reduced inside when distributed
@@ -440,7 +437,7 @@ Script knobs (`TORCHRUN_BIN`, `NPROC_PER_NODE`, `SKIP_BUILD`,
 - [Tensors](core/tensors.md) — `Tensor σ`, `Shape`, `Device`, the ops used by the collectives.
 - [TensorStruct](core/tensorstruct.md) — the traversal that powers `broadcastParams` / `allReduceGrads`.
 - [Optimization](optimization.md) — `Optim.adamw` / `AdamWState` used by both recipe loops, and the Polar Express kernels hosted in `Tyr/Lib/Distributed.lean`.
-- [Data](data.md) — `TaskIterator` and conversation batches behind `makeTaskDataGenerator`.
+- [Data](data.md) — conversations and tasks.
 - [Serialization](serialization.md) — checkpoint files referenced by `checkpoints.jsonl`.
 - [Examples and testing](examples-and-testing.md) — the NanoChat pipeline and `Tests/TestPipeline.lean` / `Tests/TestRunLedger.lean`.
 

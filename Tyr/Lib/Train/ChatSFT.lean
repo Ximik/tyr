@@ -136,19 +136,6 @@ private def moveBatchToDevice {source : Device} (batch : SFTBatch (device := sou
     mask := batch.mask.to device
   }
 
-/-- Convert a collated conversation batch into the SFT batch format. -/
-def SFTBatch.ofConversationBatch (batch : ConversationBatch) : SFTBatch (device := .CPU) :=
-  let numValidFloat := Tensor.item (Tensor.sumAll batch.mask)
-  let numValidTokens := if numValidFloat <= 0 then 0 else numValidFloat.toUInt64.toNat
-  {
-    batchSize := batch.batchSize
-    seqLen := batch.seqLen
-    inputs := batch.tokens
-    targets := batch.tokens
-    mask := batch.mask
-    numValidTokens := numValidTokens
-  }
-
 /-! ## Masked Loss Computation -/
 
 /-- Cross entropy averaged over the positions where `mask` is nonzero, with the
@@ -380,37 +367,5 @@ def trainLoop [TensorStruct P] [FloatingTensorStruct P]
       callbacks.onTrainStep step avgLoss lrm numTokens
 
   return (currentParams, currentOptState, state)
-
-/-! ## Convenience Functions -/
-
-/-- Create a training data generator from a TaskIterator.
-    Yields SFTBatch on each call, handling epoch boundaries automatically. -/
-def makeTaskDataGenerator
-    (iter : TaskIterator)
-    (_maxLen : Nat)
-    (_padTokenId : UInt64)
-    : IO (IO (SFTBatch (device := .CPU))) := do
-  let iterRef ← IO.mkRef iter
-  return do
-    let mut currentIter ← iterRef.get
-
-    -- Get batch of tokenized conversations
-    let (maybeBatch, newIter) ← currentIter.nextBatch
-    currentIter := newIter
-
-    -- Handle epoch boundary
-    let batch ← match maybeBatch with
-      | none =>
-        -- Epoch ended, get first batch of new epoch
-        let (maybeBatch', newerIter) ← currentIter.nextBatch
-        currentIter := newerIter
-        match maybeBatch' with
-        | none => pure SFTBatch.empty
-        | some convBatch => pure (SFTBatch.ofConversationBatch convBatch)
-      | some convBatch =>
-        pure (SFTBatch.ofConversationBatch convBatch)
-
-    iterRef.set currentIter
-    return batch
 
 end Tyr.Train.ChatSFT

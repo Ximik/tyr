@@ -7,8 +7,7 @@ ready for training or inference: a pure-Lean BPE tokenizer stack (training,
 encode/decode, binary persistence), Hugging Face-compatible tokenizer codecs for
 the Qwen and Gemma families, binary shard loaders for pretraining corpora with
 distributed rank-aware iteration, parquet dataset access over an Arrow FFI,
-nanochat-style task/conversation machinery with loss masking for SFT and
-midtraining, and LR scheduling math for multi-stage training. Reach for these
+chat conversations and tasks with loss masking for SFT, and LR scheduling math for multi-stage training. Reach for these
 modules when you need to feed a model; training loops and model code live
 elsewhere. The design is heavily modeled on Karpathy's nanochat.
 
@@ -146,47 +145,28 @@ through `@[extern]` declarations implemented in `cc/src/tyr_parquet.cpp`: `listP
 `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson`.
 
 `Tyr.Download` shells out to `curl`/`unzip` with retry/backoff
-(`downloadWithRetry`, `Tyr/IO/Download.lean`) and resolves HF parquet
-URLs (`ensureHFParquet`). `Tyr.HuggingFace` turns parquet into
-`Lean.Json` rows and ships per-dataset loaders (`loadARC`, `loadGSM8K`,
-`loadMMLU`, `loadSmolTalk`; `Tyr/IO/HuggingFace.lean`).
+(`downloadWithRetry`, `Tyr/IO/Download.lean`) and downloads a Hugging Face
+dataset split's parquet export once (`ensureHubParquet`): the shards the
+hub's parquet API lists, then a `manifest.json` naming them, under a file
+lock. `Tyr.HuggingFace.loadHubDataset` (`Tyr/IO/HuggingFace.lean`) returns
+the split's rows as `Lean.Json`.
 
 ### Tasks, conversations, and mixtures
 
-`Tyr.Data.Task` (`Tyr/Lib/Data/Task.lean`) models chat data:
-`Conversation = Array Message` with `Role` (system/user/assistant/tool) and
-optional structured `ContentPart`s (text/code/toolCall/toolResult).
-`renderConversation` (`Task.lean`) is the loss-mask heart:
+`Tyr.Data.Task` (`Tyr/Lib/Data/Task.lean`) models chat data. A
+`Conversation` is an optional system message, user/assistant `Exchange`s and
+an optional last user message, so roles alternate by construction; an
+assistant `Reply` is text or `Part`s (text, python tool call, tool output).
+`render` gives token ids and a training mask: BOS, user messages between
+their markers (a system message joined to the first), assistant replies
+between theirs; only the assistant's tokens, tool calls included, and its end
+marker are trained; the result is cut to `maxTokens` (2048 by default).
+`renderForCompletion` renders a conversation without its last reply and adds
+the assistant start marker.
 
-```lean
-def renderConversation
-    (conv : Conversation)
-    (tokens : ChatTokens)
-    (encode : String → Array UInt64)
-    : TokenizedConversation
-```
-
-It emits BOS plus role-delimited tokens; the mask is 1 on assistant content
-and end markers, 0 elsewhere (tool outputs are masked out), and a leading
-system message is merged into the first user message. `collate`
-pads tokenized conversations into a `ConversationBatch`: its `batchSize` and
-`seqLen` fields index Int64 tokens and Float32 masks.
-
-Mixtures come in three forms, all projecting to the function-closure
-`ConversationMixture { size, seed, getAtSeed }` (`Task.lean`):
-
-- `TaskMixture` (`Task.lean`) — closed, weighted, deterministically
-  shuffled mixture over `LoadedTask`.
-- `EvalTask` typeclass + `BoxedTask` existential + `GenericTaskMixture`
-  (`Tyr/Lib/Data/TaskClass.lean`) — the open extension point; add your
-  own task type with an `EvalTask` instance, box it with `boxTask`, combine
-  with `entry`/`GenericTaskMixture.create`.
-
-Consumers: `TaskIterator` (`Task.lean`) yields padded
-`[batch, maxLen]` batches with masks; `TaskTokenStream` (`Task.lean`)
-streams rank-strided rendered conversations into a token buffer and emits
-contiguous `batchSize * seqLen + 1` windows, split into `(inputs, targets)` by
-one-token shift — the nanochat midtraining data flow.
+`Tyr.Data.TaskClass` (`Tyr/Lib/Data/TaskClass.lean`) has `Dataset α`, `size`
+examples read by `Fin size`, with `slice`, a seeded `shuffle`, `mixture`
+(every example of every dataset, shuffled once) and `sequence`.
 
 ### Streaming text utilities
 
@@ -254,22 +234,19 @@ one-token shift — the nanochat midtraining data flow.
 | --- | --- | --- |
 | `listParquetFiles`, `getParquetMetadata`, `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson` | `@[extern]` opaque IO functions | `Tyr/Core/FFI/Parquet.lean` |
 | `downloadWithRetry` | `(url dest : String) (maxRetries := 5) (initialBackoffMs := 1000) (log := {}) : IO Bool` | `Tyr/IO/Download.lean` |
-| `ensureHFParquet` | `(repoId subset split : String) (cacheDir ..) : IO String` | `Download.lean` |
-| `loadARC` / `loadGSM8K` / `loadMMLU` / `loadSmolTalk` | `... : IO (Array Lean.Json)` | `Tyr/IO/HuggingFace.lean` |
+| `ensureHubParquet` | `(dir : System.FilePath) (repoId subset split : String) (log := {}) : IO (Array System.FilePath)` | `Download.lean` |
+| `loadHubDataset` | `(base : System.FilePath) (repoId) (subset := "default") (split := "train") : IO (Array Lean.Json)` | `Tyr/IO/HuggingFace.lean` |
 | `loadJsonlFromFile` | `... : IO (Array Lean.Json)` | `HuggingFace.lean` |
 
 ### Tasks — `Tyr.Data.Task`, `Tyr.Data.TaskClass`
 
 | API | Signature | Location |
 | --- | --- | --- |
-| `Message.user` / `.assistant` / `.system` | `(content : String) : Message` | `Tyr/Lib/Data/Task.lean` |
-| `ChatTokens` | special-token id record for rendering | `Task.lean` |
-| `renderConversation` | `(conv) (tokens : ChatTokens) (encode : String → Array UInt64) : TokenizedConversation` | `Task.lean` |
-| `collate` | `(convs) (maxLen : Nat) (padToken := 0) : IO ConversationBatch` | `Task.lean` |
-| `TaskIterator.new` / `.nextBatch` | padded masked batches from a `ConversationMixture` | `Task.lean` |
-| `TaskTokenStream.new` / `.nextGPTBatch` | rank-strided token windows; indexed Int64 input/target pairs with the stream dimensions | `Task.lean` |
-| `TaskMixture.create` / `.toConversationMixture` | `(entries : Array MixtureEntry) (seed := 42)` | `Task.lean` |
-| `EvalTask` class / `boxTask` / `entry` / `GenericTaskMixture.create` | open task typeclass + existential mixture | `Tyr/Lib/Data/TaskClass.lean` |
+| `Conversation.single` / `.ofMessages?` | one exchange / `{"role", "content"}` messages, checked | `Tyr/Lib/Data/Task.lean` |
+| `ChatTokens` | special-token ids for rendering | `Task.lean` |
+| `render` | `(tok : ChatTokens) (encode : String → Array UInt32) (c : Conversation) (maxTokens := 2048) : Rendered` | `Task.lean` |
+| `renderForCompletion` | `(tok) (encode) (c) (h : c.next = none) : Array UInt32` | `Task.lean` |
+| `Dataset.slice` / `.shuffle` / `mixture` / `sequence` | views over `Dataset α` | `Tyr/Lib/Data/TaskClass.lean` |
 
 ### Streaming text — `namespace Tyr.Text`
 
@@ -334,22 +311,6 @@ open Tyr.Data.Loader
 let ⟨n, loader⟩ ← SequentialLoader.fromFile "data/shakespeare_char/train.bin"
 let iter : SequentialBatchIterator n 4 32 := SequentialBatchIterator.new loader 4 32
 let (pair?, iter') := iter.next    -- pair? : Option (Tensor { shape := #[4, 32], dtype := .Int64, device := .CPU } × Tensor { shape := #[4, 32], dtype := .Int64, device := .CPU })
-```
-
-Midtraining/SFT token stream over a task mixture — reconstructed example
-(from `Examples/NanoChat/Pipeline.lean`):
-
-```lean
-import Tyr.Lib.Tokenizer
-import Tyr.Lib.Data
-open Tyr.Data.Task
-
-let tok ← Tyr.Tokenizer.load tokenizerFile
-let chatTokens ← buildChatTokensFromTokenizer tok   -- helper: look up special ids in `tok`
-let encode := fun (text : String) => (Tyr.Tokenizer.encodeWithSpecials tok text).map (·.toUInt64)
-let mixture := (← createMidtrainTaskMixture cfg).toConversationMixture
-let stream := TaskTokenStream.new mixture batchSize seqLen chatTokens encode rank worldSize
-let (pair?, stream') ← stream.nextGPTBatch          -- optional indexed Int64 input/target pair
 ```
 
 HF tokenizer for inference — reconstructed example (from

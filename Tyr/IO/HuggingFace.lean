@@ -18,140 +18,17 @@ open Tyr.Download
 open Tyr.Data.Parquet (readParquetAsJson readRowGroupAsJson getParquetMetadata)
 open Tyr.Log
 
-/-- Read parquet file and return JSON objects per row using FFI.
-    This uses the Apache Arrow library via C++ bindings. -/
-def readParquetToJson (filePath : String) (log : Handlers := {}) : IO (Array Lean.Json) := do
-  -- Use FFI to read parquet as JSON strings
-  let jsonStrings ← readParquetAsJson filePath
+/-- The rows of a parquet file as JSON objects. -/
+def readParquetToJson (filePath : String) : IO (Array Lean.Json) := do
+  (← readParquetAsJson filePath).mapM fun row => IO.ofExcept (Lean.Json.parse row)
 
-  -- Parse each JSON string
-  let mut jsons : Array Lean.Json := #[]
-  for jsonStr in jsonStrings do
-    match Lean.Json.parse jsonStr with
-    | .ok json => jsons := jsons.push json
-    | .error e =>
-      log.onWarn s!"Warning: Failed to parse JSON: {e}"
-  return jsons
-
-/-- Load ARC dataset from HuggingFace -/
-def loadARC (subset : String) (split : String)
-    (cacheDir : String := "~/.cache/huggingface")
-    (log : Handlers := {})
-    : IO (Array Lean.Json) := do
-  let localPath ← ensureHFParquet "allenai/ai2_arc" subset split cacheDir 0 log
-  readParquetToJson localPath log
-
-/-- Load GSM8K dataset from HuggingFace -/
-def loadGSM8K (subset : String := "main") (split : String := "train")
-    (cacheDir : String := "~/.cache/huggingface")
-    (log : Handlers := {})
-    : IO (Array Lean.Json) := do
-  let localPath ← ensureHFParquet "openai/gsm8k" subset split cacheDir 0 log
-  readParquetToJson localPath log
-
-/-- Load MMLU dataset from HuggingFace -/
-def loadMMLU (subset : String) (split : String)
-    (cacheDir : String := "~/.cache/huggingface")
-    (log : Handlers := {})
-    : IO (Array Lean.Json) := do
-  let localPath ← ensureHFParquet "cais/mmlu" subset split cacheDir 0 log
-  readParquetToJson localPath log
-
-private def sortPaths (paths : Array String) : Array String :=
-  paths.qsort (· < ·)
-
-private def readSnapshotRef? (repoDir : System.FilePath) : IO (Option String) := do
-  let refPath := repoDir / "refs" / "main"
-  if ← refPath.pathExists then
-    let ref := (← IO.FS.readFile refPath).trimAscii.toString
-    if ref.isEmpty then pure none else pure (some ref)
-  else
-    pure none
-
-private def findSmolTalkLocalParquets (split : String) (cacheDir : String)
-    : IO (Array String) := do
-  let expanded ← expandHome cacheDir
-  let repoDir : System.FilePath := ⟨s!"{expanded}/hub/datasets--HuggingFaceTB--smol-smoltalk"⟩
-  if !(← repoDir.pathExists) then
-    return #[]
-  let snapshotsDir := repoDir / "snapshots"
-  if !(← snapshotsDir.pathExists) then
-    return #[]
-
-  let preferredRev? ← readSnapshotRef? repoDir
-  let mut revDirs : Array System.FilePath := #[]
-  match preferredRev? with
-  | some rev =>
-    let p := snapshotsDir / rev
-    if ← p.pathExists then
-      revDirs := revDirs.push p
-  | none => pure ()
-
-  let entries ← snapshotsDir.readDir
-  for entry in entries do
-    if (← entry.path.isDir) && !revDirs.contains entry.path then
-      revDirs := revDirs.push entry.path
-
-  let mut files : Array String := #[]
-  for revDir in revDirs do
-    let dataDir := revDir / "data"
-    if ← dataDir.pathExists then
-      let dataEntries ← dataDir.readDir
-      for entry in dataEntries do
-        if entry.path.extension == some "parquet" && entry.fileName.startsWith s!"{split}-" then
-          files := files.push entry.path.toString
-      if !files.isEmpty then
-        return sortPaths files
-  return #[]
-
-private def ensureSmolTalkParquet (split : String) (cacheDir : String) (log : Handlers := {})
-    : IO (Array String) := do
-  let localFiles ← findSmolTalkLocalParquets split cacheDir
-  if !localFiles.isEmpty then
-    return localFiles
-
-  -- Fallback: fetch known parquet shard names from HF.
-  let expanded ← expandHome cacheDir
-  let outDir := s!"{expanded}/datasets/HuggingFaceTB_smol-smoltalk/default"
-  ensureDir outDir
-
-  let urls : Array String :=
-    if split == "test" then
-      #[
-        "https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk/resolve/main/data/test-00000-of-00001.parquet"
-      ]
-    else
-      #[
-        "https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk/resolve/main/data/train-00000-of-00004.parquet",
-        "https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk/resolve/main/data/train-00001-of-00004.parquet",
-        "https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk/resolve/main/data/train-00002-of-00004.parquet",
-        "https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk/resolve/main/data/train-00003-of-00004.parquet"
-      ]
-
-  let mut files : Array String := #[]
-  for url in urls do
-    let filename := System.FilePath.fileName ⟨url⟩ |>.getD ""
-    let localPath := s!"{outDir}/{filename}"
-    let ok ← downloadWithRetry url localPath 3 1000 log
-    if ok then
-      files := files.push localPath
-
-  if files.isEmpty then
-    throw <| IO.userError s!"Failed to resolve SmolTalk parquet files for split={split}"
-  return sortPaths files
-
-/-- Load SmolTalk dataset from HuggingFace.
-    Uses local HF cache snapshots when available; otherwise downloads known parquet shards. -/
-def loadSmolTalk (split : String)
-    (cacheDir : String := "~/.cache/huggingface")
-    (log : Handlers := {})
-    : IO (Array Lean.Json) := do
-  let files ← ensureSmolTalkParquet split cacheDir log
-  let mut rows : Array Lean.Json := #[]
-  for file in files do
-    let part ← readParquetToJson file log
-    rows := rows ++ part
-  return rows
+/-- The rows of a hub dataset split (`ensureHubParquet`) under
+`base/task_data/<repo with / as -->/<subset>/<split>`, shard by shard. -/
+def loadHubDataset (base : System.FilePath) (repoId : String) (subset : String := "default")
+    (split : String := "train") (log : Handlers := {}) : IO (Array Lean.Json) := do
+  let dir := base / "task_data" / repoId.replace "/" "--" / subset / split
+  let files ← ensureHubParquet dir repoId subset split log
+  files.foldlM (init := #[]) fun rows f => return rows ++ (← readParquetToJson f.toString)
 
 /-- Load JSONL file from local path -/
 def loadJsonlFromFile (path : String) : IO (Array Lean.Json) := do
