@@ -154,6 +154,8 @@ where
     if worldTokens == 0 || plan.totalBatchSize % worldTokens != 0 then
       throw <| IO.userError s!"total_batch_size ({plan.totalBatchSize}) must be a multiple of {worldTokens}"
     let gradAccum := plan.totalBatchSize / worldTokens
+    if o.evalEvery.isSome && o.evalTokens / worldTokens == 0 then
+      throw <| IO.userError s!"eval_tokens ({o.evalTokens}) is less than one batch of {worldTokens} tokens"
     let rope ← cfg.rope device
     let tag := o.modelTag.getD s!"d{o.args.depth}"
     let ckptDir := base / "base_checkpoints" / tag
@@ -225,6 +227,7 @@ where
         let ⟨hRows⟩ ← if h : 0 < B * T then pure (PLift.up h) else throw <| IO.userError "empty batch"
         let loss := GPT.loss logits (← toIndices y B T cfg.vocabSize device) hRows
         trainLoss := Tensor.item loss
+        if !trainLoss.isFinite then throw <| IO.userError s!"step {step}: the training loss is {trainLoss}"
         Tensor.backwardLoss (Tensor.divScalar loss gradAccum.toFloat)
         let (nx, ny, np, nl) ← Data.batch loader B T
         x := nx
