@@ -1,0 +1,116 @@
+/-
+  Examples/NanoChat/Checkpoint.lean
+
+  nanochat's checkpoints (`nanochat/checkpoint_manager.py`) in tyr's formats:
+  in a checkpoint directory, step `s` (six digits) has the model as
+  `model_s.safetensors` under upstream's `state_dict` names, the metadata as
+  `meta_s.json` with upstream's keys, and each rank's optimizer state in
+  `optim_s_rank<r>/`. The AdamW step counts are not stored: every AdamW
+  parameter has taken one step per optimizer step.
+-/
+import Examples.NanoChat.GPT
+import Examples.NanoChat.Optim
+import Tyr.IO.Checkpoint
+import Tyr.IO.SafeTensors.File
+import Tyr.Lib.Data.Loader
+
+namespace Examples.NanoChat.Checkpoint
+
+open Lean Tyr Examples.NanoChat
+
+def stepName (step : Nat) : String :=
+  let s := toString step
+  "".pushn '0' (6 - s.length) ++ s
+
+def modelPath (dir : System.FilePath) (step : Nat) : System.FilePath := dir / s!"model_{stepName step}.safetensors"
+def metaPath (dir : System.FilePath) (step : Nat) : System.FilePath := dir / s!"meta_{stepName step}.json"
+def optimDir (dir : System.FilePath) (step rank : Nat) : System.FilePath := dir / s!"optim_{stepName step}_rank{rank}"
+
+/-- The training loop's state besides the step (`loop_state`). -/
+structure LoopState where
+  minValBpb : Option Float
+  smoothTrainLoss : Float
+  totalTrainingTime : Float
+
+structure Meta where
+  step : Nat
+  valBpb : Option Float
+  modelConfig : GPT.Config
+  userConfig : Json
+  deviceBatchSize : Nat
+  maxSeqLen : Nat
+  totalBatchSize : Nat
+  dataloader : Option Data.Loader.DocumentPosition
+  loop : LoopState
+
+private def optFloat : Option Float → Json
+  | some x => Lean.toJson x
+  | none => Json.null
+
+def Meta.toJson (m : Meta) : Json :=
+  Json.mkObj [
+    ("step", Lean.toJson m.step), ("val_bpb", optFloat m.valBpb), ("model_config", m.modelConfig.toJson),
+    ("user_config", m.userConfig), ("device_batch_size", Lean.toJson m.deviceBatchSize),
+    ("max_seq_len", Lean.toJson m.maxSeqLen), ("total_batch_size", Lean.toJson m.totalBatchSize),
+    ("dataloader_state_dict", match m.dataloader with
+      | some p => Json.mkObj [("pq_idx", Lean.toJson p.file), ("rg_idx", Lean.toJson p.rowGroup), ("epoch", Lean.toJson p.epoch)]
+      | none => Json.null),
+    ("loop_state", Json.mkObj [("min_val_bpb", optFloat m.loop.minValBpb),
+      ("smooth_train_loss", Lean.toJson m.loop.smoothTrainLoss),
+      ("total_training_time", Lean.toJson m.loop.totalTrainingTime)])]
+
+private def optFloat? (j : Json) (key : String) : Except String (Option Float) :=
+  match j.getObjVal? key with
+  | .ok Json.null | .error _ => pure none
+  | .ok v => some <$> fromJson? v
+
+def Meta.ofJson? (j : Json) : Except String Meta := do
+  let loop ← j.getObjVal? "loop_state"
+  let dataloader ← match j.getObjVal? "dataloader_state_dict" with
+    | .ok Json.null | .error _ => pure none
+    | .ok d => pure (some { file := ← d.getObjValAs? Nat "pq_idx", rowGroup := ← d.getObjValAs? Nat "rg_idx",
+                            epoch := (d.getObjValAs? Nat "epoch").toOption.getD 1 })
+  pure {
+    step := ← j.getObjValAs? Nat "step", valBpb := ← optFloat? j "val_bpb"
+    modelConfig := ← GPT.Config.ofJson? (← j.getObjVal? "model_config")
+    userConfig := (j.getObjVal? "user_config").toOption.getD Json.null
+    deviceBatchSize := ← j.getObjValAs? Nat "device_batch_size", maxSeqLen := ← j.getObjValAs? Nat "max_seq_len"
+    totalBatchSize := ← j.getObjValAs? Nat "total_batch_size", dataloader
+    loop := { minValBpb := ← optFloat? loop "min_val_bpb", smoothTrainLoss := ← loop.getObjValAs? Float "smooth_train_loss"
+              totalTrainingTime := ← loop.getObjValAs? Float "total_training_time" } }
+
+/-- Rank 0 writes the model and the metadata; every rank writes its optimizer state. -/
+def save {cfg : GPT.Config} {dtype : DType} {device : Device} (dir : System.FilePath) (rank : Nat)
+    (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg dtype) (m : Meta) :
+    IO Unit := do
+  IO.FS.createDirAll dir
+  if rank == 0 then
+    RawTensor.saveSafeTensors (modelPath dir m.step).toString
+      (model.namedTensors.map fun (n, t) => (n, RawTensor.toDevice t .CPU))
+    IO.FS.writeFile (metaPath dir m.step) m.toJson.pretty
+  Checkpoint.saveParams state (optimDir dir m.step rank).toString "optim"
+
+def loadMeta (dir : System.FilePath) (step : Nat) : IO Meta := do
+  IO.ofExcept (Meta.ofJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile (metaPath dir step)))))
+
+def loadModel (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : DType) (device : Device) :
+    IO (GPT.GPT (device := device) cfg dtype) := do
+  GPT.GPT.load (← SafeTensors.Source.open (modelPath dir step).toString) cfg dtype device
+
+/-- The optimizer state of `rank`, shaped like `template`, with every AdamW step count `steps`. -/
+def loadOptim {cfg : GPT.Config} {dtype : DType} {device : Device} (dir : System.FilePath) (step rank : Nat)
+    (template : Optim.State (device := device) cfg dtype) (steps : Nat) : IO (Optim.State (device := device) cfg dtype) := do
+  let state ← Checkpoint.loadParams template (optimDir dir step rank).toString "optim" (asParameters := false)
+  pure (state.withAdamSteps steps)
+
+/-- The largest step with a model file in `dir`. -/
+def lastStep (dir : System.FilePath) : IO Nat := do
+  let entries ← dir.readDir
+  let steps := entries.filterMap fun e =>
+    let n := e.fileName
+    if n.startsWith "model_" && n.endsWith ".safetensors" then ((n.drop 6).dropEnd 12).toString.toNat? else none
+  match steps.foldl (fun acc s => some (max s (acc.getD s))) none with
+  | some s => pure s
+  | none => throw <| IO.userError s!"no checkpoints in {dir}"
+
+end Examples.NanoChat.Checkpoint

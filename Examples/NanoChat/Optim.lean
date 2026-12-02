@@ -89,6 +89,16 @@ def State.init {cfg : GPT.Config} {dtype : DType} (m : GPT (device := device) cf
     smear_lambda := DistAdam.initParamState m.smear_lambda
     backout_lambda := DistAdam.initParamState m.backout_lambda }
 
+/-- `s` with every AdamW step count `steps`. -/
+def State.withAdamSteps {cfg : GPT.Config} {dtype : DType} (s : State (device := device) cfg dtype) (steps : Nat) :
+    State (device := device) cfg dtype :=
+  let set {σ : StaticSpec} (a : DistAdam.ParamState σ) : DistAdam.ParamState σ := { a with step := steps }
+  { s with
+    wte := set s.wte
+    layers := s.layers.map fun _ l => { l with value_embed := selectMap set l.value_embed }
+    lm_head := set s.lm_head, resid_lambdas := set s.resid_lambdas, x0_lambdas := set s.x0_lambdas
+    smear_gate := set s.smear_gate, smear_lambda := set s.smear_lambda, backout_lambda := set s.backout_lambda }
+
 /-! ## Groups -/
 
 /-- The AdamW hyperparameters of each group at the schedule's step. -/
