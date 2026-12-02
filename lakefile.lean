@@ -467,6 +467,10 @@ lean_exe ParityNanoChatEngine where
   root := `Examples.Parity.NanoChatEngine
   supportInterpreter := true
 
+lean_exe ParityNanoChatTasks where
+  root := `Examples.Parity.NanoChatTasks
+  supportInterpreter := true
+
 lean_exe ParityNanoChatTokenizer where
   root := `Examples.Parity.NanoChatTokenizer
   supportInterpreter := true

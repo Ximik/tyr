@@ -17,6 +17,7 @@ import Examples.GPT.NanoGPTCopy
 import Examples.GPT.RiemannianNanoGPT
 
 -- NanoChat
+import Examples.NanoChat.Tasks
 import Examples.NanoChat.Eval.CORE
 
 
