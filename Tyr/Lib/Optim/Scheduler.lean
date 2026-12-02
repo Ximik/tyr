@@ -101,12 +101,16 @@ def polynomial_decay (initial : Float) (totalSteps : Nat) (end_value : Float := 
     let decay := Float.pow (1.0 - progress) power
     end_value + decay * (initial - end_value)
 
-/-- Linear warmup only: ramps from 0 to `peak` over `warmupSteps`, then stays at `peak`. -/
+/-- Linear warmup: `peak * (step + 1) / warmupSteps` before step `warmupSteps`,
+then `peak`. -/
 def warmup (peak : Float) (warmupSteps : Nat) : Schedule := fun step =>
-  if warmupSteps == 0 then peak
-  else if step < warmupSteps then
-    peak * (step.toFloat / warmupSteps.toFloat)
-  else peak
+  if step < warmupSteps then peak * ((step + 1).toFloat / warmupSteps.toFloat) else peak
+
+/-- `(1 - f) * a + f * b` with `f = (step - start) / (stop - start)`: `a` at
+`start`, `b` at `stop`. -/
+def linear (start stop : Nat) (a b : Float) (_h : start < stop) : Schedule := fun step =>
+  let f := (step.toFloat - start.toFloat) / (stop - start).toFloat
+  (1.0 - f) * a + f * b
 
 /-! ## Schedule Combinators
 
@@ -145,18 +149,17 @@ def clamp (s : Schedule) (lo hi : Float) : Schedule := fun step =>
 
 /-- Linear weight decay: decays from baseWd to 0 over training.
     Following nanochat's approach where weight decay goes to zero. -/
-def linear_weight_decay (baseWd : Float) (totalSteps : Nat) : Schedule := fun step =>
+def linearWeightDecay (baseWd : Float) (totalSteps : Nat) : Schedule := fun step =>
   if step >= totalSteps then
     0.0
   else
     baseWd * (1.0 - step.toFloat / totalSteps.toFloat)
 
 /-- Cosine weight decay: smooth decay from baseWd to 0. -/
-def cosine_weight_decay (baseWd : Float) (totalSteps : Nat) : Schedule := fun step =>
+def cosineWeightDecay (baseWd : Float) (totalSteps : Nat) : Schedule := fun step =>
   if step >= totalSteps then
     0.0
   else
-    let progress := step.toFloat / totalSteps.toFloat
-    baseWd * 0.5 * (1.0 + Float.cos (Float.pi * progress))
+    baseWd * 0.5 * (1.0 + Float.cos (Float.pi * step.toFloat / totalSteps.toFloat))
 
 end Tyr.Optim.Scheduler

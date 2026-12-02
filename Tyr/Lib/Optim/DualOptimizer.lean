@@ -148,7 +148,7 @@ def getScheduledMomentum (cfg : Config) (step : Nat) : Float :=
 
 /-- Get scheduled weight decay for a given step (linear decay to zero) -/
 def getScheduledWeightDecay (cfg : Config) (step : Nat) : Float :=
-  Scheduler.linear_weight_decay cfg.muonWeightDecay cfg.totalSteps step
+  Scheduler.linearWeightDecay cfg.muonWeightDecay cfg.totalSteps step
 
 /-- Get current Muon config with scheduled values -/
 def getMuonConfigAtStep (cfg : Config) (step : Nat) : NorMuon.Config :=
