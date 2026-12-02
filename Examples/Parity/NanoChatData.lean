@@ -2,7 +2,7 @@
   Examples/Parity/NanoChatData.lean
 
   Parity probe for `parity/tests/nanochat_data.py`. `--weights` is the
-  reference's directory: `base_data_climbmix` and `tokenizer.tiktoken`. The
+  reference's directory: `base_data_climbmix` and `tokenizer/tokenizer.tiktoken`. The
   request is the case; the result holds the batches' inputs, targets and
   positions, and the batches read after resuming.
 -/
@@ -51,7 +51,7 @@ def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
     | s => throw <| IO.userError s!"unknown split {s}"
   let world : PosNat ← if h : 0 < r.world then pure ⟨r.world, h⟩ else
     throw <| IO.userError "world must be positive"
-  let tok ← Tokenizer.load (args.weights / "tokenizer.tiktoken")
+  let tok ← Tokenizer.load (args.weights / "tokenizer" / "tokenizer.tiktoken")
   let (xs, ys, ps) ← read (← Data.loader args.weights tok split r.rank world) r r.batches
   let some resume := ps[r.resume_at]? | throw <| IO.userError "resume_at is beyond the batches read"
   let (rxs, _, rps) ← read (← Data.loader args.weights tok split r.rank world resume) r r.resume_batches
