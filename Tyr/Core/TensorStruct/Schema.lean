@@ -15,27 +15,30 @@ namespace Tyr
 
 open Lean
 
+/-- One step of a path: a structure field or a position in a container. -/
+inductive TensorLeafSegment where
+  | field (name : String)
+  | index (idx : Nat)
+  deriving Repr, BEq, DecidableEq
+
 /-- Path to a structural leaf inside a `TensorStruct` value. -/
 structure TensorLeafPath where
-  segments : Array String := #[]
+  segments : Array TensorLeafSegment := #[]
   deriving Repr, BEq, DecidableEq
 
 namespace TensorLeafPath
 
 def push (path : TensorLeafPath) (segment : String) : TensorLeafPath :=
-  { segments := path.segments.push segment }
+  { segments := path.segments.push (.field segment) }
 
 def pushIndex (path : TensorLeafPath) (idx : Nat) : TensorLeafPath :=
-  path.push s!"[{idx}]"
+  { segments := path.segments.push (.index idx) }
 
 def toString (path : TensorLeafPath) : String :=
   path.segments.foldl (init := "") fun acc segment =>
-    if acc.isEmpty then
-      segment
-    else if segment.startsWith "[" then
-      acc ++ segment
-    else
-      acc ++ "." ++ segment
+    match segment with
+    | .index idx => acc ++ s!"[{idx}]"
+    | .field name => if acc.isEmpty then name else acc ++ "." ++ name
 
 instance : ToString TensorLeafPath := ⟨TensorLeafPath.toString⟩
 
@@ -118,6 +121,7 @@ end TensorLeafSelection
 /-- Runtime tensor payload for one flattened structured leaf. -/
 structure TensorLeafValue where
   role : TensorLeafRole := .diff
+  path : TensorLeafPath := {}
   payload : Sigma Tensor
 
 instance : Repr TensorLeafValue where
@@ -125,8 +129,9 @@ instance : Repr TensorLeafValue where
 
 namespace TensorLeafValue
 
-def ofTensor {σ : StaticSpec} (role : TensorLeafRole) (t : Tensor σ) : TensorLeafValue :=
-  { role := role, payload := ⟨σ, t⟩ }
+def ofTensor {σ : StaticSpec} (role : TensorLeafRole) (t : Tensor σ) (path : TensorLeafPath := {}) :
+    TensorLeafValue :=
+  { role := role, path := path, payload := ⟨σ, t⟩ }
 
 def typedShape (leaf : TensorLeafValue) : Shape :=
   leaf.payload.1.shape
@@ -204,6 +209,32 @@ def rebuildFrom [TensorStructFlatten α]
 
 end TensorStructFlatten
 
+/--
+Construction of a value whose structure its type determines: `leaf` supplies
+the tensor of each leaf from its role and path, in the order `flattenAt`
+lists them.
+-/
+class TensorStructBuild (α : Type) where
+  buildAt {m : Type → Type} [Monad m] :
+    (leaf : {σ : StaticSpec} → TensorLeafRole → TensorLeafPath → m (Tensor σ)) → TensorLeafPath → m α
+
+namespace TensorStructBuild
+
+def build {m : Type → Type} [Monad m] [TensorStructBuild α]
+    (leaf : {σ : StaticSpec} → TensorLeafRole → TensorLeafPath → m (Tensor σ)) : m α :=
+  TensorStructBuild.buildAt leaf {}
+
+end TensorStructBuild
+
+instance {σ : StaticSpec} : TensorStructBuild (Tensor σ) where
+  buildAt leaf path := leaf .diff path
+
+instance {σ : StaticSpec} : TensorStructBuild (Frozen σ) where
+  buildAt leaf path := return { tensor := ← leaf .frozen path }
+
+instance : TensorStructBuild Unit where
+  buildAt _ _ := pure ()
+
 private def takeLeaf
     (path : TensorLeafPath)
     (leaves : Array TensorLeafValue) :
@@ -242,8 +273,8 @@ instance {σ : StaticSpec} : ToTensorStructSchema (Tensor σ) where
   }]
 
 instance {σ : StaticSpec} : TensorStructFlatten (Tensor σ) where
-  flattenAt tensor _ selection :=
-    if selection.includesRole .diff then #[TensorLeafValue.ofTensor .diff tensor] else #[]
+  flattenAt tensor path selection :=
+    if selection.includesRole .diff then #[TensorLeafValue.ofTensor .diff tensor path] else #[]
   rebuildAt _ path selection leaves := do
     if selection.includesRole .diff then
       let leaf ← takeLeaf path leaves
@@ -284,9 +315,9 @@ instance {σ : StaticSpec} : ToTensorStructSchema (Frozen σ) where
   }]
 
 instance {σ : StaticSpec} : TensorStructFlatten (Frozen σ) where
-  flattenAt fr _ selection :=
+  flattenAt fr path selection :=
     if TensorLeafSelection.includesRole selection .frozen then
-      #[TensorLeafValue.ofTensor .frozen fr.tensor]
+      #[TensorLeafValue.ofTensor .frozen fr.tensor path]
     else
       #[]
   rebuildAt fr path selection leaves := do
@@ -407,6 +438,13 @@ instance {α : Type} [TensorStructFlatten α] : TensorStructFlatten (Option α) 
         let y' ← TensorStructFlatten.rebuildAt y path selection leaves
         pure (some y')
     | none => pure none
+
+instance : ToTensorStructSchema Unit where
+  describeLeaves _ _ := #[]
+
+instance : TensorStructFlatten Unit where
+  flattenAt _ _ _ := #[]
+  rebuildAt x _ _ _ := pure x
 
 instance : ToTensorStructSchema Bool where
   typeName := Name.anonymous
@@ -618,9 +656,64 @@ def mkTensorStructFlattenHandler (typeNames : Array Name) : CommandElabM Bool :=
     mkTensorStructFlattenInstanceCmd typeName
   return true
 
+open Lean Elab Command Term Meta in
+private def mkTensorStructBuildInstanceCmd (typeName : Name) : CommandElabM Unit := do
+  let env ← getEnv
+
+  let some structInfo := getStructureInfo? env typeName
+    | throwError "{typeName} is not a structure"
+
+  let some (.inductInfo indInfo) := env.find? typeName
+    | throwError "{typeName} is not an inductive type"
+
+  let fieldNames := structInfo.fieldNames
+
+  let buildBinds ← fieldNames.mapM fun fname => do
+    let fnameId := mkIdent fname
+    let fieldLabel := leafSegmentOfName fname
+    `(doElem|
+      let $fnameId ← TensorStructBuild.buildAt leaf
+        (TensorLeafPath.push path $(Lean.quote fieldLabel)))
+
+  let buildFields ← fieldNames.mapM fun fname => do
+    let fnameId := mkIdent fname
+    `(Lean.Parser.Term.structInstField| $fnameId:ident := $fnameId)
+
+  let instCmd ← liftTermElabM do
+    Meta.forallTelescopeReducing indInfo.type fun params _ => do
+      let paramBinders := params[:indInfo.numParams]
+
+      let binderStxs ← paramBinders.toArray.mapM fun param => do
+        let paramDecl ← param.fvarId!.getDecl
+        let paramTypeStx ← PrettyPrinter.delab (← Meta.inferType param)
+        `(bracketedBinder| {$(mkIdent paramDecl.userName) : $paramTypeStx})
+
+      let paramIdents ← paramBinders.toArray.mapM fun param => do
+        pure (mkIdent (← param.fvarId!.getDecl).userName)
+
+      let appliedType ← `(@$(mkIdent typeName) $paramIdents*)
+
+      `(command|
+        instance $[$binderStxs]* : TensorStructBuild $appliedType where
+          buildAt leaf path := do
+            $[$buildBinds:doElem]*
+            pure { $[$buildFields:structInstField],* }
+      )
+
+  elabCommand instCmd
+
+open Lean Elab Command Deriving in
+def mkTensorStructBuildHandler (typeNames : Array Name) : CommandElabM Bool := do
+  if typeNames.isEmpty then
+    return false
+  for typeName in typeNames do
+    mkTensorStructBuildInstanceCmd typeName
+  return true
+
 open Lean Elab Deriving in
 initialize
   registerDerivingHandler ``ToTensorStructSchema mkToTensorStructSchemaHandler
   registerDerivingHandler ``TensorStructFlatten mkTensorStructFlattenHandler
+  registerDerivingHandler ``TensorStructBuild mkTensorStructBuildHandler
 
 end Tyr
