@@ -2,14 +2,15 @@
 """Build and run the native tests: C++ programs that call libTyrC's exports, or
 libtorch alone, directly.
 
-    python3 tests/suites/native/run.py [--tests a,b]
+    python3 tests/suites/native/run.py [--tests a,b] [--device cpu|cuda]
 
 Each test is compiled with the system C++ compiler (`CXX`, default `c++`)
 against the built `cc/build/libTyrC` (`lake build` first), Lean's runtime and the
 pinned libtorch in `external/`, then run. A failing test does not stop the
 others; the exit code is non-zero if any failed. On Linux a failing program is
 rerun under gdb, and its exit status, libraries and backtrace are written to
-`output/ci/native-<program>-failure.log`."""
+`output/ci/native-<program>-failure.log`. With `--device cuda` the tests that
+take a device run their tensors on CUDA."""
 
 import argparse
 import os
@@ -72,8 +73,9 @@ def includes(lean: Path) -> list[str]:
 
 
 class Context:
-    def __init__(self, work: Path):
+    def __init__(self, work: Path, device: str):
         self.work = work
+        self.device = device
         self.lean = lean_prefix()
         self.flags = cxx_flags()
 
@@ -118,7 +120,8 @@ def source(name: str) -> Path:
 def simple(file: str, *args: str, tyr: bool = True) -> Callable[[Context], None]:
     """A test that is one program reporting its own cases."""
     def test(ctx: Context) -> None:
-        ctx.run(ctx.compile(Path(file).stem, [source(file)], tyr=tyr), *[a.format(work=ctx.work) for a in args])
+        ctx.run(ctx.compile(Path(file).stem, [source(file)], tyr=tyr),
+                *[a.format(work=ctx.work, device=ctx.device) for a in args])
     return test
 
 
@@ -189,7 +192,7 @@ TESTS: dict[str, Callable[[Context], None]] = {
     "tensor_metadata": simple("test_tensor_metadata.cpp", "{work}"),
     "dtype_promotion": dtype_promotion,
     "tensor_ownership": simple("test_tensor_ownership.cpp"),
-    "tensor_values": simple("test_tensor_value_semantics.cpp"),
+    "tensor_values": simple("test_tensor_value_semantics.cpp", "{device}"),
     "autograd_lifetime": simple("test_autograd_lifetime.cpp"),
     "tensor_errors": tensor_errors,
     "torch_recovery": simple("test_torch_recovery.cpp"),
@@ -201,6 +204,7 @@ TESTS: dict[str, Callable[[Context], None]] = {
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tests", help="comma-separated: " + ", ".join(TESTS))
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
     selected = args.tests.split(",") if args.tests else list(TESTS)
     unknown = [t for t in selected if t not in TESTS]
@@ -213,7 +217,7 @@ def main() -> int:
         print(f"== {name}", flush=True)
         with tempfile.TemporaryDirectory(prefix=f"tyr-native-{name}-") as work:
             try:
-                TESTS[name](Context(Path(work)))
+                TESTS[name](Context(Path(work), args.device))
             except (Failed, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                 failed.append(name)
                 print(f"FAIL {name}: {error}", flush=True)

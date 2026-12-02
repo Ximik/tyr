@@ -23,7 +23,25 @@ struct Nat {
   ~Nat() { lean_dec(object); }
   operator lean_object*() const { return object; }
 };
-lean_object* cpuDevice() { return lean_box(static_cast<unsigned>(tyr::lean::DeviceKind::CPU)); }
+// The device of every Lean-created fixture: `Device.CPU`, or `Device.CUDA 0`
+// when the program is run with the argument `cuda`.
+bool onCuda = false;
+lean_object* device() {
+  if (!onCuda) return lean_box(static_cast<unsigned>(tyr::lean::DeviceKind::CPU));
+  auto* cuda = lean_alloc_ctor(static_cast<unsigned>(tyr::lean::DeviceKind::CUDA), 1, 0);
+  lean_ctor_set(cuda, 0, lean_box(0));
+  return cuda;
+}
+torch::TensorOptions nativeOptions() {
+  return torch::TensorOptions().device(onCuda ? torch::Device(torch::kCUDA, 0) : torch::Device(torch::kCPU));
+}
+// The four values of a storage, read on the host.
+std::vector<float> storageValues(const c10::intrusive_ptr<c10::StorageImpl>& storage) {
+  auto view = torch::empty({0}, nativeOptions().dtype(torch::kFloat32));
+  view.set_(c10::Storage(storage), 0, {4});
+  auto host = view.cpu();
+  return {host.data_ptr<float>(), host.data_ptr<float>() + 4};
+}
 void require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
@@ -35,7 +53,7 @@ lean_object* shape(std::initializer_list<uint64_t> dims) {
 }
 lean_object* retain(lean_object* value) { lean_inc(value); return value; }
 Object full(double value, bool grad = false, bool row = false) {
-  return Object(lean_torch_full(row ? shape({1, 2}) : shape({2, 2}), value, grad, cpuDevice()), lean_dec);
+  return Object(lean_torch_full(row ? shape({1, 2}) : shape({2, 2}), value, grad, device()), lean_dec);
 }
 // Test-only inspection of the actual native ownership graph. Do not retain
 // this handle across a uniqueness test unless that native alias is intentional.
@@ -127,7 +145,7 @@ void uniqueReuse(Update update) {
   auto input = full(1), source = full(7, false, sliced(update));
   auto* identity = lean_get_external_data(input.get());
   auto output = apply(update, input.release(), source.get());
-  require(lean_get_external_data(output.get()) == identity, "Unique ordinary CPU tensor did not reuse TensorImpl");
+  require(lean_get_external_data(output.get()) == identity, "Unique ordinary tensor did not reuse TensorImpl");
   updated(output.get(), update);
 }
 void weakObservers(Update update, bool storage) {
@@ -155,9 +173,8 @@ void promotedStorageWeak(Update update) {
   require(alias && alias.use_count() == 2 && alias.weak_use_count() == 1,
     "Promoted storage fixture has unexpected ownership counts");
   auto output = apply(update, input.release(), source.get());
-  const auto* values = static_cast<const float*>(alias->data());
-  for (size_t i = 0; i < 4; ++i)
-    require(values[i] == 1, "Update mutated storage held by promoted weak observer");
+  for (auto value : storageValues(alias))
+    require(value == 1, "Update mutated storage held by promoted weak observer");
   require(alias.use_count() == 1 && alias.weak_use_count() == 1,
     "Storage ownership observation changed reference counts");
   updated(output.get(), update);
@@ -180,8 +197,7 @@ void concurrentStoragePromotion(Update update) {
       // Read only after the update completes, avoiding a data race even when
       // testing an implementation that incorrectly reuses the aliased storage.
       if (alias) {
-        const auto* values = static_cast<const float*>(alias->data());
-        for (size_t i = 0; i < 4; ++i) preserved = preserved && values[i] == 1;
+        for (auto value : storageValues(alias)) preserved = preserved && value == 1;
       }
     });
     struct JoinWorker {
@@ -204,7 +220,7 @@ void concurrentStoragePromotion(Update update) {
 }
 void savedInput(Update update) {
   auto input = full(1), source = full(7, false, sliced(update));
-  auto other = torch::ones({2, 2}, torch::TensorOptions().requires_grad(true));
+  auto other = torch::ones({2, 2}, nativeOptions().requires_grad(true));
   auto loss = (native(input.get()) * other).sum();
   auto output = apply(update, input.release(), source.get());
   loss.backward();
@@ -231,7 +247,7 @@ void externalBuffer(Update update) {
 }
 void failureCleanup(Update update) {
   auto input = full(1);
-  auto source = wrapNative(torch::ones({1, 3}));
+  auto source = wrapNative(torch::ones({1, 3}, nativeOptions()));
   bool rejected = false;
   try { auto output = apply(update, retain(input.get()), source.get()); }
   catch (const std::exception&) { rejected = true; }
@@ -308,7 +324,8 @@ void gradientSnapshot() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  onCuda = argc > 1 && std::string(argv[1]) == "cuda";
   lean_initialize();
   int failed = 0;
   auto run = [&](const std::string& label, const std::function<void()>& test) {
@@ -330,7 +347,8 @@ int main() {
     run(prefix + "promoted-storage-weak", [&] { promotedStorageWeak(update); });
     run(prefix + "concurrent-storage-promotion", [&] { concurrentStoragePromotion(update); });
     run(prefix + "version-observer", [&] { versionObserver(update); });
-    run(prefix + "external-buffer", [&] { externalBuffer(update); });
+    // A host buffer wrapped by `from_blob` exists only on the CPU.
+    if (!onCuda) run(prefix + "external-buffer", [&] { externalBuffer(update); });
     run(prefix + "failure-cleanup", [&] { failureCleanup(update); });
     run(prefix + "autograd-result", [&] { copyAutogradSemantics(update); });
     if (!sliced(update)) run(prefix + "self-copy", [&] { sameObjectSource(update); });
