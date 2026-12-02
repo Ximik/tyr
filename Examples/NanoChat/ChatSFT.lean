@@ -89,7 +89,7 @@ def options : List String := [
   "chatcore-max-cat", "chatcore-max-sample", "mmlu-epochs", "gsm8k-epochs"]
 
 structure Options where
-  device : Option DeviceKind
+  device : DeviceKind
   dtype : DType
   modelTag : Option String
   modelStep : Option Nat
@@ -195,10 +195,7 @@ def train (o : Options) (data : System.FilePath → IO (Dataset Tasks.Example ×
     Train.Pipeline.withTorchrun fun launch => do
   let world : PosNat ← if h : 0 < launch.worldSize then pure ⟨launch.worldSize, h⟩ else
     throw <| IO.userError "WORLD_SIZE must be positive"
-  let kind ← match o.device with
-    | some d => pure d
-    | none => Cli.autodetect
-  let device ← Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
+  let device ← Train.Pipeline.acquireTrainingDevice o.device launch.localRank (launch.worldSize > 1)
   let print0 (s : String) : IO Unit := if launch.rank == 0 then IO.println s else pure ()
   Tyr.manualSeed 42
   let base ← Data.baseDir

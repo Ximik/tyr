@@ -82,18 +82,16 @@ def Args.float (a : Args) (name : String) (default : Float) : Except String Floa
     | some x => pure x
     | none => throw s!"--{name}: '{v}' is not a number"
 
-/-- `--device-type`: a device, or `none` when empty. -/
-def Args.deviceType (a : Args) : Except String (Option Tyr.DeviceKind) :=
-  match a.string "device-type" "" with
-  | "" => pure none
-  | name => match Tyr.DeviceKind.ofString? name with
-    | some d => pure (some d)
-    | none => throw s!"--device-type: unknown device '{name}'"
+def Args.required (a : Args) (name : String) : Except String String :=
+  match a.values.get? name with
+  | some v => pure v
+  | none => throw s!"--{name} is required"
 
-/-- `autodetect_device_type`: CUDA, else MPS, else the CPU. -/
-def autodetect : IO Tyr.DeviceKind := do
-  if ← Tyr.cuda_is_available then pure (.CUDA 0)
-  else if ← Tyr.mps_is_available_stable then pure .MPS
-  else pure .CPU
+/-- The device of `--device-type`, which has no default. -/
+def Args.deviceType (a : Args) : Except String Tyr.DeviceKind := do
+  let name ← a.required "device-type"
+  match Tyr.DeviceKind.ofString? name with
+  | some d => pure d
+  | none => throw s!"--device-type: unknown device '{name}'"
 
 end Examples.NanoChat.Cli

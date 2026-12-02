@@ -20,7 +20,7 @@ structure Options where
   settings : ChatEval.Settings
   modelTag : Option String
   step : Option Nat
-  device : Option DeviceKind
+  device : DeviceKind
 
 def options : List String :=
   ["source", "task-name", "temperature", "max-new-tokens", "num-samples", "top-k", "batch-size", "model-tag", "step",
@@ -69,10 +69,7 @@ def evaluate {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute d
     print0 s!"ChatCORE metric: {ChatEval.chatCore results}"
 
 def run (o : Options) : IO Unit := Train.Pipeline.withTorchrun fun launch => do
-  let kind ← match o.device with
-    | some d => pure d
-    | none => Cli.autodetect
-  let device ← Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
+  let device ← Train.Pipeline.acquireTrainingDevice o.device launch.localRank (launch.worldSize > 1)
   let base ← Data.baseDir
   let (dir, step) ← Checkpoint.locate base o.source o.modelTag o.step
   let cfg := (← Checkpoint.loadMeta dir step).modelConfig

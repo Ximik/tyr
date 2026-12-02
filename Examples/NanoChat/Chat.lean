@@ -21,7 +21,7 @@ structure Options where
   prompt : String
   temperature : Float
   topK : TopK
-  device : Option DeviceKind
+  device : DeviceKind
 
 def options : List String := ["source", "model-tag", "step", "prompt", "temperature", "top-k", "device-type"]
 
@@ -96,9 +96,7 @@ def chat {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute dtype
     if !o.prompt.isEmpty then break
 
 def run (o : Options) : IO Unit := do
-  let device ← Device.acquire (← match o.device with
-    | some d => pure d
-    | none => Cli.autodetect)
+  let device ← Device.acquire o.device
   let base ← Data.baseDir
   let (dir, step) ← Checkpoint.locate base o.source o.modelTag o.step
   let cfg := (← Checkpoint.loadMeta dir step).modelConfig
