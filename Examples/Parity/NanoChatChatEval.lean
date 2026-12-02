@@ -72,8 +72,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   match request.dtype with
   | "float32" => run cfg .Float32 device request args
   | "bfloat16" =>
-    if device == .CPU then run cfg .BFloat16 .CPU request args
-    else throw <| IO.userError "the KV cache allocates bfloat16 on the CPU only"
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    run cfg .BFloat16 device request args
   | other => throw <| IO.userError s!"nanochat computes in float32 or bfloat16, not '{other}'"
 
 end Examples.Parity.NanoChatChatEval

@@ -106,8 +106,9 @@ def run (o : Options) : IO Unit := do
   match (← IO.getEnv "NANOCHAT_DTYPE").getD "float32" with
   | "float32" => chat o (← Checkpoint.loadModel dir step cfg .Float32 device) tok
   | "bfloat16" =>
-    if device == .CPU then chat o (← Checkpoint.loadModel dir step cfg .BFloat16 .CPU) tok
-    else throw <| IO.userError "the KV cache allocates bfloat16 on the CPU only"
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    chat o (← Checkpoint.loadModel dir step cfg .BFloat16 device) tok
   | other => throw <| IO.userError s!"NANOCHAT_DTYPE: '{other}' is neither float32 nor bfloat16"
 
 end Examples.NanoChat.Chat

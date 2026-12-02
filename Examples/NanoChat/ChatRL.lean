@@ -148,8 +148,9 @@ def train (o : Options)
   match o.dtype with
   | .Float32 => run (dtype := .Float32) (device := device) o cfg dir step launch.rank world tok trainData valData
   | .BFloat16 =>
-    if device == .CPU then run (dtype := .BFloat16) (device := .CPU) o cfg dir step launch.rank world tok trainData valData
-    else throw <| IO.userError "RL samples with a KV cache, which allocates bfloat16 on the CPU only"
+    let support ← DType.BFloat16.acquireConstantSupport device
+    let _ := support.down
+    run (dtype := .BFloat16) (device := device) o cfg dir step launch.rank world tok trainData valData
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device] (o : Options)
