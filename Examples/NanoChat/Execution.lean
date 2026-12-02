@@ -2,7 +2,8 @@
   Examples/NanoChat/Execution.lean
 
   nanochat's `execute_code` (`nanochat/execution.py`): Python code run by a
-  fresh `python3` in a temporary directory, with a scrubbed environment, no
+  fresh `python3`, the first on the caller's `PATH` (upstream runs its own
+  interpreter), in a temporary directory, with a scrubbed environment, no
   stdin, a 256 MiB memory limit, destructive functions disabled and the
   process killed after the timeout. Not a security sandbox.
 -/
@@ -37,13 +38,22 @@ for name in (\"ipdb\", \"joblib\", \"resource\", \"psutil\", \"tkinter\"):
 exec(compile(code, '<llm>', 'exec'), {'__name__': '__main__'})
 "
 
+/-- The first `python3` on `PATH`. -/
+def python : IO System.FilePath := do
+  let dirs := ((← IO.getEnv "PATH").getD "").splitOn ":"
+  for d in dirs do
+    let p : System.FilePath := (d : System.FilePath) / "python3"
+    if !d.isEmpty && (← p.pathExists) then return p
+  throw <| IO.userError "no python3 on PATH"
+
 /-- Whether `code` exits normally within `timeoutSeconds`. -/
-def succeeds (code : String) (timeoutSeconds : Nat := 5) : IO Bool :=
+def succeeds (code : String) (timeoutSeconds : Nat := 5) : IO Bool := do
+  let python ← python
   IO.FS.withTempDir fun dir => do
     let child ← IO.Process.spawn {
       cmd := "env"
       args := #["-i", "PATH=/usr/bin:/bin", "timeout", "-s", "KILL", toString timeoutSeconds,
-                "python3", "-c", program, code]
+                python.toString, "-c", program, code]
       cwd := dir, stdin := .null, stdout := .null, stderr := .null }
     pure ((← child.wait) == 0)
 
