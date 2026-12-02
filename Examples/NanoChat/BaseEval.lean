@@ -80,7 +80,7 @@ structure Options where
   maxPerTask : Option Nat
   deviceBatchSize : PosNat
   splitTokens : Nat
-  device : Option DeviceKind
+  device : DeviceKind
 
 def Options.parse (argv : List String) : Except String Options := do
   let a ← Cli.parse argv ["eval", "model-tag", "step", "max-per-task", "device-batch-size", "split-tokens", "device-type"]
@@ -138,10 +138,7 @@ def evaluate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [D
 def run (o : Options) : IO Unit := Train.Pipeline.withTorchrun fun launch => do
   let world : PosNat ← if h : 0 < launch.worldSize then pure ⟨launch.worldSize, h⟩ else
     throw <| IO.userError "WORLD_SIZE must be positive"
-  let kind ← match o.device with
-    | some d => pure d
-    | none => Cli.autodetect
-  let device ← Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
+  let device ← Train.Pipeline.acquireTrainingDevice o.device launch.localRank (launch.worldSize > 1)
   let base ← Data.baseDir
   let (dir, step) ← Checkpoint.locate base .base o.modelTag o.step
   let cfg := (← Checkpoint.loadMeta dir step).modelConfig

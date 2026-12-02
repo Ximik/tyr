@@ -27,7 +27,7 @@ def options : List String := [
   "weight-decay", "init-lr-frac", "eval-every", "eval-examples", "save-every"]
 
 structure Options where
-  device : Option DeviceKind
+  device : DeviceKind
   dtype : DType
   modelTag : Option String
   modelStep : Option Nat
@@ -74,7 +74,7 @@ def Options.parse (argv : List String) : Except String Options := do
     evalEvery := ← positive "eval-every" 60, evalExamples := ← a.nat "eval-examples" 400
     saveEvery := ← positive "save-every" 60
     user := Json.mkObj [
-      ("run", toJson (a.string "run" "dummy")), ("device_type", toJson (a.string "device-type" "")),
+      ("run", toJson (a.string "run" "dummy")), ("device_type", toJson (← a.required "device-type")),
       ("model_tag", if tag.isEmpty then Json.null else toJson tag), ← int "model-step" (-1),
       ← int "num-epochs" 1, ← int "device-batch-size" 8, ← int "examples-per-step" 16, ← int "num-samples" 16,
       ← int "max-new-tokens" 256, ← float "temperature" 1.0, ← int "top-k" 50, ← float "embedding-lr" 0.2,
@@ -135,10 +135,7 @@ def train (o : Options)
     Train.Pipeline.withTorchrun fun launch => do
   let world : PosNat ← if h : 0 < launch.worldSize then pure ⟨launch.worldSize, h⟩ else
     throw <| IO.userError "WORLD_SIZE must be positive"
-  let kind ← match o.device with
-    | some d => pure d
-    | none => Cli.autodetect
-  let device ← Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
+  let device ← Train.Pipeline.acquireTrainingDevice o.device launch.localRank (launch.worldSize > 1)
   Tyr.manualSeed 42
   let base ← Data.baseDir
   let (dir, step) ← Checkpoint.locate base .sft o.modelTag o.modelStep

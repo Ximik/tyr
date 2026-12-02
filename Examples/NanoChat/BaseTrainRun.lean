@@ -55,7 +55,7 @@ def userConfig (a : Cli.Args) : Except String Json := do
     pure (name.replace "-" "_", ← Text.Decimal.floatJson (← a.float name d))
   let str (name d : String) : String × Json := (name.replace "-" "_", toJson (a.string name d))
   let tag := a.string "model-tag" ""
-  pure <| Json.mkObj [str "run" "dummy", str "device-type" "cpu", str "dtype" "float32",
+  pure <| Json.mkObj [str "run" "dummy", ("device_type", toJson (← a.required "device-type")), str "dtype" "float32",
     ← int "depth" 20, ← int "aspect-ratio" 64, ← int "head-dim" 128, ← int "max-seq-len" 2048,
     str "window-pattern" "SSSL", ← int "num-iterations" (-1), ← float "target-flops" (-1.0),
     ← float "target-param-data-ratio" 12.0, ← int "device-batch-size" 32, ← int "total-batch-size" (-1),
@@ -68,8 +68,7 @@ def userConfig (a : Cli.Args) : Except String Json := do
 
 def Options.parse (argv : List String) : Except String Options := do
   let a ← Cli.parse argv options
-  let deviceName := a.string "device-type" "cpu"
-  let some device := DeviceKind.ofString? deviceName | throw s!"--device-type: unknown device '{deviceName}'"
+  let device ← a.deviceType
   let dtype ← match a.string "dtype" "float32" with
     | "float32" => pure DType.Float32
     | "bfloat16" => pure DType.BFloat16
