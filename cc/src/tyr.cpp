@@ -3423,6 +3423,13 @@ lean_object* lean_torch_row_norms(
   return giveTensor(norms);
 }
 
+lean_object* lean_torch_matrix_norm(
+    b_lean_obj_arg A_obj
+) {
+  auto A = borrowTensor(A_obj);
+  return giveTensor(A.norm(2, {-2, -1}, /*keepdim=*/true));
+}
+
 // Max row norm: max_i ||a_i||₂
 double lean_torch_max_row_norm(
     b_lean_obj_arg A_obj
@@ -3472,6 +3479,10 @@ lean_object* lean_torch_matrix_log_try(b_lean_obj_arg input) {
 
 lean_object* lean_torch_maximum(b_lean_obj_arg a, b_lean_obj_arg b) {
   return giveTensor(torch::maximum(borrowTensor(a), borrowTensor(b)));
+}
+
+lean_object* lean_torch_lerp(b_lean_obj_arg a, b_lean_obj_arg b, double weight) {
+  return giveTensor(torch::lerp(borrowTensor(a), borrowTensor(b), weight));
 }
 
 }

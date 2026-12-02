@@ -76,6 +76,8 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_maximum"] opaque maximum! (a b : @& RawTensor) : RawTensor
 
+@[extern "lean_torch_lerp"] opaque lerp! (a b : @& RawTensor) (weight : Float) : RawTensor
+
 @[extern "lean_torch_matmul"] opaque matmul! (a b : @& RawTensor) : RawTensor
 
 @[extern "lean_torch_mm"] opaque mm! (a b : @& RawTensor) : RawTensor
@@ -152,6 +154,7 @@ real logarithm and an unreliable reconstruction; a rejection aborts. -/
 @[extern "lean_torch_inv_try"] opaque inv? (t : @& RawTensor) : Except String RawTensor
 @[extern "lean_torch_frobenius_norm"] opaque frobeniusNorm! (t : @& RawTensor) : Float
 @[extern "lean_torch_row_norms"] opaque rowNorms! (t : @& RawTensor) : RawTensor
+@[extern "lean_torch_matrix_norm"] opaque matrixNorm! (t : @& RawTensor) : RawTensor
 
 @[extern "lean_torch_slice_along_dim"] opaque slice (t : @& RawTensor)
     (dim start len : @& Nat) : RawTensor
