@@ -7,6 +7,7 @@
   the result to `<base>/chatsft_checkpoints/<tag>/`.
 -/
 import Examples.NanoChat.Bpb
+import Examples.NanoChat.ChatEval
 import Examples.NanoChat.Checkpoint
 import Examples.NanoChat.Cli
 import Examples.NanoChat.Data
@@ -106,6 +107,9 @@ structure Options where
   finalLrFrac : Float
   evalEvery : Option PosNat
   evalTokens : Nat
+  chatcoreEvery : Option PosNat
+  chatcoreMaxCat : Option Nat
+  chatcoreMaxSample : Option Nat
   mmluEpochs : Nat
   gsm8kEpochs : Nat
   user : Json
@@ -115,16 +119,11 @@ private def positive (n : Int) : Option PosNat :=
 
 def Options.parse (argv : List String) : Except String Options := do
   let a ← Cli.parse argv options
-  let device ← match a.string "device-type" "" with
-    | "" => pure none
-    | name => match DeviceKind.ofString? name with
-      | some d => pure (some d)
-      | none => throw s!"--device-type: unknown device '{name}'"
+  let device ← a.deviceType
   let dtype ← match a.string "dtype" "float32" with
     | "float32" => pure DType.Float32
     | "bfloat16" => pure DType.BFloat16
     | d => throw s!"--dtype: '{d}' is neither float32 nor bfloat16"
-  if (← a.int "chatcore-every" 200) > 0 then throw "--chatcore-every: ChatCORE is not available yet; pass -1"
   let optNat (name : String) : Except String (Option Nat) := do
     let v ← a.int name (-1)
     pure (if v ≥ 0 then some v.toNat else none)
@@ -149,6 +148,8 @@ def Options.parse (argv : List String) : Except String Options := do
     initLrFrac := ← a.float "init-lr-frac" 0.8, warmupRatio := ← a.float "warmup-ratio" 0.0
     warmdownRatio := ← a.float "warmdown-ratio" 0.5, finalLrFrac := ← a.float "final-lr-frac" 0.0
     evalEvery := positive (← a.int "eval-every" 200), evalTokens := ← a.nat "eval-tokens" (40 * 524288)
+    chatcoreEvery := positive (← a.int "chatcore-every" 200)
+    chatcoreMaxCat := ← optNat "chatcore-max-cat", chatcoreMaxSample := ← optNat "chatcore-max-sample"
     mmluEpochs := ← a.nat "mmlu-epochs" 3, gsm8kEpochs := ← a.nat "gsm8k-epochs" 4
     user := Json.mkObj [
       ("run", toJson (a.string "run" "dummy")), ("device_type", toJson (a.string "device-type" "")),
@@ -169,6 +170,8 @@ the validation bits per byte at a step. -/
 inductive Event where
   | trainLoss (step : Nat) (loss : Float)
   | valBpb (step : Nat) (bpb : Float)
+  /-- Each task's accuracy. -/
+  | chatCore (step : Nat) (accuracies : List (String × Float))
 
 private def ema (smooth loss : Float) : Float := 0.9 * smooth + (1.0 - 0.9) * loss
 
@@ -193,7 +196,7 @@ def train (o : Options) (data : System.FilePath → IO (Dataset Tasks.Example ×
     throw <| IO.userError "WORLD_SIZE must be positive"
   let kind ← match o.device with
     | some d => pure d
-    | none => do pure (if ← cuda_is_available then .CUDA 0 else .CPU)
+    | none => Cli.autodetect
   let device ← Train.Pipeline.acquireTrainingDevice kind launch.localRank (launch.worldSize > 1)
   let print0 (s : String) : IO Unit := if launch.rank == 0 then IO.println s else pure ()
   Tyr.manualSeed 42
@@ -203,13 +206,22 @@ def train (o : Options) (data : System.FilePath → IO (Dataset Tasks.Example ×
   let tok ← Tokenizer.load (base / "tokenizer" / "tokenizer.tiktoken")
   let (trainData, valData) ← data base
   match o.dtype with
-  | .Float32 => run (dtype := .Float32) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
-  | .BFloat16 => run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
+  | .Float32 =>
+    run (dtype := .Float32) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
+      (some ⟨inferInstance⟩)
+  | .BFloat16 =>
+    if device == .CPU then
+      run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world .CPU base tok trainData valData print0 report
+        (some ⟨inferInstance⟩)
+    else if o.chatcoreEvery.isSome then
+      throw <| IO.userError "ChatCORE generates with a KV cache, which allocates bfloat16 on the CPU only"
+    else run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report none
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (ckpt : Checkpoint.Meta) (dir : System.FilePath)
       (modelStep rank : Nat) (world : PosNat) (device : Device) (base : System.FilePath) (tok : BPETokenizer)
-      (trainData valData : Dataset Tasks.Example) (print0 : String → IO Unit) (report : Event → IO Unit) : IO Unit := do
+      (trainData valData : Dataset Tasks.Example) (print0 : String → IO Unit) (report : Event → IO Unit)
+      (constants : Option (PLift (DType.ConstantSupported dtype device))) : IO Unit := do
     let cfg := ckpt.modelConfig
     let inherit {α : Type} (name : String) (given : Option α) (pretrained : Option α) (fallback : α) [ToString α] :
         IO α := do
@@ -219,6 +231,7 @@ where
     let fromUser (key : String) : Option Float := (ckpt.userConfig.getObjValAs? Float key).toOption
     let T ← inherit "max_seq_len" o.maxSeqLen (ckpt.train.map (·.maxSeqLen)) 2048
     let B ← inherit "device_batch_size" o.deviceBatchSize (ckpt.train.map (·.deviceBatchSize)) 32
+    let ⟨hB⟩ ← if h : 0 < B then pure (PLift.up h) else throw <| IO.userError "device_batch_size must be positive"
     let total ← inherit "total_batch_size" o.totalBatchSize (ckpt.train.map (·.totalBatchSize)) 524288
     let embeddingLr ← inherit "embedding_lr" o.embeddingLr (fromUser "embedding_lr") 0.3
     let unembeddingLr ← inherit "unembedding_lr" o.unembeddingLr (fromUser "unembedding_lr") 0.004
@@ -277,6 +290,23 @@ where
         print0 s!"Step {step} | Validation bpb: {bpb}"
         report (.valBpb step bpb)
         valBpb := some bpb
+      if let some every := o.chatcoreEvery then
+        if lastStep || (step > 0 && step % every.val == 0) then
+          let some ⟨_⟩ := constants | throw <| IO.userError "ChatCORE needs constants of the compute dtype"
+          let mut accuracies : List (String × Float) := []
+          for (name, _) in ChatEval.tasks do
+            let data ← ChatEval.load base name
+            let categorical := name != "GSM8K" && name != "HumanEval"
+            let outcomes ← ChatEval.evaluate model rope tok data
+              { batchSize := ⟨B, hB⟩
+                maxProblems := if categorical then o.chatcoreMaxCat else o.chatcoreMaxSample } rank world.val
+            let acc ← ChatEval.accuracy outcomes device
+            print0 s!"  {name}: {100.0 * acc}%"
+            accuracies := accuracies ++ [(name, acc)]
+          let core := ChatEval.chatCore accuracies
+          let coreCat := ChatEval.chatCore (accuracies.filter fun (n, _) => n != "GSM8K" && n != "HumanEval")
+          print0 s!"Step {step} | ChatCORE: {core} | ChatCORE_cat: {coreCat}"
+          report (.chatCore step accuracies)
       if lastStep then
         let tag := o.modelTag.getD s!"d{cfg.nLayer}"
         let saved : GPT.Config := { cfg with sequenceLen := T }

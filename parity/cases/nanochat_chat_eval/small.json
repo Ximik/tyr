@@ -1,0 +1,32 @@
+{
+ "config": {
+  "sequence_len": 256,
+  "vocab_size": 512,
+  "n_layer": 2,
+  "n_head": 4,
+  "n_kv_head": 2,
+  "n_embd": 128,
+  "window_pattern": "L"
+ },
+ "corpus": [
+  "Multiple Choice question: Respond only with the letter of the correct answer. A B C D 1 2 3 Multiple Choice question: Respond only with the letter of the correct answer. A B C D 1 2 3 Multiple Choice question: Respond only with the letter of the correct answer. A B C D 1 2 3 ",
+  "def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 def add(a, b):\n    return a + b\n#### 10 12/60 0.2*50 ",
+  "Once upon a time naïve café 日本 Once upon a time naïve café 日本 Once upon a time naïve café 日本 Once upon a time naïve café 日本 ",
+  "The quick brown fox jumps over the lazy dog. How many apples are left? The quick brown fox jumps over the lazy dog. How many apples are left? The quick brown fox jumps over the lazy dog. How many apples are left? The quick brown fox jumps over the lazy dog. How many apples are left? The quick brown fox jumps over the lazy dog. How many apples are left? "
+ ],
+ "seed": 5,
+ "rows": {
+  "arc_easy": 7,
+  "arc_challenge": 4,
+  "mmlu": 8,
+  "gsm8k": 4,
+  "humaneval": 2
+ },
+ "settings": {
+  "batch_size": 3,
+  "max_new_tokens": 12,
+  "num_samples": 1,
+  "temperature": 0.0,
+  "top_k": 50
+ }
+}
