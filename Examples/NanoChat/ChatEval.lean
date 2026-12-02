@@ -51,14 +51,15 @@ def categorical {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     let ids ← IO.ofExcept (Indices.ofArray? flat cfg.vocabSize)
     let ⟨hF⟩ ← if h : flat.size = B * width then pure (PLift.up h) else throw <| IO.userError "ragged batch"
     let logits ← m.forward rope ((ids.reshape #[B, width] (by simp [hF])).to device) hW
-    let rows ← (logits.to .CPU).toFloatArray
+    let last ← IO.ofExcept (Indices.ofArray? (prompts.mapIdx fun k p => k * width + p.size - 1) (B * width))
+    let rows ← (((logits.reshape #[B * width, cfg.vocabSize]).indexSelectRows (last.to device)).to .CPU).toFloatArray
     for h : k in [:examples.size] do
       let e := examples[k]
       let .choice letters _ := e.grading | throw <| IO.userError "a categorical task without letters"
       let letterIds ← letters.mapM fun l => match encode l with
         | #[id] => pure id.toNat
         | _ => throw <| IO.userError s!"letter {l} is not a single token"
-      let at_ := (k * width + prompts[k]!.size - 1) * cfg.vocabSize
+      let at_ := k * cfg.vocabSize
       let scores := letterIds.map fun id => rows[at_ + id]!
       let best := (Array.range scores.size).foldl (fun b j => if scores[j]! > scores[b]! then j else b) 0
       let answer := letters[best]!
