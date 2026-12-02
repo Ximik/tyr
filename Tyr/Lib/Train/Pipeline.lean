@@ -599,10 +599,11 @@ def withTorchrun (action : Launch → IO α) : IO α := do
     if ← cuda_is_available then
       Distributed.setCudaDevice localRank
     Distributed.initProcessGroup "nccl" masterAddr masterPort rank worldSize
-  let result ← action { rank, localRank, worldSize }
-  if worldSize > 1 then
-    Distributed.destroyProcessGroup
-  return result
+  try
+    action { rank, localRank, worldSize }
+  finally
+    if worldSize > 1 then
+      Distributed.destroyProcessGroup
 
 /-- Run with torchrun-style distributed setup and explicit log handlers. -/
 def withDistributedWithHandlers (config : PipelineConfig) (logHandlers : Log.Handlers := {})
