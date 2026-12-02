@@ -5,7 +5,8 @@
   training `texts`, `vocab_size`, strings to `encode` and id lists to `decode`;
   `--weights` holds the reference's `tokenizer.tiktoken`. The result holds the
   ranks tyr trains (as `.tiktoken` lines), and the encodings, decodings,
-  special ids and vocabulary size of the reference's tokenizer as tyr loads it.
+  special ids, vocabulary size and token byte counts of the reference's
+  tokenizer as tyr loads it.
 -/
 import Examples.Parity.Common
 import Examples.NanoChat.Tokenizer
@@ -32,12 +33,15 @@ def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
     | some id => pure id
     | none => throw <| IO.userError s!"no special token {s}"
   let specialTexts ← specialIds.mapM fun id => IO.ofExcept (decode? tok #[id])
+  let tokenBytes ← IO.ofExcept (TokenBytes.ofTokenizer tok)
+  let counts ← tokenBytes.bytes.toInt64.toUInt64Array
   pure { json := Json.mkObj [
     ("ranks", toJson lines),
     ("encoded", toJson (request.encode.map fun t => (encode tok t).map (·.toNat))),
     ("decoded", toJson (decoded ++ specialTexts)),
     ("special_ids", toJson (specialIds.map (·.toNat))),
-    ("vocab_size", toJson #[tok.vocabSize])] }
+    ("vocab_size", toJson #[tok.vocabSize]),
+    ("token_bytes", toJson (counts.map (·.toNat)))] }
 
 end Examples.Parity.NanoChatTokenizer
 
