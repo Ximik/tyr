@@ -35,22 +35,12 @@ def Options.parse (argv : List String) : Except String Options := do
   let tag := a.string "model-tag" ""
   let step ← a.int "step" (-1)
   let topK ← a.int "top-k" 50
-  let device ← match a.string "device-type" "" with
-    | "" => pure none
-    | name => match DeviceKind.ofString? name with
-      | some d => pure (some d)
-      | none => throw s!"--device-type: unknown device '{name}'"
+  let device ← a.deviceType
   pure {
     source, modelTag := if tag.isEmpty then none else some tag
     step := if step ≥ 0 then some step.toNat else none
     prompt := a.string "prompt" "", temperature := ← a.float "temperature" 0.6
     topK := if h : 0 < topK.toNat then some ⟨topK.toNat, h⟩ else none, device }
-
-/-- `autodetect_device_type`: CUDA, else MPS, else the CPU. -/
-def autodetect : IO DeviceKind := do
-  if ← cuda_is_available then pure (.CUDA 0)
-  else if ← mps_is_available_stable then pure .MPS
-  else pure .CPU
 
 def chat {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute dtype]
     [DType.ConstantSupported dtype device] (o : Options) (model : GPT.GPT (device := device) cfg dtype)
@@ -108,7 +98,7 @@ def chat {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute dtype
 def run (o : Options) : IO Unit := do
   let device ← Device.acquire (← match o.device with
     | some d => pure d
-    | none => autodetect)
+    | none => Cli.autodetect)
   let base ← Data.baseDir
   let (dir, step) ← Checkpoint.locate base o.source o.modelTag o.step
   let cfg := (← Checkpoint.loadMeta dir step).modelConfig
