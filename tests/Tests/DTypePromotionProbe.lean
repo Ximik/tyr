@@ -4,7 +4,7 @@ import Std.Data.HashSet
 open Tyr
 
 /-! Differential validation against the independently enumerated native dtype
-inventory. Run through `tests/suites/native/test_dtype_promotion.sh` after building the dtype
+inventory. Run through `tests/suites/native/run.py --tests dtype_promotion` after building the dtype
 module. Native errors and Undefined both mean no supported promotion result. -/
 
 private def parseDType (name : String) : IO DType :=

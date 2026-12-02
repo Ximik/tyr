@@ -288,7 +288,7 @@ Monitor tensor leaks via `get_live_tensors` which tracks outstanding C++ tensors
 - `cc/` - C++ FFI bindings (LibTorch wrapper)
 - `Tyr/` - Core framework (tensors, modules, optimizers, distributed)
 - `Examples/` - Training scripts and model implementations
-- `tests/` - Lean tests (`tests/Tests/`), suites run by scripts (`tests/suites/`: `lean`, `native`, `parity`) and the Modal launcher (`tests/modal/`)
+- `tests/` - Lean tests (`tests/Tests/`); suites with their runners (`tests/suites/`: `lean`, `native` (C++ tests of the native layer), `parity`); the Modal launcher (`tests/modal/`)
 
 ### Commit Template
 

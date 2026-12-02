@@ -189,6 +189,7 @@ lake test -- --filter qwen --fail-fast     # subset, stop on first failure
 lake exe ffi_crash_probe                   # manual FFI failure-mode probe
 python3 tests/suites/lean/test_inventory.py --build # build every required CPU suite
 lake env python3 tests/suites/lean/test_inventory.py --run # run that same suite list
+python3 tests/suites/native/run.py         # C++ tests of libTyrC's exports (--tests a,b)
 
 lake exe TrainGPT --device cpu             # char-GPT on Shakespeare
 lake exe Qwen35RunHF --device cpu --source Qwen/Qwen3.5-0.8B --prompt "Summarize dependent types." --stream

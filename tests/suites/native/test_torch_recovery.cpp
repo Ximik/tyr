@@ -96,15 +96,11 @@ int main() {
     }
   };
 
-  // This baseline fails with std::length_error without attempting a huge allocation.
   test("oversized resampler output is IO.error", [] {
     auto input = samples(1);
     expectError(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(uint64_t{1} << 63)));
     require(lean_is_exclusive(input.get()), "error path retained borrowed input");
   });
-#ifndef TYR_TORCH_BASELINE
-  // The old unchecked double-to-size_t conversion is undefined for these inputs.
-  // Exercise them only after the bounds guard is installed, not in the baseline.
   test("resampler UInt64 rate rounding overflow is IO.error", [] {
     auto input = samples(1);
     expectError(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(std::numeric_limits<uint64_t>::max())));
@@ -121,7 +117,6 @@ int main() {
     require(userErrorContains(result.get(), "output length exceeds the native array limit"),
       "unrepresentable Lean array capacity must be rejected before allocation");
   });
-#endif
   test("same-rate resampler retains borrowed input", [] { resampleSuccess(24000, 24000, 16, 16); });
   test("empty resampler retains borrowed input", [] { resampleSuccess(48000, 24000, 0, 0); });
   test("valid downsample", [] { resampleSuccess(48000, 24000, 16, 8); });

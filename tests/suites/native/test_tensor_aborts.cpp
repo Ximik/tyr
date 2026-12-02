@@ -1,5 +1,5 @@
 // Invalid calls into unguarded exports. Each must abort through Tyr's terminate
-// handler; tests/suites/native/test_native_tensor_errors.sh runs every case in its own process.
+// handler; `tests/suites/native/run.py --tests tensor_errors` runs every case in its own process.
 // Without arguments, prints `NAME<TAB>FRAGMENT` per case; with `--abort-case NAME`,
 // runs that case.
 #include "tensor_test_support.h"

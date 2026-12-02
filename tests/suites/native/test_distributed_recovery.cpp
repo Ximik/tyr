@@ -53,19 +53,6 @@ torch::Tensor unitBorrowTensor(b_lean_obj_arg value) {
 
 extern "C" void lean_initialize_runtime_module();
 
-#ifdef TYR_DISTRIBUTED_BASELINE
-// Baseline-only aliases match the old library's actual ABI. Do not invoke the
-// corrected one-argument declaration against its obsolete world parameter.
-#ifdef __APPLE__
-#define TYR_SYMBOL(name) "_" name
-#else
-#define TYR_SYMBOL(name) name
-#endif
-extern "C" lean_object* baselineSetDevice(uint64_t, lean_object*)
-  asm(TYR_SYMBOL("lean_torch_dist_set_cuda_device"));
-extern "C" lean_object* baselineInitialized(lean_object*)
-  asm(TYR_SYMBOL("lean_torch_dist_is_initialized"));
-#endif
 
 namespace {
 using Object = std::unique_ptr<lean_object, decltype(&lean_dec)>;
@@ -92,22 +79,14 @@ void expectSuccess(lean_object* result) {
   require(lean_io_result_is_ok(result), "expected IO.ok");
 }
 bool initialized() {
-#ifdef TYR_DISTRIBUTED_BASELINE
-  Object result(baselineInitialized(lean_box(0)), lean_dec);
-#else
   Object result(lean_torch_dist_is_initialized(), lean_dec);
-#endif
   require(lean_io_result_is_ok(result.get()), "initialized query failed");
   auto* value = lean_io_result_get_value(result.get());
   require(lean_is_scalar(value) && lean_unbox(value) <= 1, "invalid Bool carrier");
   return lean_unbox(value) != 0;
 }
 lean_object* setDevice(uint64_t index) {
-#ifdef TYR_DISTRIBUTED_BASELINE
-  return baselineSetDevice(index, lean_box(0));
-#else
   return lean_torch_dist_set_cuda_device(Nat(index));
-#endif
 }
 lean_object* shape(std::initializer_list<uint64_t> dims) {
   auto* result = lean_alloc_array(dims.size(), dims.size());
@@ -391,12 +370,6 @@ int main() {
     require(lean_io_result_is_ok(result.get()), "availability query failed");
     cudaAvailable = lean_unbox(lean_io_result_get_value(result.get())) != 0;
   });
-#ifdef TYR_DISTRIBUTED_BASELINE
-  // Never select a real GPU through the old narrowing bug.
-  if (cudaAvailable) {
-    ++skipped; std::puts("SKIP old-library invalid-device baseline on CUDA");
-  } else
-#endif
   {
     test("CUDA index 128 rejected", [] { expectError(setDevice(128)); });
     test("CUDA index 256 rejected", [] { expectError(setDevice(256)); });
@@ -406,9 +379,7 @@ int main() {
     test("CPU device zero no-op", [] { expectSuccess(setDevice(0)); });
     test("CPU representable device no-op", [] { expectSuccess(setDevice(127)); });
   } else { ++skipped; std::puts("SKIP CPU no-op policy on CUDA"); }
-#ifndef TYR_DISTRIBUTED_BASELINE
-  // Run only after preflight is installed: the previous initializer opened a
-  // TCPStore before checking backend/rank/world size. These calls must not.
+  // Invalid arguments must be rejected before a TCPStore is opened.
   auto invalidInit = [&](const char* backend, uint64_t rank, uint64_t size, uint64_t port) {
     Object name(lean_mk_string(backend), lean_dec);
     Object host(lean_mk_string("127.0.0.1"), lean_dec);
@@ -472,7 +443,6 @@ int main() {
     expectSuccess(lean_torch_dist_destroy_process_group());
     expectSuccess(lean_torch_dist_destroy_process_group());
   });
-#endif
   test("no process group created", [] { require(!initialized(), "unexpected process group"); });
   std::printf("Distributed ABI recovery: %zu passed, %zu failed, %zu skipped; no networking\n",
     passed, failed, skipped);

@@ -78,43 +78,19 @@ Object apply(Update update, lean_object* destination, lean_object* source) {
   if (update == Update::Copy) result = lean_torch_copy_(destination, source);
   else if (update == Update::CacheSlice) result = lean_torch_copy_slice_io(destination, Nat(0), Nat(0), source);
   else result = lean_torch_slice_scatter_along_dim(destination, Nat(0), Nat(0), source);
-#ifdef TYR_LEGACY_VALUE_UPDATES
-  // Baseline-only adapter for the previous borrowed destination / Unit ABI.
-  if (update == Update::Copy || update == Update::CacheSlice) {
-    Object io(result, lean_dec);
-    require(lean_io_result_is_ok(result), "Unexpected legacy IO failure");
-    return Object(destination, lean_dec);
-  }
-  lean_dec(destination);
-  return Object(result, lean_dec);
-#else
   if (update == Update::PureSlice) return Object(result, lean_dec);
   return ioTensor(result);
-#endif
 }
 Object requiresGrad(lean_object* input, bool enabled) {
   auto* result = lean_torch_set_requires_grad(input, enabled);
-#ifdef TYR_LEGACY_VALUE_UPDATES
-  lean_dec(input);
-#endif
-#ifdef TYR_LEGACY_VALUE_UPDATES
-  return Object(result, lean_dec);
-#else
   return ioTensor(result);
-#endif
 }
 Object gradient(lean_object* input) {
-#ifdef TYR_LEGACY_VALUE_UPDATES
-  return Object(lean_torch_grad_of(input), lean_dec);
-#else
   return ioTensor(lean_torch_grad_of(input));
-#endif
 }
 void zeroGrad(lean_object* input) {
   Object result(lean_torch_zero_grad(input, 1), lean_dec);
-#ifndef TYR_LEGACY_VALUE_UPDATES
   require(lean_io_result_is_ok(result.get()), "zeroGrad failed");
-#endif
 }
 void isFull(lean_object* input, double value, const char* message) {
   require(native(input).eq(value).all().item<bool>(), message);
@@ -351,7 +327,6 @@ int main() {
     run(prefix + "weak-storage", [&] { weakObservers(update, true); });
     run(prefix + "saved-autograd-input", [&] { savedInput(update); });
     run(prefix + "unique-reuse", [&] { uniqueReuse(update); });
-#ifndef TYR_LEGACY_VALUE_UPDATES
     run(prefix + "promoted-storage-weak", [&] { promotedStorageWeak(update); });
     run(prefix + "concurrent-storage-promotion", [&] { concurrentStoragePromotion(update); });
     run(prefix + "version-observer", [&] { versionObserver(update); });
@@ -359,13 +334,10 @@ int main() {
     run(prefix + "failure-cleanup", [&] { failureCleanup(update); });
     run(prefix + "autograd-result", [&] { copyAutogradSemantics(update); });
     if (!sliced(update)) run(prefix + "self-copy", [&] { sameObjectSource(update); });
-#endif
   }
   run("requiresGrad/shared-Lean", requiresGradAliases);
   run("requiresGrad/graph", requiresGradGraph);
-#ifndef TYR_LEGACY_VALUE_UPDATES
   run("requiresGrad/unique-and-nonleaf", requiresGradUniqueAndRejectedNonleaf);
-#endif
   run("gradOf/snapshot", gradientSnapshot);
   std::cout << failed << " native value-semantics failures\n";
   return failed == 0 ? 0 : 1;

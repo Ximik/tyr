@@ -37,27 +37,17 @@ Object wrap(torch::Tensor tensor) {
   return Object(result, lean_dec);
 }
 Object backwardLoss(lean_object* loss, bool retain = false, bool create = false) {
-#ifdef TYR_LEGACY_AUTOGRAD_ABI
-  return Object(lean_torch_backward_loss(loss), lean_dec);
-#else
   return Object(lean_torch_backward_loss(loss, retain, create), lean_dec);
-#endif
 }
 Object backward(lean_object* output, lean_object* cotangent, bool retain = false,
                 bool create = false) {
-#ifdef TYR_LEGACY_AUTOGRAD_ABI
-  return Object(lean_torch_backward_unit(output, cotangent), lean_dec);
-#else
   return Object(lean_torch_backward_unit(output, cotangent, retain, create), lean_dec);
-#endif
 }
-#ifndef TYR_LEGACY_AUTOGRAD_ABI
 Object grad(lean_object* output, lean_object* input, lean_object* cotangent,
             bool retain = false, bool create = false) {
   return Object(lean_torch_tensor_grad(output, input,
                                        cotangent, retain, create), lean_dec);
 }
-#endif
 void ok(const Object& result) {
   require(lean_io_result_is_ok(result.get()), "Expected successful autograd IO result");
 }
@@ -97,7 +87,6 @@ void sharedIntermediateIsConsumed() {
   ok(backwardLoss(first.get()));
   error(backwardLoss(second.get()));
 }
-#ifndef TYR_LEGACY_AUTOGRAD_ABI
 void gradConsumesWithoutAccumulating() {
   auto input = leaf();
   auto inputObject = wrap(input);
@@ -201,7 +190,6 @@ void failedGradReturnsError() {
   Object result(lean_torch_tensor_grad(output.get(), inputObject.get(), wrong.get(), 0, 0), lean_dec);
   error(result);
 }
-#endif
 
 // The closure owns both arguments, matching Lean's compiled callback convention.
 lean_object* capturedCallback(lean_object* captured, lean_object* arguments) {
@@ -248,7 +236,6 @@ int main(int argc, char** argv) {
       explicitConsumes();
       retainedGraphCanBeConsumed();
       sharedIntermediateIsConsumed();
-#ifndef TYR_LEGACY_AUTOGRAD_ABI
       gradConsumesWithoutAccumulating();
       higherOrderGrad();
       higherOrderBackward(false);
@@ -257,7 +244,6 @@ int main(int argc, char** argv) {
       manyInputsShareOneTraversal();
       invalidCotangentIsRecoverable();
       failedGradReturnsError();
-#endif
     }
     functionalGradPreservesCapturedGraph(false);
     functionalGradPreservesCapturedGraph(true);

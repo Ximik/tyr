@@ -344,7 +344,7 @@ proofs. Literal parameters discharge them by `decide`; `conv_valid` and
 `(height, width)` pairs for stride, padding, and dilation.
 Outputs are checked against the computed spatial shape and the input dtype/device.
 
-After building the dtype modules, run `bash tests/suites/native/test_dtype_promotion.sh`
+After building the dtype modules, run `python3 tests/suites/native/run.py --tests dtype_promotion`
 to compare all 46² promotion pairs and all four scalar/vector rank combinations
 against an independently enumerated native runtime inventory. The harness also
 checks arithmetic result dtypes separately from unavailable kernels.

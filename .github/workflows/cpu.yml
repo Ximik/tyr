@@ -69,37 +69,8 @@ jobs:
           python3 tests/suites/lean/test_inventory.py --build --wfail
           lake build --wfail RunDistributedValues
 
-      - name: Test native attention CPU semantics
-        run: |
-          bash tests/suites/native/test_native_attention.sh cpu
-          bash tests/suites/native/test_attention_effects.sh
-
-      - name: Test native tensor metadata boundaries
-        run: |
-          bash tests/suites/native/test_native_tensor_metadata.sh
-
-      - name: Check dtype promotion against pinned libtorch
-        run: |
-          bash tests/suites/native/test_dtype_promotion.sh
-
-      - name: Test native tensor argument ownership
-        run: |
-          bash tests/suites/native/test_native_tensor_ownership.sh
-
-      - name: Test tensor value updates and native storage reuse
-        run: |
-          bash tests/suites/native/test_native_tensor_values.sh
-
-      - name: Test autograd graph release and explicit retention
-        run: |
-          bash tests/suites/native/test_native_autograd_lifetime.sh
-
-      - name: Check recoverable native tensor errors
-        run: |
-          bash tests/suites/native/test_native_tensor_errors.sh
-          bash tests/suites/native/test_native_torch_recovery.sh
-          bash tests/suites/native/test_native_distributed_recovery.sh
-          bash tests/suites/native/test_functional_grad_callback.sh
+      - name: Test native exports and libtorch semantics
+        run: python3 tests/suites/native/run.py
 
       - name: Build examples and every executable
         run: .github/scripts/build_executables.sh

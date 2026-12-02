@@ -7,11 +7,7 @@
 
 // Tests-first mode applies the try contract to the plain export.
 // It must fail: native errors escape and successful results lack Except.ok.
-#ifdef TYR_TRY_BASELINE
-#define TRY(F) F
-#else
 #define TRY(F) F##_try
-#endif
 
 namespace {
 void exceptError(lean_object* result, const char* fragment) {
@@ -321,13 +317,11 @@ void rms() {
   require(input->m_rc == 1 && weight->m_rc == 1, "weighted RMS ownership imbalance");
 }
 
-#ifndef TYR_TRY_BASELINE
 void tryLinalgFailures() {
   auto singular = full({2, 2}, 0);
   Object log(lean_torch_matrix_log_try(singular.get()), lean_dec);
   exceptError(log.get(), "matrixLog");
 }
-#endif
 
 void argmax() {
   auto input = full({2, 3}, 7);
@@ -380,9 +374,7 @@ int main() {
   run("try/IO-exception-kinds", tryIoExceptionKinds);
   run("logicalAnd/success", logicalAnd);
   run("cat-pair/success", catPair);
-#ifndef TYR_TRY_BASELINE
   run("try/linalg-errors", tryLinalgFailures);
-#endif
   run("crossEntropy-success", [] { crossEntropy(false); });
   run("crossEntropyNone-success", [] { crossEntropy(true); });
   run("argmax-success", argmax);
