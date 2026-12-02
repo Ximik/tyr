@@ -455,6 +455,10 @@ lean_exe NanoChatEval where
 lean_exe NanoChatRL where
   root := `Examples.NanoChat.TrainChatRL
 
+/-- nanochat's base_eval. -/
+lean_exe NanoChatBaseEval where
+  root := `Examples.NanoChat.RunBaseEval
+
 lean_exe NanoChatChat where
   root := `Examples.NanoChat.Chat
   supportInterpreter := true
@@ -473,6 +477,10 @@ lean_exe ParityNanoChatBaseTrain where
 
 lean_exe ParityNanoChatChatEval where
   root := `Examples.Parity.NanoChatChatEval
+  supportInterpreter := true
+
+lean_exe ParityNanoChatCore where
+  root := `Examples.Parity.NanoChatCore
   supportInterpreter := true
 
 lean_exe ParityNanoChatData where

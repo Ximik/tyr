@@ -4,7 +4,6 @@ import Tests.TestVAETyped
 import Tests.TestGemma4Typed
 import Tests.TestGemma4DTypes
 import Tests.TestShapePackedTensor
-import Tests.TestCORETyped
 import Tests.Test
 import Tests.TestDataLoader
 import Tests.TestInferenceCache

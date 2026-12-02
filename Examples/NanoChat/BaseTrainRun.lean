@@ -7,6 +7,7 @@
   checkpoints to `<base>/base_checkpoints/<tag>/`.
 -/
 import Examples.NanoChat.BaseTrain
+import Examples.NanoChat.BaseEval
 import Examples.NanoChat.Bpb
 import Examples.NanoChat.Checkpoint
 import Examples.NanoChat.Cli
@@ -35,6 +36,9 @@ structure Options where
   deviceBatchSize : Nat
   resumeFromStep : Option Nat
   evalEvery : Option PosNat
+  coreMetricEvery : Option PosNat
+  coreMetricMaxPerTask : Option Nat
+  sampleEvery : Option PosNat
   evalTokens : Nat
   saveEvery : Option PosNat
   modelTag : Option String
@@ -77,8 +81,6 @@ def Options.parse (argv : List String) : Except String Options := do
   let horizon : BaseTrain.Horizon :=
     if numIterations > 0 then .iterations numIterations.toNat
     else if targetFlops > 0 then .flops targetFlops else .ratio
-  if (← a.int "core-metric-every" 2000) > 0 then throw "--core-metric-every: CORE is not available yet; pass -1"
-  if (← a.int "sample-every" 2000) > 0 then throw "--sample-every: sampling is not available yet; pass -1"
   let totalBatchSize ← a.int "total-batch-size" (-1)
   let args : BaseTrain.Args := {
     depth := ← a.nat "depth" 20, aspectRatio := ← a.nat "aspect-ratio" 64, headDim := ← a.nat "head-dim" 128
@@ -96,6 +98,9 @@ def Options.parse (argv : List String) : Except String Options := do
     device, dtype, args, deviceBatchSize := ← a.nat "device-batch-size" 32
     resumeFromStep := if resume ≥ 0 then some resume.toNat else none
     evalEvery := positive (← a.int "eval-every" 250), evalTokens := ← a.nat "eval-tokens" (80 * 524288)
+    coreMetricEvery := positive (← a.int "core-metric-every" 2000)
+    coreMetricMaxPerTask := (positive (← a.int "core-metric-max-per-task" 500)).map (·.val)
+    sampleEvery := positive (← a.int "sample-every" 2000)
     saveEvery := positive (← a.int "save-every" (-1)), modelTag := if tag.isEmpty then none else some tag
     user := ← userConfig a }
 
@@ -115,6 +120,7 @@ the validation bits per byte at a step. -/
 inductive Event where
   | trainLoss (step : Nat) (loss : Float)
   | valBpb (step : Nat) (bpb : Float)
+  | coreMetric (step : Nat) (value : Float)
 
 def train (o : Options) (report : Event → IO Unit := fun _ => pure ()) : IO Unit :=
     Train.Pipeline.withTorchrun fun launch => do
@@ -127,18 +133,23 @@ def train (o : Options) (report : Event → IO Unit := fun _ => pure ()) : IO Un
   let base ← Data.baseDir
   let tok ← Tokenizer.load (base / "tokenizer" / "tokenizer.tiktoken")
   let plan ← IO.ofExcept (BaseTrain.plan o.args tok.vocabSize)
-  let cfg := plan.config
-  let tokenBytes ← TokenBytes.load (base / "tokenizer" / "token_bytes.safetensors") cfg.vocabSize device
   match o.dtype with
-  | .Float32 => run (dtype := .Float32) o plan launch.rank world device base tok tokenBytes print0 report
-  | .BFloat16 => run (dtype := .BFloat16) o plan launch.rank world device base tok tokenBytes print0 report
+  | .Float32 =>
+    run (dtype := .Float32) o plan launch.rank world device base tok print0 report (some ⟨inferInstance⟩)
+  | .BFloat16 =>
+    if device == .CPU then
+      run (dtype := .BFloat16) o plan launch.rank world .CPU base tok print0 report (some ⟨inferInstance⟩)
+    else if o.sampleEvery.isSome then
+      throw <| IO.userError "sampling uses a KV cache, which allocates bfloat16 on the CPU only"
+    else run (dtype := .BFloat16) o plan launch.rank world device base tok print0 report none
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (plan : BaseTrain.Plan) (rank : Nat) (world : PosNat)
-      (device : Device) (base : System.FilePath) (tok : BPETokenizer)
-      (tokenBytes : TokenBytes plan.config.vocabSize device) (print0 : String → IO Unit)
-      (report : Event → IO Unit) : IO Unit := do
+      (device : Device) (base : System.FilePath) (tok : BPETokenizer) (print0 : String → IO Unit)
+      (report : Event → IO Unit) (constants : Option (PLift (DType.ConstantSupported dtype device))) :
+      IO Unit := do
     let cfg := plan.config
+    let tokenBytes ← TokenBytes.load (base / "tokenizer" / "token_bytes.safetensors") cfg.vocabSize device
     let B := o.deviceBatchSize
     let T := o.args.maxSeqLen
     let ⟨hT⟩ ← if h : T ≤ cfg.rotaryLen then pure (PLift.up h) else
@@ -196,6 +207,15 @@ where
           report (.valBpb step bpb)
           valBpb := some bpb
           if minValBpb.all (bpb < ·) then minValBpb := some bpb
+      if let some every := o.coreMetricEvery then
+        if last || (step > 0 && step % every.val == 0) then
+          let r ← BaseEval.evaluateCore model rope tok base o.coreMetricMaxPerTask rank world.val
+          print0 s!"Step {step} | CORE metric: {r.coreMetric}"
+          report (.coreMetric step r.coreMetric)
+      if let some every := o.sampleEvery then
+        if rank == 0 && (last || (step > 0 && step % every.val == 0)) then
+          let some ⟨_⟩ := constants | throw <| IO.userError "sampling needs constants of the compute dtype"
+          for sample in ← BaseEval.samples model rope tok do print0 sample
       if last || (step > 0 && some step != o.resumeFromStep && o.saveEvery.any (step % ·.val == 0)) then
         Checkpoint.save ckptDir model state applied {
           step, valBpb, modelConfig := cfg, userConfig := o.user

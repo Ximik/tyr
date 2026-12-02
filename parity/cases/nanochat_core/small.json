@@ -1,0 +1,52 @@
+{
+ "config": {
+  "sequence_len": 512,
+  "n_layer": 2,
+  "n_head": 4,
+  "n_kv_head": 2,
+  "n_embd": 128,
+  "window_pattern": "L"
+ },
+ "vocab_size": 400,
+ "seed": 11,
+ "tasks": [
+  {
+   "label": "mc_fewshot",
+   "type": "multiple_choice",
+   "fewshot": 3,
+   "delimiter": "\nAnswer: ",
+   "items": 10,
+   "baseline": 25
+  },
+  {
+   "label": "mc_zeroshot",
+   "type": "multiple_choice",
+   "fewshot": 0,
+   "items": 8,
+   "baseline": 33.3
+  },
+  {
+   "label": "schema_fewshot",
+   "type": "schema",
+   "fewshot": 2,
+   "items": 8,
+   "baseline": 50
+  },
+  {
+   "label": "lm_fewshot",
+   "type": "language_modeling",
+   "fewshot": 3,
+   "delimiter": "\nAnswer: ",
+   "items": 8,
+   "baseline": 0
+  },
+  {
+   "label": "lm_zeroshot",
+   "type": "language_modeling",
+   "fewshot": 0,
+   "items": 8,
+   "baseline": 0,
+   "delimiter": ""
+  }
+ ]
+}
