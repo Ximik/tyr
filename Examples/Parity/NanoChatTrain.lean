@@ -53,7 +53,7 @@ def run (cfg : Config) (dtype : DType) [Compute dtype] (request : Request) (args
     matrixLr := request.setup.matrix_lr, scalarLr := request.setup.scalar_lr }
   let sched : Optim.Schedule := { muonMomentum := request.momentum, muonWeightDecay := request.weight_decay }
   let mut model ← GPT.load src cfg dtype device
-  let mut state := Optim.State.init model
+  let mut state := Optim.State.init (Optim.Sharding.single cfg) model
   let mut losses : Array Float := #[]
   let mut firstGrads : Array (String × RawTensor) := #[]
   for step in [:request.steps] do

@@ -131,8 +131,9 @@ where
     let tag := o.modelTag.getD s!"d{o.args.depth}"
     let ckptDir := base / "base_checkpoints" / tag
     let setup := plan.setup o.args
+    let sh ← IO.ofExcept (Optim.Sharding.make? cfg world rank)
     let mut model ← GPT.init cfg dtype device
-    let mut state := Optim.State.init model
+    let mut state := Optim.State.init sh model
     let mut step := 0
     let mut valBpb : Option Float := none
     let mut minValBpb : Option Float := none
@@ -143,7 +144,7 @@ where
       print0 s!"Resuming optimization from step {s}"
       let m ← Checkpoint.loadMeta ckptDir s
       model ← Checkpoint.loadModel ckptDir s cfg dtype device
-      state ← Checkpoint.loadOptim ckptDir s rank (Optim.State.init model) m.step
+      state ← Checkpoint.loadOptim ckptDir s (Optim.State.init sh model) m.step
       step := m.step
       valBpb := m.valBpb
       minValBpb := m.loop.minValBpb
@@ -174,7 +175,7 @@ where
           valBpb := some bpb
           if minValBpb.all (bpb < ·) then minValBpb := some bpb
       if last || (step > 0 && some step != o.resumeFromStep && o.saveEvery.any (step % ·.val == 0)) then
-        Checkpoint.save ckptDir rank model state {
+        Checkpoint.save ckptDir model state {
           step, valBpb, modelConfig := cfg, userConfig := o.user, deviceBatchSize := B, maxSeqLen := T
           totalBatchSize := plan.totalBatchSize, dataloader := some position
           loop := { minValBpb, smoothTrainLoss := smoothLoss, totalTrainingTime := trainingTime } }

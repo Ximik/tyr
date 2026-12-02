@@ -2,6 +2,7 @@ import LeanTest
 import Tests.Assertions
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Distributed
+import Examples.NanoChat.Optim
 
 namespace Tests.DistributedValues
 
@@ -117,11 +118,53 @@ def checkTwoRankValues (rank : Nat) : IO Unit := do
   LeanTest.assertEqual (← completedTree.2.toFloatArray) #[3.0]
   LeanTest.assertTrue (completedTree.1.requiresGrad && completedTree.2.requiresGrad)
 
+open Examples.NanoChat in
+/-- Two optimizer steps of a small nanochat GPT: across the two ranks, each on
+one of the two rows of the batch, and on one rank on the whole batch, from the
+same initial weights. The weights are mixed with noise, as zero output projections
+leave gradients so close to zero that their rounding decides AdamW's first
+steps. The largest difference left is `backout_lambda`'s, 7e-4: its gradient
+stays small and its learning rate is 0.2. -/
+def checkNanoChatOptimizer (rank : Nat) : IO Unit := do
+  let cfg : GPT.Config := { sequenceLen := 8, vocabSize := 100, nLayer := 2, nHead := 2, nKvHead := 2,
+                            halfHeadDim := 12, windowPattern := #[.long] }
+  let rows : Array (Array Nat) := #[(Array.range 9).map (· * 7 % 100), (Array.range 9).map (· * 13 % 100 + 1)]
+  let ids (sel : Array (Array Nat)) (b : Nat) (drop : Nat) : IO (Indices #[b, 8] 100 .CPU) := do
+    let flat := sel.flatMap (·.extract drop (drop + 8))
+    let ix ← IO.ofExcept (Indices.ofArray? flat 100)
+    if h : flat.size = b * 8 then pure (ix.reshape #[b, 8] (by simp [h]))
+    else throw (IO.userError "row length")
+  let rope ← cfg.rope .CPU
+  let setup : Optim.Setup := {}
+  let sched : Optim.Schedule := { muonWeightDecay := 0.1 }
+  let run (sh : Optim.Sharding cfg) (sel : Array (Array Nat)) (b : Nat) (hb : 0 < b * 8) :
+      IO (GPT.GPT cfg .Float32) := do
+    Tyr.manualSeed 7
+    let model ← GPT.GPT.init cfg .Float32 .CPU
+    let mut model ← FloatingTensorStruct.mapM (fun t => do
+      Tensor.parameter (Tensor.lerp (Tensor.detach t) (← Tensor.uniformLike t (-1.0) 1.0) 0.05)) model
+    let mut state := Optim.State.init sh model
+    for _ in [:2] do
+      let loss := GPT.loss (← model.forward rope (← ids sel b 0) (by decide)) (← ids sel b 1) hb
+      Tensor.backwardLoss loss
+      (model, state) ← Optim.step setup sched model (← TensorStruct.grads model) state
+    pure model
+  let whole ← run (Optim.Sharding.single cfg) rows 2 (by decide)
+  let sh ← IO.ofExcept (Optim.Sharding.make? cfg ⟨2, by decide⟩ rank)
+  let split ← run sh #[rows[rank]!] 1 (by decide)
+  let pairs := whole.namedTensors.zip split.namedTensors
+  for ((name, a), (_, b)) in pairs do
+    let xs ← RawTensor.toFloatArray (RawTensor.castDType a .Float32)
+    let ys ← RawTensor.toFloatArray (RawTensor.castDType b .Float32)
+    let diff := (xs.zip ys).foldl (fun m (x, y) => max m (Float.abs (x - y))) 0.0
+    LeanTest.assertTrue (diff ≤ 2e-3) s!"{name} differs by {diff} between one rank and two"
+
 /-- Exercise normal cleanup, reinitialization, and cleanup after an action error
     on a real two-rank Gloo group. This is run by the bounded separate launcher. -/
 def checkTwoRankSession (rank port restartPort : Nat) : IO Unit := do
   let result ← Distributed.withDistributed "gloo" "127.0.0.1" port rank 2 do
     checkTwoRankValues rank
+    checkNanoChatOptimizer rank
     Distributed.barrier
     pure (rank + 7)
   LeanTest.assertEqual result (rank + 7)
