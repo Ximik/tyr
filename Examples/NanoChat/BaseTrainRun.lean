@@ -13,6 +13,7 @@ import Examples.NanoChat.Cli
 import Examples.NanoChat.Data
 import Examples.NanoChat.Tokenizer
 import Tyr.Lib.Train.Pipeline
+import Tyr.Lib.Text.Decimal
 
 namespace Examples.NanoChat.BaseTrainRun
 
@@ -41,6 +42,25 @@ structure Options where
 
 private def positive (n : Int) : Option PosNat :=
   if h : 0 < n.toNat then some ⟨n.toNat, h⟩ else none
+
+/-- `vars(args)`: each option's value under upstream's name. -/
+def userConfig (a : Cli.Args) : Except String Json := do
+  let int (name : String) (d : Int) : Except String (String × Json) := do
+    pure (name.replace "-" "_", toJson (← a.int name d))
+  let float (name : String) (d : Float) : Except String (String × Json) := do
+    pure (name.replace "-" "_", ← Text.Decimal.floatJson (← a.float name d))
+  let str (name d : String) : String × Json := (name.replace "-" "_", toJson (a.string name d))
+  let tag := a.string "model-tag" ""
+  pure <| Json.mkObj [str "run" "dummy", str "device-type" "cpu", str "dtype" "float32",
+    ← int "depth" 20, ← int "aspect-ratio" 64, ← int "head-dim" 128, ← int "max-seq-len" 2048,
+    str "window-pattern" "SSSL", ← int "num-iterations" (-1), ← float "target-flops" (-1.0),
+    ← float "target-param-data-ratio" 12.0, ← int "device-batch-size" 32, ← int "total-batch-size" (-1),
+    ← float "embedding-lr" 0.3, ← float "unembedding-lr" 0.008, ← float "weight-decay" 0.28,
+    ← float "matrix-lr" 0.02, ← float "scalar-lr" 0.5, ← int "warmup-steps" 40, ← float "warmdown-ratio" 0.65,
+    ← float "final-lr-frac" 0.05, ← int "resume-from-step" (-1), ← int "eval-every" 250,
+    ← int "eval-tokens" (80 * 524288), ← int "core-metric-every" 2000, ← int "core-metric-max-per-task" 500,
+    ← int "sample-every" 2000, ← int "save-every" (-1),
+    ("model_tag", if tag.isEmpty then Json.null else toJson tag)]
 
 def Options.parse (argv : List String) : Except String Options := do
   let a ← Cli.parse argv options
@@ -77,7 +97,7 @@ def Options.parse (argv : List String) : Except String Options := do
     resumeFromStep := if resume ≥ 0 then some resume.toNat else none
     evalEvery := positive (← a.int "eval-every" 250), evalTokens := ← a.nat "eval-tokens" (80 * 524288)
     saveEvery := positive (← a.int "save-every" (-1)), modelTag := if tag.isEmpty then none else some tag
-    user := Json.mkObj (argv.map fun s => (s, Json.null)) }
+    user := ← userConfig a }
 
 /-- The indices of `rows` token rows of `seq` tokens on `device`. -/
 private def toIndices (rows : Array (Array UInt32)) (batch seq vocab : Nat) (device : Device) :
@@ -140,11 +160,12 @@ where
     let mut smoothLoss := 0.0
     let mut trainingTime := 0.0
     let mut resumeAfter : Option Data.Loader.DocumentPosition := none
+    let mut applied := BaseTrain.initialSchedule plan
     if let some s := o.resumeFromStep then
       print0 s!"Resuming optimization from step {s}"
       let m ← Checkpoint.loadMeta ckptDir s
       model ← Checkpoint.loadModel ckptDir s cfg dtype device
-      state ← Checkpoint.loadOptim ckptDir s (Optim.State.init sh model) m.step
+      (state, applied) ← Checkpoint.loadOptim ckptDir s (Optim.State.init sh model) m.step
       step := m.step
       valBpb := m.valBpb
       minValBpb := m.loop.minValBpb
@@ -175,7 +196,7 @@ where
           valBpb := some bpb
           if minValBpb.all (bpb < ·) then minValBpb := some bpb
       if last || (step > 0 && some step != o.resumeFromStep && o.saveEvery.any (step % ·.val == 0)) then
-        Checkpoint.save ckptDir model state {
+        Checkpoint.save ckptDir model state applied {
           step, valBpb, modelConfig := cfg, userConfig := o.user, deviceBatchSize := B, maxSeqLen := T
           totalBatchSize := plan.totalBatchSize, dataloader := some position
           loop := { minValBpb, smoothTrainLoss := smoothLoss, totalTrainingTime := trainingTime } }
@@ -196,6 +217,7 @@ where
       let sched := BaseTrain.schedule o.args plan step
       let grads ← TensorStruct.grads model
       (model, state) ← Optim.step setup sched model grads state
+      applied := sched
       let dt := (← IO.monoNanosNow) - t0
       smoothLoss := ema smoothLoss trainLoss
       let debiased := smoothLoss / (1.0 - Float.pow 0.9 (step + 1).toFloat)

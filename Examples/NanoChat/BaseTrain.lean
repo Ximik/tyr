@@ -146,4 +146,9 @@ def schedule (a : Args) (p : Plan) (step : Nat) : Optim.Schedule :=
     muonMomentum := muonMomentum p step
     muonWeightDecay := weightDecay p step }
 
+/-- What the optimizer holds before the first step: every group's initial
+learning rate, momentum 0.95 and the scaled weight decay. -/
+def initialSchedule (p : Plan) : Optim.Schedule :=
+  { muonWeightDecay := p.weightDecay }
+
 end Examples.NanoChat.BaseTrain
