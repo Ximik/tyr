@@ -6,6 +6,7 @@
   key/value cache.
 -/
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Inplace
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
@@ -75,6 +76,40 @@ def initKVCache {batch num_kv_heads head_dim : Nat}
   let v0 : Tensor { device := device, shape := #[batch, num_kv_heads, maxLen, head_dim], dtype := dtype } :=
     Tensor.zerosFor ⟨#[batch, num_kv_heads, maxLen, head_dim], dtype, device⟩
   { kStore := k0, vStore := v0, cap_pos := h, len_le := Nat.zero_le _ }
+
+/-- An empty cache of capacity `cap` with its own storage. -/
+def KVCache.allocIO (batch num_kv_heads head_dim cap : Nat) (device : Device) (dtype : DType)
+    [DType.ConstantSupported dtype device] (h : 0 < cap) :
+    IO (KVCache (device := device) batch num_kv_heads head_dim cap 0 dtype) := do
+  let template := initKVCache (batch := batch) (num_kv_heads := num_kv_heads) (head_dim := head_dim) cap device dtype h
+  pure { template with kStore := ← Data.cloneInferenceIO template.kStore, vStore := ← Data.cloneInferenceIO template.vStore }
+
+/-- `cache` with `k` and `v` written at positions `[len, len + t)`, in place. -/
+def KVCache.appendIO {batch num_kv_heads head_dim cap len t : Nat} {dtype : DType}
+    (cache : KVCache (device := device) batch num_kv_heads head_dim cap len dtype)
+    (k v : Tensor { device := device, shape := #[batch, num_kv_heads, t, head_dim], dtype := dtype })
+    (fits : len + t ≤ cap) :
+    IO (KVCache (device := device) batch num_kv_heads head_dim cap (len + t) dtype) := do
+  pure { kStore := ← Data.copySliceIO cache.kStore 2 len k (by simp) (by simpa using fits)
+         vStore := ← Data.copySliceIO cache.vStore 2 len v (by simp) (by simpa using fits)
+         cap_pos := cache.cap_pos, len_le := fits }
+
+/-- The keys and values of the last `n` filled positions. -/
+def KVCache.lastKV {batch num_kv_heads head_dim cap len : Nat} {dtype : DType}
+    (cache : KVCache (device := device) batch num_kv_heads head_dim cap len dtype) (n : Nat) (h : n ≤ len) :
+    Tensor { device := device, shape := #[batch, num_kv_heads, n, head_dim], dtype := dtype } ×
+    Tensor { device := device, shape := #[batch, num_kv_heads, n, head_dim], dtype := dtype } :=
+  have := cache.len_le
+  (cache.kStore.slice 2 (len - n) n (by simp) (by simp; omega),
+   cache.vStore.slice 2 (len - n) n (by simp) (by simp; omega))
+
+/-- A cache of `n` rows, each a copy of `cache`'s one row. -/
+def KVCache.expandBatchIO {num_kv_heads head_dim cap len : Nat} {dtype : DType}
+    (cache : KVCache (device := device) 1 num_kv_heads head_dim cap len dtype) (n : Nat) :
+    IO (KVCache (device := device) n num_kv_heads head_dim cap len dtype) := do
+  let grow (t : Tensor { device := device, shape := #[1, num_kv_heads, cap, head_dim], dtype := dtype }) :=
+    Data.cloneInferenceIO (t.broadcastTo #[n, num_kv_heads, cap, head_dim])
+  pure { kStore := ← grow cache.kStore, vStore := ← grow cache.vStore, cap_pos := cache.cap_pos, len_le := cache.len_le }
 
 private def project {batch seq inDim outDim : Nat}
     (x : Tensor { device := device, shape := #[batch, seq, inDim], dtype := dtype })
