@@ -455,7 +455,6 @@ def forwardWithCache {batch seq cap : Nat}
 
   let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
     cap_pos := cache.cap_pos
-    len_le := hfit
     kStore := kStore'
     vStore := vStore'
   }
@@ -561,7 +560,6 @@ def forwardStep {batch cap len : Nat}
   let out : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } := Tensor.linear3d gated m.o_proj
   let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap (len + 1) := {
     cap_pos := cache.cap_pos
-    len_le := hlen
     kStore := kStore'
     vStore := vStore'
   }

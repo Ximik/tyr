@@ -5,8 +5,15 @@ import Tyr.Core.Typed.Inplace
 # Key/value caches
 
 `KVCache batch heads headDim cap len dtype` holds the keys and values of one
-attention layer in buffers of capacity `cap`, of which positions `[0, len)` are
-filled. Keys are stored as attention reads them, after any rotary embedding.
+attention layer after `len` positions, in buffers of `cap` slots. Keys are
+stored as attention reads them, after any rotary embedding.
+
+A cache used with `attend` never wraps: its operations require `len ≤ cap`, and
+position `p` is slot `p`. A cache used with `attendWindow` is a ring: position
+`p` is slot `p % cap`, so it holds the last `min len cap` positions, and a query
+at position `q` attends the positions in `(q - cap, q]`. After the ring wraps,
+slots are not in position order; attention does not depend on the order of its
+keys, so only the masks of multi-position blocks track positions.
 
 Each operation consumes the cache it is given, so a cache that nothing else
 references is written in place.
@@ -20,7 +27,6 @@ structure KVCache (batch heads headDim cap len : Nat) (dtype : DType := .Float32
   kStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   vStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   cap_pos : 0 < cap
-  len_le : len ≤ cap
 
 namespace KVCache
 
@@ -33,7 +39,7 @@ def init {batch heads headDim : Nat} (cap : Nat) (device : Device := Device.CPU)
     KVCache (device := device) batch heads headDim cap 0 dtype :=
   let zeros : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype } :=
     Tensor.zerosFor ⟨#[batch, heads, cap, headDim], dtype, device⟩
-  { kStore := zeros, vStore := zeros, cap_pos := h, len_le := Nat.zero_le _ }
+  { kStore := zeros, vStore := zeros, cap_pos := h }
 
 /-- An empty cache of capacity `cap` with its own storage. -/
 def allocIO (batch heads headDim cap : Nat) (device : Device) (dtype : DType)
@@ -51,14 +57,14 @@ def appendIO {batch heads headDim cap len t : Nat}
     IO (KVCache (device := device) batch heads headDim cap (len + t) dtype) := do
   pure { kStore := ← Data.copySliceIO cache.kStore 2 len k (by simp) (by simpa using fits)
          vStore := ← Data.copySliceIO cache.vStore 2 len v (by simp) (by simpa using fits)
-         cap_pos := cache.cap_pos, len_le := fits }
+         cap_pos := cache.cap_pos }
 
 /-- The keys and values of the last `n` filled positions. -/
 def lastKV {batch heads headDim cap len : Nat}
-    (cache : KVCache (device := device) batch heads headDim cap len dtype) (n : Nat) (h : n ≤ len) :
+    (cache : KVCache (device := device) batch heads headDim cap len dtype) (n : Nat) (h : n ≤ len)
+    (fits : len ≤ cap) :
     Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } ×
     Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } :=
-  have := cache.len_le
   (cache.kStore.slice 2 (len - n) n (by simp) (by simp; omega),
    cache.vStore.slice 2 (len - n) n (by simp) (by simp; omega))
 
@@ -69,7 +75,7 @@ def expandBatchIO {heads headDim cap len : Nat}
   let grow (t : Tensor { device := device, shape := #[1, heads, cap, headDim], dtype := dtype }) :=
     Data.cloneInferenceIO (t.broadcastTo #[n, heads, cap, headDim])
   pure { kStore := ← grow cache.kStore, vStore := ← grow cache.vStore,
-         cap_pos := cache.cap_pos, len_le := cache.len_le }
+         cap_pos := cache.cap_pos }
 
 /-- `[batch, n, len + n]`: query `i` of a block at positions `[len, len + n)`
 attends key `j` when `j ≤ len + i`. -/
@@ -94,7 +100,7 @@ def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dty
     (fits : len + n ≤ cap) :
     Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } ×
     KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
-  let ⟨kStore, vStore, capPos, _⟩ := cache
+  let ⟨kStore, vStore, capPos⟩ := cache
   let kStore := Tensor.sliceScatter kStore 2 len k (by simp) (by simpa using fits)
   let vStore := Tensor.sliceScatter vStore 2 len v (by simp) (by simpa using fits)
   let out :=
@@ -108,7 +114,87 @@ def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dty
       else
         Tensor.attentionGQAMaskQKV q keys values (blockMask batch len n device) true
           (_heads := .ofDvd hkv)
-  (out, ⟨kStore, vStore, capPos, fits⟩)
+  (out, ⟨kStore, vStore, capPos⟩)
+
+/-- `cache` with positions `[len, len + n)` written to slot `p % cap` each; of a
+block longer than the ring only its last `cap` positions remain. -/
+private def writeRing {batch heads headDim cap len n : Nat}
+    (cache : KVCache (device := device) batch heads headDim cap len dtype)
+    (k v : Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype }) :
+    KVCache (device := device) batch heads headDim cap (len + n) dtype :=
+  let ⟨kStore, vStore, capPos⟩ := cache
+  let keep := min n cap
+  have hkeep : keep = min n cap := rfl
+  let skip := n - keep
+  have hskip : skip = n - keep := rfl
+  let r := (len + skip) % cap
+  have hr : r < cap := Nat.mod_lt _ capPos
+  let first := min keep (cap - r)
+  have hfirst : first = min keep (cap - r) := rfl
+  let rest := keep - first
+  have hrest : rest = keep - first := rfl
+  let write (store : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype })
+      (src : Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype }) :
+      Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype } :=
+    let head : Tensor { device := device, shape := #[batch, heads, first, headDim], dtype := dtype } :=
+      src.slice 2 skip first (by simp) (by simp; omega)
+    let store := Tensor.sliceScatter store 2 r head (by simp) (by simp; omega)
+    if rest = 0 then store else
+      let tail : Tensor { device := device, shape := #[batch, heads, rest, headDim], dtype := dtype } :=
+        src.slice 2 (skip + first) rest (by simp) (by simp; omega)
+      Tensor.sliceScatter store 2 0 tail (by simp) (by simp; omega)
+  ⟨write kStore k, write vStore v, capPos⟩
+
+/-- The position held by slot `s` of a ring of `cap` slots after `len` positions. -/
+private def slotPosition (cap len s : Nat) : Nat :=
+  if len ≤ cap then s else (len - cap) + (s + cap - (len - cap) % cap) % cap
+
+/-- `[batch, n, min len cap + n]`: query `i` of a block at positions
+`[len, len + n)` attends the ring's slot `j` (first `min len cap` keys) or the
+block's position `j` (last `n` keys) when that position lies in
+`(len + i - cap, len + i]`. -/
+private def windowMask (batch cap len n : Nat) (device : Device) :
+    Tensor { device := device, shape := #[batch, n, min len cap + n], dtype := .Int64 } :=
+  let cached := min len cap
+  let width := cached + n
+  let edges := Array.ofFn (n := n * width) fun e =>
+    let i := e.val / width
+    let j := e.val % width
+    let position := if j < cached then slotPosition cap len j else len + (j - cached)
+    if position ≤ len + i ∧ len + i < position + cap then (1 : Int64) else 0
+  let mask : Tensor ⟨#[n, width], .Int64, .CPU⟩ :=
+    Tensor.fromInt64ArrayShaped edges #[n, width] (by simp [edges])
+  ((mask.reshape #[1, n, width]).broadcastTo #[batch, n, width]).to device
+
+/-- Attention of a block of `n` queries at positions `[len, len + n)` over a
+ring of `cap` slots and the block itself, query `q` attending the positions in
+`(q - cap, q]`; the block's keys and values are then written into the ring. -/
+def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+    (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
+    (hkv : kvHeads ∣ heads)
+    (q : Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype })
+    (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype }) :
+    Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype } ×
+    KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
+  have capPos := cache.cap_pos
+  if len = 0 then
+    let out := Tensor.attentionWindow q k v true true cap (_heads := .ofDvd hkv)
+    (out, writeRing cache k v)
+  else if n = 1 then
+    let cache := writeRing cache k v
+    let valid := min (len + n) cap
+    let keys := cache.kStore.slice 2 0 valid (by simp) (by simp; omega)
+    let values := cache.vStore.slice 2 0 valid (by simp) (by simp; omega)
+    (Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv), cache)
+  else
+    let cached := min len cap
+    let keys := (Tensor.cat (cache.kStore.slice 2 0 cached (by simp) (by simp; omega)) k 2).reshape
+      #[batch, kvHeads, cached + n, headDim]
+    let values := (Tensor.cat (cache.vStore.slice 2 0 cached (by simp) (by simp; omega)) v 2).reshape
+      #[batch, kvHeads, cached + n, headDim]
+    let out := Tensor.attentionGQAMaskQKV q keys values (windowMask batch cap len n device) true
+      (_heads := .ofDvd hkv)
+    (out, writeRing cache k v)
 
 end KVCache
 

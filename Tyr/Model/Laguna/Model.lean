@@ -287,7 +287,6 @@ def forwardWithCache {batch seq rotaryHalf numHeads cap : Nat}
   let vStore' := Tensor.sliceScatter vStore 2 0 vh
   let cache' : KVCache (device := device) (dtype := dtype) cfg batch cap seq := {
     cap_pos := cache.cap_pos
-    len_le := hfit
     kStore := kStore'
     vStore := vStore'
   }
@@ -343,7 +342,6 @@ def forwardStep {batch rotaryHalf numHeads cap len : Nat}
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, 1, numHeads, cfg.head_dim] } := transposeAttention attn
   let cache' : KVCache (device := device) (dtype := dtype) cfg batch cap (len + 1) := {
     cap_pos := cache.cap_pos
-    len_le := hlen
     kStore := kStore'
     vStore := vStore'
   }
@@ -403,7 +401,6 @@ private def forwardOwned {batch seq rotaryHalf numHeads cap : Nat}
     kStore := kStore
     vStore := vStore
     cap_pos := cache.cap_pos
-    len_le := Nat.min_le_right _ _
  })
 
 end LagunaAttention
@@ -748,7 +745,7 @@ def initCacheSession {batch : Nat} (cfg : Config) (_m : LagunaModel (device := d
       (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim) device dtype hCapacity
     let k ← Data.cloneInferenceIO template.kStore
     let v ← Data.cloneInferenceIO template.vStore
-    caches := caches.push ⟨capacity, { kStore := k, vStore := v, cap_pos := hCapacity, len_le := Nat.min_le_right _ _ }⟩
+    caches := caches.push ⟨capacity, { kStore := k, vStore := v, cap_pos := hCapacity }⟩
   return { kvCaches := caches }
 
 /-- Execute one inference transition: a prefill of a fresh session or a single-token step. -/

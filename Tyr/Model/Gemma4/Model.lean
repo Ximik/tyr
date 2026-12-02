@@ -316,7 +316,7 @@ private def padFullKVForCache {batch seq : Nat}
 
 private def cacheSliceSliding {batch kvLen cap : Nat}
     (cfg : Config)
-    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap kvLen)
+    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap kvLen) (hlen : kvLen ≤ cap)
     : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype }
       × Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } :=
   let kStore : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, cap, Config.maxHeadDim cfg], dtype := dtype } :=
@@ -324,16 +324,16 @@ private def cacheSliceSliding {batch kvLen cap : Nat}
   let vStore : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, cap, Config.maxHeadDim cfg], dtype := dtype } :=
     cache.vStore
   let k0 : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, Config.maxHeadDim cfg], dtype := dtype } :=
-    (kStore.slice 1 0 cfg.num_key_value_heads (_bounds := by simpa using Config.kvHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using cache.len_le)
+    (kStore.slice 1 0 cfg.num_key_value_heads (_bounds := by simpa using Config.kvHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using hlen)
   let v0 : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, Config.maxHeadDim cfg], dtype := dtype } :=
-    (vStore.slice 1 0 cfg.num_key_value_heads (_bounds := by simpa using Config.kvHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using cache.len_le)
+    (vStore.slice 1 0 cfg.num_key_value_heads (_bounds := by simpa using Config.kvHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using hlen)
   let k : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } := k0.slice 3 0 cfg.head_dim (_bounds := by simpa using Config.headDim_le_max cfg)
   let v : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } := v0.slice 3 0 cfg.head_dim (_bounds := by simpa using Config.headDim_le_max cfg)
   (k, v)
 
 private def cacheSliceFull {batch kvLen cap : Nat}
     (cfg : Config)
-    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap kvLen)
+    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap kvLen) (hlen : kvLen ≤ cap)
     : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype }
       × Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype } :=
   let kStore : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, cap, Config.maxHeadDim cfg], dtype := dtype } :=
@@ -341,9 +341,9 @@ private def cacheSliceFull {batch kvLen cap : Nat}
   let vStore : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, cap, Config.maxHeadDim cfg], dtype := dtype } :=
     cache.vStore
   let k0 : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.maxHeadDim cfg], dtype := dtype } :=
-    (kStore.slice 1 0 (Config.fullNumKVHeads cfg) (_bounds := by simpa using Config.fullKVHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using cache.len_le)
+    (kStore.slice 1 0 (Config.fullNumKVHeads cfg) (_bounds := by simpa using Config.fullKVHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using hlen)
   let v0 : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.maxHeadDim cfg], dtype := dtype } :=
-    (vStore.slice 1 0 (Config.fullNumKVHeads cfg) (_bounds := by simpa using Config.fullKVHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using cache.len_le)
+    (vStore.slice 1 0 (Config.fullNumKVHeads cfg) (_bounds := by simpa using Config.fullKVHeads_le_max cfg)).slice 2 0 kvLen (_bounds := by simpa using hlen)
   let k : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype } :=
     k0.slice 3 0 (Config.fullHeadDim cfg) (_bounds := by simpa using Config.fullHeadDim_le_max cfg)
   let v : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype } :=
@@ -389,7 +389,6 @@ private def attentionSlidingPrefillWithMask {batch seq cap : Nat}
   let vStore' := Tensor.sliceScatter vStore 2 0 paddedV
   let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
     cap_pos := cache.cap_pos
-    len_le := hfit
     kStore := kStore'
     vStore := vStore'
   }
@@ -435,7 +434,6 @@ private def attentionFullPrefillWithMask {batch seq cap : Nat}
   let vStore' := Tensor.sliceScatter vStore 2 0 paddedV
   let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
     cap_pos := cache.cap_pos
-    len_le := hfit
     kStore := kStore'
     vStore := vStore'
   }
@@ -512,7 +510,7 @@ private def attentionSlidingWithCache {batch seq cap : Nat}
     Tensor.mulScalar (transposeAttention q2) (attentionScale cfg.head_dim)
   match sharedSource with
   | some src =>
-    let (kAll0, vAll0) := cacheSliceSliding cfg src
+    let (kAll0, vAll0) := cacheSliceSliding cfg src hfit
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
       Tensor.attentionWindow qh kAll0 vAll0 true true cfg.sliding_window (_heads := .ofDvd cfg.slidingKVHeadsDivide)
     let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim], dtype := dtype } :=
@@ -536,7 +534,6 @@ private def attentionSlidingWithCache {batch seq cap : Nat}
     let vStore' := Tensor.sliceScatter vStore 2 0 paddedV
     let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
       cap_pos := cache.cap_pos
-      len_le := hfit
       kStore := kStore'
       vStore := vStore'
     }
@@ -563,7 +560,7 @@ private def attentionFullWithCache {batch seq cap : Nat}
     Tensor.mulScalar (transposeAttention q2) (attentionScale (Config.fullHeadDim cfg))
   match sharedSource with
   | some src =>
-    let (kAll, vAll) := cacheSliceFull cfg src
+    let (kAll, vAll) := cacheSliceFull cfg src hfit
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, Config.fullHeadDim cfg], dtype := dtype } :=
       Tensor.attentionGQA qh kAll vAll true true (_heads := .ofDvd cfg.fullKVHeadsDivide)
     let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=
@@ -591,7 +588,6 @@ private def attentionFullWithCache {batch seq cap : Nat}
     let vStore' := Tensor.sliceScatter vStore 2 0 paddedV
     let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
       cap_pos := cache.cap_pos
-      len_le := hfit
       kStore := kStore'
       vStore := vStore'
     }
@@ -622,7 +618,7 @@ private def attentionSlidingStep {batch cap len : Nat}
     let useLen := min kvLen cfg.sliding_window
     let start := kvLen - useLen
     have _hUse : useLen ≤ kvLen := by simp only [useLen]; omega
-    let (kAll0, vAll0) := cacheSliceSliding cfg src
+    let (kAll0, vAll0) := cacheSliceSliding cfg src hlen
     let kAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim], dtype := dtype } := kAll0.slice 2 start useLen
     let vAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim], dtype := dtype } := vAll0.slice 2 start useLen
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, cfg.head_dim], dtype := dtype } :=
@@ -648,7 +644,6 @@ private def attentionSlidingStep {batch cap len : Nat}
     let vStore' := Tensor.sliceScatter vStore 2 len paddedV
     let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap (len + 1) := {
       cap_pos := cache.cap_pos
-      len_le := hlen
       kStore := kStore'
       vStore := vStore'
     }
@@ -657,9 +652,9 @@ private def attentionSlidingStep {batch cap len : Nat}
     let start := kvLen - useLen
     have _hUse : useLen ≤ kvLen := by simp only [useLen]; omega
     let kAll0 : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } :=
-      (cacheSliceSliding cfg cache') |>.1
+      (cacheSliceSliding cfg cache' hlen) |>.1
     let vAll0 : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } :=
-      (cacheSliceSliding cfg cache') |>.2
+      (cacheSliceSliding cfg cache' hlen) |>.2
     let kAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim], dtype := dtype } := kAll0.slice 2 start useLen
     let vAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim], dtype := dtype } := vAll0.slice 2 start useLen
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, cfg.head_dim], dtype := dtype } :=
@@ -686,7 +681,7 @@ private def attentionFullStep {batch cap len : Nat}
   match sharedSource with
   | some src =>
     let kvLen := len + 1
-    let (kAll, vAll) := cacheSliceFull cfg src
+    let (kAll, vAll) := cacheSliceFull cfg src hlen
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, Config.fullHeadDim cfg], dtype := dtype } :=
       Tensor.attentionGQAQKV qh kAll vAll false true (_heads := .ofDvd cfg.fullKVHeadsDivide)
     let out : Tensor { device := device, shape := #[batch, 1, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=
@@ -714,15 +709,14 @@ private def attentionFullStep {batch cap len : Nat}
     let vStore' := Tensor.sliceScatter vStore 2 len paddedV
     let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap (len + 1) := {
       cap_pos := cache.cap_pos
-      len_le := hlen
       kStore := kStore'
       vStore := vStore'
     }
     let kvLen := len + 1
     let kAll : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype } :=
-      (cacheSliceFull cfg cache') |>.1
+      (cacheSliceFull cfg cache' hlen) |>.1
     let vAll : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, kvLen, Config.fullHeadDim cfg], dtype := dtype } :=
-      (cacheSliceFull cfg cache') |>.2
+      (cacheSliceFull cfg cache' hlen) |>.2
     let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, Config.fullHeadDim cfg], dtype := dtype } :=
       Tensor.attentionGQAQKV qh kAll vAll false true (_heads := .ofDvd cfg.fullKVHeadsDivide)
     let out : Tensor { device := device, shape := #[batch, 1, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=

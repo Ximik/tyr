@@ -541,7 +541,7 @@ def GPT.decode {batch cap len : Nat} {cfg : Config} {dtype : DType} [Compute dty
   let (logits, layers) ← runCached m idx x0 rot cache.layers fun i layerCache q k v => do
     let layerCache ← layerCache.appendIO k v (by omega)
     let n := min (len + 1) (cfg.window i + 1)
-    let (keys, values) := layerCache.lastKV n (by omega)
+    let (keys, values) := layerCache.lastKV n (by omega) (by omega)
     pure (Tensor.attentionGQAQKV q keys values false true heads, layerCache)
   pure (logits, { layers, prev := x })
 
