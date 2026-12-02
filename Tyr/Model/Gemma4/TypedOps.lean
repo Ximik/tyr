@@ -18,14 +18,6 @@ def routedTextExpertsForward {tokens numExperts topK inter hidden : Nat} {routin
   Tensor.ofRaw! (RawTensor.gemma4TextExperts tokens numExperts topK inter hidden
     x.raw gateUp.raw down.raw weights.raw indices.raw)
 
-/-- Deterministic inference attention; dropout is available only through IO. -/
-def maskedAttention {b h kh qs ks d : Nat} {dm : DType} [DType.RealFloating dtype]
-    (q : Tensor { device := device, shape := #[b, h, qs, d], dtype := dtype }) (k v : Tensor { device := device, shape := #[b, kh, ks, d], dtype := dtype })
-    (mask : Tensor { device := device, shape := #[b, qs, ks], dtype := dm }) (gqa : Bool := false)
-    (_heads : Tensor.AttentionHeads h kh gqa := by attention_heads) :
-    Tensor { device := device, shape := #[b, h, qs, d], dtype := dtype } :=
-  Tensor.ofRaw! (RawTensor.attentionGQAMaskQKV! q.raw k.raw v.raw mask.raw gqa)
-
 def onesFloatOn {s : Shape} (device : Device) : Tensor { device := device, shape := s, dtype := .Float32 } :=
   (Tensor.ones s).to device
 

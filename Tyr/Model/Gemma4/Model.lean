@@ -202,7 +202,7 @@ structure Gemma4Attention (cfg : Config) (dtype : DType := .Float32) where
 namespace Gemma4Attention
 
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  Attention.GroupedQueryAttention.KVCache (device := device) batch (Config.maxKVHeads cfg) (Config.maxHeadDim cfg) cap len dtype
+  Tyr.KVCache (device := device) batch (Config.maxKVHeads cfg) (Config.maxHeadDim cfg) cap len dtype
 
 private def qProjSliding {batch seq : Nat}
     (cfg : Config)
@@ -376,7 +376,7 @@ private def attentionSlidingPrefillWithMask {batch seq cap : Nat}
   let kh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := transposeAttention k2
   let vh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := transposeAttention v2
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
-    maskedAttention qh kh vh attnMask true (_heads := .ofDvd cfg.slidingKVHeadsDivide)
+    Tensor.attentionGQAMaskQKV qh kh vh attnMask true (_heads := .ofDvd cfg.slidingKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * cfg.head_dim]
   let paddedK : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, seq, Config.maxHeadDim cfg], dtype := dtype } := padSlidingKVForCache cfg kh
@@ -422,7 +422,7 @@ private def attentionFullPrefillWithMask {batch seq cap : Nat}
   let kh : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, seq, Config.fullHeadDim cfg], dtype := dtype } := transposeAttention k2
   let vh : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, seq, Config.fullHeadDim cfg], dtype := dtype } := transposeAttention v2
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, Config.fullHeadDim cfg], dtype := dtype } :=
-    maskedAttention qh kh vh attnMask true (_heads := .ofDvd cfg.fullKVHeadsDivide)
+    Tensor.attentionGQAMaskQKV qh kh vh attnMask true (_heads := .ofDvd cfg.fullKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg]
   let paddedK : Tensor { device := device, shape := #[batch, Config.maxKVHeads cfg, seq, Config.maxHeadDim cfg], dtype := dtype } := padFullKVForCache cfg kh
@@ -1150,11 +1150,11 @@ def initCache {batch : Nat}
     : Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch maxLen 0 :=
   let layers : Vector Nat cfg.num_hidden_layers := Vector.range cfg.num_hidden_layers
   { attnCaches := layers.map fun _ =>
-      let kv := Attention.GroupedQueryAttention.initKVCache
+      let kv := KVCache.init
         maxLen
         (batch := batch)
-        (num_kv_heads := Config.maxKVHeads cfg)
-        (head_dim := Config.maxHeadDim cfg)
+        (heads := Config.maxKVHeads cfg)
+        (headDim := Config.maxHeadDim cfg)
         cacheDevice dtype (h := h)
       { kv with
         kStore := Tensor.castLike m.embed_tokens kv.kStore

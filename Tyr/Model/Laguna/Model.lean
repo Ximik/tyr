@@ -169,7 +169,7 @@ namespace LagunaAttention
 /-- Per-layer static KV cache (existentially indexed K/V stores of shape
     `[batch, cfg.num_key_value_heads, maxLen, cfg.head_dim]`). -/
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
+  Tyr.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
 def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaAttention (device := device) (dtype := dtype) cfg numHeads) := do
   let q ← Module.initWeight (device := device) (dtype := dtype) #[numHeads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
@@ -674,11 +674,11 @@ def initCache {batch : Nat}
   Id.run do
     let mut caches : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch maxLen 0) := Array.mkEmpty cfg.num_hidden_layers
     for _ in [:cfg.num_hidden_layers] do
-      caches := caches.push (Attention.GroupedQueryAttention.initKVCache
+      caches := caches.push (KVCache.init
         maxLen
         (batch := batch)
-        (num_kv_heads := cfg.num_key_value_heads)
-        (head_dim := cfg.head_dim)
+        (heads := cfg.num_key_value_heads)
+        (headDim := cfg.head_dim)
         device dtype (h := h))
     return { kvCaches := caches }
 
@@ -744,8 +744,8 @@ def initCacheSession {batch : Nat} (cfg : Config) (_m : LagunaModel (device := d
     -- buffers through IO, even when they have identical shape and contents.
     have hCapacity : 0 < capacity := by
       simp only [capacity]; split <;> omega
-    let template := Attention.GroupedQueryAttention.initKVCache capacity
-      (batch := batch) (num_kv_heads := cfg.num_key_value_heads) (head_dim := cfg.head_dim) device dtype hCapacity
+    let template := KVCache.init capacity
+      (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim) device dtype hCapacity
     let k ← Data.cloneInferenceIO template.kStore
     let v ← Data.cloneInferenceIO template.vStore
     caches := caches.push ⟨capacity, { kStore := k, vStore := v, cap_pos := hCapacity, len_le := Nat.min_le_right _ _ }⟩

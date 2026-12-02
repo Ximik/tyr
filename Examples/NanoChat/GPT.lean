@@ -472,7 +472,7 @@ def GPT.forward {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
 /-! ## KV cache (`nanochat/engine.py` `KVCache`) -/
 
 abbrev LayerCache (cfg : Config) (dtype : DType) (batch cap len : Nat) :=
-  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.nKvHead (2 * cfg.halfHeadDim) cap len dtype
+  KVCache (device := device) batch cfg.nKvHead (2 * cfg.halfHeadDim) cap len dtype
 
 /-- Every layer's keys and values of the first `len` positions, and the
 token embedding of the last one before the smear (`prev_embedding`). -/
@@ -519,7 +519,7 @@ def GPT.prefill {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
   let prev : Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩ := Tensor.slice x 1 (seq - 1) 1 (by simp) (by simp; omega)
   let x0 := smear m x (noneBefore batch cfg dtype device)
   let empty ← (Vector.range cfg.nLayer).mapM fun _ =>
-    Attention.GroupedQueryAttention.KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega)
+    KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega)
   let (logits, layers) ← runCached m idx x0 rot empty fun i cache q k v => do
     let written ← cache.appendIO k v (by simpa using hfit)
     pure (attend (cfg := cfg) q k v (cfg.window i), Nat.zero_add seq ▸ written)

@@ -328,7 +328,7 @@ structure Qwen35Attention (cfg : Config) (dtype : DType := .Float32) where
 namespace Qwen35Attention
 
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
+  Tyr.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
 def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Attention (dtype := dtype) (device := device) cfg) := do
   let q ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_attention_heads * cfg.head_dim * 2, cfg.hidden_size] cfg.hidden_size
@@ -987,11 +987,11 @@ def initCache {batch : Nat}
       let lt := layerTypes.getD i .linearAttention
       match lt with
       | .fullAttention =>
-        let kv := Attention.GroupedQueryAttention.initKVCache
+        let kv := KVCache.init
           maxLen
           (batch := batch)
-          (num_kv_heads := cfg.num_key_value_heads)
-          (head_dim := cfg.head_dim)
+          (heads := cfg.num_key_value_heads)
+          (headDim := cfg.head_dim)
           cacheDevice dtype (h := h)
         attn := attn.push (some kv)
         conv := conv.push none

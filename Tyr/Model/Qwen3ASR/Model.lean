@@ -372,7 +372,7 @@ def ropeDeltas {batch seq : Nat}
   pure ((← IO.ofExcept (Tensor.fromInt64ArrayAs? deltaVals #[batch, 1])).to device)
 
 abbrev LayerKVCache (cfg : ThinkerConfig) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  Attention.GroupedQueryAttention.KVCache (device := device) batch cfg.textConfig.numKeyValueHeads cfg.textConfig.headDim cap len dtype
+  KVCache (device := device) batch cfg.textConfig.numKeyValueHeads cfg.textConfig.headDim cap len dtype
 
 private def initLayerKVCaches {batch : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
@@ -382,11 +382,11 @@ private def initLayerKVCaches {batch : Nat}
     (h : 0 < maxLen := by omega)
     : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch maxLen 0) :=
   m.textModel.layers.toArray.map (fun _ =>
-    Attention.GroupedQueryAttention.initKVCache
+    KVCache.init
       maxLen
       (batch := batch)
-      (num_kv_heads := cfg.textConfig.numKeyValueHeads)
-      (head_dim := cfg.textConfig.headDim)
+      (heads := cfg.textConfig.numKeyValueHeads)
+      (headDim := cfg.textConfig.headDim)
       device dtype (h := h))
 
 private def decodeStepFromEmbedWithCache {batch maxLen len : Nat}
@@ -408,7 +408,7 @@ private def decodeStepFromEmbedWithCache {batch maxLen len : Nat}
       match caches[i]? with
       | some c => pure c
       | none => throw <| IO.userError s!"missing thinker KV cache at index {i}"
-    let (hNext, cNext) := layer.forwardStep cfg.textConfig.headsValid.2.2 hidden cos sin cache hlen
+    let (hNext, cNext) := layer.forwardCached cfg.textConfig.headsValid.2.2 hidden cos sin cache hlen
     hidden := hNext
     nextCaches := nextCaches.push cNext
 

@@ -2,7 +2,7 @@
   Tyr/Lib/Attention.lean
 
   Grouped-query attention with optional per-head query/key RMS norms, optional
-  query/key/value biases and a rotary position embedding, and its incremental
+  query/key/value biases and a rotary position embedding, with or without a
   key/value cache.
 -/
 import Tyr.Core.Typed.Neural
@@ -10,6 +10,7 @@ import Tyr.Core.Typed.Inplace
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
+import Tyr.Lib.KVCache
 
 namespace Tyr.Attention
 
@@ -58,59 +59,6 @@ def init (hidden_size num_heads num_kv_heads head_dim : Nat) (dtype : DType := .
     o_proj := (← Tensor.parameter (Tensor.mulScalar o std))
   }
 
-/-- Incremental KV cache for one attention layer: K/V buffers of capacity `cap`
-    whose first `len` slots hold the tokens seen so far. -/
-structure KVCache (batch num_kv_heads head_dim cap len : Nat) (dtype : DType := .Float32) where
-  kStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
-  vStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
-  cap_pos : 0 < cap
-  len_le : len ≤ cap
-
-/-- Empty static KV cache with fixed capacity `maxLen`. -/
-def initKVCache {batch num_kv_heads head_dim : Nat}
-    (maxLen : Nat)
-    (device : Device := Device.CPU) (dtype : DType := .Float32)
-    [DType.ConstantSupported dtype device] (h : 0 < maxLen := by omega) : KVCache (device := device) batch num_kv_heads head_dim maxLen 0 dtype :=
-  let k0 : Tensor { device := device, shape := #[batch, num_kv_heads, maxLen, head_dim], dtype := dtype } :=
-    Tensor.zerosFor ⟨#[batch, num_kv_heads, maxLen, head_dim], dtype, device⟩
-  let v0 : Tensor { device := device, shape := #[batch, num_kv_heads, maxLen, head_dim], dtype := dtype } :=
-    Tensor.zerosFor ⟨#[batch, num_kv_heads, maxLen, head_dim], dtype, device⟩
-  { kStore := k0, vStore := v0, cap_pos := h, len_le := Nat.zero_le _ }
-
-/-- An empty cache of capacity `cap` with its own storage. -/
-def KVCache.allocIO (batch num_kv_heads head_dim cap : Nat) (device : Device) (dtype : DType)
-    [DType.ConstantSupported dtype device] (h : 0 < cap) :
-    IO (KVCache (device := device) batch num_kv_heads head_dim cap 0 dtype) := do
-  let template := initKVCache (batch := batch) (num_kv_heads := num_kv_heads) (head_dim := head_dim) cap device dtype h
-  pure { template with kStore := ← Data.cloneInferenceIO template.kStore, vStore := ← Data.cloneInferenceIO template.vStore }
-
-/-- `cache` with `k` and `v` written at positions `[len, len + t)`, in place. -/
-def KVCache.appendIO {batch num_kv_heads head_dim cap len t : Nat} {dtype : DType}
-    (cache : KVCache (device := device) batch num_kv_heads head_dim cap len dtype)
-    (k v : Tensor { device := device, shape := #[batch, num_kv_heads, t, head_dim], dtype := dtype })
-    (fits : len + t ≤ cap) :
-    IO (KVCache (device := device) batch num_kv_heads head_dim cap (len + t) dtype) := do
-  pure { kStore := ← Data.copySliceIO cache.kStore 2 len k (by simp) (by simpa using fits)
-         vStore := ← Data.copySliceIO cache.vStore 2 len v (by simp) (by simpa using fits)
-         cap_pos := cache.cap_pos, len_le := fits }
-
-/-- The keys and values of the last `n` filled positions. -/
-def KVCache.lastKV {batch num_kv_heads head_dim cap len : Nat} {dtype : DType}
-    (cache : KVCache (device := device) batch num_kv_heads head_dim cap len dtype) (n : Nat) (h : n ≤ len) :
-    Tensor { device := device, shape := #[batch, num_kv_heads, n, head_dim], dtype := dtype } ×
-    Tensor { device := device, shape := #[batch, num_kv_heads, n, head_dim], dtype := dtype } :=
-  have := cache.len_le
-  (cache.kStore.slice 2 (len - n) n (by simp) (by simp; omega),
-   cache.vStore.slice 2 (len - n) n (by simp) (by simp; omega))
-
-/-- A cache of `n` rows, each a copy of `cache`'s one row. -/
-def KVCache.expandBatchIO {num_kv_heads head_dim cap len : Nat} {dtype : DType}
-    (cache : KVCache (device := device) 1 num_kv_heads head_dim cap len dtype) (n : Nat) :
-    IO (KVCache (device := device) n num_kv_heads head_dim cap len dtype) := do
-  let grow (t : Tensor { device := device, shape := #[1, num_kv_heads, cap, head_dim], dtype := dtype }) :=
-    Data.cloneInferenceIO (t.broadcastTo #[n, num_kv_heads, cap, head_dim])
-  pure { kStore := ← grow cache.kStore, vStore := ← grow cache.vStore, cap_pos := cache.cap_pos, len_le := cache.len_le }
-
 private def project {batch seq inDim outDim : Nat}
     (x : Tensor { device := device, shape := #[batch, seq, inDim], dtype := dtype })
     (weight : Tensor { device := device, shape := #[outDim, inDim], dtype := dtype })
@@ -142,16 +90,6 @@ private def sdpaGQA {batch n_head n_kv_head seq head_dim : Nat} {d : DType} {dev
     : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩ :=
   Tensor.attentionGQA query key value isCausal true (_heads := .ofDvd hkv)
 
-/-- SDPA with GQA where query and KV sequence lengths differ. -/
-private def sdpaGQAQKV {batch n_head n_kv_head q_seq kv_seq head_dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (hkv : n_kv_head ∣ n_head)
-    (query : Tensor ⟨#[batch, n_head, q_seq, head_dim], d, dev⟩)
-    (key : Tensor ⟨#[batch, n_kv_head, kv_seq, head_dim], d, dev⟩)
-    (value : Tensor ⟨#[batch, n_kv_head, kv_seq, head_dim], d, dev⟩)
-    (isCausal : Bool)
-    : Tensor ⟨#[batch, n_head, q_seq, head_dim], d, dev⟩ :=
-  Tensor.attentionGQAQKV query key value isCausal true (_heads := .ofDvd hkv)
-
 /-- SDPA with GQA and a [batch, seq] padding mask of any dtype. -/
 private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
     (hkv : n_kv_head ∣ n_head)
@@ -162,18 +100,6 @@ private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DTyp
     (isCausal : Bool)
     : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩ :=
   Tensor.attentionGQAMask query key value mask isCausal true (_heads := .ofDvd hkv)
-
-/-- `sliceScatter`: replace a slice of `input` along `dim` at `start` with
-    `src`; the result preserves the input spec. -/
-private def sliceScatterAlong {s srcShape : Shape} {d : DType} {dev : Device}
-    (input : Tensor ⟨s, d, dev⟩) (dim : Nat) (start : Nat)
-    (src : Tensor ⟨srcShape, d, dev⟩)
-    (h : Shape.SliceScatterCompatible s srcShape dim := by
-      first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible slice scatter shapes"))
-    (bound : start + srcShape.getD dim 0 ≤ s.getD dim 0 := by
-      first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor ⟨s, d, dev⟩ :=
-  Tensor.sliceScatter input dim start src h bound
 
 /-- Apply RMS normalization along the last dimension (per-head norm).
     Input: [batch, seq, n_heads, head_dim], norm: [head_dim]
@@ -233,65 +159,34 @@ def forward {batch seq hidden_size num_heads num_kv_heads half : Nat}
   -- Output projection
   Tensor.linear3d attn_out attn.o_proj
 
-/-- `forward` for one new position: its keys and values are written into `cache`
-    at `len`, and the query attends to the first `len + 1` cached positions. -/
-def forwardStep {batch hidden_size num_heads num_kv_heads half cap len : Nat}
+/-- `forward` for a block of `n` positions `[len, len + n)` after the `len`
+positions in `cache`: `cos`/`sin` are the rotary rows of the block, and its
+keys and values are written into `cache`. -/
+def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat}
     (attn : GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads (2 * half) dtype)
     (hkv : num_kv_heads ∣ num_heads)
-    (x : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
+    (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
+    (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
+    (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
-    (hlen : len < cap)
-    : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } × KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype :=
-  -- Project current token to Q/K/V.
-  let q0 := project x attn.q_proj attn.q_bias
-  let k0 := project x attn.k_proj attn.k_bias
-  let v0 := project x attn.v_proj attn.v_bias
-
-  let q := q0.reshape #[batch, 1, num_heads, 2 * half]
-  let k := k0.reshape #[batch, 1, num_kv_heads, 2 * half]
-  let v := v0.reshape #[batch, 1, num_kv_heads, 2 * half]
-
-  -- Apply optional per-head Q/K normalization.
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
+      KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype :=
+  let q := (project x attn.q_proj attn.q_bias).reshape #[batch, n, num_heads, 2 * half]
+  let k := (project x attn.k_proj attn.k_bias).reshape #[batch, n, num_kv_heads, 2 * half]
+  let v := (project x attn.v_proj attn.v_bias).reshape #[batch, n, num_kv_heads, 2 * half]
   let q := match attn.q_norm with
     | some qn => applyHeadNorm q qn
     | none => q
   let k := match attn.k_norm with
     | some kn => applyHeadNorm k kn
     | none => k
-
-  -- Apply RoPE to the single-step Q/K.
   let q := Tensor.applyRotary q cos sin
   let k := Tensor.applyRotary k cos sin
-
-  -- Convert to attention layout and write new KV into preallocated cache.
-  let qh := transposeForAttention q
-  let kNew := transposeForAttention k
-  let vNew := transposeForAttention v
-
-  let ⟨kStore, vStore, capPos, _⟩ := cache
-  let kStore' := sliceScatterAlong kStore 2 len kNew
-  let vStore' := sliceScatterAlong vStore 2 len vNew
-  let kvLen : Nat := len + 1
-  let kAll : Tensor { device := device, shape := #[batch, num_kv_heads, kvLen, 2 * half], dtype := dtype } :=
-    kStore'.slice 2 0 kvLen
-  let vAll : Tensor { device := device, shape := #[batch, num_kv_heads, kvLen, 2 * half], dtype := dtype } :=
-    vStore'.slice 2 0 kvLen
-
-  -- Use q_len=1, kv_len=(len+1). Causal masking is unnecessary because KV has no future tokens.
-  let attnOut := sdpaGQAQKV hkv qh kAll vAll false
-  let attnOut := transposeFromAttention attnOut
-  let attnOut := attnOut.reshape #[batch, 1, num_heads * (2 * half)]
-  let out := Tensor.linear3d attnOut attn.o_proj
-
-  let cache' : KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype := {
-    cap_pos := capPos
-    len_le := hlen
-    kStore := kStore'
-    vStore := vStore'
-  }
-  (out, cache')
+  let (out, cache) := cache.attend hkv (transposeForAttention q) (transposeForAttention k)
+    (transposeForAttention v) fits
+  let out := (transposeFromAttention out).reshape #[batch, n, num_heads * (2 * half)]
+  (Tensor.linear3d out attn.o_proj, cache)
 
 /-- `forward` with a [batch, seq] padding mask. -/
 def forwardMasked {batch seq hidden_size num_heads num_kv_heads half : Nat}

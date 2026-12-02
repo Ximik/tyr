@@ -73,28 +73,21 @@ def forward {batch seq hidden_size num_heads num_kv_heads half intermediate_size
   let x := layer.mlp.forward x
   Tensor.add residual x
 
-/-- Incremental one-token transformer layer step with attention KV cache.
-    Input/output: `[batch, 1, hidden_size]`. -/
-def forwardStep {batch hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat}
+/-- `forward` for a block of `n` positions after the `len` positions in
+`cache`, whose keys and values it extends. Input/output: `[batch, n, hidden_size]`. -/
+def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat}
     (layer : QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype)
     (hkv : num_kv_heads ∣ num_heads)
-    (x : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[1, half], dtype := .Float32 })
-    (cache : Attention.GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
-    (hlen : len < cap)
-    : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } × Attention.GroupedQueryAttention.KVCache (device := device) batch num_kv_heads (2 * half) cap (len + 1) dtype :=
-  -- Pre-norm attention.
-  let residual1 := x
-  let x1 : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } := layer.input_layernorm.forward3d x
-  let (attnOut, cache') := layer.self_attn.forwardStep hkv x1 cos sin cache hlen
-  let h1 : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } := Tensor.add residual1 attnOut
-
-  -- Pre-norm MLP.
-  let residual2 := h1
-  let h2 : Tensor { device := device, shape := #[batch, 1, hidden_size], dtype := dtype } := layer.post_attention_layernorm.forward3d h1
-  let h3 := layer.mlp.forward h2
-  (Tensor.add residual2 h3, cache')
+    (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
+    (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
+    (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
+    (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
+      KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype :=
+  let (attnOut, cache) := layer.self_attn.forwardCached hkv (layer.input_layernorm.forward3d x) cos sin cache fits
+  let h := Tensor.add x attnOut
+  (Tensor.add h (layer.mlp.forward (layer.post_attention_layernorm.forward3d h)), cache)
 
 def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat}
     {maskDtype : DType}
