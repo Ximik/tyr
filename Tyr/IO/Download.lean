@@ -77,39 +77,45 @@ def downloadWithRetry (url : String) (dest : String) (maxRetries : Nat := 5)
   return false
 
 /-- Download and extract a ZIP file.
-    Returns path to extracted directory. -/
+    Returns path to extracted directory. The directory appears only once it
+    is complete: one process extracts beside it and renames, while others
+    holding `<destDir>.lock` wait. -/
 def downloadAndExtractZip (url : String) (destDir : String) (maxRetries : Nat := 5)
     (log : Handlers := {}) : IO String := do
   let expandedDestDir ← expandHome destDir
   let zipPath := s!"{expandedDestDir}.zip"
+  let partialDir := s!"{expandedDestDir}.partial"
 
-  -- Check if already extracted
   if ← System.FilePath.pathExists expandedDestDir then
     log.onInfo s!"  [cached] Extracted directory: {expandedDestDir}"
     return expandedDestDir
 
-  -- Download the ZIP file
-  let success ← downloadWithRetry url zipPath maxRetries 1000 log
-  if !success then
-    throw $ IO.userError s!"Failed to download: {url}"
+  if let some parent := (System.FilePath.mk expandedDestDir).parent then IO.FS.createDirAll parent
+  let lock ← IO.FS.Handle.mk s!"{expandedDestDir}.lock" .append
+  lock.lock
+  try
+    if !(← System.FilePath.pathExists expandedDestDir) then
+      let success ← downloadWithRetry url zipPath maxRetries 1000 log
+      if !success then
+        throw $ IO.userError s!"Failed to download: {url}"
 
-  -- Create destination directory
-  IO.FS.createDirAll ⟨expandedDestDir⟩
+      if ← System.FilePath.pathExists partialDir then IO.FS.removeDirAll partialDir
+      IO.FS.createDirAll ⟨partialDir⟩
 
-  -- Extract using unzip
-  log.onInfo s!"  Extracting to {expandedDestDir}..."
-  let result ← IO.Process.output {
-    cmd := "unzip"
-    args := #["-q", "-o", zipPath, "-d", expandedDestDir]
-  }
+      log.onInfo s!"  Extracting to {expandedDestDir}..."
+      let result ← IO.Process.output {
+        cmd := "unzip"
+        args := #["-q", "-o", zipPath, "-d", partialDir]
+      }
 
-  if result.exitCode != 0 then
-    throw $ IO.userError s!"Failed to extract ZIP: {result.stderr}"
+      if result.exitCode != 0 then
+        throw $ IO.userError s!"Failed to extract ZIP: {result.stderr}"
 
-  -- Clean up ZIP file
-  IO.FS.removeFile ⟨zipPath⟩
-
-  log.onInfo s!"  Extracted: {expandedDestDir}"
+      IO.FS.rename partialDir expandedDestDir
+      IO.FS.removeFile ⟨zipPath⟩
+      log.onInfo s!"  Extracted: {expandedDestDir}"
+  finally
+    lock.unlock
   return expandedDestDir
 
 /-! ## CORE Evaluation Bundle -/
