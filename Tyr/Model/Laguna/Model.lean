@@ -166,11 +166,6 @@ structure LagunaAttention (cfg : Config) (numHeads : Nat) (dtype : DType := .Flo
 
 namespace LagunaAttention
 
-/-- Per-layer static KV cache (existentially indexed K/V stores of shape
-    `[batch, cfg.num_key_value_heads, maxLen, cfg.head_dim]`). -/
-abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  Tyr.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
-
 def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaAttention (device := device) (dtype := dtype) cfg numHeads) := do
   let q ← Module.initWeight (device := device) (dtype := dtype) #[numHeads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
   let k ← Module.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
@@ -261,170 +256,44 @@ def forward {batch seq rotaryHalf numHeads : Nat}
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, seq, numHeads, cfg.head_dim] } := transposeAttention attn
   gateAndOut cfg m x attn
 
-/-- Batch prefill with KV-cache update. Writes K/V at cache offset 0 — call
-    this on a FRESH cache (chunked prefill is not supported). Sliding layers attend with the window SDPA over the fresh K/V. -/
-def forwardWithCache {batch seq rotaryHalf numHeads cap : Nat}
+/-- The attention block on `n` positions, whose queries, keys and values (heads
+second) go through `attend`, which also returns the updated cache. -/
+def forwardCached {batch n rotaryHalf numHeads : Nat} {C : Type}
     (cfg : Config)
     (m : LagunaAttention (device := device) (dtype := dtype) cfg numHeads)
-    (hkv : cfg.num_key_value_heads ∣ numHeads)
     (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    (cos : Tensor { device := device, shape := #[seq, rotaryHalf], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[seq, rotaryHalf], dtype := .Float32 })
-    (window : Option Nat)
-    (cache : KVCache (device := device) (dtype := dtype) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × KVCache (device := device) (dtype := dtype) cfg batch cap seq :=
+    (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] })
+    (cos sin : Tensor { device := device, shape := #[n, rotaryHalf], dtype := .Float32 })
+    (attend : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, n, cfg.head_dim] } →
+      Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim] } →
+      Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim] } →
+      Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, n, cfg.head_dim] } × C)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } × C :=
   let (q, k, v) := qkvRope cfg m hrot x cos sin
-  let qh : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } := transposeAttention q
-  let kh : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim] } := transposeAttention k
-  let vh : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim] } := transposeAttention v
-  let kStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.castLike kh (cache.kStore)
-  let vStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.castLike vh (cache.vStore)
-  let kStore' := Tensor.sliceScatter kStore 2 0 kh
-  let vStore' := Tensor.sliceScatter vStore 2 0 vh
-  let cache' : KVCache (device := device) (dtype := dtype) cfg batch cap seq := {
-    cap_pos := cache.cap_pos
-    kStore := kStore'
-    vStore := vStore'
-  }
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } :=
-    match window with
-    | some w => Tensor.attentionWindow qh kh vh true true w (_heads := .ofDvd hkv)
-    | none => Tensor.attentionGQA qh kh vh true true (_heads := .ofDvd hkv)
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, seq, numHeads, cfg.head_dim] } := transposeAttention attn
-  (gateAndOut cfg m x attn, cache')
-
-/-- Single-token decode step with KV-cache update. Sliding-window layers
-    truncate the cache READ to the last `min(kvLen, window)` entries
-    (Gemma4 pattern) — every entry in the truncated span is attendable, so a
-    plain non-causal GQA decode is exact. -/
-def forwardStep {batch rotaryHalf numHeads cap len : Nat}
-    (cfg : Config)
-    (m : LagunaAttention (device := device) (dtype := dtype) cfg numHeads)
-    (hkv : cfg.num_key_value_heads ∣ numHeads)
-    (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
-    (cos : Tensor { device := device, shape := #[1, rotaryHalf], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[1, rotaryHalf], dtype := .Float32 })
-    (window : Option Nat)
-    (cache : KVCache (device := device) (dtype := dtype) cfg batch cap len)
-    (hlen : len < cap)
-    : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } × KVCache (device := device) (dtype := dtype) cfg batch cap (len + 1) :=
-  let (q, k, v) := qkvRope cfg m hrot x cos sin
-  let qh : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, 1, cfg.head_dim] } := transposeAttention q
-  let kNew : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, 1, cfg.head_dim] } := transposeAttention k
-  let vNew : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, 1, cfg.head_dim] } := transposeAttention v
-  let kStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.castLike kNew (cache.kStore)
-  let vStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.castLike vNew (cache.vStore)
-  let kStore' : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.sliceScatter kStore 2 len kNew
-  let vStore' : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    Tensor.sliceScatter vStore 2 len vNew
-  let kvLen : Nat := len + 1
-  -- Sliding-window read truncation: keep only the last `useLen` entries.
-  let useLen : Nat :=
-    match window with
-    | some w => min kvLen w
-    | none => kvLen
-  let start : Nat := kvLen - useLen
-  have _hUse : useLen ≤ kvLen := by simp only [useLen]; split <;> (try split) <;> omega
-  let kAll : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim] } := kStore'.slice 2 start useLen
-  let vAll : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, useLen, cfg.head_dim] } := vStore'.slice 2 start useLen
-  -- Every retained key is attendable. Rectangular SDPA must be non-causal:
-  -- its causal mode is upper-left aligned and would expose only key zero.
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, 1, cfg.head_dim] } :=
-    Tensor.attentionGQAQKV qh kAll vAll false true (_heads := .ofDvd hkv)
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, 1, numHeads, cfg.head_dim] } := transposeAttention attn
-  let cache' : KVCache (device := device) (dtype := dtype) cfg batch cap (len + 1) := {
-    cap_pos := cache.cap_pos
-    kStore := kStore'
-    vStore := vStore'
-  }
-  (gateAndOut cfg m x attn, cache')
-
-/-- Internal effectful path. Cache tensors never escape the owning session.
-Sliding stores use absolute-position modulo capacity; paired K/V order is
-irrelevant to single-query attention after RoPE has been applied. -/
-private def forwardOwned {batch seq rotaryHalf numHeads cap : Nat}
-    (cfg : Config) (m : LagunaAttention (device := device) (dtype := dtype) cfg numHeads)
-    (hkv : cfg.num_key_value_heads ∣ numHeads)
-    (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    (cos : Tensor { device := device, shape := #[seq, rotaryHalf], dtype := .Float32 }) (sin : Tensor { device := device, shape := #[seq, rotaryHalf], dtype := .Float32 })
-    (window : Option Nat) (prefill : Bool) (position : Nat) (hDecode : prefill = false → seq = 1)
-    (cache : KVCache (device := device) (dtype := dtype) cfg batch cap (min position cap))
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × KVCache (device := device) (dtype := dtype) cfg batch cap (min (position + seq) cap)) := do
-  let (q, k, v) := qkvRope cfg m hrot x cos sin
-  let qh : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } := transposeAttention q
-  let kh : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim] } := transposeAttention k
-  let vh : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim] } := transposeAttention v
-  let mut kStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    cache.kStore
-  let mut vStore : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim] } :=
-    cache.vStore
-  if hp : prefill then
-    -- Retain only the prompt tail, placing each entry at its absolute ring slot.
-    let retained := min seq cap
-    let sourceStart := seq - retained
-    let slot := sourceStart % cap
-    have _hSlot : slot < cap := Nat.mod_lt _ cache.cap_pos
-    let first := min retained (cap - slot)
-    kStore ← Data.copySliceIO kStore 2 slot (Tensor.slice kh 2 sourceStart first)
-    vStore ← Data.copySliceIO vStore 2 slot (Tensor.slice vh 2 sourceStart first)
-    if first < retained then
-      kStore ← Data.copySliceIO kStore 2 0 (Tensor.slice kh 2 (sourceStart + first) (retained - first))
-      vStore ← Data.copySliceIO vStore 2 0 (Tensor.slice vh 2 (sourceStart + first) (retained - first))
-  else
-    let slot := position % cap
-    have _hSlot : slot < cap := Nat.mod_lt _ cache.cap_pos
-    have _hOne : seq = 1 := hDecode (by simpa using hp)
-    kStore ← Data.copySliceIO kStore 2 slot kh
-    vStore ← Data.copySliceIO vStore 2 slot vh
-  let total := if prefill then seq else position + seq
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } :=
-    if prefill then
-      match window with
-      | some w => Tensor.attentionWindow qh kh vh true true w (_heads := .ofDvd hkv)
-      | none => Tensor.attentionGQA qh kh vh true true (_heads := .ofDvd hkv)
-    else
-      let useLen := min total cap
-      let kAll := kStore.slice 2 0 useLen
-      let vAll := vStore.slice 2 0 useLen
-      Tensor.attentionGQAQKV qh kAll vAll false true (_heads := .ofDvd hkv)
-  let out := gateAndOut cfg m x (transposeAttention attn)
-  return (out, {
-    kStore := kStore
-    vStore := vStore
-    cap_pos := cache.cap_pos
- })
+  let (attn, cache) := attend (transposeAttention q) (transposeAttention k) (transposeAttention v)
+  (gateAndOut cfg m x (transposeAttention attn), cache)
 
 end LagunaAttention
 
 /-! ## KV cache -/
 
-/-- Full-model KV cache: one static KV cache of capacity `cap` per decoder layer,
-    each holding `len` tokens. -/
-structure LagunaCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) where
-  kvCaches : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap len)
+/-- A sliding layer's keys and values: a ring of one window, or of `cap` slots
+when that is shorter. -/
+abbrev SlidingKV (cfg : Config) (batch cap len : Nat) (dtype : DType) :=
+  KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim (min cap cfg.sliding_window) len dtype
 
-/-- An inference cache holding `pos` tokens. Sliding layers reserve one window, so each
-layer carries its own capacity and holds the last `min pos cap` tokens; ring writes take
-the position modulo the capacity, and `maxLen` bounds the full layers. A step reuses the
-K/V buffers in place when the caller holds the only reference to the session; an earlier
-value the caller keeps is copied on write and keeps its contents. Use the functional
-`LagunaCache` API for training. -/
-structure LagunaCacheSession (cfg : Config) (batch maxLen pos : Nat) (dtype : DType := .Float32) where
-  private mk ::
-  private kvCaches : Array (Σ cap, LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (min pos cap))
+/-- A full layer's keys and values, `cap` positions. -/
+abbrev FullKV (cfg : Config) (batch cap len : Nat) (dtype : DType) :=
+  KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
-/-- Layer capacities, for memory accounting without exposing the cache tensors. -/
-def LagunaCacheSession.capacities {pos : Nat} (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen pos) : Array Nat :=
-  session.kvCaches.map (·.1)
+/-- The keys and values of a layer of the given kind. -/
+abbrev LayerKV (cfg : Config) (batch cap len : Nat) (dtype : DType) (full : Bool) :=
+  Select (SlidingKV (device := device) cfg batch cap len dtype) (FullKV (device := device) cfg batch cap len dtype) full
+
+/-- Every layer's keys and values after `len` positions, of capacity `cap`. -/
+abbrev LagunaCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
+  IndexedList (fun i => LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
+    0 cfg.num_hidden_layers
 
 /-! ## Decoder layer -/
 
@@ -563,77 +432,36 @@ def forward {batch seq layerIdx : Nat}
   let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
   pure (Tensor.add h2 ffn)
 
-/-- Batch prefill with KV-cache update (fresh cache; see
-    `LagunaAttention.forwardWithCache`). -/
-def forwardWithCache {batch seq cap layerIdx : Nat}
+/-- The layer on a block of `n` positions after the `len` in `kv`, which the
+block extends; `tables` hold the rotary rows of every position up to `cap`. -/
+def forwardCached {batch n cap len layerIdx : Nat}
     (cfg : Config)
     (layer : LagunaLayer (device := device) cfg dtype layerIdx)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
+    (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] })
     (tables : LagunaRotaryTables (device := device) cfg cap)
-    (kv : LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap seq) := do
+    (kv : LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer layerIdx))
+    (fits : len + n ≤ cap)
+    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
+      LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx)) := do
   let h1 := rmsNormWeighted3d layer.input_layernorm x cfg.rms_norm_eps
-  let (mixed, kv') :=
-        match cfg.isFullAttentionLayer layerIdx, layer.attn with
-        | true, .full a =>
-          let cos : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullCos 0 seq
-          let sin : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullSin 0 seq
-          a.forwardWithCache (rotaryHalf := cfg.half_rotary_dim_full) cfg cfg.kvHeadsDivideFull cfg.rotaryDimFull_le h1 cos sin none kv hfit
-        | false, .sliding a =>
-          let cos : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingCos 0 seq
-          let sin : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingSin 0 seq
-          a.forwardWithCache (rotaryHalf := cfg.half_rotary_dim_sliding) cfg cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le h1 cos sin (some cfg.sliding_window) kv hfit
+  let (mixed, kv) : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
+      LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
+    match cfg.isFullAttentionLayer layerIdx, layer.attn, kv with
+    | true, .full a, .ofTrue kv =>
+      let (out, kv) := a.forwardCached (rotaryHalf := cfg.half_rotary_dim_full) cfg cfg.rotaryDimFull_le h1
+        (sliceRotaryRows tables.fullCos len n) (sliceRotaryRows tables.fullSin len n)
+        fun q k v => kv.attend cfg.kvHeadsDivideFull q k v fits
+      (out, .ofTrue kv)
+    | false, .sliding a, .ofFalse kv =>
+      let (out, kv) := a.forwardCached (rotaryHalf := cfg.half_rotary_dim_sliding) cfg cfg.rotaryDimSliding_le h1
+        (sliceRotaryRows tables.slidingCos len n) (sliceRotaryRows tables.slidingSin len n)
+        fun q k v => kv.attendWindow cfg.kvHeadsDivideSliding q k v
+      (out, .ofFalse kv)
   let h2 := Tensor.add x mixed
   let h3 := rmsNormWeighted3d layer.post_attention_layernorm h2 cfg.rms_norm_eps
   let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
-  pure (Tensor.add h2 ffn, kv')
+  pure (Tensor.add h2 ffn, kv)
 
-/-- Single-token decode step with KV-cache update. -/
-def forwardStep {batch cap len layerIdx : Nat}
-    (cfg : Config)
-    (layer : LagunaLayer (device := device) cfg dtype layerIdx)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
-    (tables : LagunaRotaryTables (device := device) cfg cap)
-    (kv : LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap len) (hlen : len < cap)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } × LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (len + 1)) := do
-  let h1 := rmsNormWeighted3d layer.input_layernorm x cfg.rms_norm_eps
-  let (mixed, kv') :=
-        match cfg.isFullAttentionLayer layerIdx, layer.attn with
-        | true, .full a =>
-          let cos : Tensor { device := device, shape := #[1, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullCos len 1
-          let sin : Tensor { device := device, shape := #[1, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullSin len 1
-          a.forwardStep (rotaryHalf := cfg.half_rotary_dim_full) cfg cfg.kvHeadsDivideFull cfg.rotaryDimFull_le h1 cos sin none kv hlen
-        | false, .sliding a =>
-          let cos : Tensor { device := device, shape := #[1, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingCos len 1
-          let sin : Tensor { device := device, shape := #[1, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingSin len 1
-          a.forwardStep (rotaryHalf := cfg.half_rotary_dim_sliding) cfg cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le h1 cos sin (some cfg.sliding_window) kv hlen
-  let h2 := Tensor.add x mixed
-  let h3 := rmsNormWeighted3d layer.post_attention_layernorm h2 cfg.rms_norm_eps
-  let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
-  pure (Tensor.add h2 ffn, kv')
-
-private def forwardOwned {batch seq cap layerIdx : Nat}
-    (cfg : Config) (layer : LagunaLayer (device := device) cfg dtype layerIdx)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
-    (position : Nat) (prefill : Bool) (hDecode : prefill = false → seq = 1) (kv : LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (min position cap))
-    (hcover : position + seq ≤ tableLen)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (min (position + seq) cap)) := do
-  let h1 := rmsNormWeighted3d layer.input_layernorm x cfg.rms_norm_eps
-  let (mixed, kv') ← match cfg.isFullAttentionLayer layerIdx, layer.attn with
-    | true, .full a =>
-      let cos : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullCos position seq
-      let sin : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_full], dtype := .Float32 } := sliceRotaryRows tables.fullSin position seq
-      a.forwardOwned (rotaryHalf := cfg.half_rotary_dim_full) cfg cfg.kvHeadsDivideFull cfg.rotaryDimFull_le h1 cos sin none prefill position hDecode kv
-    | false, .sliding a =>
-      let cos : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingCos position seq
-      let sin : Tensor { device := device, shape := #[seq, cfg.half_rotary_dim_sliding], dtype := .Float32 } := sliceRotaryRows tables.slidingSin position seq
-      a.forwardOwned (rotaryHalf := cfg.half_rotary_dim_sliding) cfg cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le h1 cos sin
-        (some cfg.sliding_window) prefill position hDecode kv
-  let h2 := Tensor.add x mixed
-  let h3 := rmsNormWeighted3d layer.post_attention_layernorm h2 cfg.rms_norm_eps
-  let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
-  return (Tensor.add h2 ffn, kv')
 
 end LagunaLayer
 
@@ -659,25 +487,16 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let norm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   pure { embed_tokens := embedTokens, layers := layers, norm := norm.packDType }
 
-/-- Allocate a fresh per-layer KV cache with capacity `maxLen` on `device`. -/
-def initCache {batch : Nat}
-    (cfg : Config)
-    (_m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (maxLen : Nat)
-    (device : Device)
-    [DType.ConstantSupported dtype device]
-    (h : 0 < maxLen := by omega)
-    : LagunaCache (device := device) (dtype := dtype) cfg batch maxLen 0 :=
-  Id.run do
-    let mut caches : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch maxLen 0) := Array.mkEmpty cfg.num_hidden_layers
-    for _ in [:cfg.num_hidden_layers] do
-      caches := caches.push (KVCache.init
-        maxLen
-        (batch := batch)
-        (heads := cfg.num_key_value_heads)
-        (headDim := cfg.head_dim)
-        device dtype (h := h))
-    return { kvCaches := caches }
+/-- Empty caches of capacity `cap`, each layer's with its own storage. -/
+def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
+    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
+    IO (LagunaCache (device := cacheDevice) (dtype := dtype) cfg batch cap 0) :=
+  have hw := cfg.slidingWindowPos
+  IndexedList.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
+    (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim (min cap cfg.sliding_window) cacheDevice dtype (by omega))
+    (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap cacheDevice dtype h))
+    0 cfg.num_hidden_layers
+
 
 /-- Uncached full-sequence forward (token ids → final hidden states).
     RoPE tables are precomputed for `[0, seq)` on the fly. -/
@@ -691,91 +510,27 @@ def forward {batch seq : Nat}
   let h ← m.layers.foldlM (fun h _ layer => layer.forward cfg h tables) x0
   pure (rmsNormWeighted3d m.norm h cfg.rms_norm_eps)
 
-/-- Batch prefill over embeddings with KV-cache update (fresh cache).
-    `tables` must cover positions `[0, seq)`. -/
-def forwardWithCache {batch seq cap : Nat}
+/-- The final normalized hidden states of a block of `n` positions after the
+`len` in `caches`, which the block extends; `tables` hold the rotary rows of
+every position up to `cap`. -/
+def forwardCached {batch n cap len : Nat}
     (cfg : Config)
     (m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (x0 : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
+    (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] })
     (tables : LagunaRotaryTables (device := device) cfg cap)
-    (cache : LagunaCache (device := device) (dtype := dtype) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap seq) := do
-  let (h, next) ← m.layers.foldlM (fun (h, next) i layer => do
-      let some kv := cache.kvCaches[i]? | throw <| IO.userError s!"missing Laguna KV cache at index {i}"
-      let (h', kv') ← layer.forwardWithCache cfg h tables kv hfit
-      pure (h', next.push kv'))
-    (x0, (Array.mkEmpty cache.kvCaches.size : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap seq)))
-  return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, { kvCaches := next })
-
-/-- Single-token decode step over one token embedding, at the cache's fill position. -/
-def forwardStep {batch cap len : Nat}
-    (cfg : Config)
-    (m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (tokenEmbed : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
-    (tables : LagunaRotaryTables (device := device) cfg cap)
-    (cache : LagunaCache (device := device) (dtype := dtype) cfg batch cap len) (hlen : len < cap)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + 1)) := do
-  let (h, next) ← m.layers.foldlM (fun (h, next) i layer => do
-      let some kv := cache.kvCaches[i]? | throw <| IO.userError s!"missing Laguna KV cache at index {i}"
-      let (h', kv') ← layer.forwardStep cfg h tables kv hlen
-      pure (h', next.push kv'))
-    (tokenEmbed, (Array.mkEmpty cache.kvCaches.size : Array (LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (len + 1))))
-  return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, { kvCaches := next })
-
-/-- Allocate an owned inference session. Full layers reserve `maxLen`; sliding
-layers reserve `min maxLen sliding_window`. No cache tensor is publicly exposed. -/
-def initCacheSession {batch : Nat} (cfg : Config) (_m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (maxLen : Nat) (device : Device) : IO (LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen 0) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
-  let ⟨hMax⟩ ← if h : 0 < maxLen then pure (PLift.up h) else
-    throw <| IO.userError "Laguna cache capacity must be positive"
-  have hWindow := cfg.slidingWindowPos
-  if cfg.num_hidden_layers == 0 then
-    throw <| IO.userError "Laguna cache session requires at least one layer"
-  let mut caches : Array (Σ cap, LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (min 0 cap)) := #[]
-  for i in [:cfg.num_hidden_layers] do
-    let capacity := if cfg.isFullAttentionLayer i then maxLen else min maxLen cfg.sliding_window
-    -- Pure zero/clone calls can be commoned by Lean. Allocate both mutable
-    -- buffers through IO, even when they have identical shape and contents.
-    have hCapacity : 0 < capacity := by
-      simp only [capacity]; split <;> omega
-    let template := KVCache.init capacity
-      (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim) device dtype hCapacity
-    let k ← Data.cloneInferenceIO template.kStore
-    let v ← Data.cloneInferenceIO template.vStore
-    caches := caches.push ⟨capacity, { kStore := k, vStore := v, cap_pos := hCapacity }⟩
-  return { kvCaches := caches }
-
-/-- Execute one inference transition: a prefill of a fresh session or a single-token step. -/
-private def forwardSession {batch seq maxLen pos : Nat} (cfg : Config) (m : LagunaModel (device := device) (dtype := dtype) cfg)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
-    (prefill : Bool) (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen pos)
-    (hDecode : prefill = false → seq = 1)
-    -- Ring writes cannot overflow; this keeps full layers from wrapping.
-    (_hfit : 0 < seq ∧ pos + seq ≤ maxLen)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } × LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen (pos + seq)) := do
-  if x.runtimeShape != #[batch, seq, cfg.hidden_size] then
-    throw <| IO.userError "Laguna cache input shape mismatch"
-  let ⟨hcover⟩ ← if h : pos + seq ≤ tableLen then pure (PLift.up h) else
-    throw <| IO.userError "Laguna cache rotary tables do not cover the requested positions"
-  for tableDevice in #[tables.fullCos.device, tables.fullSin.device, tables.slidingCos.device,
-      tables.slidingSin.device] do
-    if tableDevice != x.device then
-      throw <| IO.userError "Laguna cache rotary table device mismatch"
-  if session.kvCaches.size != cfg.num_hidden_layers then
-    throw <| IO.userError "Laguna cache layer count mismatch"
-  let m := TensorStruct.detach m
-  let tables := tables.detach
-  -- Each layer's cache leaves the list before its write, so a unique session's buffers stay unique.
-  let (h, _, caches) ← m.layers.foldlM (fun (h, rest, caches) _ layer => do
-      let ⟨n, cached⟩ :: rest := rest | throw <| IO.userError "missing Laguna cache"
-      let (next, kv) ← layer.forwardOwned cfg h tables pos prefill hDecode cached hcover
-      pure (next, rest, caches.push ⟨n, kv⟩))
-    (x.detach, session.kvCaches.toList,
-      (Array.mkEmpty session.kvCaches.size : Array (Σ cap, LagunaAttention.KVCache (device := device) (dtype := dtype) cfg batch cap (min (pos + seq) cap))))
-  return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, { kvCaches := caches })
+    (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap len)
+    (fits : len + n ≤ cap)
+    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
+      LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + n)) := do
+  let step (i : Nat) (layer : LagunaLayer (device := device) cfg dtype i)
+      (kv : LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i)) :
+      StateT (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] }) IO
+        (LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer i)) := do
+    let (h, kv) ← layer.forwardCached cfg (← get) tables kv fits
+    set h
+    pure kv
+  let (caches, h) ← (m.layers.zipWithM step caches).run x
+  return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, caches)
 
 end LagunaModel
 
@@ -815,63 +570,47 @@ def forward {batch seq : Nat}
   let hidden ← m.model.forward cfg inputIds
   pure (Tensor.linear3d hidden m.lmHead)
 
-/-- Single-pass prompt prefill; returns last-position logits + updated cache. -/
+/-- The logits at the last of a block's `n` positions. -/
+private def lastLogits {batch n : Nat}
+    (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
+    (hidden : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] }) (hn : 0 < n)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } :=
+  let last : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } := Tensor.slice hidden 1 (n - 1) 1
+  Tensor.reshape (Tensor.linear3d last m.lmHead) #[batch, cfg.vocab_size]
+
+/-- The prompt as one block into fresh caches; the logits after its last position. -/
 def prefill {batch seq cap : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     (tables : LagunaRotaryTables (device := device) cfg cap)
     (inputsEmbeds : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    (cache : LagunaCache (device := device) (dtype := dtype) cfg batch cap 0)
-    (hfit : seq ≤ cap) (hseq : 0 < seq)
+    (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap 0)
+    (fits : seq ≤ cap) (hseq : 0 < seq)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap seq) := do
-  let (hidden, cache') ← LagunaModel.forwardWithCache cfg m.model inputsEmbeds tables cache hfit
-  let lastHidden : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } :=
-    Tensor.slice hidden 1 (seq - 1) 1
-  let logits3 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] } := Tensor.linear3d lastHidden m.lmHead
-  pure (Tensor.reshape logits3 #[batch, cfg.vocab_size], cache')
+  let (hidden, caches) ← m.model.forwardCached cfg inputsEmbeds tables caches (by omega)
+  return (lastLogits m hidden hseq, Nat.zero_add seq ▸ caches)
 
-/-- Single decode step from one token embedding, at the cache's fill position. -/
+/-- The logits after one more token, whose keys and values extend `caches`. -/
 def decodeStep {batch cap len : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     (tables : LagunaRotaryTables (device := device) cfg cap)
     (tokenEmbed : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
-    (cache : LagunaCache (device := device) (dtype := dtype) cfg batch cap len) (hlen : len < cap)
+    (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap len) (fits : len < cap)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + 1)) := do
-  let (hidden, cache') ← m.model.forwardStep cfg tokenEmbed tables cache hlen
-  let logits3 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] } := Tensor.linear3d hidden m.lmHead
-  pure (Tensor.reshape logits3 #[batch, cfg.vocab_size], cache')
+  let (hidden, caches) ← m.model.forwardCached cfg tokenEmbed tables caches fits
+  return (Tensor.reshape (Tensor.linear3d hidden m.lmHead) #[batch, cfg.vocab_size], caches)
 
-private def capacityError : IO.Error :=
-  IO.userError "Laguna cache transition exceeds capacity or has an empty input"
-
-/-- Inference-only prefill into a fresh cache session. -/
-def prefillSession {batch seq maxLen : Nat} (cfg : Config) (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen) (inputsEmbeds : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen 0) : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen seq) := do
-  let ⟨hfit⟩ ← if h : 0 < seq ∧ 0 + seq ≤ maxLen then pure (PLift.up h) else throw capacityError
-  let (hidden, session) ← m.model.forwardSession cfg inputsEmbeds tables true session (by simp) hfit
-  let lastHidden : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } := Tensor.slice hidden 1 (seq - 1) 1
-  return (Tensor.reshape (Tensor.linear3d lastHidden m.lmHead.detach) #[batch, cfg.vocab_size], Nat.zero_add seq ▸ session)
-
-/-- Append one token at the session's next position. -/
-def decodeSession {batch maxLen pos : Nat} (cfg : Config) (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen) (tokenEmbed : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
-    (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen pos) (hpos : pos < maxLen)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen (pos + 1)) := do
-  let (hidden, session) ← m.model.forwardSession cfg tokenEmbed tables false session (fun _ => rfl) ⟨by decide, hpos⟩
-  return (Tensor.reshape (Tensor.linear3d hidden m.lmHead.detach) #[batch, cfg.vocab_size], session)
-
-private partial def decodeLoopCached {batch : Nat}
+private def decodeLoopCached {batch : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
+    {maxLen : Nat} (tables : LagunaRotaryTables (device := device) cfg maxLen)
     (strategy : SamplingStrategy)
     (eosTokenIds : Array (Fin cfg.vocab_size))
     (finished : Tensor { device := device, shape := #[batch], dtype := .Bool })
     (remaining : Nat)
-    {maxLen curSeq : Nat}
-    (cache : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen curSeq)
+    {curSeq : Nat}
+    (caches : LagunaCache (device := device) (dtype := dtype) cfg batch maxLen curSeq)
     (lastLogits : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] })
     (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
     (generatedSoFar : Nat)
@@ -910,12 +649,12 @@ private partial def decodeLoopCached {batch : Nat}
     have hMore : 1 < remaining := by
       have h1 : remaining ≠ 1 := fun h => hStop (by simp [h])
       omega
-    let nextEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] } := m.embedTokens nextCol
-    let (nextLogits, cache) ← decodeSession cfg m tables nextEmb cache (by omega)
-    decodeLoopCached cfg m tables strategy eosTokenIds finished' (remaining - 1) cache
+    let (nextLogits, caches) ← decodeStep cfg m tables (m.embedTokens nextCol) caches (by omega)
+    decodeLoopCached cfg m tables strategy eosTokenIds finished' (remaining - 1) caches
       nextLogits onStep (generatedSoFar + 1) appended (by omega)
+termination_by remaining
 
-/-- Exact generation entry point using KV-caching. -/
+/-- Prefill the prompt `inputIds` and decode up to `maxNewTokens` tokens. -/
 private def generateCore {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
@@ -925,62 +664,52 @@ private def generateCore {batch seq : Nat}
     (eosTokenIds : Array UInt32)
     (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
   let m := TensorStruct.detach m
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
-  if seq == 0 then
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
   if maxNewTokens == 0 then
     return ⟨seq, inputIds⟩
-  let inputsEmbeds := m.embedTokens inputIds
   if maxNewTokens > (0xffffffffffffffff : Nat) - seq then
     throw <| IO.userError "Laguna generation length overflow"
   let maxLen := seq + maxNewTokens
-  let tables ← precomputeRotaryTables cfg maxLen inputsEmbeds.device
-  let cache ← LagunaModel.initCacheSession cfg m.model maxLen inputsEmbeds.device
-  let (logits, cache) ← prefillSession cfg m tables inputsEmbeds cache
+  let tables ← precomputeRotaryTables cfg maxLen device
+  let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
+  let (logits, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached cfg m tables strategy eosTokenIds finished0 maxNewTokens
-    cache logits onStep 0 inputIds (Nat.le_refl _)
+    caches logits onStep 0 inputIds (Nat.le_refl _)
 
-private partial def forcedLoopSession {batch maxLen steps : Nat}
-    (cfg : Config)
-    (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
-    {tableLen : Nat} (tables : LagunaRotaryTables (device := device) cfg tableLen)
-    (forced : Indices #[batch, steps] cfg.vocab_size device)
-    (fed : Nat)
-    {pos : Nat}
-    (session : LagunaCacheSession (device := device) (dtype := dtype) cfg batch maxLen pos)
-    (lastLogits : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] })
-    (acc : Array (Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] }))
-    (hfit : pos + steps ≤ maxLen + fed)
-    : IO (Array (Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] })) := do
-  let acc := acc.push (lastLogits.reshape #[batch, 1, cfg.vocab_size])
-  if h : fed + 1 < steps then
-    let tok : Indices #[batch, 1] cfg.vocab_size device := forced.slice 1 fed 1
-    let (logits, session') ← decodeSession cfg m tables (m.embedTokens tok) session (by omega)
-    forcedLoopSession cfg m tables forced (fed + 1) session' logits acc (by omega)
-  else
-    pure acc
-
-/-- Logits after `inputIds` and after each token of `forced` but the last, the
-prompt prefilled in one pass and the tokens fed one at a time through the cache
-session. Position `i` of the result scores the choice of `forced[:, i]`. -/
+/-- Logits after `inputIds` and after each token of `forced` but the last: the
+prompt is one block and those tokens another. Position `i` of the result scores
+the choice of `forced[:, i]`. -/
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (forced : Indices #[batch, steps] cfg.vocab_size device)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, cfg.vocab_size] }) := do
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
   let m := TensorStruct.detach m
-  if seq == 0 || steps == 0 then
-    throw <| IO.userError "forcedLogits requires a non-empty prompt and at least one forced token"
-  let inputsEmbeds := m.embedTokens inputIds
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogits requires at least one forced token"
   let maxLen := seq + steps
-  let tables ← precomputeRotaryTables cfg maxLen inputsEmbeds.device
-  let session ← LagunaModel.initCacheSession cfg m.model maxLen inputsEmbeds.device
-  let (logits, session) ← prefillSession cfg m tables inputsEmbeds session
-  let steps' ← forcedLoopSession cfg m tables forced 0 session logits #[] (by omega)
-  IO.ofExcept <| Tensor.catMany? (steps'.map Tensor.packShape) 1 #[batch, steps, cfg.vocab_size]
+  let tables ← precomputeRotaryTables cfg maxLen device
+  let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
+  let (logits, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq
+  let first : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] } := logits.reshape #[batch, 1, cfg.vocab_size]
+  if h1 : steps = 1 then
+    return first.reshape #[batch, steps, cfg.vocab_size] (by simp [h1])
+  let fed : Indices #[batch, steps - 1] cfg.vocab_size device := forced.slice 1 0 (steps - 1)
+  let (hidden, _) ← m.model.forwardCached cfg (m.embedTokens fed) tables caches (by omega)
+  let rest := Tensor.linear3d hidden m.lmHead
+  have hcount : 1 + (steps - 1) = steps := by omega
+  return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
 
 /-- Greedy/sampled generation from token ids. Terminates when every row is
     finished (`eosTokenIds`, default `cfg.eos_token_ids`) or the

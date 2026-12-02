@@ -79,36 +79,39 @@ temperature.
 
 ### KV caches
 
-The shared incremental cache is `GroupedQueryAttention.KVCache` (`Tyr/Lib/Attention.lean`):
+The shared incremental cache is `Tyr.KVCache` (`Tyr/Lib/KVCache.lean`):
 
 ```lean
-variable {device : Device}
-
-structure KVCache (batch num_kv_heads head_dim cap len : Nat) (dtype : DType := .Float32) where
-  kStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
-  vStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
+structure KVCache (batch heads headDim cap len : Nat) (dtype : DType := .Float32) where
+  kStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
+  vStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   cap_pos : 0 < cap
-  len_le : len ≤ cap
 ```
 
-Buffers are preallocated at capacity `cap` (`initKVCache maxLen device dtype`,
-or `KVCache.allocIO` with its own storage); the filled length `len` is in the
-type, so `appendIO` of `t` positions requires `len + t ≤ cap`. See
-[audio.md](../audio.md) for the cache operations.
+`len` positions have been written; buffers hold `cap` slots. `KVCache.allocIO`
+gives each cache its own storage (`init` is pure, and Lean may share the zeros
+of equal pure values). A block of `n` positions extends a cache in one call:
 
-Two families extend it: Qwen3.5's `HybridCache` (`Qwen35/Model.lean`) adds per-layer depthwise-conv states `[batch, convDim, kernel]` and recurrent states `[batch, vHeads, kDim, vDim]` for the gated-delta linear-attention layers; Gemma 4's `Gemma4Cache` (`Gemma4/Model.lean`) is one KV cache per layer. `GroupedQueryAttention.forwardStep` attends over the cache with libtorch scaled-dot-product attention.
+- `attend` (full attention, requires `len + n ≤ cap`): query `i` sees the
+  positions up to `len + i`; the block is written at `[len, len + n)`.
+- `attendWindow` (sliding attention): the cache is a ring of `cap` slots, slot
+  `p % cap` holding position `p`, and query `q` sees `(q - cap, q]`. Slot order
+  after the ring wraps does not matter, since keys carry their RoPE.
+- `attendWith`/`attendWindowWith` return the attention as a function of the
+  queries, for layers that reuse another layer's keys and values (Gemma 4).
+- `attendMaskedWith`/`attendWindowMaskedWith`: a first block with an explicit mask.
 
-Laguna generation uses `LagunaCacheSession`, an inference-only cache with private
-storage and serialized IO updates. Full-attention layers reserve `maxLen`
-positions; sliding layers reserve `min maxLen sliding_window` positions in a
-ring. Prefill keeps the newest window, and decode writes one K/V position in
-place. Every layer tracks the absolute sequence position separately from its
-physical ring slot. `LagunaModel.initCacheSession`,
-`LagunaForCausalLM.prefillSession`, and `decodeSession` expose this path;
-`LagunaCacheSession.fork` clones storage for independent continuations.
-Aliasing a session shares its state. Invalid positions and table coverage are
-rejected before mutation; a failure during a transition invalidates the session.
-The existing functional Laguna cache methods preserve earlier tensor snapshots.
+A write reuses the buffers in place when the cache value is the only reference;
+otherwise it copies, and an earlier value keeps its contents.
+
+Model caches are `IndexedList`s over layers, the entry type chosen by the
+layer's kind: Laguna's `LagunaCache` (`Laguna/Model.lean`, sliding layers a ring
+of `min cap sliding_window` slots) and Gemma 4's `Gemma4Cache`
+(`Gemma4/Model.lean`, sliding rings of `sliding_window` slots, one entry per
+layer that computes its own keys and values). Qwen3.5's `HybridCache`
+(`Qwen35/Model.lean`) adds per-layer depthwise-conv states
+`[batch, convDim, kernel]` and recurrent states `[batch, vHeads, kDim, vDim]`
+for the gated-delta linear-attention layers.
 
 Full Laguna attention uses implicit causal GQA. The portable SDPA fallback
 processes bounded query chunks and avoids materialized K/V head repeats;
@@ -117,11 +120,6 @@ backends remain available without changing process-global backend preferences.
 The bounds concern inference temporaries: training autograd can retain
 intermediates across all chunks. Rectangular cache decode uses non-causal SDPA,
 since every retained key is attendable after its absolute-position RoPE.
-
-`TYR_LAGUNA_CACHE_BENCH=1 lake exe LagunaModelTest` runs an optional
-functional/session comparison at capacities 128 and 8192, reporting synchronized
-decode timings and cache tensor bytes. The normal model gate covers ring wrap,
-forks, functional snapshots, and FP32/BF16 parity.
 
 ### Qwen base layer (`Tyr.Qwen`)
 

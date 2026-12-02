@@ -162,6 +162,14 @@ def zipWith {γ : Nat → Type} (f : (i : Nat) → α i → β i → γ i) {star
   | .nil, .nil => .nil
   | .cons x xs, .cons y ys => .cons (f _ x y) (zipWith f xs ys)
 
+/-- `zipWith` with `f` run in order in `m`. -/
+def zipWithM {m : Type → Type} [Monad m] {γ : Nat → Type} (f : (i : Nat) → α i → β i → m (γ i))
+    {start count : Nat} : IndexedList α start count → IndexedList β start count → m (IndexedList γ start count)
+  | .nil, .nil => pure .nil
+  | .cons x xs, .cons y ys => do
+    let head ← f _ x y
+    pure (.cons head (← zipWithM f xs ys))
+
 /-- Fold in order; `f` receives each element's position. -/
 def foldlM {m : Type → Type} [Monad m] {γ : Type} (f : γ → (i : Nat) → α i → m γ) (init : γ)
     {start count : Nat} : IndexedList α start count → m γ
