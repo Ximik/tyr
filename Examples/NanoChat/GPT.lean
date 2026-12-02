@@ -160,7 +160,7 @@ the compute dtype `dtype`; matrices are cast to it where they are used. -/
 
 /-- The value-embedding gate of a layer: `nKvHead` outputs from 12 channels. -/
 abbrev VeGate (cfg : Config) (hasVe : Bool) :=
-  Select Unit (Tensor { shape := #[cfg.nKvHead, 12], dtype := .Float32, device := device }) hasVe
+  When (Tensor { shape := #[cfg.nKvHead, 12], dtype := .Float32, device := device }) hasVe
 
 structure Attention (cfg : Config) (hasVe : Bool) where
   c_q : Tensor { shape := #[cfg.modelDim, cfg.modelDim], dtype := .Float32, device := device }
@@ -168,27 +168,27 @@ structure Attention (cfg : Config) (hasVe : Bool) where
   c_v : Tensor { shape := #[cfg.kvDim, cfg.modelDim], dtype := .Float32, device := device }
   c_proj : Tensor { shape := #[cfg.modelDim, cfg.modelDim], dtype := .Float32, device := device }
   ve_gate : VeGate (device := device) cfg hasVe
-  deriving TensorStruct
+  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
 
 structure MLP (cfg : Config) where
   c_fc : Tensor { shape := #[4 * cfg.modelDim, cfg.modelDim], dtype := .Float32, device := device }
   c_proj : Tensor { shape := #[cfg.modelDim, 4 * cfg.modelDim], dtype := .Float32, device := device }
-  deriving TensorStruct
+  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
 
 /-- The matrices of layer `i`. -/
 structure Block (cfg : Config) (i : Nat) where
   attn : Attention (device := device) cfg (cfg.hasVe i)
   mlp : MLP (device := device) cfg
-  deriving TensorStruct
+  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
 
 /-- The value embedding of layer `i`, on the layers `Config.hasVe` selects. -/
 abbrev ValueEmbed (cfg : Config) (dtype : DType) (i : Nat) :=
-  Select Unit (Tensor { shape := #[cfg.paddedVocab, cfg.kvDim], dtype, device := device }) (cfg.hasVe i)
+  When (Tensor { shape := #[cfg.paddedVocab, cfg.kvDim], dtype, device := device }) (cfg.hasVe i)
 
 structure Layer (cfg : Config) (dtype : DType) (i : Nat) where
   block : Block (device := device) cfg i
   value_embed : ValueEmbed (device := device) cfg dtype i
-  deriving TensorStruct
+  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
 
 structure GPT (cfg : Config) (dtype : DType) where
   wte : Tensor { shape := #[cfg.paddedVocab, cfg.modelDim], dtype, device := device }
@@ -199,7 +199,7 @@ structure GPT (cfg : Config) (dtype : DType) where
   smear_gate : Tensor { shape := #[1, 24], dtype := .Float32, device := device }
   smear_lambda : Tensor { shape := #[1], dtype := .Float32, device := device }
   backout_lambda : Tensor { shape := #[1], dtype := .Float32, device := device }
-  deriving TensorStruct
+  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
 
 /-! ## Initialization (`GPT.init_weights`) -/
 
@@ -225,7 +225,7 @@ private def initBound (cfg : Config) : Float :=
 
 def Block.init (cfg : Config) (i : Nat) (device : Device) : IO (Block (device := device) cfg i) := do
   let s := initBound cfg
-  let ve_gate ← Select.build (cfg.hasVe i) (pure ()) (uniform #[cfg.nKvHead, 12] 0.0 0.02 device)
+  let ve_gate ← When.build (cfg.hasVe i) (uniform #[cfg.nKvHead, 12] 0.0 0.02 device)
   pure {
     attn := {
       c_q := ← uniform _ (-s) s device
@@ -245,7 +245,7 @@ def GPT.init (cfg : Config) (dtype : DType) (device : Device) : IO (GPT (device 
   let s := initBound cfg
   let layers ← IndexedList.ofFnM (fun i => do
       let block ← Block.init cfg i device
-      let value_embed ← Select.build (cfg.hasVe i) (pure ())
+      let value_embed ← When.build (cfg.hasVe i)
         (do castParam (← uniform #[cfg.paddedVocab, cfg.kvDim] (-s) s device) dtype)
       pure { block, value_embed }) 0 cfg.nLayer
   let fractions := layerFractions cfg.nLayer
@@ -344,7 +344,7 @@ queries and keys scaled by 1.2. -/
 def Attention.qkv {batch seq : Nat} {cfg : Config} {hasVe : Bool} {dtype : DType} [Compute dtype]
     (attn : Attention (device := device) cfg hasVe)
     (x : Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩)
-    (ve : Select Unit (Tensor ⟨#[batch, seq, cfg.kvDim], dtype, device⟩) hasVe)
+    (ve : When (Tensor ⟨#[batch, seq, cfg.kvDim], dtype, device⟩) hasVe)
     (rot : Rotary (device := device) cfg dtype seq) :
     Tensor ⟨#[batch, cfg.nHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩ ×
     Tensor ⟨#[batch, cfg.nKvHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩ ×
@@ -357,8 +357,8 @@ def Attention.qkv {batch seq : Nat} {cfg : Config} {hasVe : Bool} {dtype : DType
   let v := (linear x attn.c_v).reshape #[batch, seq, cfg.nKvHead, 2 * cfg.halfHeadDim]
     (by simp [Config.kvDim, Nat.mul_assoc])
   let v := match hasVe, attn.ve_gate, ve with
-    | _, .ofFalse _, .ofFalse _ => v
-    | _, .ofTrue gate, .ofTrue ve =>
+    | _, .none, .none => v
+    | _, .some gate, .some ve =>
       let ve := ve.reshape #[batch, seq, cfg.nKvHead, 2 * cfg.halfHeadDim]
         (by simp [Config.kvDim, Nat.mul_assoc])
       let g := Tensor.mulScalar (Tensor.sigmoid (linear (Tensor.slice x 2 0 12) gate)) 3.0
@@ -393,7 +393,7 @@ def MLP.forward {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
 def Block.forward {m : Type → Type} [Monad m] {α : Type} {batch seq : Nat} {cfg : Config} {i : Nat}
     {dtype : DType} [Compute dtype] (block : Block (device := device) cfg i)
     (x : Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩)
-    (ve : Select Unit (Tensor ⟨#[batch, seq, cfg.kvDim], dtype, device⟩) (cfg.hasVe i))
+    (ve : When (Tensor ⟨#[batch, seq, cfg.kvDim], dtype, device⟩) (cfg.hasVe i))
     (rot : Rotary (device := device) cfg dtype seq) (mix : Mix (device := device) m α cfg dtype batch seq) :
     m (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩ × α) := do
   let (q, k, v) := block.attn.qkv (norm x) ve rot
@@ -425,13 +425,6 @@ private def layerScalar {n : Nat} (t : Tensor ⟨#[n], .Float32, device⟩) (i :
     Tensor ⟨#[1], .Float32, device⟩ :=
   Tensor.slice t 0 i 1 (by simp) (by simp; omega)
 
-private def lookupValueEmbed {batch seq vocab kvDim : Nat} {dtype : DType} {b : Bool}
-    (idx : Indices #[batch, seq] vocab device)
-    : Select Unit (Tensor ⟨#[vocab, kvDim], dtype, device⟩) b →
-      Select Unit (Tensor ⟨#[batch, seq, kvDim], dtype, device⟩) b
-  | .ofFalse () => .ofFalse ()
-  | .ofTrue table => .ofTrue (Tensor.embedding idx table)
-
 /-- The normed token embeddings. -/
 def GPT.embed {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (idx : Indices #[batch, seq] cfg.paddedVocab device) :
@@ -446,7 +439,7 @@ private def layerForward {mo : Type → Type} [Monad mo] {α : Type} {batch seq 
     (rot : Rotary (device := device) cfg dtype seq) (mix : Mix (device := device) mo α cfg dtype batch seq) :
     mo (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩ × α) :=
   let x := scale (layerScalar m.resid_lambdas i hi) x + scale (layerScalar m.x0_lambdas i hi) x0
-  layer.block.forward x (lookupValueEmbed idx layer.value_embed) rot mix
+  layer.block.forward x (layer.value_embed.map (Tensor.embedding idx)) rot mix
 
 /-- Backout, norm, `lm_head`, the vocabulary slice and the softcap of 15, in Float32. -/
 private def head {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
@@ -585,61 +578,29 @@ its field's dtype. -/
 
 open Tyr.SafeTensors (Source)
 
-private def loadAs (src : Source) (name : String) (shape : Shape) (dtype : DType) (device : Device) :
-    IO (Tensor ⟨shape, dtype, device⟩) := do
-  Tensor.parameter (Tensor.castDType (← src.load name shape device).2 dtype)
-
-def Block.load (src : Source) (cfg : Config) (i : Nat) (device : Device) :
-    IO (Block (device := device) cfg i) := do
-  let p := s!"transformer.h.{i}"
-  pure {
-    attn := {
-      c_q := ← loadAs src s!"{p}.attn.c_q.weight" _ .Float32 device
-      c_k := ← loadAs src s!"{p}.attn.c_k.weight" _ .Float32 device
-      c_v := ← loadAs src s!"{p}.attn.c_v.weight" _ .Float32 device
-      c_proj := ← loadAs src s!"{p}.attn.c_proj.weight" _ .Float32 device
-      ve_gate := ← Select.build (cfg.hasVe i) (pure ())
-        (loadAs src s!"{p}.attn.ve_gate.weight" _ .Float32 device) }
-    mlp := {
-      c_fc := ← loadAs src s!"{p}.mlp.c_fc.weight" _ .Float32 device
-      c_proj := ← loadAs src s!"{p}.mlp.c_proj.weight" _ .Float32 device } }
+/-- The `state_dict` name of the tensor at `path`: `layers[i].block` is
+`transformer.h.i`, `layers[i].value_embed` is `value_embeds.i`, `wte` lies
+under `transformer`, and a module's tensor is its `weight`; the remaining
+parameters keep their field names. -/
+def stateDictName (path : TensorLeafPath) : String :=
+  let dotted (segments : List TensorLeafSegment) : String :=
+    ".".intercalate (segments.map fun | .field name => name | .index i => toString i)
+  match path.segments.toList with
+  | [.field "layers", .index i, .field "value_embed"] => s!"value_embeds.{i}.weight"
+  | .field "layers" :: .index i :: .field "block" :: rest => s!"transformer.h.{i}.{dotted rest}.weight"
+  | [.field "wte"] => "transformer.wte.weight"
+  | [.field "lm_head"] => "lm_head.weight"
+  | [.field "smear_gate"] => "smear_gate.weight"
+  | segments => dotted segments
 
 def GPT.load (src : Source) (cfg : Config) (dtype : DType) (device : Device) :
-    IO (GPT (device := device) cfg dtype) := do
-  let layers ← IndexedList.ofFnM (fun i => do
-      let block ← Block.load src cfg i device
-      let value_embed ← Select.build (cfg.hasVe i) (pure ())
-        (loadAs src s!"value_embeds.{i}.weight" _ dtype device)
-      pure { block, value_embed }) 0 cfg.nLayer
-  pure {
-    wte := ← loadAs src "transformer.wte.weight" _ dtype device
-    layers
-    lm_head := ← loadAs src "lm_head.weight" _ .Float32 device
-    resid_lambdas := ← loadAs src "resid_lambdas" _ .Float32 device
-    x0_lambdas := ← loadAs src "x0_lambdas" _ .Float32 device
-    smear_gate := ← loadAs src "smear_gate.weight" _ .Float32 device
-    smear_lambda := ← loadAs src "smear_lambda" _ .Float32 device
-    backout_lambda := ← loadAs src "backout_lambda" _ .Float32 device }
+    IO (GPT (device := device) cfg dtype) :=
+  TensorStructBuild.build fun {σ} _ path => do
+    Tensor.parameter (Tensor.castDType (← src.load (stateDictName path) σ.shape σ.device).2 σ.dtype)
 
-private def selectTensors {α : Type} {b : Bool} (f : α → Array (String × RawTensor)) :
-    Select Unit α b → Array (String × RawTensor)
-  | .ofFalse () => #[]
-  | .ofTrue x => f x
-
-/-- Every tensor under its upstream `state_dict` name, in `state_dict` order. -/
+/-- Every tensor under its upstream `state_dict` name. -/
 def GPT.namedTensors {cfg : Config} {dtype : DType} (m : GPT (device := device) cfg dtype) :
     Array (String × RawTensor) :=
-  let blocks := m.layers.foldl (init := #[]) fun acc i l =>
-    let p := s!"transformer.h.{i}"
-    acc ++ #[(s!"{p}.attn.c_q.weight", l.block.attn.c_q.raw), (s!"{p}.attn.c_k.weight", l.block.attn.c_k.raw),
-      (s!"{p}.attn.c_v.weight", l.block.attn.c_v.raw), (s!"{p}.attn.c_proj.weight", l.block.attn.c_proj.raw)]
-      ++ selectTensors (fun g => #[(s!"{p}.attn.ve_gate.weight", g.raw)]) l.block.attn.ve_gate
-      ++ #[(s!"{p}.mlp.c_fc.weight", l.block.mlp.c_fc.raw), (s!"{p}.mlp.c_proj.weight", l.block.mlp.c_proj.raw)]
-  let valueEmbeds := m.layers.foldl (init := #[]) fun acc i l =>
-    acc ++ selectTensors (fun t => #[(s!"value_embeds.{i}.weight", t.raw)]) l.value_embed
-  #[("resid_lambdas", m.resid_lambdas.raw), ("x0_lambdas", m.x0_lambdas.raw),
-    ("smear_lambda", m.smear_lambda.raw), ("backout_lambda", m.backout_lambda.raw),
-    ("transformer.wte.weight", m.wte.raw)] ++ blocks
-    ++ #[("lm_head.weight", m.lm_head.raw), ("smear_gate.weight", m.smear_gate.raw)] ++ valueEmbeds
+  (TensorStructFlatten.flatten m).map fun leaf => (stateDictName leaf.path, leaf.payload.2.raw)
 
 end Examples.NanoChat.GPT
