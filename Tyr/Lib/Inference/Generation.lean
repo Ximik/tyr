@@ -51,6 +51,26 @@ def sampleFromLogits {batch vocab : Nat}
     let probs := Tensor.softmax filtered
     pure ((← Tensor.multinomial probs 1 false).reshape #[batch])
 
+/-- One token per row: the argmax at temperature 0; otherwise, with `topK`, the `topK` largest logits divided by
+the temperature, softmax, one draw among them, mapped back to the vocabulary;
+without, softmax of all logits divided by the temperature and one draw. -/
+def sampleNextToken {batch vocab : Nat}
+    (logits : Tensor { device := device, shape := #[batch, vocab], dtype := .Float32 })
+    (temperature : Float) (topK : TopK) (hVocab : 0 < vocab) : IO (Indices #[batch, 1] vocab device) := do
+  if temperature < 0.0 then
+    throw <| IO.userError s!"temperature must be non-negative, got {temperature}"
+  if temperature == 0.0 then
+    return (Tensor.argmax logits 1 (by simp) (by simpa using hVocab)).reshape #[batch, 1]
+  match topK with
+  | some k =>
+    let k := min k.val vocab
+    let (values, ids) := Tensor.topKLast2d logits k (Nat.min_le_right _ _)
+    let probs := Tensor.softmax (Tensor.divScalar values temperature)
+    let choice ← Tensor.multinomial probs 1
+    pure (ids.gather 1 choice)
+  | none =>
+    Tensor.multinomial (Tensor.softmax (Tensor.divScalar logits temperature)) 1
+
 /-! ## EOS / Finish Helpers -/
 
 /-- The token ids as indices below `vocab`; fails on an id outside the vocabulary. -/
