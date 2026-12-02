@@ -109,4 +109,47 @@ windowed attention of the whole sequence. -/
   let (out, _) := cache.attendWindow (by decide) q4 k4 v4
   check 8 1 out
 
+/-- The last row of a batch padded on the left by 2 attends as the same row
+alone, through a full cache and through a ring of 3 slots, over a first block,
+a block after it and single positions. -/
+@[test] def testPaddedRowAttendsAsAlone : IO Unit := do
+  let q ← series #[2, 2, 7, 4] 0.1
+  let k ← series #[2, 1, 7, 4] 1.3
+  let v ← series #[2, 1, 7, 4] 2.9
+  let pad : KVCache.Padding 2 := #v[0, 2]
+  let alone {h : Nat} (t : Tensor { shape := #[2, h, 7, 4], dtype := .Float32, device := .CPU }) :
+      Tensor { shape := #[1, h, 5, 4], dtype := .Float32, device := .CPU } :=
+    (t.slice 0 1 1).slice 2 2 5
+  let fullAlone := Tensor.attentionGQA (alone q) (alone k) (alone v) true true (_heads := .ofDvd (by decide))
+  let windowAlone := Tensor.attentionWindow (alone q) (alone k) (alone v) true true 3 (_heads := .ofDvd (by decide))
+  let block (start n : Nat) (h : start + n ≤ 7 := by decide) :
+      Tensor { shape := #[2, 2, n, 4], dtype := .Float32, device := .CPU } ×
+      Tensor { shape := #[2, 1, n, 4], dtype := .Float32, device := .CPU } ×
+      Tensor { shape := #[2, 1, n, 4], dtype := .Float32, device := .CPU } :=
+    (q.slice 2 start n, k.slice 2 start n, v.slice 2 start n)
+  -- Row 1 of `out`, a block at `[start, start + n)`, from position `start + skip`
+  -- on, against the row alone at those positions less 2.
+  let check (expected : Tensor { shape := #[1, 2, 5, 4], dtype := .Float32, device := .CPU })
+      (start n skip : Nat) (out : Tensor { shape := #[2, 2, n, 4], dtype := .Float32, device := .CPU })
+      (h : skip ≤ n ∧ 2 ≤ start + skip ∧ start + n ≤ 7 := by decide) (what : String) : IO Unit :=
+    assertClose (((out.slice 0 1 1).slice 2 skip (n - skip)) : Tensor { shape := #[1, 2, n - skip, 4], dtype := .Float32, device := .CPU })
+      (expected.slice 2 (start + skip - 2) (n - skip) (by simp) (by simp; omega)) what
+  let full ← KVCache.allocIO 2 1 4 7 .CPU .Float32 (by decide)
+  let ring ← KVCache.allocIO 2 1 4 3 .CPU .Float32 (by decide)
+  let (q0, k0, v0) := block 0 4
+  let (out, full) := full.attend (by decide) q0 k0 v0 (by decide) pad
+  check fullAlone 0 4 2 out (what := "full, first block")
+  let (wout, ring) := ring.attendWindow (by decide) q0 k0 v0 pad
+  check windowAlone 0 4 2 wout (what := "ring, first block")
+  let (q1, k1, v1) := block 4 2
+  let (out, full) := full.attend (by decide) q1 k1 v1 (by decide) pad
+  check fullAlone 4 2 0 out (what := "full, second block")
+  let (wout, ring) := ring.attendWindow (by decide) q1 k1 v1 pad
+  check windowAlone 4 2 0 wout (what := "ring, second block")
+  let (q2, k2, v2) := block 6 1
+  let (out, _) := full.attend (by decide) q2 k2 v2 (by decide) pad
+  check fullAlone 6 1 0 out (what := "full, single position")
+  let (wout, _) := ring.attendWindow (by decide) q2 k2 v2 pad
+  check windowAlone 6 1 0 wout (what := "ring, single position")
+
 end Tests.InferenceCache

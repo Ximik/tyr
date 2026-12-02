@@ -169,7 +169,7 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat
     (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
       KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype :=
   let q := (project x attn.q_proj attn.q_bias).reshape #[batch, n, num_heads, 2 * half]
@@ -184,7 +184,7 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat
   let q := Tensor.applyRotary q cos sin
   let k := Tensor.applyRotary k cos sin
   let (out, cache) := cache.attend hkv (transposeForAttention q) (transposeForAttention k)
-    (transposeForAttention v) fits
+    (transposeForAttention v) fits pad
   let out := (transposeFromAttention out).reshape #[batch, n, num_heads * (2 * half)]
   (Tensor.linear3d out attn.o_proj, cache)
 

@@ -446,17 +446,17 @@ def forwardOwner {batch n cap len : Nat}
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (cache : KindCache (device := device) cfg batch cap len dtype full)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       KindCache (device := device) cfg batch cap (len + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
   match full, cache with
   | false, .ofFalse c =>
     let (q, k, v) := slidingQKV cfg m x slidingCos slidingSin
-    let (attend, c) := c.attendWindowWith cfg.slidingKVHeadsDivide k v
+    let (attend, c) := c.attendWindowWith cfg.slidingKVHeadsDivide k v pad
     (slidingOutput cfg m (attend q), .ofFalse c, .ofFalse attend)
   | true, .ofTrue c =>
     let (q, k, v) := fullQKV cfg m x fullCos fullSin
-    let (attend, c) := c.attendWith cfg.fullKVHeadsDivide k v fits
+    let (attend, c) := c.attendWith cfg.fullKVHeadsDivide k v fits pad
     (fullOutput cfg m (attend q), .ofTrue c, .ofTrue attend)
 
 /-- `forwardOwner` for a first block whose attention edges each kind's mask gives. -/
@@ -609,10 +609,11 @@ def forwardOwner {batch n cap len : Nat}
     (cache : KindCache (device := device) cfg batch cap len dtype full)
     (fits : len + n ≤ cap)
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, n, cfg.hidden_size_per_layer_input], dtype := dtype }))
+    (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       KindCache (device := device) cfg batch cap (len + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
   let (attn, cache, attend) := layer.self_attn.forwardOwner cfg full (layer.input_layernorm.forward3d x)
-    slidingCos slidingSin fullCos fullSin cache fits
+    slidingCos slidingSin fullCos fullSin cache fits pad
   (afterAttention cfg layer x attn perLayerInput, cache, attend)
 
 /-- `forwardOwner` for a first block whose attention edges each kind's mask gives. -/
@@ -794,6 +795,7 @@ def forwardCached {batch n cap len : Nat}
     (fits : len + n ≤ cap)
     (slidingCosAll slidingSinAll : Tensor { device := device, shape := #[cap, cfg.half_head_dim], dtype := .Float32 })
     (fullCosAll fullSinAll : Tensor { device := device, shape := #[cap, Config.fullHalfHeadDim cfg], dtype := .Float32 })
+    (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       Gemma4Cache (dtype := dtype) (device := device) cfg batch cap (len + n) :=
   let slidingCos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice slidingCosAll 0 len n
@@ -804,7 +806,7 @@ def forwardCached {batch n cap len : Nat}
     (fun i hi hidden cache =>
       Gemma4Layer.forwardOwner cfg (m.layers.get ⟨i, owner_lt cfg hi⟩) (cfg.isFull i) hidden
         slidingCos slidingSin fullCos fullSin cache fits
-        (extractPerLayerInput? cfg perLayerInputs ⟨i, owner_lt cfg hi⟩))
+        (extractPerLayerInput? cfg perLayerInputs ⟨i, owner_lt cfg hi⟩) pad)
     (fun i hi hidden attend =>
       Gemma4Layer.forwardShared cfg (m.layers.get ⟨i, hi⟩) (cfg.isFull i) hidden
         slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs ⟨i, hi⟩))
@@ -970,6 +972,7 @@ private def prefill {batch seq maxLen : Nat}
     (fits : seq ≤ maxLen) (hseq : 0 < seq)
     (slidingCosAll slidingSinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (fullCosAll fullSinAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
+    (pad : Option (KVCache.Padding batch))
     : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } ×
       Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen seq :=
   let (hidden, caches) :=
@@ -979,7 +982,7 @@ private def prefill {batch seq maxLen : Nat}
         slidingCosAll slidingSinAll fullCosAll fullSinAll slidingMask fullMask
     | none =>
       m.model.forwardCached cfg inputsEmbeds perLayerInputs caches (by omega)
-        slidingCosAll slidingSinAll fullCosAll fullSinAll
+        slidingCosAll slidingSinAll fullCosAll fullSinAll pad
   (lastLogits cfg m hidden hseq, Nat.zero_add seq ▸ caches)
 
 /-- The logits after one more token, whose keys and values extend `caches`. -/
@@ -990,11 +993,12 @@ private def decodeStep {batch maxLen len : Nat}
     (caches : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen len) (hlen : len < maxLen)
     (slidingCosAll slidingSinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (fullCosAll fullSinAll : Tensor { device := device, shape := #[maxLen, Config.fullHalfHeadDim cfg], dtype := .Float32 })
+    (pad : Option (KVCache.Padding batch))
     : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } ×
       Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen (len + 1) :=
   let embeds := m.model.embedTokens cfg inputIds
   let (hidden, caches) := m.model.forwardCached cfg embeds (m.model.computePerLayerInputs cfg inputIds embeds)
-    caches hlen slidingCosAll slidingSinAll fullCosAll fullSinAll
+    caches hlen slidingCosAll slidingSinAll fullCosAll fullSinAll pad
   (lastLogits cfg m hidden (by omega), caches)
 
 private def decodeLoopCached {batch maxLen : Nat}
@@ -1002,6 +1006,7 @@ private def decodeLoopCached {batch maxLen : Nat}
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (strategy : SamplingStrategy)
     (eosTokenIds : Array (Fin cfg.vocab_size))
+    (pad : Option (KVCache.Padding batch))
     (finished : Tensor { device := device, shape := #[batch], dtype := .Bool })
     (remaining : Nat)
     {curSeq : Nat}
@@ -1042,16 +1047,20 @@ private def decodeLoopCached {batch maxLen : Nat}
       false
     else
       !(Tensor.any (Tensor.logicalNot finished'))
-  if stop then
+  if hStop : stop || remaining = 1 then
     return ⟨curSeq + 1, appended⟩
   else
+    have hMore : 1 < remaining := by
+      have h1 : remaining ≠ 1 := fun h => hStop (by simp [h])
+      omega
     let (nextLogits, cache') :=
-      decodeStep cfg m nextCol cache (by omega) slidingCosAll slidingSinAll fullCosAll fullSinAll
+      decodeStep cfg m nextCol cache (by omega) slidingCosAll slidingSinAll fullCosAll fullSinAll pad
     decodeLoopCached
       cfg
       m
       strategy
       eosTokenIds
+      pad
       finished'
       (remaining - 1)
       cache'
@@ -1079,7 +1088,9 @@ private def generateCore {batch seq : Nat}
     (strategy : SamplingStrategy)
     (eosTokenIds : Array UInt32)
     (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size))
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
+  let pad := pad.map (·.map (·.val))
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
@@ -1091,9 +1102,9 @@ private def generateCore {batch seq : Nat}
   let (slidingCosAll, slidingSinAll, fullCosAll, fullSinAll) := precomputeDecodeRotary (maxLen := maxLen) cfg device
   let caches ← Gemma4Model.allocCacheIO cfg batch maxLen device (by omega)
   let (logits, caches) := prefill cfg m inputsEmbeds perLayerInputs masks caches (by omega) hSeq
-    slidingCosAll slidingSinAll fullCosAll fullSinAll
+    slidingCosAll slidingSinAll fullCosAll fullSinAll pad
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
-  decodeLoopCached (maxLen := maxLen) cfg m strategy eosTokenIds finished0 maxNewTokens caches logits
+  decodeLoopCached (maxLen := maxLen) cfg m strategy eosTokenIds pad finished0 maxNewTokens caches logits
     slidingCosAll slidingSinAll fullCosAll fullSinAll onStep 0 inputIds (Nat.le_refl _)
 
 /-- Logits after the prompt and after each token of `forced` but the last: the
@@ -1106,7 +1117,9 @@ private def forcedCore {batch seq steps : Nat}
     (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (masks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }))
     (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
+  let pad := pad.map (·.map (·.val))
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
@@ -1117,7 +1130,7 @@ private def forcedCore {batch seq steps : Nat}
   let (slidingCosAll, slidingSinAll, fullCosAll, fullSinAll) := precomputeDecodeRotary (maxLen := maxLen) cfg device
   let caches ← Gemma4Model.allocCacheIO cfg batch maxLen device (by omega)
   let (logits, caches) := prefill cfg m inputsEmbeds perLayerInputs masks caches (by omega) hSeq
-    slidingCosAll slidingSinAll fullCosAll fullSinAll
+    slidingCosAll slidingSinAll fullCosAll fullSinAll pad
   let first : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } :=
     logits.reshape #[batch, 1, cfg.vocab_size]
   if h1 : steps = 1 then
@@ -1125,7 +1138,7 @@ private def forcedCore {batch seq steps : Nat}
   let fed : Indices #[batch, steps - 1] cfg.vocab_size device := forced.slice 1 0 (steps - 1)
   let fedEmbeds := m.model.embedTokens cfg fed
   let (hidden, _) := m.model.forwardCached cfg fedEmbeds (m.model.computePerLayerInputs cfg fed fedEmbeds)
-    caches (by omega) slidingCosAll slidingSinAll fullCosAll fullSinAll
+    caches (by omega) slidingCosAll slidingSinAll fullCosAll fullSinAll pad
   let rest := capLogits cfg (Tensor.linear3d hidden m.lmHead)
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
@@ -1135,9 +1148,10 @@ def forcedLogits {batch seq steps : Nat}
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
   let inputsEmbeds := m.model.embedTokens cfg inputIds
-  forcedCore cfg m inputsEmbeds (m.model.computePerLayerInputs cfg inputIds inputsEmbeds) none forced
+  forcedCore cfg m inputsEmbeds (m.model.computePerLayerInputs cfg inputIds inputsEmbeds) none forced pad
 
 /-- `forcedLogits` from explicit input embeddings and per-layer inputs, the
 prompt prefilled with `prefillMasks` when given. -/
@@ -1151,6 +1165,8 @@ def forcedLogitsFromEmbedsWithPerLayerInputs {batch seq steps : Nat}
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
   forcedCore cfg m inputsEmbeds perLayerInputs prefillMasks forced
 
+/-- Generation from `inputIds`, whose row `b` starts at `pad[b]` when given
+(left padding). -/
 def generate {batch seq : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
@@ -1158,10 +1174,11 @@ def generate {batch seq : Nat}
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
   let inputsEmbeds := m.model.embedTokens cfg inputIds
   generateCore cfg m inputIds inputsEmbeds (m.model.computePerLayerInputs cfg inputIds inputsEmbeds) none
-    maxNewTokens strategy eosTokenIds none
+    maxNewTokens strategy eosTokenIds none pad
 
 def generateFromEmbeds {batch seq : Nat}
     (cfg : Config)

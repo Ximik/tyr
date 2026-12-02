@@ -570,6 +570,44 @@ private def runEarlierCacheCheck (device : Device) (bf16 : Bool := false) : IO U
     check ((← maxAbsDiff again first) == 0.0)
       s!"(d) [{lbl}] an earlier cache value keeps its positions after ring wrap (prompt {promptLen})"
 
+private def lagunaIds {cfg : Config} (vals : Array Nat) (batch seq : Nat) (device : Device) :
+    IO (Indices #[batch, seq] cfg.vocab_size device) := do
+  let ids ← IO.ofExcept (Indices.ofArray? vals cfg.vocab_size)
+  let ⟨h⟩ ← if h : vals.size = batch * seq then pure (PLift.up h) else
+    throw <| IO.userError s!"{vals.size} ids for a [{batch}, {seq}] batch"
+  pure ((ids.reshape #[batch, seq] (by simp [h])).to device)
+
+/-- Each row of a batch padded on the left gives what it gives alone: prompts
+of 12 and 7 tokens, longer than the sliding window of 8, with 4 forced tokens
+and a greedy continuation of 4. -/
+private def runPaddedBatchCheck (device : Device) : IO Unit := do
+  let cfg := denseTiny
+  let lbl := deviceLabel device
+  Tyr.manualSeed 4321
+  let model : LagunaForCausalLM (device := device) cfg .Float32 ← moveModel (← LagunaForCausalLM.init cfg) device false
+  let long : Array Nat := (Array.range 12).map (fun i => (i * 37 + 11) % 1000)
+  let short : Array Nat := (Array.range 7).map (fun i => (i * 53 + 7) % 1000)
+  let forced : Array Nat := #[17, 230, 5, 999]
+  let batchIds ← lagunaIds (cfg := cfg) (long ++ Array.replicate 5 0 ++ short) 2 12 device
+  let pad : Vector (Fin 12) 2 := #v[0, 5]
+  let batched ← model.forcedLogits cfg batchIds (← lagunaIds (forced ++ forced) 2 4 device) pad
+  let alone0 ← model.forcedLogits cfg (← lagunaIds long 1 12 device) (← lagunaIds forced 1 4 device)
+  let alone1 ← model.forcedLogits cfg (← lagunaIds short 1 7 device) (← lagunaIds forced 1 4 device)
+  let tol := if device == .CPU then 2e-4 else 1e-2
+  let d0 ← maxAbsDiff (Tensor.slice batched 0 0 1) alone0
+  let d1 ← maxAbsDiff (Tensor.slice batched 0 1 1) alone1
+  IO.println s!"  [{lbl}] padded batch forced logits: long row maxAbs={d0}, short row maxAbs={d1}"
+  check (d0 ≤ tol ∧ d1 ≤ tol) s!"(e) [{lbl}] each padded row's forced logits match the row alone"
+  let ⟨n, generated⟩ ← model.generate cfg batchIds 4 .greedy #[] pad
+  let ⟨n0, generated0⟩ ← model.generate cfg (← lagunaIds long 1 12 device) 4 .greedy #[]
+  let ⟨n1, generated1⟩ ← model.generate cfg (← lagunaIds short 1 7 device) 4 .greedy #[]
+  let flat {b k : Nat} (ids : Indices #[b, k] cfg.vocab_size device) : IO (Array UInt64) :=
+    Tensor.toUInt64Array (ids.toTensor.reshape #[b * k])
+  let rows ← flat generated
+  check (rows.extract 12 n == (← flat generated0).extract 12 n0 &&
+      rows.extract (n + 12) (2 * n) == (← flat generated1).extract 7 n1)
+    s!"(e) [{lbl}] each padded row's greedy continuation matches the row alone"
+
 def main : IO Unit := do
   for name in #["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"] do
     IO.println s!"runtime {name}={(← IO.getEnv name).getD "<unset>"}"
@@ -617,4 +655,11 @@ def main : IO Unit := do
   else
     IO.println "CUDA not available; skipped CUDA (d) cases."
 
+  IO.println "-- (e) rows of different lengths, padded on the left"
+  runPaddedBatchCheck Device.CPU
+  if ← Tyr.cuda_is_available then
+    runPaddedBatchCheck (← Device.cuda 0)
+    Tyr.cuda_synchronize
+  else
+    IO.println "CUDA not available; skipped CUDA (e) cases."
   IO.println "All Laguna model tests passed."

@@ -417,6 +417,43 @@ blocks, the full layer its keys and values. -/
   let caches ← block 3 caches (by decide)
   let _ ← block 1 caches (by decide)
 
+private def tinyIds (vals : Array Nat) (batch seq : Nat) : IO (Indices #[batch, seq] tinyDenseCfg.vocab_size .CPU) := do
+  let ids ← IO.ofExcept (Indices.ofArray? vals tinyDenseCfg.vocab_size)
+  let ⟨h⟩ ← if h : vals.size = batch * seq then pure (PLift.up h) else
+    throw <| IO.userError s!"{vals.size} ids for a [{batch}, {seq}] batch"
+  pure (ids.reshape #[batch, seq] (by simp [h]))
+
+private def assertNear {σ τ : StaticSpec} (actual : Tensor σ) (expected : Tensor τ) (what : String) : IO Unit := do
+  let a ← actual.toFloatArray
+  let b ← expected.toFloatArray
+  LeanTest.assertEqual a.size b.size what
+  for i in [:a.size] do
+    LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"{what}: element {i}: {a[i]!} vs {b[i]!}"
+
+private def idsOf {batch seq : Nat} (ids : Indices #[batch, seq] tinyDenseCfg.vocab_size .CPU) : IO (Array UInt64) :=
+  Tensor.toUInt64Array (ids.toTensor.reshape #[batch * seq])
+
+/-- Each row of a batch padded on the left gives what it gives alone: the
+logits of forced tokens and the greedy continuation. -/
+@[test] def testQwen35PaddedBatchMatchesRows : IO Unit := do
+  let model ← Qwen35ForCausalLM.init tinyDenseCfg
+  let long : Array Nat := #[5, 9, 1, 13, 7]
+  let short : Array Nat := #[12, 4, 3]
+  let forced : Array Nat := #[8, 2, 11]
+  let batchIds ← tinyIds (long ++ #[0, 0] ++ short) 2 5
+  let pad : Vector (Fin 5) 2 := #v[0, 2]
+  let batched ← model.forcedLogits tinyDenseCfg batchIds (← tinyIds (forced ++ forced) 2 3) pad
+  let alone0 ← model.forcedLogits tinyDenseCfg (← tinyIds long 1 5) (← tinyIds forced 1 3)
+  let alone1 ← model.forcedLogits tinyDenseCfg (← tinyIds short 1 3) (← tinyIds forced 1 3)
+  assertNear (batched.slice 0 0 1) alone0 "long row's forced logits"
+  assertNear (batched.slice 0 1 1) alone1 "short row's forced logits"
+  let ⟨n, generated⟩ ← model.generate tinyDenseCfg batchIds 4 .greedy #[] pad
+  let ⟨n0, generated0⟩ ← model.generate tinyDenseCfg (← tinyIds long 1 5) 4 .greedy #[]
+  let ⟨n1, generated1⟩ ← model.generate tinyDenseCfg (← tinyIds short 1 3) 4 .greedy #[]
+  let rows ← idsOf generated
+  LeanTest.assertEqual (rows.extract 5 n) ((← idsOf generated0).extract 5 n0) "long row's continuation"
+  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) ((← idsOf generated1).extract 3 n1) "short row's continuation"
+
 @[test] def testQwen35BFloat16HybridCache : IO Unit := do
   let model ← Qwen35ForCausalLM.init tinyDenseCfg false (dtype := .BFloat16)
   let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]) _)

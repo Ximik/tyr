@@ -104,6 +104,13 @@ of equal pure values). A block of `n` positions extends a cache in one call:
 A write reuses the buffers in place when the cache value is the only reference;
 otherwise it copies, and an earlier value keeps its contents.
 
+Rows of different lengths are padded on the left: `KVCache.Padding batch` gives
+each row's padded positions, and the attend operations take it to mask those
+keys. A query at a padded position attends only itself. Positions stay the
+padded indices, also for RoPE, whose scores depend only on the difference of
+positions, which padding a row does not change. The models' `generate*` and
+`forcedLogits` take `pad : Option (Vector (Fin seq) batch)`.
+
 Model caches are `IndexedList`s over layers, the entry type chosen by the
 layer's kind: Laguna's `LagunaCache` (`Laguna/Model.lean`, sliding layers a ring
 of `min cap sliding_window` slots) and Gemma 4's `Gemma4Cache`

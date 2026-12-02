@@ -225,3 +225,40 @@ def testQwenConfigRejectsRopeScalingItDoesNotImplement : IO Unit := do
   LeanTest.assertTrue (rejected "{\"type\":\"mrope\"}") "mrope without sections"
   LeanTest.assertTrue (rejected "{\"type\":\"default\",\"mrope_section\":[1,1,0],\"interleaved\":true,\"mrope_interleaved\":false}")
     "contradicting interleave flags"
+
+private def tinyIds (vals : Array Nat) (batch seq : Nat) : IO (Indices #[batch, seq] tinyCfg.vocab_size .CPU) := do
+  let ids ← IO.ofExcept (Indices.ofArray? vals tinyCfg.vocab_size)
+  let ⟨h⟩ ← if h : vals.size = batch * seq then pure (PLift.up h) else
+    throw <| IO.userError s!"{vals.size} ids for a [{batch}, {seq}] batch"
+  pure (ids.reshape #[batch, seq] (by simp [h]))
+
+private def assertClose {σ τ : StaticSpec} (actual : Tensor σ) (expected : Tensor τ) (what : String) : IO Unit := do
+  let a ← actual.toFloatArray
+  let b ← expected.toFloatArray
+  LeanTest.assertEqual a.size b.size what
+  for i in [:a.size] do
+    LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"{what}: element {i}: {a[i]!} vs {b[i]!}"
+
+/-- Each row of a batch padded on the left gives what it gives alone: the
+logits of forced tokens and the greedy continuation. -/
+@[test]
+def testQwen3PaddedBatchMatchesRows : IO Unit := do
+  let model ← Qwen3ForCausalLM.init tinyCfg
+  let long : Array Nat := #[5, 9, 1, 33, 7]
+  let short : Array Nat := #[12, 40, 3]
+  let forced : Array Nat := #[8, 2, 17]
+  let batchIds ← tinyIds (long ++ #[0, 0] ++ short) 2 5
+  let pad : Vector (Fin 5) 2 := #v[0, 2]
+  let batched ← model.forcedLogits batchIds (← tinyIds (forced ++ forced) 2 3) pad
+  let alone0 ← model.forcedLogits (← tinyIds long 1 5) (← tinyIds forced 1 3)
+  let alone1 ← model.forcedLogits (← tinyIds short 1 3) (← tinyIds forced 1 3)
+  assertClose (batched.slice 0 0 1) alone0 "long row's forced logits"
+  assertClose (batched.slice 0 1 1) alone1 "short row's forced logits"
+  let ⟨n, generated⟩ ← model.generateGreedy batchIds 4 (pad := pad)
+  let ⟨n0, generated0⟩ ← model.generateGreedy (← tinyIds long 1 5) 4
+  let ⟨n1, generated1⟩ ← model.generateGreedy (← tinyIds short 1 3) 4
+  let rows ← flattenIds generated.toTensor
+  let row0 ← flattenIds generated0.toTensor
+  let row1 ← flattenIds generated1.toTensor
+  LeanTest.assertEqual (rows.extract 5 n) (row0.extract 5 n0) "long row's continuation"
+  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) (row1.extract 3 n1) "short row's continuation"
