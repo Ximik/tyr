@@ -200,7 +200,8 @@ open Lean Tyr.SafeTensors
 
 /-- Write `tensors` to a new SafeTensors file at `path`, data in array order.
 Names must be nonempty and distinct. The header is padded with spaces to a
-multiple of 8 bytes. -/
+multiple of 8 bytes. Headers read earlier from `path` are dropped from the
+caches, so a later open reads the new file. -/
 def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO Unit := do
   let mut entries : List (String × Json) := []
   let mut lengths : Array UInt64 := #[]
@@ -221,6 +222,8 @@ def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO
   let header := (Json.mkObj entries).compress
   let header := header.pushn ' ' ((8 - header.utf8ByteSize % 8) % 8)
   safeTensorsWrite path header (tensors.map (·.2)) lengths
+  handleCache.modify (·.erase path)
+  modelDirCache.set {}
 
 /-- Write `input` as the only tensor of a new SafeTensors file at `path`. -/
 def saveSafeTensor (path name : String) (input : RawTensor) : IO Unit :=
