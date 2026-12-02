@@ -333,8 +333,8 @@ def testQwen35BFloat16IntegerPaddingMask : IO Unit := do
   let mask := (Tensor.fromInt64Array #[1, 0, 0, 1]).reshape #[2, 2]
   let expanded := Tensor.broadcastTo (mask.reshape #[2, 2, 1]) #[2, 2, tinyDenseCfg.hidden_size]
   let masked := Tensor.mul hidden expanded
-  let (expected, _, _) := net.forward tinyDenseCfg masked
-  let (actual, _, _) := net.forward tinyDenseCfg hidden (some mask)
+  let (expected, _) := net.forward tinyDenseCfg masked
+  let (actual, _) := net.forward tinyDenseCfg hidden (some mask)
   LeanTest.assertEqual actual.actualSpec.dtype .BFloat16
   let expectedValues ← expected.toFloatArray
   let actualValues ← actual.toFloatArray
@@ -392,18 +392,44 @@ def testQwen35ConfigLoadNestedTextConfig : IO Unit := do
   LeanTest.assertEqual cfg.num_experts 16 "nested text_config num_experts should load"
   LeanTest.assertEqual cfg.eos_token_id (some 151645) "nested text_config eos token should load"
 
+/-- The cached path on a prompt of three, a block of three and one step: the
+linear layers carry their convolution window and delta-rule state between
+blocks, the full layer its keys and values. -/
+@[test] def testQwen35BlocksAfterPrefixMatchForward : IO Unit := do
+  let model ← Qwen35ForCausalLM.init tinyDenseCfg
+  let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[5, 9, 1, 33, 7, 12, 40]).reshape #[1, 7]) _)
+  let expected := model.forward tinyDenseCfg ids
+  let (cos, sin) := Tensor.rotaryFreqs 7 (Config.rotaryHalfDim tinyDenseCfg) tinyDenseCfg.rope_theta
+  let block {len : Nat} (n : Nat) (caches : HybridCache (device := .CPU) tinyDenseCfg 1 7 len) (fits : len + n ≤ 7) :
+      IO (HybridCache (device := .CPU) tinyDenseCfg 1 7 (len + n)) := do
+    let part := ids.slice 1 len n (_bounds := by simp; omega)
+    let (hidden, next) := Qwen35Model.forwardCached tinyDenseCfg model.model (model.embedTokens part) cos sin caches fits
+    let logits := Tensor.linear3d hidden model.lmHead
+    let want : Tensor { shape := #[1, n, tinyDenseCfg.vocab_size], dtype := .Float32, device := .CPU } :=
+      expected.slice 1 len n (_bounds := by simp; omega)
+    let a ← logits.toFloatArray
+    let b ← want.toFloatArray
+    for i in [:a.size] do
+      LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"logit {i} after {len} positions: {a[i]!} vs {b[i]!}"
+    pure next
+  let caches ← Qwen35Model.allocCacheIO (dtype := .Float32) tinyDenseCfg 1 7 .CPU (by decide)
+  let caches ← block 3 caches (by decide)
+  let caches ← block 3 caches (by decide)
+  let _ ← block 1 caches (by decide)
+
 @[test] def testQwen35BFloat16HybridCache : IO Unit := do
   let model ← Qwen35ForCausalLM.init tinyDenseCfg false (dtype := .BFloat16)
   let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2, 3, 4]).reshape #[1, 4]) _)
   let embeds := model.embedTokens ids
-  let (cos, sin) := Tensor.rotaryFreqs 4 (Config.rotaryHalfDim tinyDenseCfg) tinyDenseCfg.rope_theta
-  let cache := Qwen35Model.initCache tinyDenseCfg model.model 8 .CPU
-  let (hidden, cache) ← Qwen35Model.forwardWithCache tinyDenseCfg model.model embeds cos sin cache (by decide)
+  let (cos, sin) := Tensor.rotaryFreqs 8 (Config.rotaryHalfDim tinyDenseCfg) tinyDenseCfg.rope_theta
+  let caches ← Qwen35Model.allocCacheIO (dtype := .BFloat16) tinyDenseCfg 1 8 .CPU (by decide)
+  let (hidden, caches) := Qwen35Model.forwardCached tinyDenseCfg model.model embeds cos sin caches (by decide)
   LeanTest.assertEqual hidden.actualSpec.dtype DType.BFloat16
   LeanTest.assertTrue ((← hidden.toFloatArray).all Float.isFinite)
-  for state in cache.recurrentStates do
-    if let some tensor := state then
-      LeanTest.assertEqual tensor.actualSpec.dtype DType.Float32
+  caches.foldlM (init := ()) fun _ i state => do
+    match tinyDenseCfg.isFullAttentionLayer i, state with
+    | false, .ofFalse linear => LeanTest.assertEqual linear.recurrent.actualSpec.dtype DType.Float32
+    | true, .ofTrue _ => pure ()
   let ⟨_, cached⟩ ← model.generate tinyDenseCfg ids 3 .greedy #[]
   let ⟨_, uncached⟩ ← model.generateUncached tinyDenseCfg ids 3 .greedy #[]
   LeanTest.assertEqual (← cached.toTensor.toUInt64Array) (← uncached.toTensor.toUInt64Array)

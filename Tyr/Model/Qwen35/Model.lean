@@ -414,27 +414,28 @@ def forward {batch seq : Nat}
   let gated : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.mul attnFlat (Tensor.sigmoid gateFlat)
   Tensor.linear3d gated m.o_proj
 
-/-- Forward pass with optional KV-cache update (for batch prefill). -/
-def forwardWithCache {batch seq cap : Nat}
+/-- The attention block on `n` positions after the `len` in `cache`, which the
+block extends; `cos`/`sin` are the block's rotary rows. -/
+def forwardCached {batch n cap len : Nat}
     (cfg : Config)
     (m : Qwen35Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } × KVCache (dtype := dtype) (device := device) cfg batch cap seq :=
-  let qg : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim * 2], dtype := dtype } := Tensor.linear3d x m.q_proj
+    (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
+    (cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap len)
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } × KVCache (dtype := dtype) (device := device) cfg batch cap (len + n) :=
+  let qg : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads * cfg.head_dim * 2], dtype := dtype } := Tensor.linear3d x m.q_proj
   let qLen : Nat := cfg.num_attention_heads * cfg.head_dim
   let (q, gateFlat) := splitQProjAndGate cfg qg
 
-  let kFlat : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.k_proj
-  let vFlat : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.v_proj
+  let kFlat : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.k_proj
+  let vFlat : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.v_proj
 
-  let k : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-    Tensor.reshape kFlat #[batch, seq, cfg.num_key_value_heads, cfg.head_dim]
-  let v : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-    Tensor.reshape vFlat #[batch, seq, cfg.num_key_value_heads, cfg.head_dim]
+  let k : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
+    Tensor.reshape kFlat #[batch, n, cfg.num_key_value_heads, cfg.head_dim]
+  let v : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
+    Tensor.reshape vFlat #[batch, n, cfg.num_key_value_heads, cfg.head_dim]
 
   let q := applyHeadNorm m.q_norm q
   let k := applyHeadNorm m.k_norm k
@@ -442,33 +443,14 @@ def forwardWithCache {batch seq cap : Nat}
   let q := applyRotaryPartial q cos sin cfg.rotaryDim_le
   let k := applyRotaryPartial k cos sin cfg.rotaryDim_le
 
-  -- Update cache with full sequence
-  let kh_new := Tensor.splitHeads k
-  let vh_new := Tensor.splitHeads v
-  let kStore : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.castLike kh_new (cache.kStore)
-  let vStore : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.castLike vh_new (cache.vStore)
+  let (attn, cache) := cache.attend cfg.kvHeadsDivide
+    (Tensor.splitHeads q : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype })
+    (Tensor.splitHeads k) (Tensor.splitHeads v) fits
 
-  let kStore' := Tensor.sliceScatter kStore 2 0 kh_new
-  let vStore' := Tensor.sliceScatter vStore 2 0 vh_new
-
-  let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap seq := {
-    cap_pos := cache.cap_pos
-    kStore := kStore'
-    vStore := vStore'
-  }
-
-  let qh : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } := Tensor.splitHeads q
-  let kh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := kStore'.slice 2 0 seq
-  let vh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := vStore'.slice 2 0 seq
-  let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh true true (_heads := .ofDvd cfg.kvHeadsDivide)
-
-  let attn : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
-  let attnFlat : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.reshape attn #[batch, seq, qLen]
-  let gated : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.mul attnFlat (Tensor.sigmoid gateFlat)
-  (Tensor.linear3d gated m.o_proj, cache')
+  let attn : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
+  let attnFlat : Tensor { device := device, shape := #[batch, n, qLen], dtype := dtype } := Tensor.reshape attn #[batch, n, qLen]
+  let gated : Tensor { device := device, shape := #[batch, n, qLen], dtype := dtype } := Tensor.mul attnFlat (Tensor.sigmoid gateFlat)
+  (Tensor.linear3d gated m.o_proj, cache)
 
 def forwardMasked {batch seq : Nat}
     (cfg : Config)
@@ -509,62 +491,6 @@ def forwardMasked {batch seq : Nat}
   let gated : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.mul attnFlat (Tensor.sigmoid gateFlat)
   Tensor.linear3d gated m.o_proj
 
-def forwardStep {batch cap len : Nat}
-    (cfg : Config)
-    (m : Qwen35Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (cache : KVCache (dtype := dtype) (device := device) cfg batch cap len)
-    (hlen : len < cap)
-    : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } × KVCache (dtype := dtype) (device := device) cfg batch cap (len + 1) :=
-  let qg : Tensor { device := device, shape := #[batch, 1, cfg.num_attention_heads * cfg.head_dim * 2], dtype := dtype } := Tensor.linear3d x m.q_proj
-  let qLen : Nat := cfg.num_attention_heads * cfg.head_dim
-  let (q, gateFlat) := splitQProjAndGate cfg qg
-
-  let kFlat : Tensor { device := device, shape := #[batch, 1, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.k_proj
-  let vFlat : Tensor { device := device, shape := #[batch, 1, cfg.num_key_value_heads * cfg.head_dim], dtype := dtype } := Tensor.linear3d x m.v_proj
-
-  let k : Tensor { device := device, shape := #[batch, 1, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-    Tensor.reshape kFlat #[batch, 1, cfg.num_key_value_heads, cfg.head_dim]
-  let v : Tensor { device := device, shape := #[batch, 1, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-    Tensor.reshape vFlat #[batch, 1, cfg.num_key_value_heads, cfg.head_dim]
-
-  let q := applyHeadNorm m.q_norm q
-  let k := applyHeadNorm m.k_norm k
-
-  let q := applyRotaryPartial q cos sin cfg.rotaryDim_le
-  let k := applyRotaryPartial k cos sin cfg.rotaryDim_le
-
-  let qh : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, cfg.head_dim], dtype := dtype } := Tensor.splitHeads q
-  let kNew : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, 1, cfg.head_dim], dtype := dtype } := Tensor.splitHeads k
-  let vNew : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, 1, cfg.head_dim], dtype := dtype } := Tensor.splitHeads v
-
-  let kStore : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.castLike kNew (cache.kStore)
-  let vStore : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.castLike vNew (cache.vStore)
-
-  let kStore' : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.sliceScatter kStore 2 len kNew
-  let vStore' : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, cap, cfg.head_dim], dtype := dtype } :=
-    Tensor.sliceScatter vStore 2 len vNew
-  let kvLen : Nat := len + 1
-  let kAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } := kStore'.slice 2 0 kvLen
-  let vAll : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, kvLen, cfg.head_dim], dtype := dtype } := vStore'.slice 2 0 kvLen
-  let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, 1, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionGQAQKV qh kAll vAll false true (_heads := .ofDvd cfg.kvHeadsDivide)
-  let attn : Tensor { device := device, shape := #[batch, 1, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
-  let attnFlat : Tensor { device := device, shape := #[batch, 1, qLen], dtype := dtype } := Tensor.reshape attn #[batch, 1, qLen]
-  let gated : Tensor { device := device, shape := #[batch, 1, qLen], dtype := dtype } := Tensor.mul attnFlat (Tensor.sigmoid gateFlat)
-  let out : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } := Tensor.linear3d gated m.o_proj
-  let cache' : KVCache (dtype := dtype) (device := device) cfg batch cap (len + 1) := {
-    cap_pos := cache.cap_pos
-    kStore := kStore'
-    vStore := vStore'
-  }
-  (out, cache')
-
 end Qwen35Attention
 
 /-- Linear token mixer for Qwen3.5 (`GatedDeltaNet`). -/
@@ -583,6 +509,12 @@ structure Qwen35GatedDeltaNet (cfg : Config) (dtype : DType := .Float32) where
   norm : Qwen35RMSNormGated (device := device) cfg.linear_value_head_dim
   out_proj : Tensor { device := device, shape := #[cfg.hidden_size, Config.linearValueDim cfg], dtype := dtype }
   deriving TensorStruct
+
+/-- What a linear layer carries from one block to the next: the last
+`linear_conv_kernel_dim` convolution inputs and the delta-rule state. -/
+structure LinearState (cfg : Config) (batch : Nat) (dtype : DType := .Float32) where
+  conv : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype }
+  recurrent : Tensor { device := device, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 }
 
 namespace Qwen35GatedDeltaNet
 
@@ -644,19 +576,16 @@ private def causalDepthwiseConv {batch seq : Nat} (cfg : Config)
     hSeq ▸ (Tensor.zerosFor _ :
       Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, 0], dtype := dtype })
 
-/-- Run linear token mixer. If `cacheConv`/`cacheRec` are provided and
-    `usePrecomputedState=true`, performs incremental one-step update. -/
+/-- The linear mixer on `seq` positions after those `state` summarizes, or from
+the start without a state; returns the state after them. -/
 def forward {batch seq : Nat}
     (cfg : Config)
     (m : Qwen35GatedDeltaNet (dtype := dtype) (device := device) cfg)
     (hidden : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
-    (cacheConv : Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype }) := none)
-    (cacheRec : Option (Tensor { device := device, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 }) := none)
-    (usePrecomputedState : Bool := false)
+    (state : Option (LinearState (dtype := dtype) (device := device) cfg batch) := none)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }
-      × Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype })
-      × Option (Tensor { device := device, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 }) :=
+      × LinearState (dtype := dtype) (device := device) cfg batch :=
   let hidden := applyMaskToPaddingStates hidden attentionMask
   let device := hidden.device
 
@@ -672,46 +601,46 @@ def forward {batch seq : Nat}
 
   let fullConv : Unit →
       Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype }
-        × Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype }) := fun _ =>
+        × Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype } := fun _ =>
     let convIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype } :=
       Tensor.castLike m.conv1d_weight mixedQKVc
     let y : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype } :=
       causalDepthwiseConv cfg convIn m.conv1d_weight m.conv1d_bias
     let nextState :=
       if hge : seq >= cfg.linear_conv_kernel_dim then
-        some (Tensor.slice mixedQKVc 2 (seq - cfg.linear_conv_kernel_dim) cfg.linear_conv_kernel_dim)
+        Tensor.slice mixedQKVc 2 (seq - cfg.linear_conv_kernel_dim) cfg.linear_conv_kernel_dim
       else
         let padLen : Nat := cfg.linear_conv_kernel_dim - seq
         let z0 : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, padLen], dtype := dtype } := Tensor.zerosFor _
-        some ((Tensor.cat z0 mixedQKVc 2).reshape #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim]
-          (by simp [padLen, Nat.sub_add_cancel (Nat.le_of_lt (Nat.lt_of_not_ge hge))]))
+        (Tensor.cat z0 mixedQKVc 2).reshape #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim]
+          (by simp [padLen, Nat.sub_add_cancel (Nat.le_of_lt (Nat.lt_of_not_ge hge))])
     (Tensor.silu y, nextState)
 
   let (convOut, nextConvState) :
       Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype }
-        × Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype }) :=
-    if hStep : usePrecomputedState ∧ seq = 1 then
-      match cacheConv with
-      | some st =>
-        let catIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim + 1], dtype := dtype } :=
-          (Tensor.cat st mixedQKVc 2).reshape #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim + 1] (by simp [hStep.2])
-        let convIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim + 1], dtype := dtype } :=
-          Tensor.castLike m.conv1d_weight catIn
-        let stNext : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype } :=
-          Tensor.slice catIn 2 1 cfg.linear_conv_kernel_dim
-        have hK := cfg.convKernelPos
-        have hExtent : Shape.convLength (cfg.linear_conv_kernel_dim + 1) cfg.linear_conv_kernel_dim 1 0 1 = 2 := by
-          simp [Shape.convLength]; omega
-        let raw : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, 2], dtype := dtype } :=
-          (Tensor.conv1dGroups convIn m.conv1d_weight m.conv1d_bias 1 0 1 (Config.linearConvDim cfg)
-            ⟨by decide, by decide, hK, by omega⟩
-            ⟨Qwen35Config.linearConvDim_pos cfg, (Nat.one_mul _).symm, Nat.dvd_refl _⟩).reshape
-            #[batch, Config.linearConvDim cfg, 2] (by rw [hExtent])
-        let y : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, 1], dtype := dtype } := Tensor.slice raw 2 1 1
-        ((Tensor.silu y).reshape #[batch, Config.linearConvDim cfg, seq] (by simp [hStep.2]), some stNext)
-      | none => fullConv ()
-    else
-      fullConv ()
+        × Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype } :=
+    match state with
+    | none => fullConv ()
+    | some st =>
+      let kernel := cfg.linear_conv_kernel_dim
+      let catIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel + seq], dtype := dtype } :=
+        (Tensor.cat st.conv mixedQKVc 2).reshape #[batch, Config.linearConvDim cfg, kernel + seq]
+      let convIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel + seq], dtype := dtype } :=
+        Tensor.castLike m.conv1d_weight catIn
+      let stNext : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel], dtype := dtype } :=
+        Tensor.slice catIn 2 seq kernel
+      have hK := cfg.convKernelPos
+      have hExtent : Shape.convLength (kernel + seq) kernel 1 0 1 = seq + 1 := by
+        simp [Shape.convLength]; omega
+      -- Window `j` of the `kernel` state slots and the block ends at slot
+      -- `j + kernel - 1`: the block's position `i` is window `i + 1`.
+      let raw : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq + 1], dtype := dtype } :=
+        (Tensor.conv1dGroups convIn m.conv1d_weight m.conv1d_bias 1 0 1 (Config.linearConvDim cfg)
+          ⟨by decide, by decide, hK, by omega⟩
+          ⟨Qwen35Config.linearConvDim_pos cfg, (Nat.one_mul _).symm, Nat.dvd_refl _⟩).reshape
+          #[batch, Config.linearConvDim cfg, seq + 1] (by rw [hExtent])
+      let y : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype } := Tensor.slice raw 2 1 seq
+      (Tensor.silu y, stNext)
 
   let mixed : Tensor { device := device, shape := #[batch, seq, Config.linearConvDim cfg], dtype := dtype } := convOut.transpose 1 2
 
@@ -747,14 +676,9 @@ def forward {batch seq : Nat}
       (by simp [rep, Config.linear_key_heads_mul_repeat])
 
   let (core, finalState) :=
-    if usePrecomputedState then
-      match cacheRec with
-      | some rec =>
-        Tensor.recurrentGatedDeltaRule q k v g beta rec
-      | none =>
-        Tensor.chunkGatedDeltaRule q k v g beta
-    else
-      Tensor.chunkGatedDeltaRule q k v g beta
+    match state with
+    | some st => Tensor.recurrentGatedDeltaRule q k v g beta st.recurrent
+    | none => Tensor.chunkGatedDeltaRule q k v g beta
 
   let core2d : Tensor { device := device, shape := #[batch * seq * cfg.linear_num_value_heads, cfg.linear_value_head_dim], dtype := dtype } :=
     Tensor.reshape core #[batch * seq * cfg.linear_num_value_heads, cfg.linear_value_head_dim]
@@ -764,51 +688,20 @@ def forward {batch seq : Nat}
   let core3d : Tensor { device := device, shape := #[batch, seq, valDim], dtype := dtype } := Tensor.reshape core2d #[batch, seq, valDim]
 
   let out : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } := Tensor.linear3d core3d m.out_proj
-  (out, nextConvState, some finalState)
+  (out, { conv := nextConvState, recurrent := finalState })
 
 end Qwen35GatedDeltaNet
 
-/-- Layer-local cache bundle for hybrid token mixers; the attention caches hold `len` tokens. -/
-structure HybridCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) where
-  attnCaches : Array (Option (Qwen35Attention.KVCache (dtype := dtype) (device := device) cfg batch cap len))
-  convStates : Array (Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype }))
-  recurrentStates : Array (Option (Tensor { device := device, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 }))
-  lastLinearLayer : Option Nat := none
+/-- A layer's state between blocks: a linear layer's `LinearState`, a
+full-attention layer's keys and values after `len` positions. -/
+abbrev LayerState (cfg : Config) (batch cap len : Nat) (dtype : DType) (full : Bool) :=
+  Select (LinearState (dtype := dtype) (device := device) cfg batch)
+    (Qwen35Attention.KVCache (dtype := dtype) (device := device) cfg batch cap len) full
 
-namespace HybridCache
-
-def hasPreviousState (c : HybridCache (dtype := dtype) (device := device) cfg batch cap len) : Bool :=
-  match c.lastLinearLayer with
-  | none => false
-  | some idx =>
-    match c.convStates[idx]? with
-    | some (some _) => true
-    | _ => false
-
-/-- The same layers with no slots yet, for collecting per-layer updates in order. -/
-def emptyLike {len' : Nat} (c : HybridCache (dtype := dtype) (device := device) cfg batch cap len) :
-    HybridCache (dtype := dtype) (device := device) cfg batch cap len' :=
-  { attnCaches := Array.mkEmpty c.attnCaches.size
-    convStates := Array.mkEmpty c.convStates.size
-    recurrentStates := Array.mkEmpty c.recurrentStates.size
-    lastLinearLayer := c.lastLinearLayer }
-
-end HybridCache
-
-/-- One layer's slot of a `HybridCache` after a cached forward. -/
-structure LayerCacheUpdate (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) where
-  attn : Option (Qwen35Attention.KVCache (dtype := dtype) (device := device) cfg batch cap len)
-  conv : Option (Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype })
-  recurrent : Option (Tensor { device := device, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 })
-
-/-- Append the next layer's slot. -/
-def HybridCache.push (c : HybridCache (dtype := dtype) (device := device) cfg batch cap len)
-    (u : LayerCacheUpdate (dtype := dtype) (device := device) cfg batch cap len) :
-    HybridCache (dtype := dtype) (device := device) cfg batch cap len :=
-  { c with
-    attnCaches := c.attnCaches.push u.attn
-    convStates := c.convStates.push u.conv
-    recurrentStates := c.recurrentStates.push u.recurrent }
+/-- Every layer's state after `len` positions, keys and values of capacity `cap`. -/
+abbrev HybridCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
+  IndexedList (fun i => LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
+    0 cfg.num_hidden_layers
 
 /-- A layer's token mixer: full attention on full-attention layers
     (`Config.isFullAttentionLayer`), gated delta-net linear attention otherwise. -/
@@ -868,9 +761,7 @@ def forward {batch seq layerIdx : Nat}
     match cfg.isFullAttentionLayer layerIdx, layer.mixer, attnMask with
     | true, .full a, some m => a.forwardMasked cfg h1 cos sin m true
     | true, .full a, none => a.forward cfg h1 cos sin true
-    | false, .linear l, _ =>
-      let (y, _, _) := l.forward cfg h1 attnMask none none false
-      y
+    | false, .linear l, _ => (l.forward cfg h1 attnMask).1
   let h2 := Tensor.add residual1 mixed
 
   let residual2 := h2
@@ -878,73 +769,31 @@ def forward {batch seq layerIdx : Nat}
   let ffn := layer.ffn.forward cfg h3
   Tensor.add residual2 ffn
 
-/-- Forward pass that fills this layer's slot of an empty cache (batch prefill). -/
-def forwardWithCache {batch seq cap layerIdx : Nat}
+/-- The layer on a block of `n` positions after the `len` in `state`, which the
+block extends; `cos`/`sin` are the block's rotary rows. -/
+def forwardCached {batch n cap len layerIdx : Nat}
     (cfg : Config)
     (layer : Qwen35Layer (device := device) cfg dtype layerIdx)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } × LayerCacheUpdate (dtype := dtype) (device := device) cfg batch cap seq :=
-  let residual1 := x
+    (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
+    (cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (state : LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer layerIdx))
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
+      LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
   let h1 := layer.input_layernorm.forward3d x
-  let conv := cache.convStates[layerIdx]?.join
-  let recurrent := cache.recurrentStates[layerIdx]?.join
-
-  let (mixed, update) : _ × LayerCacheUpdate (dtype := dtype) (device := device) cfg batch cap seq :=
-    match cfg.isFullAttentionLayer layerIdx, layer.mixer with
-    | true, .full a =>
-      match cache.attnCaches[layerIdx]? with
-      | some (some kv) =>
-        let (out, kv') := a.forwardWithCache cfg h1 cos sin kv hfit
-        (out, { attn := some kv', conv, recurrent })
-      | _ => (h1, { attn := none, conv, recurrent })
-    | false, .linear l =>
-      -- Batch prefill for linear attention just uses standard forward and updates state
-      let (out, conv', rec') := l.forward cfg h1 none conv recurrent false
-      (out, { attn := none, conv := conv', recurrent := rec' })
-
-  let h2 := Tensor.add residual1 mixed
-  let residual2 := h2
+  let (mixed, state) : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
+      LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
+    match cfg.isFullAttentionLayer layerIdx, layer.mixer, state with
+    | true, .full a, .ofTrue kv =>
+      let (out, kv) := a.forwardCached cfg h1 cos sin kv fits
+      (out, .ofTrue kv)
+    | false, .linear l, .ofFalse st =>
+      let (out, st) := l.forward cfg h1 none (if len = 0 then none else some st)
+      (out, .ofFalse st)
+  let h2 := Tensor.add x mixed
   let h3 := layer.post_attention_layernorm.forward3d h2
-  let ffn := layer.ffn.forward cfg h3
-  (Tensor.add residual2 ffn, update)
-
-def forwardStep {batch cap len layerIdx : Nat}
-    (cfg : Config)
-    (layer : Qwen35Layer (device := device) cfg dtype layerIdx)
-    (x : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch cap len)
-    (hlen : len < cap)
-    : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } × LayerCacheUpdate (dtype := dtype) (device := device) cfg batch cap (len + 1) :=
-  let residual1 := x
-  let h1 := layer.input_layernorm.forward3d x
-  let conv := cache.convStates[layerIdx]?.join
-  let recurrent := cache.recurrentStates[layerIdx]?.join
-
-  let (mixed, update) : _ × LayerCacheUpdate (dtype := dtype) (device := device) cfg batch cap (len + 1) :=
-    match cfg.isFullAttentionLayer layerIdx, layer.mixer with
-    | true, .full a =>
-      match cache.attnCaches[layerIdx]? with
-      | some (some kv) =>
-        let (out, kv') := a.forwardStep cfg h1 cos sin kv hlen
-        (out, { attn := some kv', conv, recurrent })
-      | _ =>
-        (h1, { attn := none, conv, recurrent })
-    | false, .linear l =>
-      let usePrev := cache.hasPreviousState && conv.isSome && recurrent.isSome
-      let (out, conv', rec') := l.forward cfg h1 none conv recurrent usePrev
-      (out, { attn := none, conv := conv', recurrent := rec' })
-
-  let h2 := Tensor.add residual1 mixed
-  let residual2 := h2
-  let h3 := layer.post_attention_layernorm.forward3d h2
-  let ffn := layer.ffn.forward cfg h3
-  (Tensor.add residual2 ffn, update)
+  (Tensor.add h2 (layer.ffn.forward cfg h3), state)
 
 end Qwen35Layer
 
@@ -966,46 +815,15 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let norm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
   pure { embed_tokens := embedTokens, layers := layers, norm := norm }
 
-def initCache {batch : Nat}
-    (cfg : Config)
-    (_m : Qwen35Model (dtype := dtype) (device := device) cfg)
-    (maxLen : Nat)
-    (cacheDevice : Device)
-    [DType.ConstantSupported dtype cacheDevice]
-    (h : 0 < maxLen := by omega)
-    : HybridCache (dtype := dtype) (device := cacheDevice) cfg batch maxLen 0 :=
-  Id.run do
-    let layerTypes := cfg.layer_types
-    let mut attn : Array (Option (Qwen35Attention.KVCache (dtype := dtype) (device := cacheDevice) cfg batch maxLen 0)) := #[]
-    let mut conv : Array (Option (Tensor { device := cacheDevice, shape := #[batch, Config.linearConvDim cfg, cfg.linear_conv_kernel_dim], dtype := dtype })) := #[]
-    let mut recStates : Array (Option (Tensor { device := cacheDevice, shape := #[batch, cfg.linear_num_value_heads, cfg.linear_key_head_dim, cfg.linear_value_head_dim], dtype := .Float32 })) := #[]
-    let mut lastLinear : Option Nat := none
-
-    for i in [:cfg.num_hidden_layers] do
-      let lt := layerTypes.getD i .linearAttention
-      match lt with
-      | .fullAttention =>
-        let kv := KVCache.init
-          maxLen
-          (batch := batch)
-          (heads := cfg.num_key_value_heads)
-          (headDim := cfg.head_dim)
-          cacheDevice dtype (h := h)
-        attn := attn.push (some kv)
-        conv := conv.push none
-        recStates := recStates.push none
-      | .linearAttention =>
-        attn := attn.push none
-        conv := conv.push none
-        recStates := recStates.push none
-        lastLinear := some i
-
-    return {
-      attnCaches := attn
-      convStates := conv
-      recurrentStates := recStates
-      lastLinearLayer := lastLinear
-    }
+/-- Empty layer states, the keys and values of capacity `cap`, each layer's with
+its own storage. -/
+def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
+    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
+    IO (HybridCache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
+  IndexedList.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
+    (pure { conv := Tensor.zerosFor _, recurrent := Tensor.zerosFor _ })
+    (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap cacheDevice dtype h))
+    0 cfg.num_hidden_layers
 
 def forward {batch seq : Nat}
     (cfg : Config)
@@ -1021,22 +839,28 @@ def forward {batch seq : Nat}
       x0
   m.norm.forward3d h
 
-def forwardWithCache {batch seq cap : Nat}
+/-- The final normalized hidden states of a block of `n` positions after the
+`len` in `caches`, which the block extends; `cosAll`/`sinAll` are the rotary
+rows of every position up to the capacity. -/
+def forwardCached {batch n cap len : Nat}
     (cfg : Config)
     (m : Qwen35Model (dtype := dtype) (device := device) cfg)
-    (x0 : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    (cos : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sin : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch cap 0)
-    (hfit : seq ≤ cap)
-    : IO (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch cap seq) := do
-  let (h, next) := m.layers.foldl
-    (fun (h, next) _ layer =>
-      let (h', update) := layer.forwardWithCache cfg h cos sin cache hfit
-      (h', HybridCache.push next update))
-    (x0, HybridCache.emptyLike cache)
-  return (m.norm.forward3d h, next)
-
+    (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
+    (cosAll sinAll : Tensor { device := device, shape := #[cap, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (caches : HybridCache (dtype := dtype) (device := device) cfg batch cap len)
+    (fits : len + n ≤ cap)
+    : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch cap (len + n) :=
+  let cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice cosAll 0 len n
+  let sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice sinAll 0 len n
+  let step (i : Nat) (layer : Qwen35Layer (device := device) cfg dtype i)
+      (state : LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i)) :
+      StateM (Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
+        (LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer i)) := do
+    let (h, state) := layer.forwardCached cfg (← get) cos sin state fits
+    set h
+    pure state
+  let (caches, h) := (m.layers.zipWithM step caches).run x
+  (m.norm.forward3d h, caches)
 
 end Qwen35Model
 
@@ -1090,50 +914,38 @@ def forward {batch seq : Nat}
   let embeds := m.embedTokens inputIds
   m.forwardEmbeds cfg embeds attnMask
 
-/-- Single-pass prompt prefill for KV-cache. -/
-private def prefillCachesFromEmbeds {batch seq maxLen : Nat}
+/-- The logits at the last of a block's `n` positions. -/
+private def lastLogits {batch n : Nat}
+    (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
+    (hidden : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype }) (hn : 0 < n)
+    : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } :=
+  let last : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } := Tensor.slice hidden 1 (n - 1) 1
+  Tensor.reshape (Tensor.linear3d last m.lmHead) #[batch, cfg.vocab_size]
+
+/-- The prompt as one block into fresh caches; the logits after its last position. -/
+private def prefill {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
-    (cosAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (cosAll sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch maxLen 0)
-    (hfit : seq ≤ maxLen) (hseq : 0 < seq)
-    : IO (Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen seq) := do
-  let cos : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice cosAll 0 0 seq
-  let sin : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice sinAll 0 0 seq
+    (caches : HybridCache (dtype := dtype) (device := device) cfg batch maxLen 0)
+    (fits : seq ≤ maxLen) (hseq : 0 < seq)
+    : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen seq :=
+  let (hidden, caches) := m.model.forwardCached cfg inputsEmbeds cosAll sinAll caches (by omega)
+  (lastLogits m hidden hseq, Nat.zero_add seq ▸ caches)
 
-  let (hidden, cache') ← Qwen35Model.forwardWithCache cfg m.model inputsEmbeds cos sin cache hfit
-
-  let lastHidden : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } := Tensor.slice hidden 1 (seq - 1) 1
-  let logits3 : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } := Tensor.linear3d lastHidden m.lmHead
-  let logits : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } := Tensor.reshape logits3 #[batch, cfg.vocab_size]
-  pure (logits, cache')
-
-private def decodeStepFromEmbedWithCache {batch maxLen len : Nat}
+/-- The logits after one more token, whose state extends `caches`. -/
+private def decodeStep {batch maxLen len : Nat}
     (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
-    (cosAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
+    (cosAll sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (tokenEmbed : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype })
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch maxLen len) (hlen : len < maxLen)
-    : IO (Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen (len + 1)) := do
-  let cos : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice cosAll 0 len 1
-  let sin : Tensor { device := device, shape := #[1, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice sinAll 0 len 1
+    (caches : HybridCache (dtype := dtype) (device := device) cfg batch maxLen len) (fits : len < maxLen)
+    : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen (len + 1) :=
+  let (hidden, caches) := m.model.forwardCached cfg tokenEmbed cosAll sinAll caches fits
+  (Tensor.reshape (Tensor.linear3d hidden m.lmHead) #[batch, cfg.vocab_size], caches)
 
-  let (hidden, cache') := m.model.layers.foldl
-    (fun (hidden, next) _ layer =>
-      let (hidden', update) := layer.forwardStep cfg hidden cos sin cache hlen
-      (hidden', HybridCache.push next update))
-    (tokenEmbed, HybridCache.emptyLike cache)
-
-  let hiddenNorm := m.model.norm.forward3d hidden
-  let logits3 : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } := Tensor.linear3d hiddenNorm m.lmHead
-  let logits2 : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } := Tensor.reshape logits3 #[batch, cfg.vocab_size]
-  pure (logits2, cache')
-
-private partial def decodeLoopCached {batch maxLen : Nat}
-    (cfg : Config)
+private def decodeLoopCached {batch maxLen : Nat}    (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
     (cosAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
@@ -1175,14 +987,17 @@ private partial def decodeLoopCached {batch maxLen : Nat}
       false
     else
       !(Tensor.any (Tensor.logicalNot finished'))
-  if stop then
+  if hStop : stop || remaining = 1 then
     return ⟨curSeq + 1, appended⟩
   else
-    let nextEmb : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype } := m.embedTokens nextCol
-    let (nextLogits, cache') ← decodeStepFromEmbedWithCache cfg m cosAll sinAll nextEmb cache (by omega)
-    decodeLoopCached cfg m cosAll sinAll strategy eosTokenIds finished' (remaining - 1) cache' nextLogits onStep (generatedSoFar + 1) appended (by omega)
+    have hMore : 1 < remaining := by
+      have h1 : remaining ≠ 1 := fun h => hStop (by simp [h])
+      omega
+    let (nextLogits, cache) := decodeStep cfg m cosAll sinAll (m.embedTokens nextCol) cache (by omega)
+    decodeLoopCached cfg m cosAll sinAll strategy eosTokenIds finished' (remaining - 1) cache nextLogits onStep (generatedSoFar + 1) appended (by omega)
+termination_by remaining
 
-private partial def decodeLoopUncached {batch : Nat}
+private def decodeLoopUncached {batch : Nat}
     (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
     (strategy : SamplingStrategy)
@@ -1192,7 +1007,7 @@ private partial def decodeLoopUncached {batch : Nat}
     {curSeq : Nat}
     (curIds : Indices #[batch, curSeq] cfg.vocab_size device)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
-  if remaining == 0 then
+  let ⟨_hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
   let ⟨hSeq⟩ ← if h : 0 < curSeq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
@@ -1225,6 +1040,7 @@ private partial def decodeLoopUncached {batch : Nat}
     return ⟨curSeq + 1, appended⟩
   else
     decodeLoopUncached cfg m strategy eosTokenIds finished' (remaining - 1) appended
+termination_by remaining
 
 /-- Exact generation entry point using KV-caching. -/
 private def generateFromEmbedsCore {batch seq : Nat}
@@ -1249,12 +1065,8 @@ private def generateFromEmbedsCore {batch seq : Nat}
   let maxLen := seq + maxNewTokens
   let (cosAll, sinAll) := rotary.getD
     (Tensor.rotaryFreqs maxLen (Config.rotaryHalfDim cfg) cfg.rope_theta inputsEmbeds.device)
-  let cache := Qwen35Model.initCache cfg m.model maxLen inputsEmbeds.device (h := Nat.lt_of_lt_of_le hSeq (Nat.le_add_right _ _))
-
-  -- 1) Prefill caches and get last prompt logits
-  let (logits, caches) ← prefillCachesFromEmbeds cfg m cosAll sinAll inputsEmbeds cache (Nat.le_add_right _ _) hSeq
-
-  -- 2) Start incremental decode loop
+  let caches ← Qwen35Model.allocCacheIO cfg batch maxLen device (by omega)
+  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (Nat.le_add_right _ _) hSeq
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   let finalIds ← decodeLoopCached
     (maxLen := maxLen)
@@ -1330,30 +1142,9 @@ def generateUncached {batch seq : Nat}
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopUncached cfg m strategy eosTokenIds finished0 maxNewTokens inputIds
 
-private partial def forcedLoopCached {batch maxLen steps : Nat}
-    (cfg : Config)
-    (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
-    (cosAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
-    (forced : Indices #[batch, steps] cfg.vocab_size device)
-    (fed : Nat)
-    {curSeq : Nat}
-    (cache : HybridCache (dtype := dtype) (device := device) cfg batch maxLen curSeq)
-    (lastLogits : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype })
-    (acc : Array (Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype }))
-    (hfit : curSeq + steps ≤ maxLen + fed)
-    : IO (Array (Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype })) := do
-  let acc := acc.push (lastLogits.reshape #[batch, 1, cfg.vocab_size])
-  if h : fed + 1 < steps then
-    let tok : Indices #[batch, 1] cfg.vocab_size device := forced.slice 1 fed 1
-    let (logits, cache') ← decodeStepFromEmbedWithCache cfg m cosAll sinAll (m.embedTokens tok) cache (by omega)
-    forcedLoopCached cfg m cosAll sinAll forced (fed + 1) cache' logits acc (by omega)
-  else
-    pure acc
-
-/-- Logits after `inputIds` and after each token of `forced` but the last, the
-prompt prefilled in one pass and the tokens fed one at a time through the cache.
-Position `i` of the result scores the choice of `forced[:, i]`. -/
+/-- Logits after `inputsEmbeds` and after each token of `forced` but the last:
+the prompt is one block and those tokens another. Position `i` of the result
+scores the choice of `forced[:, i]`. -/
 def forcedLogitsFromEmbeds {batch seq steps : Nat}
     (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
@@ -1365,15 +1156,21 @@ def forcedLogitsFromEmbeds {batch seq steps : Nat}
   let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
-  if steps == 0 then
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires at least one forced token"
   let maxLen := seq + steps
   let (cosAll, sinAll) := rotary.getD
     (Tensor.rotaryFreqs maxLen (Config.rotaryHalfDim cfg) cfg.rope_theta inputsEmbeds.device)
-  let cache := Qwen35Model.initCache cfg m.model maxLen inputsEmbeds.device (h := by omega)
-  let (logits, cache') ← prefillCachesFromEmbeds cfg m cosAll sinAll inputsEmbeds cache (by omega) hSeq
-  let steps' ← forcedLoopCached cfg m cosAll sinAll forced 0 cache' logits #[] (by omega)
-  IO.ofExcept <| Tensor.catMany? (steps'.map Tensor.packShape) 1 #[batch, steps, cfg.vocab_size]
+  let caches ← Qwen35Model.allocCacheIO cfg batch maxLen device (by omega)
+  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (by omega) hSeq
+  let first : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } := logits.reshape #[batch, 1, cfg.vocab_size]
+  if h1 : steps = 1 then
+    return first.reshape #[batch, steps, cfg.vocab_size] (by simp [h1])
+  let fed : Indices #[batch, steps - 1] cfg.vocab_size device := forced.slice 1 0 (steps - 1)
+  let (hidden, _) := m.model.forwardCached cfg (m.embedTokens fed) cosAll sinAll caches (by omega)
+  let rest := Tensor.linear3d hidden m.lmHead
+  have hcount : 1 + (steps - 1) = steps := by omega
+  return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
 
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
