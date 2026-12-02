@@ -5,14 +5,11 @@ trains a small tokenizer on them, and reads `batches` batches on rank `rank`
 of `world`, then `resume_batches` more resuming after the position of batch
 `resume_at`. Compared: inputs, targets and positions."""
 
-import base64
 import json
 import os
-import random
-import sys
 from pathlib import Path
 
-from lib import probe
+from lib import nanochat, probe
 from lib.compare import ListsEqual
 from lib.test import Test
 
@@ -29,18 +26,6 @@ TEST = Test(
 
 CHECKS = [ListsEqual(keys=("inputs", "targets", "positions", "resumed_inputs", "resumed_positions"))]
 
-WORDS = ["the", "data", "loader", "packs", "documents", "into", "rows", "of", "tokens", "Hello", "world",
-         "42", "2026", "naïve", "café", "日本", "🌍", "!", "?", "\n", "   "]
-
-
-def documents(spec: dict, rng: random.Random) -> list[list[str]]:
-    """Per file and row group, the documents."""
-    def doc():
-        n = rng.choice([rng.randint(1, 6), rng.randint(5, 40), rng.randint(30, 120)])
-        return " ".join(rng.choice(WORDS) for _ in range(n))
-    return [[[doc() for _ in range(spec["docs_per_row_group"])] for _ in range(spec["row_groups_per_file"])]
-            for _ in range(spec["files"])]
-
 
 def run(spec, tok, resume, count):
     from nanochat.dataloader import tokenizing_distributed_data_loader_with_state_bos_bestfit
@@ -56,27 +41,12 @@ def run(spec, tok, resume, count):
 
 
 def reference(case, weights, device, dtype, out):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
     spec = json.loads(case.read_text())
     out.mkdir(parents=True, exist_ok=True)
     os.environ["NANOCHAT_BASE_DIR"] = str(out)
-    sys.path.insert(0, str(weights))
-    from nanochat.tokenizer import RustBPETokenizer
-
-    data = documents(spec, random.Random(spec["seed"]))
-    data_dir = out / "base_data_climbmix"
-    data_dir.mkdir()
-    for f, groups in enumerate(data):
-        writer = pq.ParquetWriter(str(data_dir / f"shard_{f:05d}.parquet"), pa.schema([("text", pa.string())]))
-        for docs in groups:
-            writer.write_table(pa.table({"text": docs}))
-        writer.close()
-    all_docs = [d for groups in data for docs in groups for d in docs]
-    tok = RustBPETokenizer.train_from_iterator(iter(all_docs), spec["vocab_size"])
-    ranks = sorted(tok.enc._mergeable_ranks.items(), key=lambda kv: kv[1])
-    (out / "tokenizer.tiktoken").write_text("".join(f"{base64.b64encode(b).decode()} {r}\n" for b, r in ranks))
+    data = nanochat.documents(spec["files"], spec["row_groups_per_file"], spec["docs_per_row_group"], spec["seed"])
+    nanochat.write_shards(out, data)
+    tok = nanochat.train_tokenizer(Path(weights), out, [d for g in data for docs in g for d in docs], spec["vocab_size"])
 
     first = run(spec, tok, None, spec["batches"])
     p = first[spec["resume_at"]][2]
