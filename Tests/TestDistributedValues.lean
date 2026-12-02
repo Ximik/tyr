@@ -123,10 +123,11 @@ open Examples.NanoChat in
 one of the two rows of the batch, and on one rank on the whole batch, from the
 same initial weights. The weights are mixed with noise, as zero output projections
 leave gradients so close to zero that their rounding decides AdamW's first
-steps. The largest difference left is `backout_lambda`'s, 7e-4: its gradient
-stays small and its learning rate is 0.2. -/
+steps. Three layers put the backout layer before the last: taken from the last
+layer, the backout only scales the input of the final norm, `backout_lambda`
+has no gradient and AdamW steps on its rounding. -/
 def checkNanoChatOptimizer (rank : Nat) : IO Unit := do
-  let cfg : GPT.Config := { sequenceLen := 8, vocabSize := 100, nLayer := 2, nHead := 2, nKvHead := 2,
+  let cfg : GPT.Config := { sequenceLen := 8, vocabSize := 100, nLayer := 3, nHead := 2, nKvHead := 2,
                             halfHeadDim := 12, windowPattern := #[.long] }
   let rows : Array (Array Nat) := #[(Array.range 9).map (· * 7 % 100), (Array.range 9).map (· * 13 % 100 + 1)]
   let ids (sel : Array (Array Nat)) (b : Nat) (drop : Nat) : IO (Indices #[b, 8] 100 .CPU) := do
