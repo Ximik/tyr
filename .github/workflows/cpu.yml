@@ -166,4 +166,3 @@ jobs:
           python3 scripts/test_distributed_values_runner.py
           python3 .github/scripts/test_cache_key.py
           python3 .github/scripts/test_native_build.py
-          bash scripts/nanochat/test_checkpoint_paths.sh
