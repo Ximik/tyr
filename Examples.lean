@@ -5,7 +5,7 @@
 
   This module imports all example implementations:
   - GPT: Simple GPT-2 style training (Shakespeare, etc.)
-  - NanoChat: Advanced chat model with tools (modded-nanogpt port)
+  - NanoChat: tasks and CORE evaluation of nanochat
 -/
 
 -- Simple GPT
@@ -16,8 +16,9 @@ import Examples.GPT.Pretraining
 import Examples.GPT.NanoGPTCopy
 import Examples.GPT.RiemannianNanoGPT
 
--- NanoChat (modded GPT + tools + tasks)
-import Examples.NanoChat.NanoChat
+-- NanoChat
+import Examples.NanoChat.Tasks.LLM
+import Examples.NanoChat.Eval.CORE
 
 
 

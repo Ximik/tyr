@@ -260,21 +260,6 @@ lean_exe TrainDiffusion where
   root := `Examples.TrainDiffusion
   supportInterpreter := true
 
-/-- NanoChat training executable (modded GPT + distributed) -/
-lean_exe TrainNanoChat where
-  root := `Examples.NanoChat.TrainNanoChat
-  supportInterpreter := true
-
-/-- NanoChat multi-stage pipeline executable. -/
-lean_exe NanoChatPipeline where
-  root := `Examples.NanoChat.Pipeline
-  supportInterpreter := true
-
-/-- NanoChat checkpoint-backed chat/inference executable. -/
-lean_exe NanoChatChat where
-  root := `Examples.NanoChat.RunChat
-  supportInterpreter := true
-
 /-- Live microphone streaming Qwen3-ASR demo (macOS AudioToolbox input). -/
 lean_exe Qwen3ASRLiveMic where
   root := `Examples.Qwen3ASR.LiveMic

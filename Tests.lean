@@ -8,10 +8,8 @@ import Tests.TestCORETyped
 import Tests.Test
 import Tests.TestDataLoader
 import Tests.TestInferenceCache
-import Tests.TestModdedGPT
 import Tests.TestCheckpoint
 import Tests.TestCheckpointPersistence
-import Tests.TestNanoChatCheckpoint
 import Tests.TestFFIBoundary
 import Tests.TestParquetRecovery
 import Tests.TestResampleOwnership

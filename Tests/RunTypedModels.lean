@@ -11,8 +11,6 @@ import Tests.TestQwen35Multimodal
 import Tests.TestQwen35Model
 import Tests.TestModelIO
 import Tests.TestCheckpoint
-import Tests.TestModdedGPT
-import Tests.TestNanoChatCheckpoint
 import Tests.TestCORETyped
 import Tests.TestTTSTypedLoading
 import Tests.TestQwen3TTS
@@ -50,8 +48,6 @@ unsafe def main : IO UInt32 := do
     { module := `Tests.TestQwen35Model },
     { module := `Tests.TestModelIO },
     { module := `Tests.TestCheckpoint },
-    { module := `Tests.TestModdedGPT },
-    { module := `Tests.TestNanoChatCheckpoint },
     { module := `Tests.TestCORETyped },
     { module := `Tests.TestTTSTypedLoading },
     { module := `Tests.TestQwen3TTS },
