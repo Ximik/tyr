@@ -477,7 +477,7 @@ abbrev LayerCache (cfg : Config) (dtype : DType) (batch cap len : Nat) :=
 /-- Every layer's keys and values of the first `len` positions, and the
 token embedding of the last one before the smear (`prev_embedding`). -/
 structure Cache (cfg : Config) (dtype : DType) (batch cap len : Nat) where
-  layers : Vector (LayerCache (device := device) cfg dtype batch cap len) cfg.nLayer
+  layers : IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len) 0 cfg.nLayer
   prev : Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩
 
 /-- Layer `i` of the model. -/
@@ -489,11 +489,11 @@ private def GPT.layer {cfg : Config} {dtype : DType} (m : GPT (device := device)
 private def runCached {batch seq cap len len' : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (idx : Indices #[batch, seq] cfg.paddedVocab device)
     (x0 : Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩) (rot : Rotary (device := device) cfg dtype seq)
-    (caches : Vector (LayerCache (device := device) cfg dtype batch cap len) cfg.nLayer)
+    (caches : IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len) 0 cfg.nLayer)
     (mix : (i : Nat) → LayerCache (device := device) cfg dtype batch cap len →
       Mix (device := device) IO (LayerCache (device := device) cfg dtype batch cap len') cfg dtype batch seq) :
     IO (Tensor ⟨#[batch, seq, cfg.vocabSize], .Float32, device⟩ ×
-      Vector (LayerCache (device := device) cfg dtype batch cap len') cfg.nLayer) := do
+      IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len') 0 cfg.nLayer) := do
   let step (i : Fin cfg.nLayer) (cache : LayerCache (device := device) cfg dtype batch cap len) :
       StateT (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩ × Option (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩))
         IO (LayerCache (device := device) cfg dtype batch cap len') := do
@@ -501,7 +501,7 @@ private def runCached {batch seq cap len len' : Nat} {cfg : Config} {dtype : DTy
     let (x, cache') ← liftM (m := IO) (layerForward (mo := IO) m i i.isLt (m.layer i) idx x x0 rot (mix i cache))
     set (x, if i.val = cfg.backoutLayer then some x else backout)
     pure cache'
-  let (caches', (x, backout)) ← (caches.mapFinIdxM fun i cache _ => step ⟨i, by omega⟩ cache).run (x0, none)
+  let (caches', (x, backout)) ← (caches.mapMIn fun i hi cache => step ⟨i, by omega⟩ cache).run (x0, none)
   pure (head m x backout, caches')
 
 /-- `GPT.forward` over a prompt with an empty cache of capacity `cap`: the
@@ -518,8 +518,8 @@ def GPT.prefill {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
   let x := m.embed idx
   let prev : Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩ := Tensor.slice x 1 (seq - 1) 1 (by simp) (by simp; omega)
   let x0 := smear m x (noneBefore batch cfg dtype device)
-  let empty ← (Vector.range cfg.nLayer).mapM fun _ =>
-    KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega)
+  let empty ← IndexedList.ofFnM (α := fun _ => LayerCache (device := device) cfg dtype batch cap 0)
+    (fun _ => KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega)) 0 cfg.nLayer
   let (logits, layers) ← runCached m idx x0 rot empty fun i cache q k v => do
     let written ← cache.appendIO k v (by simpa using hfit)
     pure (attend (cfg := cfg) q k v (cfg.window i), Nat.zero_add seq ▸ written)
@@ -549,7 +549,7 @@ def GPT.decode {batch cap len : Nat} {cfg : Config} {dtype : DType} [Compute dty
 def Cache.expandIO {cfg : Config} {dtype : DType} {cap len : Nat}
     (cache : Cache (device := device) cfg dtype 1 cap len) (n : Nat) :
     IO (Cache (device := device) cfg dtype n cap len) := do
-  pure { layers := ← cache.layers.mapM (·.expandBatchIO n)
+  pure { layers := ← cache.layers.mapM fun _ layer => layer.expandBatchIO n
          prev := ← Data.cloneInferenceIO (cache.prev.broadcastTo #[n, 1, cfg.modelDim]) }
 
 /-- Mean cross entropy of `logits` against `targets` over all positions. -/
