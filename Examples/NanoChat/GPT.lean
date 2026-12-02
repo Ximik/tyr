@@ -571,6 +571,13 @@ def lossPerToken {batch seq vocab : Nat}
     Tensor ⟨#[batch * seq], .Float32, device⟩ :=
   Tensor.crossEntropyNone (logits.reshape #[batch * seq, vocab]) (targets.reshape #[batch * seq])
 
+/-- Mean cross entropy over the positions where `valid` holds; NaN when none does. -/
+def maskedLoss {batch seq vocab : Nat}
+    (logits : Tensor ⟨#[batch, seq, vocab], .Float32, device⟩) (targets : Indices #[batch, seq] vocab device)
+    (valid : Tensor ⟨#[batch, seq], .Bool, device⟩) : Tensor ⟨#[], .Float32, device⟩ :=
+  let w := Tensor.toFloat32 (valid.reshape #[batch * seq])
+  Tensor.sumAll (lossPerToken logits targets * w) / Tensor.sumAll w
+
 /-! ## Weights
 
 Tensors are named as in the `state_dict` of upstream's `GPT`; each is cast to

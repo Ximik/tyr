@@ -29,6 +29,8 @@ structure Setup where
   embeddingLr : Float := 0.2
   matrixLr : Float := 0.02
   scalarLr : Float := 0.5
+  /-- The fraction of each group's learning rate it starts from (`init_lr_frac` of SFT). -/
+  initialLrFrac : Float := 1.0
   deriving Repr
 
 /-- What the training loop sets each step: a multiplier of every group's
@@ -199,7 +201,7 @@ structure AdamGroups where
 def adamGroups (cfg : GPT.Config) (opt : Setup) (lrm : Float) : AdamGroups :=
   let dmodelScale := Float.pow (cfg.modelDim.toFloat / 768.0) (-0.5)
   let group (lr beta1 beta2 wd : Float) : DistAdam.Config :=
-    { lr := lr * lrm, beta1, beta2, eps := 1e-10, weightDecay := wd }
+    { lr := lr * opt.initialLrFrac * lrm, beta1, beta2, eps := 1e-10, weightDecay := wd }
   { lmHead := group (opt.unembeddingLr * dmodelScale) 0.8 0.96 0.01
     embedding := group (opt.embeddingLr * dmodelScale) 0.8 0.995 0.001
     valueEmbeds := group (opt.embeddingLr * dmodelScale * 0.5) 0.8 0.995 0.01
@@ -208,7 +210,7 @@ def adamGroups (cfg : GPT.Config) (opt : Setup) (lrm : Float) : AdamGroups :=
     smear := group 0.2 0.8 0.95 0.0 }
 
 def muonGroup (opt : Setup) (s : Schedule) : NorMuon.Muon :=
-  { lr := opt.matrixLr * s.lrMultiplier, momentum := s.muonMomentum, beta2 := 0.9,
+  { lr := opt.matrixLr * opt.initialLrFrac * s.lrMultiplier, momentum := s.muonMomentum, beta2 := 0.9,
     weightDecay := s.muonWeightDecay }
 
 /-! ## Step -/

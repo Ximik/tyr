@@ -29,14 +29,7 @@ def parsers : List (String × (Json → Except String Example)) :=
 
 def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
   let tok ← Tokenizer.load (args.weights / "tokenizer" / "tokenizer.tiktoken")
-  let special (name : String) : IO UInt32 := match tok.specialId? name with
-    | some id => pure id
-    | none => throw <| IO.userError s!"the tokenizer has no {name}"
-  let chat : ChatTokens := {
-    bos := ← special "<|bos|>", userStart := ← special "<|user_start|>", userEnd := ← special "<|user_end|>"
-    assistantStart := ← special "<|assistant_start|>", assistantEnd := ← special "<|assistant_end|>"
-    pythonStart := ← special "<|python_start|>", pythonEnd := ← special "<|python_end|>"
-    outputStart := ← special "<|output_start|>", outputEnd := ← special "<|output_end|>" }
+  let chat ← IO.ofExcept (Tokenizer.chatTokens tok)
   let encode := Tyr.Tokenizer.encode tok
   let tasks ← IO.ofExcept (json.getObjVal? "tasks")
   let replies ← IO.ofExcept (json.getObjVal? "replies")

@@ -6,6 +6,7 @@
   tokens after the mergeable ranks. Training follows `scripts/tok_train.py`.
 -/
 import Tyr.Lib.Tokenizer
+import Tyr.Lib.Data.Task
 
 namespace Examples.NanoChat.Tokenizer
 
@@ -51,5 +52,16 @@ def train (texts : Array String) (vocabSize : Nat) : Except String BPETokenizer 
 
 def load (path : System.FilePath) : IO BPETokenizer :=
   loadTiktoken path specialTokens maxDigits
+
+/-- The ids of the chat format's special tokens. -/
+def chatTokens (tok : BPETokenizer) : Except String Tyr.Data.Task.ChatTokens := do
+  let get (name : String) : Except String UInt32 :=
+    match tok.specialId? name with
+    | some id => pure id
+    | none => throw s!"the tokenizer has no {name}"
+  pure { bos := ← get "<|bos|>", userStart := ← get "<|user_start|>", userEnd := ← get "<|user_end|>"
+         assistantStart := ← get "<|assistant_start|>", assistantEnd := ← get "<|assistant_end|>"
+         pythonStart := ← get "<|python_start|>", pythonEnd := ← get "<|python_end|>"
+         outputStart := ← get "<|output_start|>", outputEnd := ← get "<|output_end|>" }
 
 end Examples.NanoChat.Tokenizer
