@@ -1,203 +1,74 @@
 /-
   Tyr/Lib/Data/TaskClass.lean
 
-  Open Task typeclass for extensible task definitions.
-
-  This replaces the closed AnyTask union with an open typeclass pattern.
-  New tasks can be added by defining instances without modifying existing code.
-
-  Key types:
-  - Task: Typeclass for task implementations
-  - BoxedTask: Existential wrapper for heterogeneous collections
-  - TaskMixture: Works with any Task instances
+  Tasks: datasets of examples read by position, their slices, a seeded
+  shuffle, mixtures shuffled once and sequences.
 -/
-import Tyr.Lib.Data.Task
+import Tyr.Core.FFI.Basic.PosNat
 
 namespace Tyr.Data.TaskClass
 
-open Tyr.Data.Task
-
-/-! ## Evaluation Types -/
-
-/-- Evaluation type for tasks -/
+/-- How a task's answers are scored: by comparing the scores of fixed
+choices, or by checking a generated text. -/
 inductive EvalType where
-  | categorical  -- Multiple choice, model picks a letter
-  | generative   -- Free-form generation, extract answer
+  | categorical
+  | generative
   deriving Repr, BEq
 
-/-- Result of evaluating a response -/
-structure EvalResult where
-  /-- Whether the response is correct -/
-  correct : Bool
-  /-- Confidence score (0.0 to 1.0) -/
-  score : Float
-  /-- Expected answer -/
-  expected : String
-  /-- Predicted answer -/
-  predicted : String
-  deriving Repr
-
-/-! ## Task Typeclass -/
-
-/-- Open typeclass for task implementations.
-
-    Any type can become a task by providing these operations.
-    This replaces the closed AnyTask inductive with an open extension point.
-
-    Example:
-    ```
-    instance : Task MyCustomTask where
-      name := "my_custom"
-      evalType _ := .generative
-      size t := t.examples.size
-      getExample t idx := t.examples[idx]?.map toConversation
-      evaluate _ conv response := { correct := ..., ... }
-    ```
--/
-class EvalTask (α : Type) where
-  /-- Task identifier -/
-  name : String
-  /-- Evaluation type (categorical vs generative) -/
-  evalType : α → EvalType
-  /-- Number of examples in this task -/
-  size : α → Nat
-  /-- Get example at index as a Conversation -/
-  getExample : α → Nat → Option Conversation
-  /-- Evaluate a response against expected answer -/
-  evaluate : α → Conversation → String → EvalResult
-  /-- Compute reward for RL (defaults to evaluation score) -/
-  reward : α → Conversation → String → Float :=
-    fun task conv response => (evaluate task conv response).score
-
-/-! ## Boxed Task (Existential Wrapper)
-
-For heterogeneous collections of tasks, we need an existential wrapper
-that hides the concrete type while preserving Task operations.
--/
-
-/-- Operations on a boxed (type-erased) task -/
-structure TaskOps where
-  name : String
-  evalType : EvalType
+/-- `size` examples, read by position. -/
+structure Dataset (α : Type) where
   size : Nat
-  getExample : Nat → Option Conversation
-  evaluate : Conversation → String → EvalResult
-  reward : Conversation → String → Float
+  get : Fin size → α
 
-/-- Create TaskOps from a concrete task -/
-def TaskOps.ofTask [EvalTask α] (task : α) : TaskOps where
-  name := EvalTask.name (α := α)
-  evalType := EvalTask.evalType task
-  size := EvalTask.size task
-  getExample := EvalTask.getExample task
-  evaluate := EvalTask.evaluate task
-  reward := EvalTask.reward task
+def Dataset.ofArray (xs : Array α) : Dataset α := { size := xs.size, get := fun i => xs[i] }
 
-/-- A boxed task that hides the concrete type.
+def Dataset.map (f : α → β) (t : Dataset α) : Dataset β := { size := t.size, get := fun i => f (t.get i) }
 
-    Use this for heterogeneous collections like task mixtures.
-    The concrete type is erased but operations are preserved.
--/
-structure BoxedTask where
-  /-- Operations on the task -/
-  ops : TaskOps
+def Dataset.toArray (t : Dataset α) : Array α := (Array.finRange t.size).map t.get
 
-/-- Box a concrete task into a BoxedTask -/
-def boxTask [EvalTask α] (task : α) : BoxedTask :=
-  { ops := TaskOps.ofTask task }
+private theorem slice_bound {start stop step i : Nat} (hstep : 0 < step)
+    (hi : i < (stop - start + step - 1) / step) : start + i * step < stop := by
+  have h1 : (i + 1) * step ≤ stop - start + step - 1 := (Nat.le_div_iff_mul_le hstep).mp hi
+  rw [Nat.succ_mul] at h1
+  omega
 
--- Forward operations to the boxed task
-namespace BoxedTask
+/-- The examples at `start, start + step, …` below `stop`. -/
+def Dataset.slice (t : Dataset α) (start stop : Nat) (step : PosNat) (h : stop ≤ t.size) : Dataset α :=
+  { size := (stop - start + step.val - 1) / step.val
+    get := fun i => t.get ⟨start + i.val * step.val, Nat.lt_of_lt_of_le (slice_bound step.property i.isLt) h⟩ }
 
-def size (t : BoxedTask) : Nat := t.ops.size
-def getExample (t : BoxedTask) (idx : Nat) : Option Conversation := t.ops.getExample idx
-end BoxedTask
-
-/-! ## Task Mixture with Typeclass -/
-
-/-- Entry in a task mixture -/
-structure MixtureEntry where
-  task : BoxedTask
-  weight : Nat := 1
-
-/-- LCG random number generator for deterministic shuffling -/
 private def lcgNext (state : UInt64) : UInt64 :=
   state * 6364136223846793005 + 1442695040888963407
 
-/-- Fisher-Yates shuffle -/
-private def shuffleIndices (arr : Array (Nat × Nat)) (seed : UInt64) : Array (Nat × Nat) := Id.run do
-  if arr.size <= 1 then return arr
-  let mut result := arr
+/-- Fisher–Yates with a linear congruential generator seeded by `seed`. -/
+def shuffle (xs : Array β) (seed : UInt64) : Array β := Id.run do
+  let mut result := xs
   let mut state := seed
-  for i in [:(arr.size - 1)] do
+  for i in [:xs.size - 1] do
     state := lcgNext state
-    let range := arr.size - i
-    let j := i + (state % range.toUInt64).toNat
-    let tmp := result[i]!
-    result := result.set! i result[j]!
-    result := result.set! j tmp
+    let j := i + (state % (xs.size - i).toUInt64).toNat
+    result := result.swapIfInBounds i j
   return result
 
-/-- A mixture of boxed tasks with deterministic interleaving -/
-structure GenericTaskMixture where
-  entries : Array MixtureEntry
-  /-- Shuffled index map: global idx → (task idx, local idx) -/
-  indexMap : Array (Nat × Nat)
-  seed : UInt64
+/-- The examples in an order drawn by `shuffle` with `seed`. -/
+def Dataset.shuffle (t : Dataset α) (seed : UInt64) : Dataset α :=
+  let order := TaskClass.shuffle (Array.finRange t.size) seed
+  { size := order.size, get := fun i => t.get order[i] }
 
-/-- Create a task mixture from boxed entries -/
-def GenericTaskMixture.create (entries : Array MixtureEntry) (seed : UInt64 := 42)
-    : GenericTaskMixture := Id.run do
-  -- Build index map
-  let mut indices : Array (Nat × Nat) := #[]
-  for h : taskIdx in [:entries.size] do
-    let entry := entries[taskIdx]
-    let taskSize := entry.task.size
-    for _ in [:entry.weight] do
-      for localIdx in [:taskSize] do
-        indices := indices.push (taskIdx, localIdx)
+private abbrev Position (tasks : Array (Dataset α)) := (t : Fin tasks.size) × Fin tasks[t].size
 
-  let shuffled := shuffleIndices indices seed
-  { entries, indexMap := shuffled, seed }
+private def positions (tasks : Array (Dataset α)) : Array (Position tasks) :=
+  (Array.finRange tasks.size).flatMap fun t => (Array.finRange tasks[t].size).map (Sigma.mk t)
 
-def GenericTaskMixture.size (mix : GenericTaskMixture) : Nat := mix.indexMap.size
+private def Dataset.ofPositions (tasks : Array (Dataset α)) (order : Array (Position tasks)) : Dataset α :=
+  { size := order.size, get := fun i => (tasks[order[i].1]).get order[i].2 }
 
-def GenericTaskMixture.getExample (mix : GenericTaskMixture) (index : Nat) : Option Conversation := do
-  let (taskIdx, localIdx) ← mix.indexMap[index]?
-  let entry ← mix.entries[taskIdx]?
-  entry.task.getExample localIdx
+/-- Every example of every task, in an order drawn once by `shuffle` with `seed`. -/
+def mixture (tasks : Array (Dataset α)) (seed : UInt64) : Dataset α :=
+  Dataset.ofPositions tasks (TaskClass.shuffle (positions tasks) seed)
 
-/-- Project a boxed task mixture onto the shared conversation mixture interface. -/
-def GenericTaskMixture.toConversationMixture (mix : GenericTaskMixture) : ConversationMixture :=
-  {
-    size := mix.size
-    seed := mix.seed
-    getAtSeed := fun seed index =>
-      pure <| ((GenericTaskMixture.create mix.entries seed).getExample index).getD Conversation.empty
-  }
-
-/-- Shard a boxed task mixture by rank without materializing `LoadedTask`s. -/
-def GenericTaskMixture.toConversationMixtureSharded
-    (mix : GenericTaskMixture) (rank worldSize : Nat) : ConversationMixture :=
-  let worldSize := max 1 worldSize
-  let localSize :=
-    if rank >= mix.size then
-      0
-    else
-      ((mix.size - rank - 1) / worldSize) + 1
-  {
-    size := localSize
-    seed := mix.seed
-    getAtSeed := fun seed index => do
-      let shuffled := GenericTaskMixture.create mix.entries seed
-      let globalIdx := rank + index * worldSize
-      pure <| (shuffled.getExample globalIdx).getD Conversation.empty
-  }
-
-/-! ## Convenience Functions -/
-
-/-- Create a mixture entry from any EvalTask instance -/
-def entry [EvalTask α] (task : α) (weight : Nat := 1) : MixtureEntry :=
-  { task := boxTask task, weight }
+/-- The examples of each task in turn. -/
+def sequence (tasks : Array (Dataset α)) : Dataset α :=
+  Dataset.ofPositions tasks (positions tasks)
 
 end Tyr.Data.TaskClass
