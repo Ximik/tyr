@@ -104,6 +104,13 @@ def widen {s : Shape} {n m : Nat} {dev : Device} (ix : Indices s n dev)
     (_h : n ≤ m := by first | exact of_decide_eq_true rfl | omega) : Indices s m dev :=
   ⟨ix.storage⟩
 
+/-- The entries of `ix` at `indices` along `dim`. -/
+def gather {s t : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim : Nat)
+    (indices : Indices t (s.getD dim 0) dev)
+    (_h : Shape.GatherCompatible s t dim := by
+      first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible gather shapes")) : Indices t n dev :=
+  ⟨Tensor.ofRaw! (RawTensor.gather ix.storage.raw dim indices.storage.raw)⟩
+
 /-- The entries of `data` at `indices`. -/
 def indexSelect {m n k : Nat} {dev : Device} (data : Indices #[m] n dev) (indices : Indices #[k] m dev) :
     Indices #[k] n dev :=
