@@ -140,9 +140,10 @@ class FloatsClose:
     """Each named list in both `result.json` files holds float64 values as
     their IEEE-754 bit patterns (unsigned 64-bit integers); the lists have the
     same length and each value is within the name's tolerance in `atol` of the
-    reference."""
+    reference; on CPU, within its tolerance in `cpu_atol` where that names it."""
 
     atol: dict[str, float]
+    cpu_atol: dict[str, float] | None = None
     name: str = "floats"
 
     def __call__(self, case_dir: Path, device: str) -> dict:
@@ -150,6 +151,8 @@ class FloatsClose:
         tyr, _ = probe.read(case_dir / "tyr")
         fields = {}
         for key, atol in self.atol.items():
+            if device == "cpu" and self.cpu_atol is not None:
+                atol = self.cpu_atol.get(key, atol)
             a = np.asarray(ref[key], dtype=np.uint64).view(np.float64)
             b = np.asarray(tyr[key], dtype=np.uint64).view(np.float64)
             if a.size == 0:
