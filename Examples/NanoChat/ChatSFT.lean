@@ -127,6 +127,7 @@ def Options.parse (argv : List String) : Except String Options := do
   let optNat (name : String) : Except String (Option Nat) := do
     let v ← a.int name (-1)
     pure (if v ≥ 0 then some v.toNat else none)
+  let chatcoreMaxSample ← a.int "chatcore-max-sample" 24
   let optFloat (name : String) : Except String (Option Float) := do
     let v ← a.float name (-1.0)
     pure (if v ≥ 0 then some v else none)
@@ -149,10 +150,10 @@ def Options.parse (argv : List String) : Except String Options := do
     warmdownRatio := ← a.float "warmdown-ratio" 0.5, finalLrFrac := ← a.float "final-lr-frac" 0.0
     evalEvery := positive (← a.int "eval-every" 200), evalTokens := ← a.nat "eval-tokens" (40 * 524288)
     chatcoreEvery := positive (← a.int "chatcore-every" 200)
-    chatcoreMaxCat := ← optNat "chatcore-max-cat", chatcoreMaxSample := ← optNat "chatcore-max-sample"
+    chatcoreMaxCat := ← optNat "chatcore-max-cat", chatcoreMaxSample := if chatcoreMaxSample ≥ 0 then some chatcoreMaxSample.toNat else none
     mmluEpochs := ← a.nat "mmlu-epochs" 3, gsm8kEpochs := ← a.nat "gsm8k-epochs" 4
     user := Json.mkObj [
-      ("run", toJson (a.string "run" "dummy")), ("device_type", toJson (a.string "device-type" "")),
+      ("run", toJson (a.string "run" "dummy")), ("device_type", toJson (← a.required "device-type")),
       ("model_tag", if tag.isEmpty then Json.null else toJson tag),
       ← given "model-step" (int "model-step" (-1)), ← int "load-optimizer" 1, ← int "num-iterations" (-1),
       ← given "max-seq-len" (int "max-seq-len" (-1)), ← given "device-batch-size" (int "device-batch-size" (-1)),
