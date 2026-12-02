@@ -1,0 +1,12 @@
+{
+ "config": {"sequence_len": 128, "n_layer": 2, "n_head": 4, "n_kv_head": 2, "n_embd": 128, "window_pattern": "L"},
+ "corpus": ["How many apples are left? She had 3 and ate 4. #### 7\n" , "The answer is 7. #### 7 <<3+4=7>>7 " , "Once upon a time naïve café 日本 "],
+ "corpus_repeat": 20,
+ "vocab_size": 400,
+ "seed": 9,
+ "train_rows": 4,
+ "test_rows": 3,
+ "args": ["--device-type", "cpu", "--model-tag", "d2", "--num-epochs", "1", "--device-batch-size", "2",
+          "--examples-per-step", "2", "--num-samples", "4", "--max-new-tokens", "12", "--temperature", "1.0",
+          "--top-k", "50", "--eval-every", "1", "--eval-examples", "2", "--save-every", "100", "--init-lr-frac", "0.5"]
+}

@@ -108,16 +108,21 @@ def scheduleOfJson? (j : Json) : Except String Optim.Schedule := do
   pure { lrMultiplier := ← j.getObjValAs? Float "lr_multiplier", muonMomentum := ← j.getObjValAs? Float "muon_momentum"
          muonWeightDecay := ← j.getObjValAs? Float "muon_weight_decay" }
 
+/-- The model and the metadata. -/
+def saveModel {cfg : GPT.Config} {dtype : DType} {device : Device} (dir : System.FilePath)
+    (model : GPT.GPT (device := device) cfg dtype) (m : Meta) : IO Unit := do
+  IO.FS.createDirAll dir
+  RawTensor.saveSafeTensors (modelPath dir m.step).toString
+    (model.namedTensors.map fun (n, t) => (n, RawTensor.toDevice t .CPU))
+  IO.FS.writeFile (metaPath dir m.step) (← IO.ofExcept m.toJson).pretty
+
 /-- Rank 0 writes the model and the metadata; every rank writes its optimizer
 state and `sched`, what the optimizer last stepped with. -/
 def save {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : Device} (dir : System.FilePath)
     (model : GPT.GPT (device := device) cfg dtype) (state : Optim.State (device := device) cfg sh dtype)
     (sched : Optim.Schedule) (m : Meta) : IO Unit := do
   IO.FS.createDirAll dir
-  if sh.rank == 0 then
-    RawTensor.saveSafeTensors (modelPath dir m.step).toString
-      (model.namedTensors.map fun (n, t) => (n, RawTensor.toDevice t .CPU))
-    IO.FS.writeFile (metaPath dir m.step) (← IO.ofExcept m.toJson).pretty
+  if sh.rank == 0 then saveModel dir model m
   Checkpoint.saveParams state (optimDir dir m.step sh.rank).toString "optim"
   IO.FS.writeFile (optimDir dir m.step sh.rank / "schedule.json") (← IO.ofExcept (scheduleToJson sched)).compress
 
