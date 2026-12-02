@@ -66,6 +66,7 @@ import Tyr.Lib.Audio.LogMel
 import Tyr.Lib.Audio.Waveform
 import Tyr.Lib.Text.Nfc
 import Tyr.Lib.Text.Unicode
+import Tyr.Lib.Text.Decimal
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 import Tyr.Lib.Tokenizer.ConfigJson
 import Tyr.Lib.Tokenizer.WordSplit
