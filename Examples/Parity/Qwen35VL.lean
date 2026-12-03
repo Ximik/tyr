@@ -33,8 +33,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← VLConfig.loadFromPretrainedDir weights
   let inputs ← LM.Inputs.parse json device cfg.text_config.vocab_size
-  let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
-  let model ← TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
+  let model ← part device "load" do
+    let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
+    TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
   let src ← SafeTensors.Source.open images.tensors
   let some spec := src.spec? "pixel_values" | throw <| IO.userError s!"{images.tensors} has no 'pixel_values'"
   let some patches := spec.shape[0]? | throw <| IO.userError s!"'pixel_values' has shape {spec.shape}"
@@ -42,9 +43,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let grids ← images.inputs.image_grid_thw.mapM fun
     | #[1, h, w] => pure (h, w)
     | grid => throw <| IO.userError s!"image grid {grid} is not one frame"
-  let features ← model.getImageFeatures cfg (pixels.castDType dtype.val) grids
-  let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features)
-  LM.output inputs.seq generated (← model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features))
+  let features ← part device "vision" (model.getImageFeatures cfg (pixels.castDType dtype.val) grids)
+  let ⟨_, generated⟩ ← part device "generate" (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features))
+  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features)))
 
 end Examples.Parity.Qwen35VL
 

@@ -19,9 +19,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
-  let model ← Qwen3ForCausalLM.load weights cfg {} device
-  let ⟨_, generated⟩ ← model.generateGreedy inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad)
-  LM.output inputs.seq generated (← model.forcedLogitsByStep inputs.prompts inputs.forced inputs.pad)
+  let model ← part device "load" (Qwen3ForCausalLM.load weights cfg {} device)
+  let ⟨_, generated⟩ ← part device "generate" (model.generateGreedy inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad))
+  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep inputs.prompts inputs.forced inputs.pad))
 
 end Examples.Parity.Qwen3
 

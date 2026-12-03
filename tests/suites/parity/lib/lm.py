@@ -7,7 +7,7 @@ A case file holds `{"prompts": [[token, ...], ...]}`."""
 import json
 from pathlib import Path
 
-from lib import probe
+from lib import probe, timing
 
 STEPS = 64
 
@@ -35,7 +35,7 @@ def reference(model, case: Path, device: str, out: Path) -> None:
     positions = (mask.cumsum(-1) - 1).clamp(min=0)
 
     tokens, logits, margins = [], [], []
-    with torch.inference_mode():
+    with timing.part("generate", device), torch.inference_mode():
         last_only = {"logits_to_keep": 1} if "logits_to_keep" in inspect.signature(model.forward).parameters else {}
         output = model(input_ids=ids, attention_mask=mask, position_ids=positions, use_cache=True, **last_only)
         for step in range(STEPS):
@@ -54,13 +54,14 @@ def reference(model, case: Path, device: str, out: Path) -> None:
                 past_key_values=output.past_key_values, use_cache=True,
             )
 
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "result.json").write_text(json.dumps({"tokens": torch.stack(tokens, 1).tolist()}))
-    save_file(
-        {"logits": torch.stack(logits, 1).cpu().contiguous(),
-         "margin": torch.stack(margins, 1).cpu().contiguous()},
-        str(out / "tensors.safetensors"),
-    )
+    with timing.part("write", device):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "result.json").write_text(json.dumps({"tokens": torch.stack(tokens, 1).tolist()}))
+        save_file(
+            {"logits": torch.stack(logits, 1).cpu().contiguous(),
+             "margin": torch.stack(margins, 1).cpu().contiguous()},
+            str(out / "tensors.safetensors"),
+        )
 
 
 def tyr(probe_name: str, case: Path, weights: Path, device: str, dtype: str, out: Path) -> None:

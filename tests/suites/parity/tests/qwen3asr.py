@@ -1,6 +1,6 @@
 import json
 
-from lib import audio, lm, probe
+from lib import audio, lm, probe, timing
 from lib.compare import IntsEqual, LmTokens, TensorsClose
 from lib.test import Test
 
@@ -33,14 +33,16 @@ def reference(case, weights, device, dtype, out):
     processor = AutoProcessor.from_pretrained(weights)
     inputs = processor.apply_transcription_request(audio=samples, language=language, return_tensors="pt")
     torch_dtype = getattr(torch, dtype)
-    model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype).to(device).eval()
+    with timing.part("load", device):
+        model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype).to(device).eval()
     features = inputs["input_features"].to(device, torch_dtype)
     features_mask = inputs["input_features_mask"].to(device)
     prompt = inputs["input_ids"].to(device)
 
     tokens, logits, margins = [], [], []
-    with torch.inference_mode():
+    with timing.part("encoder", device), torch.inference_mode():
         encoder = model.get_audio_features(features, features_mask).pooler_output
+    with timing.part("generate", device), torch.inference_mode():
         output = model(input_ids=prompt, input_features=features, input_features_mask=features_mask, use_cache=True)
         for step in range(lm.STEPS):
             last = output.logits[:, -1, :].float()
@@ -53,15 +55,16 @@ def reference(case, weights, device, dtype, out):
                 break
             output = model(input_ids=token[:, None], past_key_values=output.past_key_values, use_cache=True)
 
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "result.json").write_text(json.dumps(
-        {"tokens": torch.stack(tokens, 1).tolist(), "prompt": prompt[0].tolist()}))
-    save_file({
-        "mel": inputs["input_features"][..., :int(inputs["input_features_mask"].sum())].float().contiguous(),
-        "encoder": encoder.float().reshape(-1, encoder.shape[-1]).cpu().contiguous(),
-        "logits": torch.stack(logits, 1).cpu().contiguous(),
-        "margin": torch.stack(margins, 1).cpu().contiguous(),
-    }, str(out / "tensors.safetensors"))
+    with timing.part("write", device):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "result.json").write_text(json.dumps(
+            {"tokens": torch.stack(tokens, 1).tolist(), "prompt": prompt[0].tolist()}))
+        save_file({
+            "mel": inputs["input_features"][..., :int(inputs["input_features_mask"].sum())].float().contiguous(),
+            "encoder": encoder.float().reshape(-1, encoder.shape[-1]).cpu().contiguous(),
+            "logits": torch.stack(logits, 1).cpu().contiguous(),
+            "margin": torch.stack(margins, 1).cpu().contiguous(),
+        }, str(out / "tensors.safetensors"))
 
 
 def tyr(case, weights, device, dtype, out):

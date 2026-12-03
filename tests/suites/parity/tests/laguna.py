@@ -1,4 +1,4 @@
-from lib import lm
+from lib import lm, timing
 from lib.compare import LmTokens
 from lib.test import Test
 
@@ -19,8 +19,9 @@ def reference(case, weights, device, dtype, out):
     import torch
     from transformers import AutoModelForCausalLM
 
-    model = AutoModelForCausalLM.from_pretrained(
-        weights, dtype=getattr(torch, dtype), trust_remote_code=True, device_map=device).eval()
+    with timing.part("load", device):
+        model = AutoModelForCausalLM.from_pretrained(
+            weights, dtype=getattr(torch, dtype), trust_remote_code=True, device_map=device).eval()
     lm.reference(model, case, device, out)
 
 
