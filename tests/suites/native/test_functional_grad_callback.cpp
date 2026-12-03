@@ -65,8 +65,7 @@ static void run(const std::string& mode) {
       require(lean_array_size(gradients) == 1, "Wrong gradient leaf count");
       Object values(lean_torch_tensor_to_float_array_dynamic(
           lean_array_get_core(gradients, 0)), lean_dec);
-      require(lean_io_result_is_ok(values.get()), "Gradient read failed");
-      auto* array = lean_io_result_get_value(values.get());
+      auto* array = values.get();
       require(lean_array_size(array) == 2, "Wrong gradient size");
       for (size_t j = 0; j < 2; ++j)
         require(lean_unbox_float(lean_array_get_core(array, j)) == 1.0, "Wrong gradient value");

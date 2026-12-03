@@ -20,8 +20,7 @@ void exceptError(lean_object* result, const char* fragment) {
 }
 void values(lean_object* tensor, size_t count, double expected) {
   Object result(lean_torch_tensor_to_float_array_dynamic(tensor), lean_dec);
-  require(lean_io_result_is_ok(result.get()), "Could not inspect result values");
-  auto* array = lean_io_result_get_value(result.get());
+  auto* array = result.get();
   require(lean_array_size(array) == count, "Unexpected output size");
   for (size_t i = 0; i < count; ++i)
     require(lean_unbox_float(lean_array_get_core(array, i)) == expected, "Unexpected output value");
@@ -32,8 +31,7 @@ void crossEntropy(bool unreduced) {
   Object result(unreduced ? lean_torch_cross_entropy_none(logits.get(), labels.get())
                           : lean_torch_cross_entropy_2d(logits.get(), labels.get()), lean_dec);
   Object observed(lean_torch_tensor_to_float_array_dynamic(result.get()), lean_dec);
-  require(lean_io_result_is_ok(observed.get()), "Could not inspect loss values");
-  auto* array = lean_io_result_get_value(observed.get());
+  auto* array = observed.get();
   require(lean_array_size(array) == (unreduced ? 2 : 1), "Unexpected loss result shape");
   for (size_t i = 0; i < lean_array_size(array); ++i)
     require(std::abs(lean_unbox_float(lean_array_get_core(array, i)) - std::log(2.0)) < 1e-6,
@@ -268,8 +266,7 @@ void unary(Unary operation) {
   auto input = full({2}, 1);
   Object result(operation(input.get()), lean_dec);
   Object array(lean_torch_tensor_to_float_array_dynamic(result.get()), lean_dec);
-  require(lean_io_result_is_ok(array.get()), "Unary result has an invalid tensor payload");
-  auto* data = lean_io_result_get_value(array.get());
+  auto* data = array.get();
   require(lean_array_size(data) == 2 && std::isfinite(lean_unbox_float(lean_array_get_core(data, 0))),
     "Unary returned wrong shape or invalid values for unit input");
   require(input->m_rc == 1, "Unary ownership imbalance");
@@ -280,8 +277,7 @@ void maximum(bool nanLeft, bool nanRight) {
   auto b = full({2}, nanRight ? std::numeric_limits<double>::quiet_NaN() : 3);
   Object result(lean_torch_maximum(a.get(), b.get()), lean_dec);
   Object array(lean_torch_tensor_to_float_array_dynamic(result.get()), lean_dec);
-  require(lean_io_result_is_ok(array.get()), "Could not inspect maximum result");
-  auto* data = lean_io_result_get_value(array.get());
+  auto* data = array.get();
   require(lean_array_size(data) == 2, "maximum changed shape");
   const auto value = lean_unbox_float(lean_array_get_core(data, 0));
   require((nanLeft || nanRight) ? std::isnan(value) : value == 3,
