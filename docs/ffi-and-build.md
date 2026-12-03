@@ -153,11 +153,22 @@ Borrowed sources continue to use `borrowTensor` and must not be decremented.
 
 TensorImpl uniqueness alone does not establish exclusive storage ownership.
 The reuse path also checks storage and version ownership and excludes views,
-autograd metadata, weak observers, foreign storage, and accelerator storage.
-Only ordinary CPU allocations satisfying these checks are reused. Other inputs
-are copied before writing. Every value update returns its resulting tensor;
-callers must retain that result. The typed adapter admits the result with
-`Tensor.ofRaw!`, without keeping the original tensor as a fallback.
+autograd metadata, weak observers, and foreign storage. Only CPU and CUDA
+allocations from the device's registered LibTorch allocator satisfying these
+checks are reused. Other inputs are copied before writing. Every value update
+returns its resulting tensor; callers must retain that result. The typed adapter
+admits the result with `Tensor.ofRaw!`, without keeping the original tensor as a
+fallback.
+
+A reference count shows who holds a buffer, not who is still reading it. On
+CUDA a kernel is queued, not finished, when its call returns. Reuse is safe
+because every reader is ordered before the write: Tyr queues all work on the
+device's current stream and creates no streams of its own; LibTorch's
+cross-device `copy_` joins the current streams of both devices; its CPU-CUDA
+`copy_` without `non_blocking`, the only form Tyr uses, synchronizes. An
+asynchronous collective reads and writes its tensors until `wait`, so
+`tyr_distributed.cpp` holds them with its pending work item; until then they are
+not unique and an update copies them.
 
 Gradient accumulation remains explicit mutable state: backward, clipping, and
 `zeroGrad` are IO operations, and `gradOf` returns an independent snapshot in IO.

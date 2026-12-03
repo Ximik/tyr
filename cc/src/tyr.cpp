@@ -185,11 +185,18 @@ static torch::Tensor takeTensor(lean_obj_arg owned) {
   return tensor;
 }
 
-// Reuse is deliberately limited to ordinary, allocator-owned CPU storage.
-// Accelerator streams and external buffers may have readers that neither
-// Lean's RC nor TensorImpl's RC can observe, so those updates always clone.
+// Reuse is limited to storage from the device's registered allocator on CPU or
+// CUDA; external buffers may have readers that no reference count observes.
+// On CUDA every reader is ordered before the write: tyr launches all work on
+// the device's current stream and creates no streams of its own; libtorch's
+// cross-device copy_ joins the current streams of both devices
+// (aten/src/ATen/native/cuda/Copy.cu), and its CPU<->CUDA copy_ without
+// non_blocking synchronizes; asynchronous collectives hold their tensors
+// until wait (g_pending_work in tyr_distributed.cpp).
 static bool canReuseTensorValue(const torch::Tensor& tensor) {
-  if (!tensor.defined() || !tensor.device().is_cpu() ||
+  if (!tensor.defined()) return false;
+  const auto device_type = tensor.device().type();
+  if ((device_type != c10::DeviceType::CPU && device_type != c10::DeviceType::CUDA) ||
       tensor.layout() != torch::kStrided || tensor.is_quantized() ||
       tensor.is_nested() || tensor.is_conj() || tensor.is_neg() ||
       !tensor.is_contiguous() || tensor.storage_offset() != 0) return false;
@@ -197,7 +204,7 @@ static bool canReuseTensorValue(const torch::Tensor& tensor) {
   if (!impl.is_uniquely_owned() || impl->autograd_meta() != nullptr ||
       impl->is_inference() || !impl->unique_version() || !impl->has_storage()) return false;
   const auto& storage = tensor.storage();
-  if (!storage.resizable() || storage.allocator() != c10::GetCPUAllocator() ||
+  if (!storage.resizable() || storage.allocator() != c10::GetAllocator(device_type) ||
       storage.nbytes() != tensor.nbytes()) return false;
   // Observe the combined strong/weak counts atomically, without adding a ref.
   // Separate reads can miss a weak observer that locks and drops its weak ref
