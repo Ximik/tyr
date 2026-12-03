@@ -52,7 +52,7 @@ class LmTokens:
         rows = []
         for row in range(ref_tokens.shape[0]):
             differ = np.flatnonzero(ref_tokens[row] != tyr_tokens[row])
-            entry = {"max_logit_diff": float(step_diff[row].max())}
+            entry = {"max_logit_diff": float(step_diff[row].max()), "max_logit_diff_step": int(step_diff[row].argmax())}
             if differ.size == 0:
                 entry["verdict"] = "PASS" if entry["max_logit_diff"] <= limit else "FAIL"
             else:
