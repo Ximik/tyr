@@ -80,13 +80,7 @@ def forwardWithProjectedKV {batch qSeq kvSeq : Nat}
   let q : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, nHeads, headDim] } := Tensor.reshape q #[batch, qSeq, nHeads, headDim] (by head_split)
   let qh : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, qSeq, headDim] } := transposeAttention q
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, qSeq, headDim] } :=
-    Tensor.attentionGQAQKV
-      (kvHeads := nHeads)
-      qh
-      keyStates
-      valueStates
-      isCausal
-      true
+    Tensor.attentionGQAQKV qh keyStates valueStates isCausal
   let out : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, nHeads, headDim] } := fromAttention attn
   let out : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, dModel] } := Tensor.reshape out #[batch, qSeq, dModel] (by head_split)
   Tensor.affine3d out m.outProjWeight m.outProjBias

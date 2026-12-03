@@ -61,8 +61,8 @@ int main(int argc, char** argv) {
     }
     result = torch::scaled_dot_product_attention(q, k, v, mask, 0.0, !window);
   } else {
-    result = tyr_ops::bounded_sdpa(q, k, v, std::nullopt,
-        tyr_ops::AttentionMaskKind::Padding, 0.0, true, std::nullopt, true,
+    result = tyr_ops::bounded_sdpa(q.unflatten(1, {2, 4}), k, v, std::nullopt,
+        tyr_ops::AttentionMaskKind::Padding, 0.0, true, std::nullopt,
         window ? std::optional<int64_t>(512) : std::nullopt);
   }
   const auto milliseconds = std::chrono::duration<double, std::milli>(

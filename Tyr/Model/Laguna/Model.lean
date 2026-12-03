@@ -242,8 +242,8 @@ def forward {batch seq rotaryHalf numHeads : Nat}
   let vh : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim] } := transposeAttention v
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, numHeads, seq, cfg.head_dim] } :=
     match window with
-    | some w => Tensor.attentionWindow qh kh vh true true w (_heads := .ofDvd hkv)
-    | none => Tensor.attentionGQA qh kh vh true true (_heads := .ofDvd hkv)
+    | some w => Tensor.attentionWindow qh kh vh w (hkv := hkv)
+    | none => Tensor.attentionGQA qh kh vh true (hkv := hkv)
   let attn : Tensor { dtype := dtype, device := device, shape := #[batch, seq, numHeads, cfg.head_dim] } := transposeAttention attn
   gateAndOut cfg m x attn
 

@@ -326,7 +326,7 @@ private def attentionSlidingNoCache {batch seq : Nat}
   let kh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := transposeAttention k2
   let vh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := transposeAttention v2
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionWindow qh kh vh true true cfg.sliding_window (_heads := .ofDvd cfg.slidingKVHeadsDivide)
+    Tensor.attentionWindow qh kh vh cfg.sliding_window (hkv := cfg.slidingKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * cfg.head_dim]
   oProjSliding cfg m out
@@ -355,7 +355,7 @@ private def attentionFullNoCache {batch seq : Nat}
   let kh : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, seq, Config.fullHeadDim cfg], dtype := dtype } := transposeAttention k2
   let vh : Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, seq, Config.fullHeadDim cfg], dtype := dtype } := transposeAttention v2
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, Config.fullHeadDim cfg], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh true true (_heads := .ofDvd cfg.fullKVHeadsDivide)
+    Tensor.attentionGQA qh kh vh true (hkv := cfg.fullKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg]
   oProjFull cfg m out

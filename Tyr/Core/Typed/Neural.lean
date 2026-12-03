@@ -119,22 +119,29 @@ def attentionDropout? (dropout : Float) (training : Bool) : Except String Float 
     throw "attention dropout must be finite and in [0, 1]"
   pure (if training then dropout else 0.0)
 
-/-- Query heads either equal the K/V heads, or form whole groups of them under GQA. -/
-def AttentionHeads (heads kvHeads : Nat) (gqa : Bool) : Prop :=
-  kvHeads = heads ∨ (gqa = true ∧ kvHeads ∣ heads)
-
-instance (heads kvHeads : Nat) (gqa : Bool) : Decidable (AttentionHeads heads kvHeads gqa) := by
-  unfold AttentionHeads; infer_instance
-
-theorem AttentionHeads.ofDvd {heads kvHeads : Nat} (h : kvHeads ∣ heads) :
-    AttentionHeads heads kvHeads true :=
-  Or.inr ⟨rfl, h⟩
-
-/-- Discharges `AttentionHeads` for equal heads, literal heads, or a divisibility fact in scope. -/
+/-- Discharges `kvHeads ∣ heads` for equal heads, literal heads, or a divisibility fact in scope. -/
 macro "attention_heads" : tactic => `(tactic| first
-  | exact Or.inl rfl
+  | exact Nat.dvd_refl _
   | exact of_decide_eq_true rfl
-  | exact Or.inr ⟨rfl, by assumption⟩)
+  | assumption)
+
+private theorem numel_groups {batch heads kvHeads seq dim : Nat} (hkv : kvHeads ∣ heads) :
+    Shape.numel #[batch, heads, seq, dim] =
+      Shape.numel #[batch, kvHeads, heads / kvHeads, seq, dim] := by
+  simp only [Shape.numel, List.foldl_toArray', List.foldl, Nat.one_mul]
+  rw [Nat.mul_assoc batch kvHeads, Nat.mul_div_cancel' hkv]
+
+/-- Query heads in groups of `heads / kvHeads`, one group per K/V head: head `h`
+is member `h % (heads / kvHeads)` of group `h / (heads / kvHeads)`. -/
+private def groupHeads {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
+    (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) (hkv : kvHeads ∣ heads) :
+    Tensor ⟨#[batch, kvHeads, heads / kvHeads, seq, dim], d, dev⟩ :=
+  q.reshape _ (numel_groups hkv)
+
+private def ungroupHeads {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
+    (out : RawTensor) (hkv : kvHeads ∣ heads) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
+  (Tensor.ofRaw! (σ := ⟨#[batch, kvHeads, heads / kvHeads, seq, dim], d, dev⟩) out).reshape _
+    (numel_groups hkv).symm
 
 /-- Zero-dropout attention. -/
 def attention {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -155,41 +162,39 @@ def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device}
 def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false)
-    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
+  ungroupHeads (RawTensor.attentionGQA! (groupHeads q hkv).raw k.raw v.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) (gqa : Bool := false) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
+    (dropout : Float) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
+    IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective ← attentionCheckIO "attentionGQAIO" (attentionDropout? dropout training)
-  let raw ← RawTensor.attentionGQAIO
-    q.raw k.raw v.raw effective causal gqa
-  pure (Tensor.ofRaw! raw)
+  let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
+  pure (ungroupHeads raw hkv)
 
 /-- Zero-dropout grouped-query attention with a key padding mask. -/
 def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false)
-    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQAMask! q.raw k.raw v.raw mask.raw causal gqa)
+  ungroupHeads (RawTensor.attentionGQAMask! (groupHeads q hkv).raw k.raw v.raw mask.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device}
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) (gqa : Bool := false) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
+    (dropout : Float) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
+    IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective ← attentionCheckIO "attentionGQAMaskIO" (attentionDropout? dropout training)
-  let raw ← RawTensor.attentionGQAMaskIO
-    q.raw k.raw v.raw mask.raw effective causal gqa
-  pure (Tensor.ofRaw! raw)
+  let raw ← RawTensor.attentionGQAMaskIO (groupHeads q hkv).raw k.raw v.raw mask.raw effective causal
+  pure (ungroupHeads raw hkv)
 
 /-- Masked selection returns an existential vector length, checked against the native result. -/
 def maskedSelect {s : Shape} {d : DType} {dev : Device}
@@ -209,10 +214,9 @@ def maskedScatter {s sourceShape : Shape} {d : DType} {dev : Device}
 def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
-    (causal : Bool := false) (gqa : Bool := false)
-    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
     Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
+  ungroupHeads (RawTensor.attentionGQA! (groupHeads q hkv).raw k.raw v.raw causal) hkv
 
 /-- Zero-dropout grouped-query attention with separate query and key/value
 lengths in which query `i` attends key `j` exactly when `mask[b, i, j]` is nonzero. -/
@@ -220,20 +224,19 @@ def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType
     [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
-    (mask : Tensor ⟨#[batch, qSeq, kvSeq], dm, dev⟩) (gqa : Bool := false)
-    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    (mask : Tensor ⟨#[batch, qSeq, kvSeq], dm, dev⟩) (hkv : kvHeads ∣ heads := by attention_heads) :
     Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionGQAMaskQKV! q.raw k.raw v.raw mask.raw gqa)
+  ungroupHeads (RawTensor.attentionGQAMaskQKV! (groupHeads q hkv).raw k.raw v.raw mask.raw) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device}
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := false) (gqa : Bool := false) : IO (Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩) := do
+    (dropout : Float) (training : Bool) (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
+    IO (Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩) := do
   let effective ← attentionCheckIO "attentionGQAQKVIO" (attentionDropout? dropout training)
-  let raw ← RawTensor.attentionGQAIO
-    q.raw k.raw v.raw effective causal gqa
-  pure (Tensor.ofRaw! raw)
+  let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
+  pure (ungroupHeads raw hkv)
 
 def sliceScatter {s sourceShape : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (dim start : Nat)
@@ -351,24 +354,23 @@ def convTranspose1d {batch cin cout length kernel : Nat} {d : DType} {dev : Devi
   Tensor.ofRaw! (RawTensor.convTranspose1d! input.raw weight.raw bias.raw
     stride padding outputPadding dilation)
 
-/-- Zero-dropout sliding-window attention. -/
+/-- Zero-dropout causal attention in which each query attends the `window` latest keys up to its own position. -/
 def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (causal : Bool := true) (gqa : Bool := false) (window : Nat := 0)
-    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
     Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.attentionWindow! q.raw k.raw v.raw causal gqa window)
+  ungroupHeads (RawTensor.attentionWindow! (groupHeads q hkv).raw k.raw v.raw window) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) (gqa : Bool := false) (window : Nat := 0) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
+    (dropout : Float) (training : Bool) (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
+    IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective ← attentionCheckIO "attentionWindowIO" (attentionDropout? dropout training)
-  let raw ← RawTensor.attentionWindowIO
-    q.raw k.raw v.raw effective causal gqa window
-  pure (Tensor.ofRaw! raw)
+  let raw ← RawTensor.attentionWindowIO (groupHeads q hkv).raw k.raw v.raw effective window
+  pure (ungroupHeads raw hkv)
 
 def log {σ : StaticSpec} (input : Tensor σ)
     (_inexact : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=

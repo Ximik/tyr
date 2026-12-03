@@ -319,12 +319,12 @@ def attend {batch seq : Nat} {cfg : Config} {dtype : DType} [DType.RealFloating 
     (q : Tensor ⟨#[batch, cfg.nHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩)
     (k v : Tensor ⟨#[batch, cfg.nKvHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩)
     (window : Nat) : Tensor ⟨#[batch, cfg.nHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩ :=
-  have heads : Tensor.AttentionHeads cfg.nHead cfg.nKvHead true := Or.inr ⟨rfl, cfg.headsValid.2⟩
+  have heads : cfg.nKvHead ∣ cfg.nHead := cfg.headsValid.2
   if window < seq then
     -- `Tensor.attentionWindow` admits `window` keys, including the query's own.
-    Tensor.attentionWindow q k v true true (window + 1) heads
+    Tensor.attentionWindow q k v (window + 1) heads
   else
-    Tensor.attentionGQA q k v true true heads
+    Tensor.attentionGQA q k v true heads
 
 /-- Floating compute dtypes whose arithmetic with each other and with host
 scalars stays in the dtype. -/
@@ -533,12 +533,12 @@ def GPT.decode {batch cap len : Nat} {cfg : Config} {dtype : DType} [Compute dty
   let idx := idx.widen cfg.vocab_le_paddedVocab
   let x := m.embed idx
   let x0 := smear m x cache.prev
-  have heads : Tensor.AttentionHeads cfg.nHead cfg.nKvHead true := Or.inr ⟨rfl, cfg.headsValid.2⟩
+  have heads : cfg.nKvHead ∣ cfg.nHead := cfg.headsValid.2
   let (logits, layers) := runCached m idx x0 rot cache.layers fun i layerCache q k v =>
     let layerCache := layerCache.append k v (by omega)
     let n := min (len + 1) (cfg.window i + 1)
     let (keys, values) := layerCache.lastKV n (by omega) (by omega)
-    (Tensor.attentionGQAQKV q keys values false true heads, layerCache)
+    (Tensor.attentionGQAQKV q keys values false heads, layerCache)
   (logits, { layers, prev := x })
 
 /-- `KVCache.prefill`: a cache of `n` rows, each a copy of `cache`'s one row. -/

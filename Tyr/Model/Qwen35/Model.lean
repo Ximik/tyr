@@ -407,7 +407,7 @@ def forward {batch seq : Nat}
   let vh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := Tensor.splitHeads v
 
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh is_causal true (_heads := .ofDvd cfg.kvHeadsDivide)
+    Tensor.attentionGQA qh kh vh is_causal (hkv := cfg.kvHeadsDivide)
 
   let attn : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
   let attnFlat : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.reshape attn #[batch, seq, qLen]
@@ -484,7 +484,7 @@ def forwardMasked {batch seq : Nat}
   let vh : Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, seq, cfg.head_dim], dtype := dtype } := Tensor.splitHeads v
 
   let attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, seq, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionGQAMask qh kh vh attn_mask is_causal true (_heads := .ofDvd cfg.kvHeadsDivide)
+    Tensor.attentionGQAMask qh kh vh attn_mask is_causal (hkv := cfg.kvHeadsDivide)
 
   let attn : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
   let attnFlat : Tensor { device := device, shape := #[batch, seq, qLen], dtype := dtype } := Tensor.reshape attn #[batch, seq, qLen]

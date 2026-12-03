@@ -132,8 +132,8 @@ def forwardInference {batch seq : Nat}
     (attnMask : Option (Tensor { dtype := .Int64, device := device, shape := #[batch, seq] }) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] } :=
   Id.run <| forwardWith (M := Id) (fun q k v mask => pure <| match mask with
-    | some mask => Tensor.attentionGQAMask q k v mask false true
-    | none => Tensor.attentionGQA q k v false true) m x attnMask
+    | some mask => Tensor.attentionGQAMask q k v mask false
+    | none => Tensor.attentionGQA q k v false) m x attnMask
 
 /-- Effectful attention. Training honors `cfg.attentionDropout`; evaluation disables it. -/
 def forwardIO {batch seq : Nat}
@@ -143,8 +143,8 @@ def forwardIO {batch seq : Nat}
     (attnMask : Option (Tensor { dtype := .Int64, device := device, shape := #[batch, seq] }) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] }) :=
   forwardWith (fun q k v mask => match mask with
-    | some mask => Tensor.attentionGQAMaskIO q k v mask cfg.attentionDropout training false true
-    | none => Tensor.attentionGQAIO q k v cfg.attentionDropout training false true) m x attnMask
+    | some mask => Tensor.attentionGQAMaskIO q k v mask cfg.attentionDropout training false
+    | none => Tensor.attentionGQAIO q k v cfg.attentionDropout training false) m x attnMask
 
 /-- Compatibility alias for deterministic inference. Use `forwardIO` for training. -/
 def forward {batch seq : Nat}

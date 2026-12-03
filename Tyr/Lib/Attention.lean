@@ -88,7 +88,7 @@ private def sdpaGQA {batch n_head n_kv_head seq head_dim : Nat} {d : DType} {dev
     (value : Tensor ⟨#[batch, n_kv_head, seq, head_dim], d, dev⟩)
     (isCausal : Bool)
     : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩ :=
-  Tensor.attentionGQA query key value isCausal true (_heads := .ofDvd hkv)
+  Tensor.attentionGQA query key value isCausal (hkv := hkv)
 
 /-- SDPA with GQA and a [batch, seq] padding mask of any dtype. -/
 private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
@@ -99,7 +99,7 @@ private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DTyp
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
     (isCausal : Bool)
     : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩ :=
-  Tensor.attentionGQAMask query key value mask isCausal true (_heads := .ofDvd hkv)
+  Tensor.attentionGQAMask query key value mask isCausal (hkv := hkv)
 
 /-- Apply RMS normalization along the last dimension (per-head norm).
     Input: [batch, seq, n_heads, head_dim], norm: [head_dim]

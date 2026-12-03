@@ -65,12 +65,13 @@ std::vector<double> values(lean_object* result, bool io) {
 
 struct Inputs {
   Object q = full({1, 1, 16, 4}, 0);
+  Object grouped = full({1, 1, 1, 16, 4}, 0);
   Object v = full({1, 1, 16, 4}, 1);
   Object padding = full({1, 16}, 1);
   Object edges = full({1, 16, 16}, 1);
 
   void referencesUnchanged() const {
-    require(q->m_rc == 1 && v->m_rc == 1 && padding->m_rc == 1 &&
+    require(q->m_rc == 1 && grouped->m_rc == 1 && v->m_rc == 1 && padding->m_rc == 1 &&
             edges->m_rc == 1, "Attention changed borrowed references");
   }
 };
@@ -87,26 +88,26 @@ const char* name(Family family) {
   throw std::runtime_error("Unknown attention family");
 }
 Object pureCall(Family family, const Inputs& x) {
-  auto* q = x.q.get(); auto* v = x.v.get();
+  auto* q = x.q.get(); auto* g = x.grouped.get(); auto* v = x.v.get();
   lean_object* result = nullptr;
   switch (family) {
     case Family::Basic: result = lean_torch_sdpa_4d(q, q, v, 0); break;
-    case Family::GQA: result = lean_torch_sdpa_gqa(q, q, v, 0, 0); break;
-    case Family::Padding: result = lean_torch_sdpa_gqa_mask(q, q, v, x.padding.get(), 0, 0); break;
-    case Family::Window: result = lean_torch_sdpa_gqa_window(q, q, v, 1, 0, Nat(8)); break;
-    case Family::MaskQKV: result = lean_torch_sdpa_gqa_mask_qkv(q, q, v, x.edges.get(), 0); break;
+    case Family::GQA: result = lean_torch_sdpa_gqa(g, q, v, 0); break;
+    case Family::Padding: result = lean_torch_sdpa_gqa_mask(g, q, v, x.padding.get(), 0); break;
+    case Family::Window: result = lean_torch_sdpa_gqa_window(g, q, v, Nat(8)); break;
+    case Family::MaskQKV: result = lean_torch_sdpa_gqa_mask_qkv(g, q, v, x.edges.get()); break;
   }
   return Object(result, lean_dec);
 }
 Object ioCall(Family family, const Inputs& x, double p) {
-  auto* q = x.q.get(); auto* v = x.v.get();
+  auto* q = x.q.get(); auto* g = x.grouped.get(); auto* v = x.v.get();
   lean_object* result = nullptr;
   switch (family) {
     case Family::Basic: result = lean_torch_sdpa_4d_io(q, q, v, p, 0); break;
-    case Family::GQA: result = lean_torch_sdpa_gqa_io(q, q, v, p, 0, 0); break;
-    case Family::Padding: result = lean_torch_sdpa_gqa_mask_io(q, q, v, x.padding.get(), p, 0, 0); break;
-    case Family::Window: result = lean_torch_sdpa_gqa_window_io(q, q, v, p, 1, 0, Nat(8)); break;
-    case Family::MaskQKV: result = lean_torch_sdpa_gqa_mask_qkv_io(q, q, v, x.edges.get(), p, 0); break;
+    case Family::GQA: result = lean_torch_sdpa_gqa_io(g, q, v, p, 0); break;
+    case Family::Padding: result = lean_torch_sdpa_gqa_mask_io(g, q, v, x.padding.get(), p, 0); break;
+    case Family::Window: result = lean_torch_sdpa_gqa_window_io(g, q, v, p, Nat(8)); break;
+    case Family::MaskQKV: result = lean_torch_sdpa_gqa_mask_qkv_io(g, q, v, x.edges.get(), p); break;
   }
   return Object(result, lean_dec);
 }

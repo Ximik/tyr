@@ -54,7 +54,7 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
     Tensor.attentionGQAIO q q v 1 false false,
     Tensor.attentionGQAMaskIO q q v mask 1 false false,
     Tensor.attentionGQAQKVIO q q v 1 false false,
-    Tensor.attentionWindowIO q q v 1 false true false 8].mapM id
+    Tensor.attentionWindowIO q q v 1 false 8].mapM id
   for output in outputs do
     LeanTest.assertEqual (output.toFloatArray) (pureOutput.toFloatArray)
   let actualNext ← Tensor.randn #[8]
@@ -105,7 +105,7 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
         Tensor.attentionGQAIO q q v p training false,
         Tensor.attentionGQAMaskIO q q v mask p training false,
         Tensor.attentionGQAQKVIO q q v p training false,
-        Tensor.attentionWindowIO q q v p training true false 8]
+        Tensor.attentionWindowIO q q v p training 8]
       for action in actions do
         let rejected ← try
           let _ ← action
