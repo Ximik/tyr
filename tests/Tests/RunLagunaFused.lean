@@ -341,13 +341,16 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   let bytesPerTok : Nat :=
     k * (2 * (mi * h / 2 + mi * h / 16) + (h * mi / 2 + h * mi / 16))
   IO.println s!"  FP4 bytes read per token: {bytesPerTok} ({bytesPerTok.toFloat / 1.0e6} MB)"
-  -- Each timed action computes its result when it runs and reads the result's shape, so the
-  -- computation is neither shared across iterations nor dropped.
+  -- Each timed action takes its input through a value read in `IO`, so the compiler cannot
+  -- compute the pure result once ahead of the loop, and reads the result's shape, so the
+  -- computation is not dropped.
   let force {s : Shape} {d : DType} (t : Tensor ⟨s, d, device⟩) : IO Unit :=
     unless t.runtimeShape.size == s.size do throw <| IO.userError "unexpected rank"
+  let fresh {s : Shape} (t : Tensor ⟨s, .BFloat16, device⟩) : IO (Tensor ⟨s, .BFloat16, device⟩) := do
+    pure (if (← IO.monoNanosNow) == 0 then t.mulScalar 2.0 else t)
 
   -- a) fused op alone.
-  let (evOp, wallOp) ← timeCuda 20 200 (do force (lagunaMoeFp4Forward x1 topIdx topW
+  let (evOp, wallOp) ← timeCuda 20 200 (do force (lagunaMoeFp4Forward (← fresh x1) topIdx topW
       experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
   let gbs := bytesPerTok.toFloat / (evOp * 1.0e6)
   IO.println s!"  fused op:       {evOp} ms/event {wallOp} ms/wall  ->  {gbs} GB/s effective FP4 read"
@@ -359,14 +362,14 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   -- tuning iteration.
   let x56 : Tensor { shape := #[56, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[56, 3072] false device)
   let (topIdx56, topW56) := block.router.route bigCfg (by decide) x56
-  let (evP, wallP) ← timeCuda 3 20 (do force (lagunaMoeFp4Forward x56 topIdx56 topW56
+  let (evP, wallP) ← timeCuda 3 20 (do force (lagunaMoeFp4Forward (← fresh x56) topIdx56 topW56
       experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
   IO.println s!"  fused prefill56: {evP} ms/event {wallP} ms/wall per layer"
 
   -- b) full MoE block decode, fused vs eager.
-  let (evF, wallF) ← timeCuda 10 100 (do force (block.forward2d bigCfg (by decide) x1))
+  let (evF, wallF) ← timeCuda 10 100 (do force (block.forward2d bigCfg (by decide) (← fresh x1)))
   IO.println s!"  block fused:    {evF} ms/event {wallF} ms/wall per token"
-  let (evE, wallE) ← timeCuda 3 20 (do force (block.forward2d bigCfg (by decide) x1 false))
+  let (evE, wallE) ← timeCuda 3 20 (do force (block.forward2d bigCfg (by decide) (← fresh x1) false))
   IO.println s!"  block eager:    {evE} ms/event {wallE} ms/wall per token"
   IO.println s!"  speedup (wall): {wallE / wallF}x"
 
