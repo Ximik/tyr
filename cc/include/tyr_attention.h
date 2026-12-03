@@ -37,18 +37,21 @@ inline torch::Tensor sdpa_chunk(
       has_fused_sdpa(q, k, v, mask, dropout_p, false, scale, true)) {
     return torch::scaled_dot_product_attention(q, k, v, mask, dropout_p, false, scale, enable_gqa);
   }
-  // The math GQA implementation repeats K/V. Process individual query heads
-  // against views of their KV head instead, retaining autograd without a KV copy.
-  const auto group = q.size(1) / k.size(1);
-  std::vector<torch::Tensor> heads;
-  heads.reserve(q.size(1));
-  for (int64_t h = 0; h < q.size(1); ++h) {
-    const auto kvh = h / group;
-    heads.push_back(torch::scaled_dot_product_attention(
-        q.narrow(1, h, 1), k.narrow(1, kvh, 1), v.narrow(1, kvh, 1),
-        mask, dropout_p, false, scale));
+  // Fused CUDA kernels other than flash (fp16/bf16 only) reject GQA, and the
+  // math GQA implementation repeats K/V. Query head h uses KV head h / group, so
+  // the group's query heads become query rows of their KV head: one SDPA call
+  // without GQA and without a KV copy.
+  const auto b = q.size(0), kv_heads = k.size(1), group = q.size(1) / kv_heads;
+  const auto q_len = q.size(2), dim = q.size(3);
+  const auto folded_q = q.reshape({b, kv_heads, group * q_len, dim});
+  std::optional<torch::Tensor> folded_mask;
+  if (mask && mask->defined()) {
+    folded_mask = mask->size(2) == 1 ? *mask
+        : mask->unsqueeze(2).expand({mask->size(0), mask->size(1), group, q_len, mask->size(3)})
+              .reshape({mask->size(0), mask->size(1), group * q_len, mask->size(3)});
   }
-  return torch::cat(heads, 1);
+  return torch::scaled_dot_product_attention(folded_q, k, v, folded_mask, dropout_p, false, scale)
+      .reshape({b, q.size(1), q_len, v.size(3)});
 }
 
 // The optional mask contains 0 for forbidden edges and nonzero for allowed
