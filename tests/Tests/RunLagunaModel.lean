@@ -314,17 +314,16 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let tables ← precomputeRotaryTables cfg seq device
 
   -- Cached prefill over the SAME 20 tokens: all positions must match.
-  let cache0 := LagunaModel.initCache (batch := 1) cfg model.model seq device
-  let (hiddenPre, _) ← model.model.forwardWithCache cfg (model.embedTokens (← IO.ofExcept (Indices.ofTensor? ids _))) tables cache0 (Nat.le_refl _)
+  let caches0 ← LagunaModel.allocCacheIO (dtype := dtype) cfg 1 seq device (by decide)
+  let (hiddenPre, _) ← model.model.forwardCached cfg (model.embedTokens (← IO.ofExcept (Indices.ofTensor? ids _))) tables caches0 (by decide)
   let logitsPre : Tensor { shape := #[1, seq, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenPre model.lmHead
   let dPrefill ← maxAbsDiff (logitsPre) (logitsAll)
 
-  -- Prefill 12 tokens, then decode positions 12..19 one token at a time.
+  -- Prefill 12 tokens, a block of 3, then decode positions 15..19 one token at a time.
   let prefillLen : Nat := 12
   let idsPre ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 prefillLen) _)
-  let cacheP0 := LagunaModel.initCache (batch := 1) cfg model.model seq device
-  let (hiddenP, cacheP1) ←
-    model.model.forwardWithCache cfg (model.embedTokens idsPre) tables cacheP0 (by decide)
+  let cachesP0 ← LagunaModel.allocCacheIO (dtype := dtype) cfg 1 seq device (by decide)
+  let (hiddenP, cachesP1) ← model.model.forwardCached cfg (model.embedTokens idsPre) tables cachesP0 (by decide)
   let logitsP : Tensor { shape := #[1, prefillLen, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenP model.lmHead
   let logitsPRef : Tensor { shape := #[1, prefillLen, cfg.vocab_size], device := device, dtype := dtype } := Tensor.slice logitsAll 1 0 prefillLen
   let dPrefillPart ← maxAbsDiff (logitsP) (logitsPRef)
@@ -334,67 +333,80 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let dSamePrefix ← maxAbsDiff (logitsP) (logitsUncachedPrefix)
   check (dSamePrefix == 0.0) s!"(a) [{lbl}] same-prefix prefill is exactly equal to uncached forward"
 
-  let rec decodeFrom (pos : Nat) (cache : LagunaCache (device := device) (dtype := dtype) cfg 1 20 pos)
+  let idsBlock ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 prefillLen 3) _)
+  let (hiddenB, cachesP2) ← model.model.forwardCached cfg (model.embedTokens idsBlock) tables cachesP1 (by decide)
+  let logitsB : Tensor { shape := #[1, 3, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenB model.lmHead
+  let dBlock ← maxAbsDiff logitsB (Tensor.slice logitsAll 1 prefillLen 3 : Tensor { shape := #[1, 3, cfg.vocab_size], device := device, dtype := dtype })
+
+  let rec decodeFrom (pos : Nat) (caches : LagunaCache (device := device) (dtype := dtype) cfg 1 20 pos)
       (worst : Float) : IO Float := do
     if h : pos < 20 then
       let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
-      let (hiddenStep, cache') ← model.model.forwardStep cfg (model.embedTokens tok) tables cache h
+      let (hiddenStep, next) ← model.model.forwardCached cfg (model.embedTokens tok) tables caches h
       let logitsStep : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenStep model.lmHead
       let logitsRef : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.slice logitsAll 1 pos 1
       let d ← maxAbsDiff (logitsStep) (logitsRef)
-      decodeFrom (pos + 1) cache' (max worst d)
+      decodeFrom (pos + 1) next (max worst d)
     else
       pure worst
   termination_by 20 - pos
-  let dStep ← decodeFrom prefillLen cacheP1 0.0
+  let dStep ← decodeFrom 15 cachesP2 0.0
 
   let crossShapeStatus := if bf16Diagnostic then "diagnostic" else s!"tol={tol}"
-  IO.println s!"  [{lbl}] prefill-20 maxAbs={dPrefill} (same-shape tol={tol}); prefill-12 maxAbs={dPrefillPart} decode maxAbs={dStep} (cross-shape {crossShapeStatus})"
+  IO.println s!"  [{lbl}] prefill-20 maxAbs={dPrefill} (same-shape tol={tol}); prefill-12 maxAbs={dPrefillPart} block-3 maxAbs={dBlock} decode maxAbs={dStep} (cross-shape {crossShapeStatus})"
   check (dPrefill ≤ tol) s!"(a) [{lbl}] prefill-20 logits match full forward (maxAbs={dPrefill})"
   if !bf16Diagnostic then
     check (dPrefillPart ≤ tol) s!"(a) [{lbl}] prefill-12 logits match full forward (maxAbs={dPrefillPart})"
+    check (dBlock ≤ tol) s!"(a) [{lbl}] block logits after a prefix match full forward (maxAbs={dBlock})"
     check (dStep ≤ tol) s!"(a) [{lbl}] decode-step logits match full forward (maxAbs={dStep})"
 
 /-- Check the public attention-cache block before the residual/FFN. Inputs,
 normalization and RoPE rows are shared between all three operation shapes.
-Return numeric violations and undetected erased-history controls separately;
+Return numeric violations and undetected other-history controls separately;
 the caller reports every layer before asserting their aggregate counts. -/
 private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat}
     (cfg : Config) (lbl : String) (attention : LagunaAttention (device := device) cfg numHeads .BFloat16)
     (hkv : cfg.num_key_value_heads ∣ numHeads) (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
     (inputs : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 })
     (cos sin : Tensor { shape := #[20, rotaryHalf], dtype := .Float32, device := device }) (window : Option Nat)
-    (fresh : LagunaAttention.KVCache (device := device) cfg 1 cap 0 .BFloat16) : IO (Nat × Nat) := do
+    (fresh : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap 0 .BFloat16) : IO (Nat × Nat) := do
+  let support ← DType.BFloat16.acquireConstantSupport device
+  let _ := support.down
+  let run {len n : Nat} (cache : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap len .BFloat16)
+      (input : Tensor { shape := #[1, n, cfg.hidden_size], device := device, dtype := .BFloat16 })
+      (c s : Tensor { shape := #[n, rotaryHalf], dtype := .Float32, device := device }) :
+      IO (Tensor { shape := #[1, n, cfg.hidden_size], device := device, dtype := .BFloat16 } ×
+        KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap (len + n) .BFloat16) := do
+    match window with
+    | some _ => pure (attention.forwardCached cfg hrot input c s fun q k v => cache.attendWindow hkv q k v)
+    | none =>
+      let ⟨fits⟩ ← if h : len + n ≤ cap then pure (PLift.up h) else
+        throw <| IO.userError s!"attention cache capacity {cap} cannot hold position {len + n}"
+      pure (attention.forwardCached cfg hrot input c s fun q k v => cache.attend hkv q k v fits)
   let fullOutput : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := attention.forward (rotaryHalf := rotaryHalf) cfg hkv hrot inputs cos sin window
   let inputsPre : Tensor { shape := #[1, 12, cfg.hidden_size], device := device, dtype := .BFloat16 } := Tensor.slice inputs 1 0 12
   let cosPre : Tensor { shape := #[12, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice cos 0 0 12
   let sinPre : Tensor { shape := #[12, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice sin 0 0 12
-  let ⟨hfit⟩ ← if h : 12 ≤ cap then pure (PLift.up h) else
-    throw <| IO.userError s!"attention cache capacity {cap} cannot hold the 12-token prefix"
-  let (prefill, initialCache) := attention.forwardWithCache
-    (rotaryHalf := rotaryHalf) cfg hkv hrot inputsPre cosPre sinPre window fresh hfit
+  let (prefill, initialCache) ← run fresh inputsPre cosPre sinPre
   let expectedPre : Tensor { shape := #[1, 12, cfg.hidden_size], device := device, dtype := .BFloat16 } := Tensor.slice fullOutput 1 0 12
   let preStats ← mixedErrorStats (prefill) (expectedPre)
   reportMixedErrors preStats s!"(a) [{lbl}] attention prefill"
-  let rec decodeFrom (pos : Nat) (cache : LagunaAttention.KVCache (device := device) cfg 1 cap pos .BFloat16)
+  let rec decodeFrom (pos : Nat) (cache : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap pos .BFloat16)
       (stepStats : MixedErrorStats) (undetected : Nat) : IO (MixedErrorStats × Nat) := do
     let ⟨_hMore⟩ ← if h : pos < 20 then pure (PLift.up h) else return (stepStats, undetected)
     let input : Tensor { shape := #[1, 1, cfg.hidden_size], device := device, dtype := .BFloat16 } := Tensor.slice inputs 1 pos 1 (_bounds := by simp; omega)
     let expected : Tensor { shape := #[1, 1, cfg.hidden_size], device := device, dtype := .BFloat16 } := Tensor.slice fullOutput 1 pos 1 (_bounds := by simp; omega)
     let cosStep : Tensor { shape := #[1, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice cos 0 pos 1 (_bounds := by simp; omega)
     let sinStep : Tensor { shape := #[1, rotaryHalf], dtype := .Float32, device := device } := Tensor.slice sin 0 pos 1 (_bounds := by simp; omega)
-    let ⟨hpos⟩ ← if h : pos < cap then pure (PLift.up h) else
-      throw <| IO.userError s!"attention cache capacity {cap} cannot hold position {pos}"
     let mut undetected := undetected
-    if pos == 12 then
-      let erased := { cache with vStore := Tensor.zerosLike cache.vStore }
-      let (bad, _) := attention.forwardStep
-        (rotaryHalf := rotaryHalf) cfg hkv hrot input cosStep sinStep window erased hpos
+    if h12 : pos = 12 then
+      let (_, other) ← run (len := 0) (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim cap device .BFloat16 fresh.cap_pos)
+        (Tensor.zerosLike inputsPre) cosPre sinPre
+      let (bad, _) ← run (len := pos) (h12 ▸ other) input cosStep sinStep
       let badStats ← mixedErrorStats (bad) (expected)
-      IO.println s!"  (a) [{lbl}] erased cached history: violations={badStats.violations} (must be positive)"
+      IO.println s!"  (a) [{lbl}] another cached history: violations={badStats.violations} (must be positive)"
       if badStats.violations == 0 then undetected := undetected + 1
-    let (out, next) := attention.forwardStep
-      (rotaryHalf := rotaryHalf) cfg hkv hrot input cosStep sinStep window cache hpos
+    let (out, next) ← run (len := pos) cache input cosStep sinStep
     decodeFrom (pos + 1) next (stepStats.merge (← mixedErrorStats (out) (expected))) undetected
   termination_by 20 - pos
   let (stepStats, undetected) ← decodeFrom 12 initialCache {} 0
@@ -412,26 +424,26 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
   let ids ← IO.ofExcept (Indices.ofTensor? (mkIds baseIds device) _)
   let tables ← precomputeRotaryTables cfg 20 device
   let inputs0 : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := model.embedTokens ids
-  let fresh := model.model.initCache (batch := 1) cfg 20 device
+  have hw := cfg.slidingWindowPos
   let (_, violations, undetected) ← model.model.layers.foldlM (fun (inputs, violations, undetected) layerIdx layer => do
     let normalized : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } :=
       ((Tensor.rmsNorm inputs cfg.rms_norm_eps *
         Tensor.broadcastTo layer.input_layernorm.2.toFloat32 #[1, 20, cfg.hidden_size]).toBFloat16)
-    let some kv := fresh.kvCaches[layerIdx]? |
-      throw <| IO.userError "Missing layer cache in BF16 attention reference"
     let (count, missed) ← match cfg.isFullAttentionLayer layerIdx, layer.attn with
       | true, .full attention =>
         let cos : Tensor { shape := #[20, cfg.half_rotary_dim_full], dtype := .Float32, device := device } := sliceRotaryRows tables.fullCos 0 20
         let sin : Tensor { shape := #[20, cfg.half_rotary_dim_full], dtype := .Float32, device := device } := sliceRotaryRows tables.fullSin 0 20
         runBf16AttentionCacheParity (rotaryHalf := cfg.half_rotary_dim_full) cfg
-          s!"{lbl} layer {layerIdx} full" attention cfg.kvHeadsDivideFull cfg.rotaryDimFull_le normalized cos sin none kv
+          s!"{lbl} layer {layerIdx} full" attention cfg.kvHeadsDivideFull cfg.rotaryDimFull_le normalized cos sin none
+          (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim 20 device .BFloat16 (by decide))
       | false, .sliding attention =>
         let cos : Tensor { shape := #[20, cfg.half_rotary_dim_sliding], dtype := .Float32, device := device } := sliceRotaryRows tables.slidingCos 0 20
         let sin : Tensor { shape := #[20, cfg.half_rotary_dim_sliding], dtype := .Float32, device := device } := sliceRotaryRows tables.slidingSin 0 20
         runBf16AttentionCacheParity (rotaryHalf := cfg.half_rotary_dim_sliding) cfg
-          s!"{lbl} layer {layerIdx} sliding" attention cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le normalized cos sin (some cfg.sliding_window) kv
+          s!"{lbl} layer {layerIdx} sliding" attention cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le normalized cos sin (some cfg.sliding_window)
+          (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim (min 20 cfg.sliding_window) device .BFloat16 (by omega))
     pure (← layer.forward cfg inputs tables, violations + count, undetected + missed)) (inputs0, 0, 0)
-  check (undetected == 0) s!"(a) [{lbl}] every attention layer rejects erased cached history"
+  check (undetected == 0) s!"(a) [{lbl}] every attention layer's output depends on its cached history"
   check (violations == 0) s!"(a) [{lbl}] every attention cache output satisfies the BF16 mixed bound ({violations} violations)"
 
 private def runCacheParity (cfg : Config) (device : Device) (bf16 : Bool) (tol : Float) : IO Unit := do
@@ -521,147 +533,42 @@ private def expectRejected (action : IO α) (label : String) : IO Unit := do
   catch _ => pure true
   check rejected label
 
-/-- Covers partial and over-window prefill, repeated ring wrap, earlier session
-values kept intact, preserved functional snapshots, and inference graphs.
-BF16 MoE uses stable expert selection and compares identical decode positions
-against the functional cache. The 0.1 bound permits BF16 reduction rounding
-when ring order permutes paired keys/values; FP32 retains the tight bound. -/
-private def runOwnedCacheCheck (device : Device) (bf16 : Bool := false) : IO Unit := do
+/-- A cache value kept from before later steps still holds its positions after
+the ring has wrapped repeatedly: the steps on its successors write into their
+own storage. -/
+private def runEarlierCacheCheck (device : Device) (bf16 : Bool := false) : IO Unit := do
   let _ : DType.RealFloating (if bf16 then .BFloat16 else .Float32) := by
     cases bf16 <;> exact ⟨rfl⟩
   let support ← (if bf16 then DType.BFloat16 else DType.Float32).acquireConstantSupport device
   let _ := support.down
   let cfg := if bf16 then lagunaTiny else denseTiny
   let lbl := s!"{deviceLabel device}/{if bf16 then "bf16-moe" else "fp32-dense"}"
-  let tol := if bf16 then 0.1 else if device == .CPU then 2e-4 else 1e-2
   Tyr.manualSeed 987
   let model := withStableRoutes cfg (← moveModel (← LagunaForCausalLM.init cfg) device bf16)
   let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
   let tables ← precomputeRotaryTables cfg 20 device
   for hp : promptLen in #[5, 12] do
-    let session ← model.model.initCacheSession (batch := 1) cfg 20 device
-    let capacities := session.capacities
-    check (capacities == #[20, 8, 8, 8]) s!"(d) [{lbl}] sliding caches allocate only one window"
-    let promptLenIds ← IO.ofExcept (Indices.ofTensor? ( Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)) _)
-    let embeds := model.embedTokens promptLenIds
-    let shortTables ← precomputeRotaryTables cfg 1 device
-    expectRejected (model.prefillSession cfg shortTables embeds session)
-      "session rejects short rotary tables without damaging state"
-    let functional0 := model.model.initCache cfg 20 device
-    let (expected, functional) ← model.prefill cfg tables embeds functional0 (by simp at hp; omega) (by simp at hp; omega)
-    let (actual, session) ← model.prefillSession cfg tables embeds session
-    let prefillDiff ← maxAbsDiff (actual) (expected)
-    check (prefillDiff == 0.0) s!"(d) [{lbl}] owned prefill {promptLen} matches functional exactly"
-    check (!hasGradFn actual) s!"(d) [{lbl}] inference output has no autograd graph"
-    let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } :=
-      Tensor.slice ids 1 promptLen 1 (_bounds := by simp at hp ⊢; omega)
-    let earlier := session
-    -- Keep an actual old cache tensor alive across subsequent functional calls.
-    let some oldEntry := functional.kvCaches[1]? | throw <| IO.userError "missing sliding cache"
-    let oldCache := oldEntry
-    let oldK := oldCache.kStore
-    let oldKCopy ← Data.cloneInferenceIO oldK
+    let caches ← LagunaModel.allocCacheIO (dtype := if bf16 then .BFloat16 else .Float32) cfg 1 20 device (by decide)
+    let promptIds ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)) _)
+    let (_, caches) ← model.prefill cfg tables (model.embedTokens promptIds) caches
+      (by simp at hp; omega) (by simp at hp; omega)
+    let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 promptLen 1 (_bounds := by simp at hp ⊢; omega)) _)
+    let earlier := caches
     let rec decodeFrom (pos : Nat)
-        (functional : LagunaCache (device := device) (dtype := (if bf16 then .BFloat16 else .Float32)) cfg 1 20 pos)
-        (session : LagunaCacheSession (device := device) (dtype := (if bf16 then .BFloat16 else .Float32)) cfg 1 20 pos)
-        (firstLogits : Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) }))
-        (maxDiff : Float) :
-        IO (Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) }) × Float) := do
+        (caches : LagunaCache (device := device) (dtype := (if bf16 then .BFloat16 else .Float32)) cfg 1 20 pos)
+        (first : Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) })) :
+        IO (Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) })) := do
       if h : pos < 20 then
         let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
-        let emb := model.embedTokens tok
-        let (expected, next) ← model.decodeStep cfg tables emb functional h
-        let (actual, session') ← model.decodeSession cfg tables emb session h
-        let diff ← maxAbsDiff (actual) (expected)
-        decodeFrom (pos + 1) next session' (if pos == promptLen then some actual else firstLogits) (max maxDiff diff)
+        let (logits, next) ← model.decodeStep cfg tables (model.embedTokens tok) caches h
+        decodeFrom (pos + 1) next (if pos == promptLen then some logits else first)
       else
-        pure (firstLogits, maxDiff)
+        pure first
     termination_by 20 - pos
-    let (firstLogits, maxDiff) ← decodeFrom promptLen functional session none 0.0
-    IO.println s!"  [{lbl}] owned decode maxAbs={maxDiff} before the earlier-value comparison"
-    check ((← maxAbsDiff oldK oldKCopy) == 0.0) "functional decode preserves earlier cache snapshots"
-    -- The ring has wrapped repeatedly. Had the decodes written into the earlier
-    -- value's buffers, it would read overwritten prompt slots here.
-    let (earlierLogits, _) ← model.decodeSession cfg tables (model.embedTokens (← IO.ofExcept (Indices.ofTensor? tok _))) earlier (by simp at hp; omega)
-    let some first := firstLogits | throw <| IO.userError "missing first decode output"
-    check ((← maxAbsDiff (earlierLogits) (first)) == 0.0)
-      s!"(d) [{lbl}] an earlier session value keeps its cache after ring wrap"
-    IO.println s!"  [{lbl}] owned cache promptLen={promptLen} decode maxAbs={maxDiff} (tol={tol}), capacities={capacities}"
-    check (maxDiff ≤ tol) s!"(d) [{lbl}] ring decode matches functional cache"
-  expectRejected (model.model.initCacheSession (batch := 1) cfg 0 device)
-    "session rejects zero capacity"
-
-set_option linter.unusedVariables false in
-example (m : LagunaForCausalLM (device := .CPU) denseTiny .Float32)
-    (tables : LagunaRotaryTables (device := .CPU) denseTiny 20)
-    (emb : Tensor { shape := #[1, 1, denseTiny.hidden_size], dtype := .Float32, device := .CPU })
-    (embeds : Tensor { shape := #[1, 5, denseTiny.hidden_size], dtype := .Float32, device := .CPU })
-    (prefilled : LagunaCacheSession (device := .CPU) denseTiny 1 20 5)
-    (full : LagunaCacheSession (device := .CPU) denseTiny 1 20 20) : True := by
-  -- A decode step continues at the session's position.
-  have : IO (_ × LagunaCacheSession (device := .CPU) denseTiny 1 20 6) :=
-    m.decodeSession denseTiny tables emb prefilled (by decide)
-  -- A step cannot skip a position.
-  fail_if_success
-    have : IO (_ × LagunaCacheSession (device := .CPU) denseTiny 1 20 7) :=
-      m.decodeSession denseTiny tables emb prefilled (by decide)
-  -- Prefill needs a fresh session.
-  fail_if_success
-    have := m.prefillSession denseTiny tables embeds prefilled
-  -- A full session has no room.
-  fail_if_success
-    have := m.decodeSession denseTiny tables emb full (by decide)
-  trivial
-
-/-- Opt-in timing of identical eight-token decode workloads. Allocation and
-prefill are outside the timer; CUDA is synchronized at both boundaries. -/
-private def runCacheBenchmark (device : Device) : IO Unit := do
-  let cfg := denseTiny
-  Tyr.manualSeed 987
-  let model : LagunaForCausalLM (device := device) cfg .Float32 ←
-    moveModel (← LagunaForCausalLM.init cfg) device false
-  let model := TensorStruct.detach model
-  let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
-  let prompt ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 12) _)
-  let synchronize : IO Unit := if device == .CPU then pure () else Tyr.cuda_synchronize
-  for hc : capacity in #[(128 : Nat), 8192] do
-    let tables ← precomputeRotaryTables cfg capacity device
-    let mut functionalMs : Nat := 0
-    let mut ownedMs : Nat := 0
-    let mut ownedCapacity : Nat := 0
-    for _ in [:3] do
-      let (_, initial) ← model.prefill cfg tables (model.embedTokens prompt)
-        (model.model.initCache cfg capacity device (by simp at hc; omega)) (by simp at hc; omega) (by decide)
-      let rec decodeFrom (pos : Nat) (cache : LagunaCache (device := device) (dtype := .Float32) cfg 1 capacity pos) : IO Unit := do
-        if h : pos < 20 then
-          let tok : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := Tensor.slice ids 1 pos 1
-          let (_, next) ← model.decodeStep cfg tables (model.embedTokens (← IO.ofExcept (Indices.ofTensor? tok _))) cache
-            (by simp at hc; omega)
-          decodeFrom (pos + 1) next
-      termination_by 20 - pos
-      synchronize
-      let start ← IO.monoMsNow
-      decodeFrom 12 initial
-      synchronize
-      functionalMs := functionalMs + ((← IO.monoMsNow) - start)
-      let session ← model.model.initCacheSession (batch := 1) cfg capacity device
-      ownedCapacity := session.capacities.foldl (· + ·) 0
-      let (_, prefilled) ← model.prefillSession cfg tables (model.embedTokens prompt) session
-      let rec decodeSessionFrom (pos : Nat)
-          (session : LagunaCacheSession (device := device) (dtype := .Float32) cfg 1 capacity pos) : IO Unit := do
-        if h : pos < 20 then
-          let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
-          let (_, next) ← model.decodeSession cfg tables (model.embedTokens tok) session
-            (by simp at hc; omega)
-          decodeSessionFrom (pos + 1) next
-      termination_by 20 - pos
-      synchronize
-      let start ← IO.monoMsNow
-      decodeSessionFrom 12 prefilled
-      synchronize
-      ownedMs := ownedMs + ((← IO.monoMsNow) - start)
-    let bytesPerPosition := 2 * cfg.num_key_value_heads * cfg.head_dim * 4
-    IO.println s!"CACHE_BENCH device={deviceLabel device} capacity={capacity} tokens=24 functional_ms={functionalMs} owned_ms={ownedMs} functional_cache_bytes={capacity * cfg.num_hidden_layers * bytesPerPosition} owned_cache_bytes={ownedCapacity * bytesPerPosition}"
+    let some first ← decodeFrom promptLen caches none | throw <| IO.userError "missing first decode output"
+    let (again, _) ← model.decodeStep cfg tables (model.embedTokens tok) earlier (by simp at hp; omega)
+    check ((← maxAbsDiff again first) == 0.0)
+      s!"(d) [{lbl}] an earlier cache value keeps its positions after ring wrap (prompt {promptLen})"
 
 def main : IO Unit := do
   for name in #["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"] do
@@ -699,20 +606,15 @@ def main : IO Unit := do
   else
     IO.println "CUDA not available; skipped CUDA (c) cases."
 
-  IO.println "-- (d) owned cache sessions and ring storage"
-  runOwnedCacheCheck Device.CPU
-  runOwnedCacheCheck Device.CPU true
+  IO.println "-- (d) earlier cache values after ring wrap"
+  runEarlierCacheCheck Device.CPU
+  runEarlierCacheCheck Device.CPU true
   if ← Tyr.cuda_is_available then
     let device ← Device.cuda 0
-    runOwnedCacheCheck device
-    runOwnedCacheCheck device true
+    runEarlierCacheCheck device
+    runEarlierCacheCheck device true
     Tyr.cuda_synchronize
   else
     IO.println "CUDA not available; skipped CUDA (d) cases."
 
-  if (← IO.getEnv "TYR_LAGUNA_CACHE_BENCH") == some "1" then
-    runCacheBenchmark Device.CPU
-    if ← Tyr.cuda_is_available then
-      let device ← Device.cuda 0
-      runCacheBenchmark device
   IO.println "All Laguna model tests passed."

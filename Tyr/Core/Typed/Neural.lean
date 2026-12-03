@@ -214,6 +214,17 @@ def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev 
     Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.attentionGQA! q.raw k.raw v.raw causal gqa)
 
+/-- Zero-dropout grouped-query attention with separate query and key/value
+lengths in which query `i` attends key `j` exactly when `mask[b, i, j]` is nonzero. -/
+def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType} {dev : Device}
+    [DType.RealFloating d]
+    (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
+    (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
+    (mask : Tensor ⟨#[batch, qSeq, kvSeq], dm, dev⟩) (gqa : Bool := false)
+    (_heads : AttentionHeads heads kvHeads gqa := by attention_heads) :
+    Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.attentionGQAMaskQKV! q.raw k.raw v.raw mask.raw gqa)
+
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
 def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device}
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)

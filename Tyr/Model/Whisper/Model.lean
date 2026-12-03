@@ -9,6 +9,8 @@ import Tyr.Lib.Module.LayerNorm
 import Tyr.Model.Whisper.Config
 import Tyr.Lib.Module.Init
 import Tyr.Core.Typed.Indices
+import Tyr.Lib.KVCache
+import Tyr.Core.TensorStruct.Indexed
 open Tyr.Module
 
 namespace Tyr.Whisper
@@ -50,25 +52,6 @@ def init (dModel nHeads : Nat) (device : Device := .CPU) (dtype : DType := .Floa
   let outProjWeight ← initWeightFor (device := device) (dtype := dtype) #[dModel, dModel] dModel
   let outProjBias ← initBiasFor (device := device) (dtype := dtype) #[dModel]
   pure { qProjWeight, qProjBias, kProjWeight, kProjBias, vProjWeight, vProjBias, outProjWeight, outProjBias }
-
-/-- Incremental self-attention KV cache for one decoder layer: buffers of capacity
-    `cap` whose first `len` slots hold the tokens seen so far. -/
-structure KVCache (batch nHeads headDim cap len : Nat) (dtype : DType := .Float32) where
-  kStore : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] }
-  vStore : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] }
-  cap_pos : 0 < cap
-  len_le : len ≤ cap
-
-/-- Initialize an empty static-capacity KV cache on `device`. -/
-def initKVCache {batch nHeads headDim : Nat}
-    (maxLen : Nat)
-    (device : Device := Device.CPU) (dtype : DType := .Float32)
-    [DType.ConstantSupported dtype device] (h : 0 < maxLen := by omega) : KVCache (device := device) (dtype := dtype) batch nHeads headDim maxLen 0 :=
-  let k0 : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, maxLen, headDim] } :=
-    zerosFor (dtype := dtype) #[batch, nHeads, maxLen, headDim] false device
-  let v0 : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, maxLen, headDim] } :=
-    zerosFor (dtype := dtype) #[batch, nHeads, maxLen, headDim] false device
-  { kStore := k0, vStore := v0, cap_pos := h, len_le := Nat.zero_le _ }
 
 /-- Project external key/value states once into attention layout.
     Output layout is `[batch, nHeads, kvSeq, headDim]`. -/
@@ -124,56 +107,26 @@ def forwardSelf {batch seq : Nat}
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, dModel] } :=
   forwardCross m hdiv x x isCausal
 
-/-- Incremental one-token self-attention step with KV cache update. -/
-def forwardSelfStep {batch cap len : Nat}
+/-- `forwardSelf` with causal attention for a block of `n` positions after the
+`len` positions in `cache`, whose keys and values it extends. -/
+def forwardSelfCached {batch n cap len : Nat}
     (m : WhisperAttention (device := device) (dtype := dtype) dModel nHeads) (hdiv : nHeads ∣ dModel)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] })
-    (cache : KVCache (device := device) (dtype := dtype) batch nHeads (dModel / nHeads) cap len)
-    (hlen : len < cap)
-    : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } × KVCache (device := device) (dtype := dtype) batch nHeads (dModel / nHeads) cap (len + 1) :=
+    (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, dModel] })
+    (cache : KVCache (device := device) batch nHeads (dModel / nHeads) cap len dtype)
+    (fits : len + n ≤ cap)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, n, dModel] } ×
+      KVCache (device := device) batch nHeads (dModel / nHeads) cap (len + n) dtype :=
   let headDim : Nat := dModel / nHeads
-  let q0 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } := Tensor.affine3d x m.qProjWeight m.qProjBias
-  let k0 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } := Tensor.affine3d x m.kProjWeight m.kProjBias
-  let v0 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } := Tensor.affine3d x m.vProjWeight m.vProjBias
-
-  let q : Tensor { dtype := dtype, device := device, shape := #[batch, 1, nHeads, headDim] } := Tensor.reshape q0 #[batch, 1, nHeads, headDim] (by head_split)
-  let k : Tensor { dtype := dtype, device := device, shape := #[batch, 1, nHeads, headDim] } := Tensor.reshape k0 #[batch, 1, nHeads, headDim] (by head_split)
-  let v : Tensor { dtype := dtype, device := device, shape := #[batch, 1, nHeads, headDim] } := Tensor.reshape v0 #[batch, 1, nHeads, headDim] (by head_split)
-
-  let qh : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, 1, headDim] } := transposeAttention q
-  let kNew : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, 1, headDim] } := transposeAttention k
-  let vNew : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, 1, headDim] } := transposeAttention v
-
-  let kStore : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] } :=
-    Tensor.castLike kNew (cache.kStore)
-  let vStore : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] } :=
-    Tensor.castLike vNew (cache.vStore)
-
-  let kStore' : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] } :=
-    Tensor.sliceScatter kStore 2 len kNew
-  let vStore' : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, cap, headDim] } :=
-    Tensor.sliceScatter vStore 2 len vNew
-  let kvLen : Nat := len + 1
-  let kAll : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, kvLen, headDim] } := kStore'.slice 2 0 kvLen
-  let vAll : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, kvLen, headDim] } := vStore'.slice 2 0 kvLen
-  let attn : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, 1, headDim] } :=
-    Tensor.attentionGQAQKV
-      (kvHeads := nHeads)
-      qh
-      kAll
-      vAll
-      false
-      true
-  let out : Tensor { dtype := dtype, device := device, shape := #[batch, 1, nHeads, headDim] } := fromAttention attn
-  let out : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } := Tensor.reshape out #[batch, 1, dModel] (by head_split)
-  let out : Tensor { dtype := dtype, device := device, shape := #[batch, 1, dModel] } := Tensor.affine3d out m.outProjWeight m.outProjBias
-  let cache' : KVCache (device := device) (dtype := dtype) batch nHeads headDim cap (len + 1) := {
-    cap_pos := cache.cap_pos
-    len_le := hlen
-    kStore := kStore'
-    vStore := vStore'
-  }
-  (out, cache')
+  let heads (t : Tensor { dtype := dtype, device := device, shape := #[batch, n, dModel] }) :
+      Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, n, headDim] } :=
+    transposeAttention (Tensor.reshape t #[batch, n, nHeads, headDim] (by head_split))
+  let q := heads (Tensor.affine3d x m.qProjWeight m.qProjBias)
+  let k := heads (Tensor.affine3d x m.kProjWeight m.kProjBias)
+  let v := heads (Tensor.affine3d x m.vProjWeight m.vProjBias)
+  let (attn, cache) := cache.attend (Nat.dvd_refl nHeads) q k v fits
+  let out : Tensor { dtype := dtype, device := device, shape := #[batch, n, nHeads, headDim] } := fromAttention attn
+  let out : Tensor { dtype := dtype, device := device, shape := #[batch, n, dModel] } := Tensor.reshape out #[batch, n, dModel] (by head_split)
+  (Tensor.affine3d out m.outProjWeight m.outProjBias, cache)
 
 end WhisperAttention
 
@@ -267,26 +220,29 @@ def forward {batch seq encSeq : Nat}
   let h7 : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] } := Tensor.affine3d h6 m.fc2Weight m.fc2Bias
   Tensor.add x2 h7
 
-/-- One-token decoder layer step with incremental self KV cache and precomputed cross KV. -/
-def forwardStepCached {batch encSeq cap len : Nat}
+/-- `forward` for a block of `n` positions after the `len` positions in
+`selfCache`, whose keys and values it extends, attending the precomputed cross
+keys and values. -/
+def forwardCached {batch n encSeq cap len : Nat}
     (m : WhisperDecoderLayer (device := device) (dtype := dtype) cfg)
-    (x : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] })
+    (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] })
     (crossK : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.decoderAttentionHeads, encSeq, cfg.dModel / cfg.decoderAttentionHeads] })
     (crossV : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.decoderAttentionHeads, encSeq, cfg.dModel / cfg.decoderAttentionHeads] })
-    (selfCache : WhisperAttention.KVCache (device := device) (dtype := dtype) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap len)
-    (hlen : len < cap)
-    : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } × WhisperAttention.KVCache (device := device) (dtype := dtype) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap (len + 1) :=
+    (selfCache : KVCache (device := device) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap len dtype)
+    (fits : len + n ≤ cap)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } ×
+      KVCache (device := device) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap (len + n) dtype :=
   let h0 := m.selfAttnLayerNorm.forward3d x
-  let (h1a, selfCache') := m.selfAttn.forwardSelfStep cfg.decoderHeadsDivide h0 selfCache hlen
+  let (h1a, selfCache) := m.selfAttn.forwardSelfCached cfg.decoderHeadsDivide h0 selfCache fits
   let x1 := Tensor.add x h1a
   let h2 := m.encoderAttnLayerNorm.forward3d x1
   let h3 := m.encoderAttn.forwardWithProjectedKV cfg.decoderHeadsDivide h2 crossK crossV (isCausal := false)
   let x2 := Tensor.add x1 h3
   let h4 := m.finalLayerNorm.forward3d x2
-  let h5 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.decoderFfnDim] } := Tensor.affine3d h4 m.fc1Weight m.fc1Bias
+  let h5 : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.decoderFfnDim] } := Tensor.affine3d h4 m.fc1Weight m.fc1Bias
   let h6 := activate cfg.activationFunction h5
-  let h7 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } := Tensor.affine3d h6 m.fc2Weight m.fc2Bias
-  (Tensor.add x2 h7, selfCache')
+  let h7 : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } := Tensor.affine3d h6 m.fc2Weight m.fc2Bias
+  (Tensor.add x2 h7, selfCache)
 
 end WhisperDecoderLayer
 
@@ -405,7 +361,15 @@ structure LayerCrossCache (cfg : WhisperConfig) (batch encSeq : Nat) (dtype : DT
 
 /-- Per-layer self-attention KV cache for decoder incremental decode. -/
 abbrev LayerKVCache (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  WhisperAttention.KVCache (device := device) (dtype := dtype) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap len
+  KVCache (device := device) batch cfg.decoderAttentionHeads (cfg.dModel / cfg.decoderAttentionHeads) cap len dtype
+
+/-- Self-attention KV caches of every decoder layer, each holding `len` tokens. -/
+abbrev SelfKVCaches (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType := .Float32) :=
+  IndexedList (fun _ => LayerKVCache (device := device) cfg batch cap len dtype) 0 cfg.decoderLayers
+
+/-- Cross-attention keys and values of every decoder layer for one encoded chunk. -/
+abbrev CrossCaches (cfg : WhisperConfig) (batch encSeq : Nat) (dtype : DType := .Float32) :=
+  IndexedList (fun _ => LayerCrossCache (device := device) cfg batch encSeq dtype) 0 cfg.decoderLayers
 
 def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let model ← WhisperModel.init (device := device) (dtype := dtype) cfg
@@ -427,70 +391,52 @@ def decode {batch seq encSeq : Nat}
   let hidden ← m.model.decode inputIds encoderHidden
   pure (Tensor.linear3d hidden m.projOut)
 
-/-- Self-attention KV caches of every decoder layer, each holding `len` tokens. -/
-structure SelfKVCaches (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType := .Float32) where
-  layers : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch cap len)
+/-- Empty self-attention KV caches, each layer's with its own storage. -/
+def allocSelfKVCachesIO (batch maxLen : Nat) (device : Device)
+    [DType.ConstantSupported dtype device] (h : 0 < maxLen) :
+    IO (SelfKVCaches (device := device) cfg batch maxLen 0 dtype) :=
+  IndexedList.ofFnM (fun _ => KVCache.allocIO batch cfg.decoderAttentionHeads
+    (cfg.dModel / cfg.decoderAttentionHeads) maxLen device dtype h) 0 cfg.decoderLayers
 
-/-- Initialize one self-attention KV cache per decoder layer. -/
-def initLayerKVCaches {batch : Nat}
-    (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (maxLen : Nat)
-    (device : Device)
-    [DType.ConstantSupported dtype device]
-    (h : 0 < maxLen := by omega)
-    : SelfKVCaches (device := device) (dtype := dtype) cfg batch maxLen 0 :=
-  { layers := m.model.decoderLayers.toArray.map (fun _ =>
-      WhisperAttention.initKVCache
-        (dtype := dtype) maxLen
-        (batch := batch)
-        (nHeads := cfg.decoderAttentionHeads)
-        (headDim := cfg.dModel / cfg.decoderAttentionHeads)
-        device (h := h)) }
-
-/-- Precompute cross-attention K/V once per decoder layer for an encoded chunk. -/
+/-- Cross-attention keys and values of every decoder layer for an encoded chunk. -/
 def precomputeCrossCaches {batch encSeq : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[batch, encSeq, cfg.dModel] })
-    : IO (Array (LayerCrossCache (device := device) (dtype := dtype) cfg batch encSeq)) := do
-  let mut out : Array (LayerCrossCache (device := device) (dtype := dtype) cfg batch encSeq) := #[]
-  for layer in m.model.decoderLayers do
-    let (k, v) := layer.encoderAttn.projectKV cfg.decoderHeadsDivide encoderHidden
-    out := out.push { k, v }
-  pure out
+    : CrossCaches (device := device) cfg batch encSeq dtype :=
+  IndexedList.ofFnIn fun i hi =>
+    let (k, v) := (m.model.decoderLayers[i]'(by omega)).encoderAttn.projectKV cfg.decoderHeadsDivide encoderHidden
+    { k, v }
 
-/-- Decode one token step using static self KV caches and precomputed cross K/V. -/
-def decodeStepWithCache {batch encSeq cap len : Nat}
+/-- The logits after a block of `n` tokens at positions `[len, len + n)`, whose
+keys and values extend `selfCaches`, attending `crossCaches`. -/
+def decodeWithCache {batch n encSeq cap len : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tokenIds : Indices #[batch, 1] cfg.vocabSize device)
-    (crossCaches : Array (LayerCrossCache (device := device) (dtype := dtype) cfg batch encSeq))
-    (selfCaches : SelfKVCaches (device := device) (dtype := dtype) cfg batch cap len)
-    (hlen : len < cap) (hcap : cap ≤ cfg.maxTargetPositions)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocabSize] } × SelfKVCaches (device := device) (dtype := dtype) cfg batch cap (len + 1)) := do
-  let tokEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } := Tensor.embedding tokenIds m.model.decoderTokenEmbedding
-  let pos : Tensor { dtype := dtype, device := device, shape := #[1, cfg.dModel] } :=
-    m.model.decoderPositionalEmbedding.slice 0 len 1 (by simp) (by simp; omega)
-  let posB : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } :=
-    Tensor.broadcastTo (Tensor.reshape pos #[1, 1, cfg.dModel]) #[batch, 1, cfg.dModel]
-  let mut h : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } := Tensor.add tokEmb posB
-  let mut nextCaches : Array (LayerKVCache (device := device) (dtype := dtype) cfg batch cap (len + 1)) :=
-    Array.mkEmpty selfCaches.layers.size
-  for hi : i in [:m.model.decoderLayers.size] do
-    let layer := m.model.decoderLayers[i]'hi.upper
-    let selfCache ←
-      match selfCaches.layers[i]? with
-      | some c => pure c
-      | none => throw <| IO.userError s!"missing Whisper self KV cache at index {i}"
-    let crossCache ←
-      match crossCaches[i]? with
-      | some c => pure c
-      | none => throw <| IO.userError s!"missing Whisper cross KV cache at index {i}"
-    let (hNext, cacheNext) := layer.forwardStepCached h crossCache.k crossCache.v selfCache hlen
-    h := hNext
-    nextCaches := nextCaches.push cacheNext
-  let hiddenNorm : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } := m.model.decoderLayerNorm.forward3d h
-  let logits3 : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocabSize] } := Tensor.linear3d hiddenNorm m.projOut
-  let logits2 : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocabSize] } := Tensor.reshape logits3 #[batch, cfg.vocabSize]
-  pure (logits2, { layers := nextCaches })
+    (tokenIds : Indices #[batch, n] cfg.vocabSize device)
+    (crossCaches : CrossCaches (device := device) cfg batch encSeq dtype)
+    (selfCaches : SelfKVCaches (device := device) cfg batch cap len dtype)
+    (fits : len + n ≤ cap) (hcap : cap ≤ cfg.maxTargetPositions) (hn : 0 < n := by omega)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocabSize] } ×
+      SelfKVCaches (device := device) cfg batch cap (len + n) dtype :=
+  let tokEmb : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
+    Tensor.embedding tokenIds m.model.decoderTokenEmbedding
+  let pos : Tensor { dtype := dtype, device := device, shape := #[n, cfg.dModel] } :=
+    m.model.decoderPositionalEmbedding.slice 0 len n (by simp) (by simp; omega)
+  let posB : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
+    Tensor.broadcastTo (Tensor.reshape pos #[1, n, cfg.dModel]) #[batch, n, cfg.dModel]
+  let step (i : Nat) (hi : 0 ≤ i ∧ i < 0 + cfg.decoderLayers)
+      (cache : LayerKVCache (device := device) cfg batch cap len dtype) :
+      StateM (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] })
+        (LayerKVCache (device := device) cfg batch cap (len + n) dtype) := do
+    let cross := crossCaches.get i (by omega)
+    let (h, cache) := (m.model.decoderLayers[i]'(by omega)).forwardCached (← get) cross.k cross.v cache fits
+    set h
+    pure cache
+  let (selfCaches, h) := (selfCaches.mapMIn step).run (Tensor.add tokEmb posB)
+  let hidden : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
+    m.model.decoderLayerNorm.forward3d h
+  let last : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } :=
+    Tensor.slice hidden 1 (n - 1) 1
+  ((Tensor.linear3d last m.projOut).reshape #[batch, cfg.vocabSize], selfCaches)
 
 end WhisperForConditionalGeneration
 

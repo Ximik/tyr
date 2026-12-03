@@ -15,6 +15,7 @@ import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Layer
 import Tyr.Lib.RoPE
 import Tyr.Core.Typed.Indices
+import Tyr.Core.TensorStruct.Indexed
 open Tyr.Module
 
 namespace Tyr.Qwen
@@ -31,10 +32,41 @@ structure Qwen3Model (cfg : QwenConfig) (dtype : DType := .Float32) where
   norm : RMSNorm (device := device) cfg.hidden_size dtype
   deriving TensorStruct
 
+/-- One layer's key/value cache. -/
+abbrev LayerKVCache (cfg : QwenConfig) (dtype : DType) (batch cap len : Nat) :=
+  KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
+
+/-- The key/value caches of all layers, one per layer. -/
+abbrev LayerKVCaches (cfg : QwenConfig) (dtype : DType) (batch cap len : Nat) :=
+  IndexedList (fun _ => LayerKVCache (device := device) cfg dtype batch cap len) 0 cfg.num_hidden_layers
+
+/-- Empty caches of capacity `cap`, each layer's with its own storage. -/
+def allocKVCachesIO (cfg : QwenConfig) (dtype : DType) (batch cap : Nat) (device : Device)
+    [DType.ConstantSupported dtype device] (h : 0 < cap) :
+    IO (LayerKVCaches (device := device) cfg dtype batch cap 0) :=
+  IndexedList.ofFnM (fun _ => KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap device dtype h)
+    0 cfg.num_hidden_layers
+
 namespace Qwen3Model
 
 variable {dtype : DType}
 variable [DType.RealFloating dtype]
+
+/-- The final normalized hidden states of a block of `n` positions after the
+`len` positions in `caches`, whose keys and values it extends; `cosAll`/`sinAll`
+are the rotary rows of every position up to the capacity. -/
+def forwardCached {cfg : QwenConfig} {batch maxLen len n : Nat}
+    (model : Qwen3Model (device := device) cfg dtype)
+    (cosAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
+    (sinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
+    (embeds : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
+    (caches : LayerKVCaches (device := device) cfg dtype batch maxLen len) (fits : len + n ≤ maxLen)
+    : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
+      LayerKVCaches (device := device) cfg dtype batch maxLen (len + n) :=
+  let cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice cosAll 0 len n
+  let sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice sinAll 0 len n
+  let (hidden, caches) := QwenLayer.forwardCachedAll model.layers cfg.headsValid.2.2 embeds cos sin caches fits
+  (model.norm.forward3d hidden, caches)
 
 /-- Initialize a Qwen3 model with random weights -/
 def init (cfg : QwenConfig) (dtype : DType := .Float32) (device : Device := .CPU) : IO (Qwen3Model (device := device) cfg dtype) := do

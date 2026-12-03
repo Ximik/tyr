@@ -42,9 +42,13 @@ def defaultLayerTypes (numLayers interval : Nat) : Array LayerType :=
 
 /-- The last `shared` of `numLayers` layers reuse K/V from the last earlier layer of their
 attention kind; every such layer needs one. -/
-def kvSharingValid (types : Array LayerType) (numLayers shared : Nat) : Bool :=
-  shared == 0 || (shared < numLayers && (List.range shared).all fun j =>
-    (List.range (numLayers - shared)).any fun s => types[s]? == types[numLayers - shared + j]?)
+def kvSharingValid (types : Array LayerType) (numLayers shared : Nat) : Prop :=
+  shared = 0 ∨ (shared < numLayers ∧ ∀ j, j < shared →
+    ∃ s, s < numLayers - shared ∧ types[s]? = types[numLayers - shared + j]?)
+
+instance (types : Array LayerType) (numLayers shared : Nat) :
+    Decidable (kvSharingValid types numLayers shared) := by
+  unfold kvSharingValid; infer_instance
 
 /-- A full-attention layer size: the sliding-layer size, or a size of its own. -/
 inductive FullSize where
@@ -119,7 +123,7 @@ structure Gemma4Config where
   layerTypesValid : layer_types.size = num_hidden_layers ∧
     (num_hidden_layers = 0 ∨ layer_types.back? = some .fullAttention) := by simp [defaultLayerTypes]
   /-- KV-shared layers have earlier sources; checked when the config is built. -/
-  kvSharing : kvSharingValid layer_types num_hidden_layers num_kv_shared_layers = true := by native_decide
+  kvSharing : kvSharingValid layer_types num_hidden_layers num_kv_shared_layers := by native_decide
   /-- The router picks `top_k_experts` of `num_experts`, and an enabled MoE block routes to a
       nonzero expert MLP; checked when the config is built. -/
   topKValid : top_k_experts ≤ num_experts := by decide
@@ -336,20 +340,6 @@ def layerIntermediateSize (cfg : Gemma4Config) (layerIdx : Nat) : Nat :=
   else
     cfg.intermediate_size
 
-/-- The earlier layer whose K/V a shared layer reads: the last non-shared layer of its type. -/
-def sharedSourceLayer? (cfg : Gemma4Config) (layerIdx : Nat) : Option (Fin layerIdx) :=
-  let first := firstKVSharedLayer cfg
-  if h : cfg.num_kv_shared_layers > 0 ∧ first > 0 ∧ first ≤ layerIdx then
-    Id.run do
-      let target := layerTypeAt cfg layerIdx
-      let mut src : Option (Fin layerIdx) := none
-      for hs : i in [:first] do
-        if layerTypeAt cfg i == target then
-          src := some ⟨i, Nat.lt_of_lt_of_le hs.upper h.2.2⟩
-      return src
-  else
-    none
-
 def isMoE (cfg : Gemma4Config) : Bool :=
   cfg.enable_moe_block
 
@@ -404,10 +394,51 @@ def fullRotaryHalfDim (cfg : Config) : Nat := Gemma4Config.fullRotaryHalfDim cfg
 def maxIntermediateSize (cfg : Config) : Nat := Gemma4Config.maxIntermediateSize cfg
 def layerTypeAt (cfg : Config) (layerIdx : Nat) : LayerType := Gemma4Config.layerTypeAt cfg layerIdx
 def layerIntermediateSize (cfg : Config) (layerIdx : Nat) : Nat := Gemma4Config.layerIntermediateSize cfg layerIdx
-def sharedSourceLayer? (cfg : Config) (layerIdx : Nat) : Option (Fin layerIdx) :=
-  Gemma4Config.sharedSourceLayer? cfg layerIdx
 def isMoE (cfg : Config) : Bool := Gemma4Config.isMoE cfg
 def hasPerLayerInput (cfg : Config) : Bool := Gemma4Config.hasPerLayerInput cfg
+
+/-- Whether layer `i` is a full-attention layer. -/
+def isFull (cfg : Config) (i : Nat) : Bool :=
+  match cfg.layerTypeAt i with
+  | .fullAttention => true
+  | .slidingAttention => false
+
+/-- The layers that compute their own K/V: those before the KV-shared layers. -/
+def ownerLayers (cfg : Config) : Nat := cfg.num_hidden_layers - cfg.num_kv_shared_layers
+
+/-- The last `s < n` with `p s`. -/
+private def lastBelow (p : Nat → Prop) [DecidablePred p] : (n : Nat) → Option {s // s < n ∧ p s}
+  | 0 => none
+  | n + 1 =>
+    if h : p n then some ⟨n, by omega, h⟩
+    else (lastBelow p n).map fun ⟨s, hs, hp⟩ => ⟨s, by omega, hp⟩
+
+private theorem lastBelow_isSome (p : Nat → Prop) [DecidablePred p] :
+    (n : Nat) → (∃ s, s < n ∧ p s) → (lastBelow p n).isSome
+  | 0, ⟨_, hs, _⟩ => absurd hs (Nat.not_lt_zero _)
+  | n + 1, ⟨s, hs, hp⟩ => by
+    unfold lastBelow
+    split
+    · rfl
+    · rename_i hn
+      have : s ≠ n := fun e => hn (e ▸ hp)
+      simpa using lastBelow_isSome p n ⟨s, by omega, hp⟩
+
+/-- The layer whose K/V KV-shared layer `i` reads: the last earlier layer of its
+attention kind, which computes its own. -/
+def sharedSource (cfg : Config) (i : Nat) (h₁ : cfg.ownerLayers ≤ i) (h₂ : i < cfg.num_hidden_layers) :
+    {s // s < cfg.ownerLayers ∧ cfg.isFull s = cfg.isFull i} :=
+  (lastBelow (fun s => cfg.isFull s = cfg.isFull i) cfg.ownerLayers).get (by
+    apply lastBelow_isSome
+    have hsize := cfg.layerTypesValid.1
+    rcases cfg.kvSharing with h0 | ⟨_, hall⟩
+    · simp [ownerLayers, h0] at h₁; omega
+    · obtain ⟨s, hs, heq⟩ := hall (i - cfg.ownerLayers) (by simp [ownerLayers] at h₁ ⊢; omega)
+      refine ⟨s, by simpa [ownerLayers] using hs, ?_⟩
+      have hi : cfg.num_hidden_layers - cfg.num_kv_shared_layers + (i - cfg.ownerLayers) = i := by
+        simp [ownerLayers] at h₁ ⊢; omega
+      rw [hi] at heq
+      simp only [isFull, layerTypeAt, Gemma4Config.layerTypeAt, Array.getD_eq_getD_getElem?, heq])
 
 end Config
 

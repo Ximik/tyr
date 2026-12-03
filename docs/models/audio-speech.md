@@ -256,8 +256,9 @@ structure WhisperForConditionalGeneration (cfg : WhisperConfig)
   deriving TensorStruct
 ```
 
-with `encode`, `decode`, and the incremental path `initLayerKVCaches` +
-`precomputeCrossCaches` + `decodeStepWithCache` (`Tyr/Model/Whisper/Model.lean`).
+with `encode`, `decode`, and the incremental path `allocSelfKVCachesIO` +
+`precomputeCrossCaches` + `decodeWithCache`, which takes a block of tokens (the
+prompt at once, then one token per step) (`Tyr/Model/Whisper/Model.lean`).
 `WhisperForConditionalGeneration.loadSharded modelDir cfg device` loads HF-layout weights
 onto `device` and ties `projOut` to the token embedding when missing. Its result packages
 checkpoint precision as

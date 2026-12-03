@@ -499,7 +499,6 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
     pure <|
       m.language_model.forwardEmbedsWithPerLayerInputsBidirectionalVision
         cfg.text_config
-        inputIds
         inputsEmbeds
         perLayerInputs
         slidingMask
@@ -508,7 +507,6 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
     pure <|
       m.language_model.forwardEmbedsWithPerLayerInputs
         cfg.text_config
-        inputIds
         inputsEmbeds
         perLayerInputs
 
@@ -544,7 +542,7 @@ def forcedLogits {batch seq steps : Nat}
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
   let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
   let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
-  m.language_model.forcedLogitsFromEmbedsWithPerLayerInputs cfg.text_config inputIds inputsEmbeds perLayerInputs forced
+  m.language_model.forcedLogitsFromEmbedsWithPerLayerInputs cfg.text_config inputsEmbeds perLayerInputs forced
     prefillMasks
 
 def generateStream {batch seq : Nat}

@@ -43,14 +43,14 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
 
 @[test] def testInferenceCacheAppendPreservesRetainedCacheAndViews : IO Unit := do
   let original ← (← alloc 2).appendIO (token 3) (token 5) (by decide)
-  let (_, view) := original.lastKV 1 (by decide)
+  let (_, view) := original.lastKV 1 (by decide) (by decide)
   let updated ← original.appendIO (token 7) (token 9) (by decide)
   LeanTest.assertEqual (← values updated.vStore) #[5, 5, 9, 9]
   LeanTest.assertEqual (← values original.vStore) #[5, 5, 0, 0]
     "Appending must preserve the retained cache"
   LeanTest.assertEqual (← values view) #[5, 5]
     "Appending must preserve previously exposed cache views"
-  let (keys, _) := updated.lastKV 1 (by decide)
+  let (keys, _) := updated.lastKV 1 (by decide) (by decide)
   LeanTest.assertEqual (← values keys) #[7, 7] "The last positions are the latest writes"
 
 @[test] def testInferenceCacheExpandedRowsAreIndependent : IO Unit := do
@@ -62,5 +62,51 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
     "Rows of an expanded cache take separate writes"
   LeanTest.assertEqual (← values source.kStore) #[3, 3, 0, 0]
     "Writing the expanded cache must not mutate its source"
+
+
+private def series (shape : Shape) (phase : Float) :
+    IO (Tensor { shape := shape, dtype := .Float32, device := .CPU }) :=
+  IO.ofExcept (Tensor.fromFloatArrayAs?
+    (Array.ofFn (n := Shape.numel shape) fun i => Float.sin (i.val.toFloat * 0.37 + phase)) shape)
+
+private def assertClose {σ : StaticSpec} (actual expected : Tensor σ) (what : String) : IO Unit := do
+  let a ← actual.toFloatArray
+  let e ← expected.toFloatArray
+  LeanTest.assertEqual a.size e.size what
+  for i in [:a.size] do
+    LeanTest.assertTrue (Float.abs (a[i]! - e[i]!) < 1e-5) s!"{what}: index {i}"
+
+/-- A ring of 3 slots over 9 positions, filled by a block into the empty ring,
+single positions, and a block longer than the ring on top of it, gives the
+windowed attention of the whole sequence. -/
+@[test] def testRingCacheMatchesWindowedAttention : IO Unit := do
+  let q ← series #[1, 2, 9, 4] 0.1
+  let k ← series #[1, 1, 9, 4] 1.3
+  let v ← series #[1, 1, 9, 4] 2.9
+  let full := Tensor.attentionWindow q k v true true 3 (_heads := .ofDvd (by decide))
+  let cache ← KVCache.allocIO 1 1 4 3 .CPU .Float32 (by decide)
+  let block (start n : Nat) (h : start + n ≤ 9 := by decide) :
+      Tensor { shape := #[1, 2, n, 4], dtype := .Float32, device := .CPU } ×
+      Tensor { shape := #[1, 1, n, 4], dtype := .Float32, device := .CPU } ×
+      Tensor { shape := #[1, 1, n, 4], dtype := .Float32, device := .CPU } :=
+    (q.slice 2 start n, k.slice 2 start n, v.slice 2 start n)
+  let check (start n : Nat) (out : Tensor { shape := #[1, 2, n, 4], dtype := .Float32, device := .CPU })
+      (h : start + n ≤ 9 := by decide) : IO Unit :=
+    assertClose out (full.slice 2 start n) s!"positions {start}..{start + n}"
+  let (q0, k0, v0) := block 0 2
+  let (out, cache) := cache.attendWindow (by decide) q0 k0 v0
+  check 0 2 out
+  let (q1, k1, v1) := block 2 1
+  let (out, cache) := cache.attendWindow (by decide) q1 k1 v1
+  check 2 1 out
+  let (q2, k2, v2) := block 3 1
+  let (out, cache) := cache.attendWindow (by decide) q2 k2 v2
+  check 3 1 out
+  let (q3, k3, v3) := block 4 4
+  let (out, cache) := cache.attendWindow (by decide) q3 k3 v3
+  check 4 4 out
+  let (q4, k4, v4) := block 8 1
+  let (out, _) := cache.attendWindow (by decide) q4 k4 v4
+  check 8 1 out
 
 end Tests.InferenceCache

@@ -29,35 +29,28 @@ structure Request where
 
 variable {device : Device} {dtype : DType} {cfg : WhisperConfig} {encSeq : Nat}
 
-/-- Feed `pending` through the decoder; after the last pending token, record the
-logits and take `choose index logits` as the next token, `steps` times. -/
+/-- `steps` times: record `step`, the logits after the tokens so far, and feed
+`choose index step` as the next token. -/
 private partial def run [DType.RealFloating dtype] {cap len : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (cross : Array (LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (cross : CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (hcap : cap ≤ cfg.maxTargetPositions)
     (caches : SelfKVCaches (device := device) (dtype := dtype) cfg 1 cap len)
-    (pending : List Nat) (steps : Nat)
+    (step : Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] }) (steps : Nat)
     (choose : Nat → Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] } → IO Nat)
     (tokens : Array Nat)
     (logits : Array (Tensor { dtype := dtype, device := device, shape := #[1, 1, cfg.vocabSize] }))
     : IO (Array Nat × Array (Tensor { dtype := dtype, device := device, shape := #[1, 1, cfg.vocabSize] })) := do
-  match pending with
-  | [] => pure (tokens, logits)
-  | token :: rest =>
-    let ⟨hlen⟩ ← if h : len < cap then pure (PLift.up h) else
-      throw <| IO.userError s!"decoder cache of {cap} positions is full"
-    let ids := ((← IO.ofExcept (Indices.ofArray? #[token] cfg.vocabSize)).reshape #[1, 1]).to device
-    let (step, caches') ← m.decodeStepWithCache ids cross caches hlen hcap
-    if !rest.isEmpty then
-      run m cross hcap caches' rest steps choose tokens logits
-    else if steps == 0 then
-      pure (tokens, logits)
-    else
-      let next ← choose tokens.size step
-      let tokens := tokens.push next
-      let logits := logits.push (step.reshape #[1, 1, cfg.vocabSize])
-      if steps == 1 then pure (tokens, logits)
-      else run m cross hcap caches' [next] (steps - 1) choose tokens logits
+  if steps == 0 then return (tokens, logits)
+  let next ← choose tokens.size step
+  let tokens := tokens.push next
+  let logits := logits.push (step.reshape #[1, 1, cfg.vocabSize])
+  if steps == 1 then return (tokens, logits)
+  let ⟨hlen⟩ ← if h : len < cap then pure (PLift.up h) else
+    throw <| IO.userError s!"decoder cache of {cap} positions is full"
+  let ids := ((← IO.ofExcept (Indices.ofArray? #[next] cfg.vocabSize)).reshape #[1, 1]).to device
+  let (step, caches) := m.decodeWithCache ids cross caches hlen hcap
+  run m cross hcap caches step (steps - 1) choose tokens logits
 
 private def argmaxToken {vocab : Nat} (hVocab : 0 < vocab)
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] }) : IO Nat := do
@@ -94,18 +87,23 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let mel : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.numMelBins, frames] } :=
     (Tensor.reshape features.inputFeatures #[1, cfg.numMelBins, frames] (by simp [hMel, frames])).to device
   let encoder ← model.encode (frames := frames) mel features.framesPos
-  let cross ← model.precomputeCrossCaches encoder
+  let cross := model.precomputeCrossCaches encoder
 
   let cap := request.prompt.size + request.max_new_tokens
   let ⟨hcap⟩ ← if h : cap ≤ cfg.maxTargetPositions then pure (PLift.up h) else
     throw <| IO.userError s!"{cap} decoder positions exceed max_target_positions {cfg.maxTargetPositions}"
   let ⟨hpos⟩ ← if h : 0 < cap then pure (PLift.up h) else
     throw <| IO.userError "empty decoder prompt"
-  let fresh := model.initLayerKVCaches (batch := 1) cap device hpos
-  let (tokens, _) ← run model cross hcap fresh request.prompt.toList request.max_new_tokens
+  let ⟨hPrompt⟩ ← if h : 0 < request.prompt.size then pure (PLift.up h) else
+    throw <| IO.userError "empty decoder prompt"
+  let promptIds := ((← IO.ofExcept (Indices.ofArray? request.prompt cfg.vocabSize)).reshape
+    #[1, request.prompt.size]).to device
+  let fresh ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype.val) 1 cap device hpos
+  let (first, prompted) := model.decodeWithCache promptIds cross fresh (by omega) hcap
+  let (tokens, _) ← run model cross hcap prompted first request.max_new_tokens
     (fun _ logits => argmaxToken cfg.vocabSizePos logits) #[] #[]
   let steps := request.forced.size
-  let (_, forcedLogits) ← run model cross hcap fresh request.prompt.toList steps
+  let (_, forcedLogits) ← run model cross hcap prompted first steps
     (fun index _ => pure (request.forced.getD index 0)) #[] #[]
   let logits ← IO.ofExcept <|
     Tensor.catMany? (forcedLogits.map Tensor.packShape) 1 #[1, steps, cfg.vocabSize]
