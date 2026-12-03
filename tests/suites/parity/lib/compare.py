@@ -1,6 +1,7 @@
 """Checks that compare a case's `reference/` and `tyr/` outputs and return a
 verdict with the measured numbers."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,6 +71,26 @@ class LmTokens:
                 )
             rows.append(entry)
         return {"verdict": worst(r["verdict"] for r in rows), "max_logit_diff": max_diff, "rows": rows}
+
+
+@dataclass(frozen=True)
+class ValueCopies:
+    """In each of `parts`, every value update of the tyr probe wrote in place:
+    none copied its destination. Reads each part's `copies` and `copy_bytes`
+    from tyr's `stats.json`."""
+
+    parts: tuple[str, ...] = ("generate", "forced")
+    name: str = "value_copies"
+
+    def __call__(self, case_dir: Path, device: str) -> dict:
+        stats = json.loads((case_dir / "tyr" / "stats.json").read_text())
+        missing = [part for part in self.parts if part not in stats]
+        if missing:
+            raise ValueError(f"tyr timed no part {', '.join(missing)}")
+        parts = {part: {"copies": stats[part]["copies"], "copy_bytes": stats[part]["copy_bytes"]}
+                 for part in self.parts}
+        verdict = "PASS" if all(p["copies"] == 0 for p in parts.values()) else "FAIL"
+        return {"verdict": verdict, "parts": parts}
 
 
 @dataclass(frozen=True)

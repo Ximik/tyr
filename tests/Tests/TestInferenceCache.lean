@@ -28,23 +28,37 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
 @[test] def testInferenceCacheAllocationsAreIndependent : IO Unit := do
   let first ← alloc 4
   let untouched ← alloc 4
-  let cache ← first.appendIO (token 3) (token 7) (by decide)
+  let cache := first.append (token 3) (token 7) (by decide)
   LeanTest.assertEqual (values cache.kStore) #[3, 3, 0, 0, 0, 0, 0, 0]
     "Key writes must survive a different value write"
   LeanTest.assertEqual (values cache.vStore) #[7, 7, 0, 0, 0, 0, 0, 0]
     "K/V use independent storage"
   LeanTest.assertEqual (values untouched.kStore) (Array.replicate 8 0)
     "Repeated allocations do not share storage"
-  let cache ← cache.appendIO (token 11) (token 13) (by decide)
+  let cache := cache.append (token 11) (token 13) (by decide)
   LeanTest.assertEqual (values cache.kStore) #[3, 3, 11, 11, 0, 0, 0, 0]
     "Ordered appends preserve preceding key slots"
   LeanTest.assertEqual (values cache.vStore) #[7, 7, 13, 13, 0, 0, 0, 0]
     "Ordered appends preserve preceding value slots"
 
+@[test] def testInferenceCacheWritesInPlaceUnlessRetained : IO Unit := do
+  let before ← Data.valueUpdateCopies
+  let cache := (← alloc 2).append (token 3) (token 5) (by decide)
+  LeanTest.assertEqual (values cache.vStore) #[5, 5, 0, 0]
+  let afterUnique ← Data.valueUpdateCopies
+  LeanTest.assertEqual (afterUnique.count - before.count) 0 "A cache held once is written in place"
+  let retained ← IO.mkRef cache
+  let updated := cache.append (token 7) (token 9) (by decide)
+  LeanTest.assertEqual (values updated.vStore) #[5, 5, 9, 9]
+  let afterRetained ← Data.valueUpdateCopies
+  LeanTest.assertEqual (values (← retained.get).vStore) #[5, 5, 0, 0]
+  LeanTest.assertEqual (afterRetained.count - afterUnique.count) 2
+    "A retained cache is copied once per store (K and V)"
+
 @[test] def testInferenceCacheAppendPreservesRetainedCacheAndViews : IO Unit := do
-  let original ← (← alloc 2).appendIO (token 3) (token 5) (by decide)
+  let original := (← alloc 2).append (token 3) (token 5) (by decide)
   let (_, view) := original.lastKV 1 (by decide) (by decide)
-  let updated ← original.appendIO (token 7) (token 9) (by decide)
+  let updated := original.append (token 7) (token 9) (by decide)
   LeanTest.assertEqual (values updated.vStore) #[5, 5, 9, 9]
   LeanTest.assertEqual (values original.vStore) #[5, 5, 0, 0]
     "Appending must preserve the retained cache"
@@ -54,10 +68,10 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
   LeanTest.assertEqual (values keys) #[7, 7] "The last positions are the latest writes"
 
 @[test] def testInferenceCacheExpandedRowsAreIndependent : IO Unit := do
-  let source ← (← alloc 2).appendIO (token 3) (token 5) (by decide)
+  let source := (← alloc 2).append (token 3) (token 5) (by decide)
   let rows ← source.expandBatchIO 2
   LeanTest.assertEqual (values rows.kStore) #[3, 3, 0, 0, 3, 3, 0, 0] "Every row copies the source row"
-  let rows ← rows.appendIO ((Tensor.cat (token 7) (token 11) 0)) ((Tensor.cat (token 9) (token 13) 0)) (by decide)
+  let rows := rows.append ((Tensor.cat (token 7) (token 11) 0)) ((Tensor.cat (token 9) (token 13) 0)) (by decide)
   LeanTest.assertEqual (values rows.kStore) #[3, 3, 7, 7, 3, 3, 11, 11]
     "Rows of an expanded cache take separate writes"
   LeanTest.assertEqual (values source.kStore) #[3, 3, 0, 0]

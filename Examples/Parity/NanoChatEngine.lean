@@ -54,7 +54,7 @@ def forcedLogits {cfg : Config} {dtype : DType} {device : Device} [Compute dtype
     | 0 | 1 => pure acc
     | k + 2 =>
       let ids ← IO.ofExcept (Indices.ofArray? #[forced[len - T]!] cfg.vocabSize)
-      let (next, cache) ← m.decode rope ((ids.reshape #[1, 1] (by simp)).to device) cache (by omega) hCap
+      let (next, cache) := m.decode rope ((ids.reshape #[1, 1] (by simp)).to device) cache (by omega) hCap
       loop (k + 1) (len + 1) (by omega) cache (acc.push next)
   loop forced.size T (by omega) cache #[first]
 

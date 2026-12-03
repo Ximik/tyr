@@ -1126,13 +1126,21 @@ def testQwen3ASRBFloat16VariableLengthGeneration : IO Unit := do
 def testQwen3ASRVarLenAudioEncoderChunkedPath : IO Unit := do
   let cfg := tinyChunkedCfg
   let model ← Qwen3ASRForConditionalGeneration.init cfg
+  let model := TensorStruct.detach model
   let batch : Nat := 2
   let frames : Nat := 96
   let mel ← Tensor.randn #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames]
   let featureLens : Array Nat := #[80, 56]
+  let before ← Data.valueUpdateCopies
   let audio := model.thinker.encodeAudioVarLen mel featureLens
   let s := Tensor.item (Tensor.sumAll audio)
   LeanTest.assertTrue (Float.isFinite s) "varlen chunked audio encoder output should be finite"
+  let after ← Data.valueUpdateCopies
+  LeanTest.assertEqual (after.count - before.count) 0 "the windowed encoder writes its buffers in place"
+  let audioIO ← model.thinker.encodeAudioVarLenIO mel featureLens false
+  LeanTest.assertTrue (Float.isFinite (Tensor.item (Tensor.sumAll audioIO))) "the IO encoder output should be finite"
+  let afterIO ← Data.valueUpdateCopies
+  LeanTest.assertEqual (afterIO.count - after.count) 0 "the windowed IO encoder writes its buffers in place"
 
 @[test]
 def testQwen3ASRForwardVariableFeatureMaskChunkedBatch : IO Unit := do

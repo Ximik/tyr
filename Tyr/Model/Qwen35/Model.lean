@@ -855,14 +855,8 @@ def forwardCached {batch n cap len : Nat}
   let sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice sinAll 0 len n
   -- Positions after the first block hold tokens in every row.
   let tokens := if len = 0 then pad.map (·.tokens n device) else none
-  let step (i : Nat) (layer : Qwen35Layer (device := device) cfg dtype i)
-      (state : LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i)) :
-      StateM (Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
-        (LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer i)) := do
-    let (h, state) := layer.forwardCached cfg (← get) cos sin state fits pad tokens
-    set h
-    pure state
-  let (caches, h) := (m.layers.zipWithM step caches).run x
+  let (h, caches) := m.layers.zipWithAccum (fun _ h layer state => layer.forwardCached cfg h cos sin state fits pad tokens)
+    x caches
   (m.norm.forward3d h, caches)
 
 end Qwen35Model

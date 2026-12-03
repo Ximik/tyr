@@ -1,5 +1,5 @@
 from lib import vlm
-from lib.compare import LmTokens
+from lib.compare import LmTokens, ValueCopies
 from lib.test import Test
 
 TEST = Test(
@@ -12,7 +12,7 @@ TEST = Test(
     env="vision",
 )
 
-CHECKS = [LmTokens(margin=1e-3, logits_atol=1e-3)]
+CHECKS = [LmTokens(margin=1e-3, logits_atol=1e-3), ValueCopies()]
 
 
 def reference(case, weights, device, dtype, out):

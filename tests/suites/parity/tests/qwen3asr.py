@@ -1,7 +1,7 @@
 import json
 
 from lib import audio, lm, probe, timing
-from lib.compare import IntsEqual, LmTokens, TensorsClose
+from lib.compare import IntsEqual, LmTokens, TensorsClose, ValueCopies
 from lib.test import Test
 
 TEST = Test(
@@ -18,6 +18,7 @@ CHECKS = [
     IntsEqual(keys=("prompt",)),
     TensorsClose(atol={"mel": 1e-4, "encoder": 1e-3}),
     LmTokens(margin=1e-3, logits_atol=1e-3),
+    ValueCopies(),
 ]
 
 

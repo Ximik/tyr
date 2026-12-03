@@ -104,7 +104,7 @@ def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [D
       let column := stepped.map (·.2.1)
       onStep column (stepped.map (·.2.2))
       let ids ← toRows (n := n) (vocab := cfg.vocabSize) (device := device) column
-      let (next, cache) ← m.decode rope ids cache (by omega) hCap
+      let (next, cache) := m.decode rope ids cache (by omega) hCap
       loop k (len + 1) (by omega) (next.reshape #[n, cfg.vocabSize]) cache (stepped.map (·.1))
   loop maxTokens T (by omega) logits cache rows
 
