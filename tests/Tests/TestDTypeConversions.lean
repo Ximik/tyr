@@ -15,7 +15,7 @@ open Tyr
   let restored := complex128.castDType .Float32
   LeanTest.assertEqual complex64.raw.dtype .Complex64
   LeanTest.assertEqual complex128.raw.dtype .Complex128
-  LeanTest.assertEqual (← restored.toFloatArray) (← original.toFloatArray)
+  LeanTest.assertEqual (restored.toFloatArray) (original.toFloatArray)
   LeanTest.assertEqual original.raw.dtype .Float32
   LeanTest.assertTrue (complex128.raw.device == original.raw.device)
 
@@ -26,7 +26,7 @@ open Tyr
   let restored ← TensorStruct.castTo
     (Tensor { shape := #[2], dtype := .Float32, device := .CPU }) complex
   LeanTest.assertEqual complex.raw.dtype .Complex128
-  LeanTest.assertEqual (← restored.toFloatArray) (← original.toFloatArray)
+  LeanTest.assertEqual (restored.toFloatArray) (original.toFloatArray)
 
 @[test] def testComplexIdentityFactory : IO Unit := do
   let identity : Tensor { shape := #[2, 2], dtype := .Complex64, device := .CPU } :=
@@ -34,7 +34,7 @@ open Tyr
   LeanTest.assertEqual identity.raw.dtype .Complex64
   LeanTest.assertTrue (identity.raw.device == .CPU)
   let restored := identity.castDType .Float32
-  LeanTest.assertEqual (← restored.toFloatArray) #[1, 0, 0, 1]
+  LeanTest.assertEqual (restored.toFloatArray) #[1, 0, 0, 1]
 
 @[test] def testUnsupportedTreeConversionsReportIOErrors : IO Unit := do
   let original := Tensor.ones #[2]
@@ -46,7 +46,7 @@ open Tyr
         LeanTest.assertTrue (error.toString.containsSubstr "castTo at <root>")
         pure true
     LeanTest.assertTrue rejected "Tree conversion must report native rejection through IO."
-  LeanTest.assertEqual (← original.toFloatArray) #[1, 1]
+  LeanTest.assertEqual (original.toFloatArray) #[1, 1]
 
 example (_left _right : Tensor ⟨#[2], .Bool, .CPU⟩) (_floats : Tensor ⟨#[2], .Float32, .CPU⟩) : True := by
   have _ := Tensor.sub _floats _floats
@@ -74,9 +74,9 @@ example (_float8 : Tensor ⟨#[1], .Float8E4M3FN, .CPU⟩) (_floats : Tensor ⟨
     (#[3, 6], Tensor.divScalar lhs 2)]
   for (expected, output) in cases do
     LeanTest.assertEqual output.raw.dtype .Float32
-    LeanTest.assertEqual (← output.toFloatArray) expected
-  LeanTest.assertEqual (← lhs.toFloatArray) #[6, 12]
-  LeanTest.assertEqual (← rhs.toFloatArray) #[2, 3]
+    LeanTest.assertEqual (output.toFloatArray) expected
+  LeanTest.assertEqual (lhs.toFloatArray) #[6, 12]
+  LeanTest.assertEqual (rhs.toFloatArray) #[2, 3]
 
 /-- Each mixed-dtype result is admitted by `ofRaw!`, which aborts if libtorch's
 promotion differs from the Lean result index; the values show the arithmetic ran
@@ -90,18 +90,18 @@ in the promoted dtype. -/
   let i32 := (Tensor.fromFloatArray #[6, 12]).castDType .Int32
   let i64 := (Tensor.fromFloatArray #[2, 3]).castDType .Int64
   let cases : Array (String × Array Float × Array Float) := #[
-    ("BFloat16 + Float32", ← (Tensor.add bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[8, 15]),
-    ("BFloat16 - Float32", ← (Tensor.sub bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[4, 9]),
-    ("BFloat16 * Float32", ← (Tensor.mul bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[12, 36]),
-    ("BFloat16 / Float32", ← (Tensor.div bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 4]),
-    ("Float32 + Float64", ← (Tensor.add f32 f64 : Tensor ⟨#[2], .Float64, .CPU⟩).toFloatArray, #[3, 4]),
-    ("UInt8 + Int8", ← (Tensor.add u8 i8 : Tensor ⟨#[2], .Int16, .CPU⟩).toFloatArray, #[249, 3]),
-    ("Int32 / Int64", ← (Tensor.div i32 i64 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 4]),
-    ("Int64 / Int64", ← (Tensor.div i64 i64 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[1, 1]),
-    ("Int32 + 0.5", ← (Tensor.addScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[6.5, 12.5]),
-    ("Int32 - 0.5", ← (Tensor.subScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[5.5, 11.5]),
-    ("Int32 * 0.5", ← (Tensor.mulScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 6]),
-    ("Int32 / 0.5", ← (Tensor.divScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[12, 24])]
+    ("BFloat16 + Float32", (Tensor.add bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[8, 15]),
+    ("BFloat16 - Float32", (Tensor.sub bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[4, 9]),
+    ("BFloat16 * Float32", (Tensor.mul bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[12, 36]),
+    ("BFloat16 / Float32", (Tensor.div bf16 f32 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 4]),
+    ("Float32 + Float64", (Tensor.add f32 f64 : Tensor ⟨#[2], .Float64, .CPU⟩).toFloatArray, #[3, 4]),
+    ("UInt8 + Int8", (Tensor.add u8 i8 : Tensor ⟨#[2], .Int16, .CPU⟩).toFloatArray, #[249, 3]),
+    ("Int32 / Int64", (Tensor.div i32 i64 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 4]),
+    ("Int64 / Int64", (Tensor.div i64 i64 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[1, 1]),
+    ("Int32 + 0.5", (Tensor.addScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[6.5, 12.5]),
+    ("Int32 - 0.5", (Tensor.subScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[5.5, 11.5]),
+    ("Int32 * 0.5", (Tensor.mulScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[3, 6]),
+    ("Int32 / 0.5", (Tensor.divScalar i32 0.5 : Tensor ⟨#[2], .Float32, .CPU⟩).toFloatArray, #[12, 24])]
   for (label, actual, expected) in cases do
     LeanTest.assertEqual actual expected label
 

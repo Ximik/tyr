@@ -77,7 +77,7 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 : Bool)
       let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2]).reshape #[1, 2]) _)
       let logits := model.forwardFromMel features (by decide) ids
       LeanTest.assertEqual logits.actualSpec.dtype dtype.val
-      for value in (← logits.toFloatArray) do
+      for value in (logits.toFloatArray) do
         LeanTest.assertTrue value.isFinite "loaded exact model produces finite logits"
 
 @[test] def testExactASRRejectsInconsistentStoredDTypes : IO Unit := do

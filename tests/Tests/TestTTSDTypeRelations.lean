@@ -82,7 +82,7 @@ private def tinyConfig : Qwen3TTSConfig := {
     LeanTest.assertEqual mel.raw.dtype inputDType "Feature conversion preserves the caller tensor"
     let aligned := mel.castDType .Float32
     let expected := encoder.forward (by decide) aligned
-    LeanTest.assertEqual (← embedding.toFloatArray) (← expected.toFloatArray)
+    LeanTest.assertEqual (embedding.toFloatArray) (expected.toFloatArray)
       "The explicit preprocessing cast is the only cross-role dtype conversion"
 
 @[test] def testExactTalkerCacheStoresModelDType : IO Unit := do
@@ -98,6 +98,6 @@ private def tinyConfig : Qwen3TTSConfig := {
   LeanTest.assertEqual output.raw.dtype .BFloat16
   LeanTest.assertEqual updated.kStore.raw.dtype .BFloat16
   LeanTest.assertEqual updated.vStore.raw.dtype .BFloat16
-  LeanTest.assertEqual (← cache.kStore.toFloatArray) (Array.replicate (3 * cfg.numKeyValueHeads * cfg.headDim) 0.0)
+  LeanTest.assertEqual (cache.kStore.toFloatArray) (Array.replicate (3 * cfg.numKeyValueHeads * cfg.headDim) 0.0)
 
 end Tests.TTSDTypeRelations

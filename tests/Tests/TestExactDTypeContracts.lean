@@ -22,7 +22,7 @@ example : True := by
     let packed ← SomeDTypeTensor.loadTensorExact #[2] .CPU path
     LeanTest.assertEqual packed.1 .BFloat16
     LeanTest.assertEqual packed.2.raw.dtype packed.1
-    LeanTest.assertEqual (← packed.2.toFloatArray) #[1.25, 2.5]
+    LeanTest.assertEqual (packed.2.toFloatArray) #[1.25, 2.5]
     Tests.assertThrows (SomeDTypeTensor.loadTensorExact #[1, 2] .CPU path)
     for device in ← Tests.acceleratorDevices do
       Tests.assertThrows (SomeDTypeTensor.loadTensorExact #[2] device path)

@@ -271,7 +271,7 @@ where
     repeat
       if world.val > 1 then
         let t ← Distributed.allReduce (Tensor.full #[1] (if lastStep then 1.0 else 0.0) false device) .max
-        lastStep := (← t.toFloatArray)[0]! > 0.5
+        lastStep := (t.toFloatArray)[0]! > 0.5
       if lastStep || o.evalEvery.any (step % ·.val == 0) then
         let evalSteps := o.evalTokens / worldTokens
         let valRef ← IO.mkRef (Loader.start rank)

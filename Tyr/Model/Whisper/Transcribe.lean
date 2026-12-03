@@ -560,7 +560,7 @@ private def tokenLogProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (tokenId : UInt32)
     : IO Float := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let logProbs := logProbsFromLogitsArray vals
   pure (logProbs.getD tokenId.toNat (-100.0))
 
@@ -568,7 +568,7 @@ private def tokenProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (tokenId : UInt32)
     : IO Float := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let logProbs := logProbsFromLogitsArray vals
   pure (Float.exp (logProbs.getD tokenId.toNat (-100.0)))
 
@@ -606,7 +606,7 @@ private def argmaxTokenFromLogits {vocab : Nat}
     (rules : DecodeTokenRules := {})
     : IO UInt32 := do
   let kNat := Nat.max 1 (Nat.min 64 vocab)
-  let logProbs := logProbsFromLogitsArray (← Tensor.toFloatArray logits)
+  let logProbs := logProbsFromLogitsArray (Tensor.toFloatArray logits)
   let topPairs := topKLogProbPairs logProbs kNat
   for p in topPairs do
     let id := p.1.toUInt32
@@ -614,7 +614,7 @@ private def argmaxTokenFromLogits {vocab : Nat}
       return id
   let indices := Tensor.argmax logits 1 (_nonempty := by simpa using hVocab)
   let nextTokRaw : Tensor { device := device, shape := #[1], dtype := .Int64 } := indices.toTensor.reshape #[1]
-  let nextVals ← Tensor.toUInt64Array nextTokRaw
+  let nextVals := Tensor.toUInt64Array nextTokRaw
   pure (nextVals[0]?.map (·.toUInt32) |>.getD fallback)
 
 private def sampleTokenFromLogits {vocab : Nat}
@@ -623,14 +623,14 @@ private def sampleTokenFromLogits {vocab : Nat}
     (rules : DecodeTokenRules := {})
     (fallback : UInt32 := 0)
     : IO UInt32 := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let probsVals := (logProbsFromLogitsArray vals).map Float.exp
   let probs : Tensor { device := device, shape := #[1, vocab], dtype := .Float32 } := (← IO.ofExcept (Tensor.fromFloatArrayAs? probsVals #[1, vocab])).to device
   let mut tries : Nat := 0
   while tries < 8 do
     let sampled ← Tensor.multinomial probs 1 false
     let sampledFlat : Tensor { device := device, shape := #[1], dtype := .Int64 } := Tensor.reshape sampled.toTensor #[1]
-    let sampledVals ← Tensor.toUInt64Array sampledFlat
+    let sampledVals := Tensor.toUInt64Array sampledFlat
     let id := (sampledVals.getD 0 0).toUInt32
     if !isForbiddenToken rules id then
       return id
@@ -776,7 +776,7 @@ private def expandBeamCached
           | none => pure 0.0
           | some tid => tokenProbFromLogits last tid
       let kNat := Nat.min beamWidth cfg.vocabSize
-      let logitsArr ← Tensor.toFloatArray last
+      let logitsArr := Tensor.toFloatArray last
       let logProbs := logProbsFromLogitsArray logitsArr
       let topPairs := topKLogProbPairs logProbs kNat
       let stepRules :=

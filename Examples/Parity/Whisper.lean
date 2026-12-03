@@ -54,7 +54,7 @@ private partial def run [DType.RealFloating dtype] {cap len : Nat}
 
 private def argmaxToken {vocab : Nat} (hVocab : 0 < vocab)
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] }) : IO Nat := do
-  let ids ← (Tensor.argmax (Tensor.castDType logits .Float32) 1 (_nonempty := by simpa using hVocab)).toTensor.toUInt64Array
+  let ids := (Tensor.argmax (Tensor.castDType logits .Float32) 1 (_nonempty := by simpa using hVocab)).toTensor.toUInt64Array
   match ids[0]? with
   | some id => pure id.toNat
   | none => throw <| IO.userError "argmax of an empty row"

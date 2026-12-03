@@ -1738,7 +1738,7 @@ def predictDurations {seq : Nat}
       m.predictor.durationLogits durEnc
     let durSig : Tensor { shape := #[1, seq, cfg.maxDur], dtype := .Float32, device := device } := Tensor.sigmoid durLogits
     let durSum : Tensor { shape := #[1, seq], dtype := .Float32, device := device } := Tensor.reshape (Tensor.sumDim durSig 2 false) #[1, seq]
-    let durVals ← Tensor.toFloatArray durSum
+    let durVals := Tensor.toFloatArray durSum
     let predDurations := durationToFrames durVals speed
     let frames := predDurations.sum
     pure {

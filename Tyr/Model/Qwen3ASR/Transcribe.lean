@@ -214,7 +214,7 @@ private def decodeGeneratedText
     pure ""
   else
     let newSeq := outSeq - seq
-    let ids := (← ((outIds.slice 1 seq newSeq).reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
+    let ids := (((outIds.slice 1 seq newSeq).reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
     pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids)
 
 private def decodeGeneratedTextsBatch
@@ -229,7 +229,7 @@ private def decodeGeneratedTextsBatch
     pure (Array.replicate batch "")
   else
     let newSeq := outSeq - seq
-    let idsU64 := (← ((outIds.slice 1 seq newSeq).reshape #[batch * newSeq]).toFinArray).map (·.val.toUInt64)
+    let idsU64 := (((outIds.slice 1 seq newSeq).reshape #[batch * newSeq]).toFinArray).map (·.val.toUInt64)
     let rowWidth := newSeq
     let mut out : Array String := Array.mkEmpty batch
     for b in [:batch] do

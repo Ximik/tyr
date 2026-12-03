@@ -52,7 +52,7 @@ def categorical {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     let ⟨hF⟩ ← if h : flat.size = B * width then pure (PLift.up h) else throw <| IO.userError "ragged batch"
     let logits ← m.forward rope ((ids.reshape #[B, width] (by simp [hF])).to device) hW
     let last ← IO.ofExcept (Indices.ofArray? (prompts.mapIdx fun k p => k * width + p.size - 1) (B * width))
-    let rows ← (((logits.reshape #[B * width, cfg.vocabSize]).indexSelectRows (last.to device)).to .CPU).toFloatArray
+    let rows := (((logits.reshape #[B * width, cfg.vocabSize]).indexSelectRows (last.to device)).to .CPU).toFloatArray
     for h : k in [:examples.size] do
       let e := examples[k]
       let .choice letters _ := e.grading | throw <| IO.userError "a categorical task without letters"
@@ -91,7 +91,7 @@ def accuracy (outcomes : Array Outcome) (device : Device) : IO Float := do
   let total := outcomes.size.toFloat
   if ← Distributed.isInitialized then
     let t ← Distributed.allReduce (Tensor.fromFloatArray #[passed, total] |>.to device) .sum
-    let v ← (t.to .CPU).toFloatArray
+    let v := (t.to .CPU).toFloatArray
     pure (v[0]! / v[1]!)
   else pure (passed / total)
 

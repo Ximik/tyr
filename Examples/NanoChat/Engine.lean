@@ -99,7 +99,7 @@ def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [D
     | 0 => pure ()
     | k + 1 =>
       if rows.all (·.completed) then return
-      let sampled ← (← Inference.sampleNextToken logits temperature topK hVocab).toTensor.toUInt64Array
+      let sampled := (← Inference.sampleNextToken logits temperature topK hVocab).toTensor.toUInt64Array
       let stepped := (rows.zip sampled).map fun (row, s) => row.advance tok sp s.toUInt32
       let column := stepped.map (·.2.1)
       onStep column (stepped.map (·.2.2))

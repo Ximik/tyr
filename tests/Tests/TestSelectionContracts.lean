@@ -22,14 +22,14 @@ example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
 @[test] def testSelectionValuesAndDTypes : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 4, 2, 5, 3, 0]).reshape #[2, 3]
   let indices := Tensor.argmax x 1
-  LeanTest.assertEqual (← indices.toTensor.toFloatArray) #[1, 0]
+  LeanTest.assertEqual (indices.toTensor.toFloatArray) #[1, 0]
   LeanTest.assertEqual indices.toTensor.raw.dtype .Int64
   let (maximum, maximumIndices) := Tensor.maxLast3d (x.reshape #[1, 2, 3])
-  LeanTest.assertEqual (← maximum.toFloatArray) #[4, 5]
-  LeanTest.assertEqual (← maximumIndices.toTensor.toFloatArray) #[1, 0]
+  LeanTest.assertEqual (maximum.toFloatArray) #[4, 5]
+  LeanTest.assertEqual (maximumIndices.toTensor.toFloatArray) #[1, 0]
   let (values, topIndices) := Tensor.topKLast2d x 2
-  LeanTest.assertEqual (← values.toFloatArray) #[4, 2, 5, 3]
-  LeanTest.assertEqual (← topIndices.toTensor.toFloatArray) #[1, 2, 0, 1]
+  LeanTest.assertEqual (values.toFloatArray) #[4, 2, 5, 3]
+  LeanTest.assertEqual (topIndices.toTensor.toFloatArray) #[1, 2, 0, 1]
   let dynamic := (x.castDType .Float64)
   let (dynamicValues, _) := Tensor.topKLast2d dynamic 2
   LeanTest.assertEqual dynamicValues.raw.dtype .Float64
@@ -47,6 +47,6 @@ example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
   LeanTest.assertTrue failed "Empty-vocabulary sampling must return an IO error"
   let tokens ← Inference.sampleFromLogits
     ((Tensor.fromFloatArray #[1, 4, 2]).reshape #[1, 3]) .greedy
-  LeanTest.assertEqual (← tokens.toTensor.toFloatArray) #[1]
+  LeanTest.assertEqual (tokens.toTensor.toFloatArray) #[1]
 
 end Tests.SelectionContracts

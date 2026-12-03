@@ -89,7 +89,7 @@ def output {batch outSeq steps vocab : Nat} {dtype : DType} {device : Device} (s
     {bound : Nat} (generated : Indices #[batch, outSeq] bound device)
     (logits : Tensor { device := device, shape := #[batch, steps, vocab], dtype := dtype }) :
     IO Output := do
-  let flat := (← generated.toFinArray).map (·.val)
+  let flat := (generated.toFinArray).map (·.val)
   let tokens := (Array.range batch).map fun row =>
     flat.extract (row * outSeq + seq) ((row + 1) * outSeq)
   pure {

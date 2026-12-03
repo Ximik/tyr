@@ -103,8 +103,8 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
   assertTrue result.blocks[1]!.isNone
   let some block := result.blocks[0]! | fail "Missing traversed block"
   assertEqual block.label.val "retained metadata"
-  assertEqual (← block.weight.toFloatArray) #[1, 2]
-  assertEqual (← block.frozen.tensor.toFloatArray) #[3]
+  assertEqual (block.weight.toFloatArray) #[1, 2]
+  assertEqual (block.frozen.tensor.toFloatArray) #[3]
   let count := TensorStructFor.fold
     (P := fun σ => DType.RealFloating σ.dtype)
     (fun _ _ count => count + 1) 0 result
@@ -114,12 +114,12 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
   let scaled := TensorStruct.scale parameters 3
   let combined := TensorStruct.sub (TensorStruct.add scaled parameters) parameters
   let some block := combined.blocks[0]! | fail "Missing transformed block"
-  assertEqual (← block.weight.toFloatArray) #[3, 6]
-  assertEqual (← block.frozen.tensor.toFloatArray) #[9]
+  assertEqual (block.weight.toFloatArray) #[3, 6]
+  assertEqual (block.frozen.tensor.toFloatArray) #[9]
   assertEqual block.label.val "retained metadata"
   let double : CustomTraversal := ⟨(Tensor.fromFloatArray #[2, 4]).castDType .Float64⟩
   let result := FloatingTensorStruct.map (fun tensor => Tensor.mulScalar tensor 0.5) double
   assertEqual result.tensor.raw.dtype .Float64
-  assertEqual (← result.tensor.toFloatArray) #[1, 2]
+  assertEqual (result.tensor.toFloatArray) #[1, 2]
 
 end Tests.TensorStructConstraints

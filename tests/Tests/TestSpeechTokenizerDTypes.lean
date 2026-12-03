@@ -40,11 +40,11 @@ example : True := by
     let counts := (Tensor.fromFloatArray #[2, 4]).castDType layout.usage
     let result : Tensor ⟨#[2], layout.compute.val, .CPU⟩ := layout.divideCodebook sums counts
     LeanTest.assertEqual result.raw.dtype compute.val
-    LeanTest.assertEqual (← result.toFloatArray) #[3, 2]
+    LeanTest.assertEqual (result.toFloatArray) #[3, 2]
     LeanTest.assertEqual sums.raw.dtype sum.val
     LeanTest.assertEqual counts.raw.dtype usage.val
-    LeanTest.assertEqual (← sums.toFloatArray) #[6, 8]
-    LeanTest.assertEqual (← counts.toFloatArray) #[2, 4]
+    LeanTest.assertEqual (sums.toFloatArray) #[6, 8]
+    LeanTest.assertEqual (counts.toFloatArray) #[2, 4]
 
 @[test] def testSpeechCodebookRejectsWrongProjectionPrecision : IO Unit := do
   let invalid := SpeechTokenizerDTypes.ofDTypes? bf16.val float32DType.val bf16.val

@@ -65,8 +65,8 @@ def testKittenTTSInitAndForward : IO Unit := do
     (GeneratorConfig.waveSamples cfg.generator (2 * out.alignmentFrames))
     "audio sample length should match the full iSTFT vocoder expansion"
 
-  let audioVals ← Tensor.toFloatArray out.audio.2
-  let debugAudioVals ← Tensor.toFloatArray debugOut.audio.2
+  let audioVals := Tensor.toFloatArray out.audio.2
+  let debugAudioVals := Tensor.toFloatArray debugOut.audio.2
   LeanTest.assertTrue (!audioVals.isEmpty) "audio output should contain samples"
   LeanTest.assertEqual debugAudioVals.size audioVals.size
     "debug synthesis audio should match the regular forward path sample count"
@@ -107,4 +107,4 @@ def testKittenTTSIndexedCheckpointRoundTrip : IO Unit := IO.FS.withTempDir fun d
   let actual ← loaded.synthesizeIds inputIds style
   LeanTest.assertEqual actual.predDurations expected.predDurations
   LeanTest.assertEqual actual.audio.1 expected.audio.1
-  LeanTest.assertEqual (← actual.audio.2.toFloatArray) (← expected.audio.2.toFloatArray)
+  LeanTest.assertEqual (actual.audio.2.toFloatArray) (expected.audio.2.toFloatArray)

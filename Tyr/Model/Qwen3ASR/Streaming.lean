@@ -1069,7 +1069,7 @@ def decodeStreamingChunkWithModelStateCached
       else
         let newSeq := outSeq - seq
         let newOnly := outIds.slice 1 seq newSeq
-        let ids := (← (newOnly.reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
+        let ids := ((newOnly.reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
         pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids, some nextCache)
 
 /-- Lean decode helper that runs one model generation from `(prompt, audio)` pair

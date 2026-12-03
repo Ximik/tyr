@@ -33,7 +33,7 @@ private def config : Config :=
   { vocab_size := 8, block_size := 4, n_embd := 4, n_head := 2, n_layer := 1 }
 
 private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat) := do
-  return (← ix.toFinArray).map (·.val)
+  return (ix.toFinArray).map (·.val)
 
 @[test] def typedGPTTraining : IO Unit := do
   let params ← GPTParams.init config
@@ -89,7 +89,7 @@ private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat
   IO.FS.writeBinFile path (ByteArray.mk #[0, 0, 1, 0, 255, 255])
   let tokens ← Tensor.loadU16Bin 3 path
   LeanTest.assertEqual tokens.actualSpec.dtype DType.Int64
-  LeanTest.assertEqual (← tokens.toUInt64Array) #[0, 1, 65535]
+  LeanTest.assertEqual (tokens.toUInt64Array) #[0, 1, 65535]
   let rejected ← try
     let _ ← Tensor.loadU16Bin 4 path
     pure false
@@ -113,6 +113,6 @@ private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat
   let stream ← IO.ofExcept (Indices.ofArray? #[0, 1, 2, 3, 4] config.vocab_size)
   let trained ← Examples.GPT.Pretraining.runPretraining cfg 5 stream none
   let logits ← forward trained (Indices.full #[1, 2] (1 : Fin 8)) false
-  LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
+  LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
 end Tests.TestGPTTyped

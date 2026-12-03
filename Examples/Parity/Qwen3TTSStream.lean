@@ -66,7 +66,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let samples ← IO.mkRef (#[] : Array Float)
   let callbacks : Qwen3TTSForConditionalGeneration.StreamingCallbacks (device := device) := {
     onAudioChunk := fun ⟨_, _, chunk⟩ => do
-      let values ← (chunk.castDType .Float32).toFloatArray
+      let values := (chunk.castDType .Float32).toFloatArray
       samples.modify (· ++ values)
   }
   let out ← model.streamFromTalkerInputs (inputs.castDType dtypes.talker.val) opts (some decoder) callbacks

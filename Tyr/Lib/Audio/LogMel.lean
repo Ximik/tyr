@@ -176,7 +176,7 @@ def logMelFeatures
   let ⟨framesPos⟩ ← if h : 0 < expectedFrames then pure (PLift.up h) else
     throw <| IO.userError "Preprocessor config yields no feature frames"
 
-  let stftVals ← stftDyn.toFloatArray
+  let stftVals := stftDyn.toFloatArray
   let freqNat := freqBins
   let stftFramesNat := stftFrames
   let framesNat := expectedFrames

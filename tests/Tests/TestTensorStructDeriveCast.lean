@@ -51,8 +51,8 @@ private def input : Source := {
   LeanTest.assertEqual block.weight.raw.dtype .BFloat16
   LeanTest.assertEqual block.norm.raw.dtype .Float32
   LeanTest.assertEqual block.indices.raw.dtype .Int64
-  LeanTest.assertEqual (← block.weight.toFloatArray) #[1.25, 2.5]
-  LeanTest.assertEqual (← block.indices.toUInt64Array) #[7, 11]
+  LeanTest.assertEqual (block.weight.toFloatArray) #[1.25, 2.5]
+  LeanTest.assertEqual (block.indices.toUInt64Array) #[7, 11]
   LeanTest.assertEqual block.label.val "retained metadata"
   LeanTest.assertEqual result.step 9
 

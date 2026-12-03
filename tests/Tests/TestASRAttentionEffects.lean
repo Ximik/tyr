@@ -32,25 +32,25 @@ private def assertClose (actual expected : Array Float) : IO Unit := do
 
 @[test] def testASRAttentionInferenceDisablesConfiguredDropout : IO Unit := do
   -- Uniform attention averages the two value rows; p=1 must not affect inference.
-  assertClose (← (attention.forward input).toFloatArray) #[4.25, 5.5, 4.25, 5.5]
+  assertClose ((attention.forward input).toFloatArray) #[4.25, 5.5, 4.25, 5.5]
 
 @[test] def testASRMaskedAttentionInferenceDisablesConfiguredDropout : IO Unit := do
   let mask := ((Tensor.fromInt64Array #[1, 1]).reshape #[1, 2])
-  assertClose (← (attention.forward input (some mask)).toFloatArray) #[4.25, 5.5, 4.25, 5.5]
+  assertClose ((attention.forward input (some mask)).toFloatArray) #[4.25, 5.5, 4.25, 5.5]
 
 @[test] def testASRAttentionTrainingHonorsConfiguredDropout : IO Unit := do
   -- p=1 drops all attention probabilities, leaving only the output bias.
-  assertClose (← (← attention.forwardIO input true).toFloatArray) #[0.25, -0.5, 0.25, -0.5]
+  assertClose ((← attention.forwardIO input true).toFloatArray) #[0.25, -0.5, 0.25, -0.5]
   let mask := ((Tensor.fromInt64Array #[1, 1]).reshape #[1, 2])
-  assertClose (← (← attention.forwardIO input true (some mask)).toFloatArray)
+  assertClose ((← attention.forwardIO input true (some mask)).toFloatArray)
     #[0.25, -0.5, 0.25, -0.5]
 
 @[test] def testASRAttentionEvaluationMatchesInference : IO Unit := do
-  assertClose (← (← attention.forwardIO input false).toFloatArray)
-    (← (attention.forwardInference input).toFloatArray)
+  assertClose ((← attention.forwardIO input false).toFloatArray)
+    ((attention.forwardInference input).toFloatArray)
   let mask := ((Tensor.fromInt64Array #[1, 1]).reshape #[1, 2])
-  assertClose (← (← attention.forwardIO input false (some mask)).toFloatArray)
-    (← (attention.forwardInference input (some mask)).toFloatArray)
+  assertClose ((← attention.forwardIO input false (some mask)).toFloatArray)
+    ((attention.forwardInference input (some mask)).toFloatArray)
 
 @[test] def testASRAttentionTrainingPreservesParameterGradient : IO Unit := do
   let bias ← Tensor.parameter attention.outProjBias
@@ -58,7 +58,7 @@ private def assertClose (actual expected : Array Float) : IO Unit := do
   let out ← model.forwardIO input true
   let loss := Tensor.sumAll out
   Tensor.backwardLoss loss
-  assertClose (← (← bias.gradOf).toFloatArray) #[2, 2]
+  assertClose ((← bias.gradOf).toFloatArray) #[2, 2]
 
 @[test] def testASREncoderTrainingAndChunkedTraining : IO Unit := do
   let model ← AudioEncoder.init cfg
@@ -67,14 +67,14 @@ private def assertClose (actual expected : Array Float) : IO Unit := do
     { layer with selfAttn := { layer.selfAttn with
         outProjWeight := Tensor.zerosLike layer.selfAttn.outProjWeight } } }
   let features := (Tensor.ones #[1, 8, 32])
-  assertClose (← (← model.forwardIO features (by simp +zetaDelta) true).toFloatArray)
-    (← (reference.forwardInference features (by simp +zetaDelta)).toFloatArray)
-  assertClose (← (← model.forwardVarLenIO features #[24] true).toFloatArray)
-    (← (reference.forwardVarLenInference features #[24]).toFloatArray)
-  assertClose (← (← model.forwardIO features (by simp +zetaDelta) false).toFloatArray)
-    (← (model.forwardInference features (by simp +zetaDelta)).toFloatArray)
-  assertClose (← (← model.forwardVarLenIO features #[24] false).toFloatArray)
-    (← (model.forwardVarLenInference features #[24]).toFloatArray)
+  assertClose ((← model.forwardIO features (by simp +zetaDelta) true).toFloatArray)
+    ((reference.forwardInference features (by simp +zetaDelta)).toFloatArray)
+  assertClose ((← model.forwardVarLenIO features #[24] true).toFloatArray)
+    ((reference.forwardVarLenInference features #[24]).toFloatArray)
+  assertClose ((← model.forwardIO features (by simp +zetaDelta) false).toFloatArray)
+    ((model.forwardInference features (by simp +zetaDelta)).toFloatArray)
+  assertClose ((← model.forwardVarLenIO features #[24] false).toFloatArray)
+    ((model.forwardVarLenInference features #[24]).toFloatArray)
 
 private def baseParentCfg : Qwen3ASRConfig :=
   { thinkerConfig := {
@@ -114,7 +114,7 @@ private def expectDropoutError (action : IO α) : IO Unit := do
     (training := true))
   -- Effectful evaluation still validates the configured probability before disabling dropout.
   expectDropoutError (model.thinker.encodeAudioIO features (by simp +zetaDelta) false)
-  LeanTest.assertEqual (← (model.thinker.encodeAudio features (by simp +zetaDelta)).toFloatArray).size 8
+  LeanTest.assertEqual ((model.thinker.encodeAudio features (by simp +zetaDelta)).toFloatArray).size 8
 
 @[test] def testASRParentTrainingFlagControlsRNG : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init (parentCfg 0.5)
@@ -149,16 +149,16 @@ private def expectDropoutError (action : IO α) : IO Unit := do
   for (name, forward) in entrypoints do
     manualSeed 314159
     let expectedNext ← Tensor.randn #[8]
-    let expectedValues ← expectedNext.toFloatArray
+    let expectedValues := expectedNext.toFloatArray
     manualSeed 314159
     forward false
     let afterEvaluation ← Tensor.randn #[8]
-    LeanTest.assertEqual (← afterEvaluation.toFloatArray) expectedValues
+    LeanTest.assertEqual (afterEvaluation.toFloatArray) expectedValues
       (some s!"{name}: evaluation must not consume attention RNG")
     manualSeed 314159
     forward true
     let afterTraining ← Tensor.randn #[8]
-    LeanTest.assertTrue ((← afterTraining.toFloatArray) != expectedValues)
+    LeanTest.assertTrue ((afterTraining.toFloatArray) != expectedValues)
       s!"{name}: training must execute attention dropout"
 
 end Tests.ASRAttentionEffects

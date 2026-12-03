@@ -18,8 +18,8 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   manualSeed 1729
   let first ← draw q v
   let second ← draw q v
-  let firstValues ← first.toFloatArray
-  let secondValues ← second.toFloatArray
+  let firstValues := first.toFloatArray
+  let secondValues := second.toFloatArray
   LeanTest.assertTrue (firstValues != secondValues)
     "Identical IO attention calls must draw separate dropout masks"
   let after ← Tensor.randn #[8]
@@ -27,9 +27,9 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   let replayFirst ← draw q v
   let replaySecond ← draw q v
   let replayAfter ← Tensor.randn #[8]
-  LeanTest.assertEqual (← replayFirst.toFloatArray) firstValues
-  LeanTest.assertEqual (← replaySecond.toFloatArray) secondValues
-  LeanTest.assertEqual (← replayAfter.toFloatArray) (← after.toFloatArray)
+  LeanTest.assertEqual (replayFirst.toFloatArray) firstValues
+  LeanTest.assertEqual (replaySecond.toFloatArray) secondValues
+  LeanTest.assertEqual (replayAfter.toFloatArray) (after.toFloatArray)
 
 @[test] def testReusableAttentionActionDrawsFreshMasks : IO Unit := do
   let q : AttentionTensor := Tensor.zeros #[1, 1, 16, 4]
@@ -38,7 +38,7 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   manualSeed 4104
   let first ← action
   let second ← action
-  LeanTest.assertTrue ((← first.toFloatArray) != (← second.toFloatArray))
+  LeanTest.assertTrue ((first.toFloatArray) != (second.toFloatArray))
     "Reusing an IO action must execute the native draw again"
 
 @[test] def testInferenceAttentionDoesNotConsumeRNG : IO Unit := do
@@ -56,9 +56,9 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
     Tensor.attentionGQAQKVIO q q v 1 false false,
     Tensor.attentionWindowIO q q v 1 false true false 8].mapM id
   for output in outputs do
-    LeanTest.assertEqual (← output.toFloatArray) (← pureOutput.toFloatArray)
+    LeanTest.assertEqual (output.toFloatArray) (pureOutput.toFloatArray)
   let actualNext ← Tensor.randn #[8]
-  LeanTest.assertEqual (← actualNext.toFloatArray) (← expectedNext.toFloatArray)
+  LeanTest.assertEqual (actualNext.toFloatArray) (expectedNext.toFloatArray)
 
 @[test] def testAttentionDropoutGraphRemainsReusable : IO Unit := do
   let q : AttentionTensor := Tensor.zeros #[1, 1, 16, 4]
@@ -71,23 +71,23 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   manualSeed 42
   Tensor.backwardLoss loss (retainGraph := some true)
   let firstGradient ← v.gradOf
-  let firstValues ← firstGradient.toFloatArray
+  let firstValues := firstGradient.toFloatArray
   LeanTest.assertTrue (firstValues.any (· > 0))
   v.zeroGrad
   Tensor.backwardLoss loss (retainGraph := some true)
-  LeanTest.assertEqual (← (← v.gradOf).toFloatArray) firstValues
+  LeanTest.assertEqual ((← v.gradOf).toFloatArray) firstValues
   let actualNext ← Tensor.randn #[8]
-  LeanTest.assertEqual (← actualNext.toFloatArray) (← expectedNext.toFloatArray)
+  LeanTest.assertEqual (actualNext.toFloatArray) (expectedNext.toFloatArray)
     "Backward must reuse the saved mask without sampling"
   let newer ← draw q v
   v.zeroGrad
   Tensor.backwardLoss (Tensor.sumAll newer)
-  LeanTest.assertTrue ((← (← v.gradOf).toFloatArray) != firstValues)
+  LeanTest.assertTrue (((← v.gradOf).toFloatArray) != firstValues)
   v.zeroGrad
   Tensor.backwardLoss loss
-  LeanTest.assertEqual (← (← v.gradOf).toFloatArray) firstValues
+  LeanTest.assertEqual ((← v.gradOf).toFloatArray) firstValues
     "A later forward must preserve a surviving graph's sampled mask"
-  LeanTest.assertEqual (← firstGradient.toFloatArray) firstValues
+  LeanTest.assertEqual (firstGradient.toFloatArray) firstValues
   Tests.assertThrows (Tensor.backwardLoss loss) "backward through the graph a second time"
 
 @[test] def testAttentionProbabilityErrorsAreRecoverable : IO Unit := do
@@ -117,8 +117,8 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   LeanTest.assertEqual (← IO.ofExcept (Tensor.attentionDropout? 0.5 false)) 0.0
   LeanTest.assertEqual (← IO.ofExcept (Tensor.attentionDropout? 0.5 true)) 0.5
   let dropped ← Tensor.attentionIO q q v 1 true false
-  LeanTest.assertEqual (← dropped.toFloatArray) (Array.replicate 64 0)
+  LeanTest.assertEqual (dropped.toFloatArray) (Array.replicate 64 0)
   let valid ← Tensor.attentionIO q q v 0 true false
-  LeanTest.assertEqual (← valid.toFloatArray) (Array.replicate 64 1)
+  LeanTest.assertEqual (valid.toFloatArray) (Array.replicate 64 1)
 
 end Tests.AttentionEffects

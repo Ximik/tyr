@@ -61,6 +61,6 @@ def testSafeTensorsLoadShardedHfSingleShardPattern : IO Unit := do
     "{\"weight_map\":{\"model.language_model.embed_tokens.weight\":\"model.safetensors-00001-of-00001.safetensors\"}}"
   let loaded : Tensor { shape := #[2, 2], dtype := .Int64, device := .CPU } ←
     (← SafeTensors.Source.open dir).loadAs "model.language_model.embed_tokens.weight" ⟨#[2, 2], .Int64⟩
-  let vals ← loaded.toUInt64Array
+  let vals := loaded.toUInt64Array
   LeanTest.assertEqual vals #[1, 2, 3, 4]
     "sharded loader should follow the index to HuggingFace-style single-shard filenames"

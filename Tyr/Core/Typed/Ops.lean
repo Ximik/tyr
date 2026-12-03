@@ -817,7 +817,7 @@ def conv1d {batch inChannels outChannels length kernel : Nat}
   Tensor.ofRaw! (RawTensor.conv1d! input.raw weight.raw stride padding dilation)
 
 /-- Copy tensor values to a host Float array through the native conversion. -/
-def toFloatArray {σ : StaticSpec} (t : Tensor σ) : IO (Array Float) :=
+def toFloatArray {σ : StaticSpec} (t : Tensor σ) : Array Float :=
   RawTensor.toFloatArray t.raw
 
 /-- Whether any Boolean entry is true. -/
@@ -825,15 +825,15 @@ def any {s : Shape} {dev : Device} (t : Tensor ⟨s, .Bool, dev⟩) : Bool :=
   RawTensor.any t.raw
 /-- Copy integral tensor values to host UInt64 values. -/
 def toUInt64Array {s : Shape} {dev : Device}
-    (t : Tensor ⟨s, .Int64, dev⟩) : IO (Array UInt64) :=
+    (t : Tensor ⟨s, .Int64, dev⟩) : Array UInt64 :=
   RawTensor.toUInt64Array t.raw
-/-- Copy integral tensor values to host indices below `bound`; throws on a value
-outside `[0, bound)`. -/
-def toFinArray {s : Shape} {dev : Device} (bound : Nat)
-    (t : Tensor ⟨s, .Int64, dev⟩) : IO (Array (Fin bound)) := do
-  (← toUInt64Array t).mapM fun v =>
+/-- Integral tensor values as host indices below `bound`; an error names the
+first value outside `[0, bound)`. -/
+def toFinArray? {s : Shape} {dev : Device} (bound : Nat)
+    (t : Tensor ⟨s, .Int64, dev⟩) : Except String (Array (Fin bound)) :=
+  (toUInt64Array t).mapM fun v =>
     if h : v.toNat < bound then pure ⟨v.toNat, h⟩ else
-      throw <| IO.userError s!"index {v.toInt64} outside [0, {bound})"
+      throw s!"index {v.toInt64} outside [0, {bound})"
 /-- Uniform integral samples in the half-open interval `[low, high)`. -/
 def randint (low high : Int64) (shape : Shape) (device : Device := .CPU) :
     IO (Tensor { shape := shape, dtype := .Int64, device }) := do

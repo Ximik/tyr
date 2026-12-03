@@ -20,7 +20,7 @@ private def nonMaskTokens (vocab : Nat) (shape : Shape) : IO (Indices shape voca
   IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 shape) vocab)
 
 private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat) := do
-  return (← ix.toFinArray).map (·.val)
+  return (ix.toFinArray).map (·.val)
 
 @[test]
 def testMaskSchedule : IO Unit := do

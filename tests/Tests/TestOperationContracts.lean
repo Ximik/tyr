@@ -39,7 +39,7 @@ example (x : Tensor ⟨#[2], .Int64, .CPU⟩) (y : Tensor ⟨#[2], .Float32, .CP
   let condition := Tensor.eqScalar (Tensor.fromInt64Array #[0, 0]) 1
   let result : Tensor ⟨#[2], .Float32, .CPU⟩ := Tensor.whereSelect condition x y
   LeanTest.assertEqual result.raw.dtype .Float32
-  LeanTest.assertEqual (← result.toFloatArray) #[9.5, 8.5]
+  LeanTest.assertEqual (result.toFloatArray) #[9.5, 8.5]
 
 example (_empty : Tensor ⟨#[0], .Float32, .CPU⟩) (_complex : Tensor ⟨#[2], .Complex64, .CPU⟩)
     (_values : Tensor ⟨#[2], .Float32, .CPU⟩) : True := by
@@ -53,15 +53,15 @@ example (_empty : Tensor ⟨#[0], .Float32, .CPU⟩) (_complex : Tensor ⟨#[2],
   expectError (Tensor.catMany? #[x.packShape, x.packShape] 9 #[4]) "axis"
   expectError (Tensor.catMany? (d := .Float32) (dev := .CPU) #[] 0 #[0]) "at least one"
   let concatenated ← IO.ofExcept (Tensor.catMany? #[x.packShape, x.packShape] 0 #[4])
-  LeanTest.assertEqual (← concatenated.toFloatArray) #[1, 1, 1, 1]
+  LeanTest.assertEqual (concatenated.toFloatArray) #[1, 1, 1, 1]
   let summed := Tensor.sumDim x 0
-  LeanTest.assertEqual (← summed.toFloatArray) #[2]
+  LeanTest.assertEqual (summed.toFloatArray) #[2]
 
 @[test] def testOperatorDomains : IO Unit := do
   let complex := (Tensor.fromFloatArray #[2, 4]).castDType .Complex64
   let mean := Tensor.meanAll complex
   LeanTest.assertEqual mean.raw.dtype .Complex64
-  LeanTest.assertEqual (← mean.toFloat32.toFloatArray) #[3]
+  LeanTest.assertEqual (mean.toFloat32.toFloatArray) #[3]
   let maximum := Tensor.maxAll (Tensor.fromInt64Array #[2, 4])
   LeanTest.assertEqual maximum.itemInt 4
 
@@ -82,7 +82,7 @@ example (_left : Tensor ⟨#[2, 2], .BFloat16, .CPU⟩)
   let left := (Tensor.ones #[2, 2]).toBFloat16
   let product := Tensor.mm left left
   LeanTest.assertEqual product.raw.dtype .BFloat16
-  LeanTest.assertEqual (← product.toFloatArray) #[2, 2, 2, 2]
+  LeanTest.assertEqual (product.toFloatArray) #[2, 2, 2, 2]
 
 @[test] def testAffineActualDTypeEquality : IO Unit := do
   let input := (Tensor.full #[1, 2, 2] 3)
@@ -90,7 +90,7 @@ example (_left : Tensor ⟨#[2, 2], .BFloat16, .CPU⟩)
   let bias := (Tensor.ones #[2])
   let result := Tensor.affine3d input weight bias
   LeanTest.assertEqual result.raw.dtype .Float32
-  LeanTest.assertEqual (← result.toFloatArray) #[13, 13, 13, 13]
+  LeanTest.assertEqual (result.toFloatArray) #[13, 13, 13, 13]
 
 example (_values : Tensor ⟨#[2, 2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[2, 2], .Int64, .CPU⟩)
     (_empty : Tensor ⟨#[0, 2], .Float32, .CPU⟩) : True := by
@@ -121,6 +121,6 @@ private def checkSingularValueNorms (dtype : DType) [DType.FloatingOrComplex dty
 @[test] def testSingularInverseIsAnError : IO Unit := do
   LeanTest.assertTrue (Tensor.inv? (Tensor.zeros #[2, 2])).toOption.isNone
   let inverse ← IO.ofExcept (Tensor.inv? ((Tensor.fromFloatArray #[2, 0, 0, 4]).reshape #[2, 2]))
-  LeanTest.assertEqual (← inverse.toFloatArray) #[0.5, 0, 0, 0.25]
+  LeanTest.assertEqual (inverse.toFloatArray) #[0.5, 0, 0, 0.25]
 
 end Tests.OperationContracts

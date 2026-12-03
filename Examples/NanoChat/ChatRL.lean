@@ -193,7 +193,7 @@ where
         let counts := (Tyr.Train.GRPO.passCounts outcomes B.val).map (·.toFloat)
         let (counts, records) ← if world.val > 1 then do
             let t ← Distributed.allReduce ((Tensor.fromFloatArray (counts.push outcomes.size.toFloat)).to device) .sum
-            let v ← (t.to .CPU).toFloatArray
+            let v := (t.to .CPU).toFloatArray
             pure (v.extract 0 B.val, v[B.val]!)
           else pure (counts, outcomes.size.toFloat)
         let rates := counts.map (· / records)
@@ -240,7 +240,7 @@ where
       let mut meanLength := (lengths.foldl (· + ·) 0).toFloat / lengths.size.toFloat
       if world.val > 1 then
         let t ← Distributed.allReduce ((Tensor.fromFloatArray #[meanReward, meanLength]).to device) .avg
-        let v ← (t.to .CPU).toFloatArray
+        let v := (t.to .CPU).toFloatArray
         meanReward := v[0]!
         meanLength := v[1]!
       print0 s!"Step {step}/{numSteps} | Average reward: {meanReward} | Average sequence length: {meanLength}"

@@ -34,7 +34,7 @@ def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
     | none => throw <| IO.userError s!"no special token {s}"
   let specialTexts ← specialIds.mapM fun id => IO.ofExcept (decode? tok #[id])
   let tokenBytes ← IO.ofExcept (TokenBytes.ofTokenizer tok)
-  let counts ← tokenBytes.bytes.toInt64.toUInt64Array
+  let counts := tokenBytes.bytes.toInt64.toUInt64Array
   pure { json := Json.mkObj [
     ("ranks", toJson lines),
     ("encoded", toJson (request.encode.map fun t => (encode tok t).map (·.toNat))),

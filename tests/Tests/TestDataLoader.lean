@@ -13,7 +13,7 @@ private def writeTokens (path : System.FilePath) (tokens : Array UInt64) : IO Un
     bytes := bytes.push (token >>> 8).toUInt8
   IO.FS.writeBinFile path bytes
 
-private def readTokens {s : Shape} (tokens : Tensor { shape := s, dtype := .Int64, device := .CPU }) : IO (Array UInt64) :=
+private def readTokens {s : Shape} (tokens : Tensor { shape := s, dtype := .Int64, device := .CPU }) : Array UInt64 :=
   tokens.toUInt64Array
 
 private def withSmallFixture (action : String → IO Unit) : IO Unit :=
@@ -34,8 +34,8 @@ private def assertRejected (action : IO Unit) (label : String) : IO Unit := do
   let ⟨_, loader⟩ ← SequentialLoader.fromFile path
   let (input, target) ← loader.sampleRandomBatch 4 32
   LeanTest.assertTrue (Tensor.itemInt (Tensor.sumAll input) > 0) "Nonempty input"
-  LeanTest.assertEqual (← readTokens (input.slice 1 1 31))
-    (← readTokens (target.slice 1 0 31)) "Targets are shifted inputs"
+  LeanTest.assertEqual (readTokens (input.slice 1 1 31))
+    (readTokens (target.slice 1 0 31)) "Targets are shifted inputs"
 
 @[test] def testSequentialBatchIterator : IO Unit := withSmallFixture fun path => do
   let ⟨_, loader⟩ ← SequentialLoader.fromFile path
@@ -72,7 +72,7 @@ private def documentTokens : Array UInt64 :=
   let finder := (← BOSFinder.init tokens 0).shuffle 42
   let (batch, next) ← finder.getBatch tokens 1 documentTokens.size
   let some batch := batch | throw <| IO.userError "Missing document batch"
-  let values ← readTokens batch
+  let values := readTokens batch
   LeanTest.assertEqual (values.qsort (· < ·)) (documentTokens.qsort (· < ·))
     "Every real token appears exactly once"
   for pair in #[(91, 92), (101, 102), (201, 202), (202, 203), (301, 302), (401, 402), (501, 502)] do
@@ -86,8 +86,8 @@ private def documentTokens : Array UInt64 :=
   let (a, _) ← (finder.shuffle 42).take tokens documentTokens.size
   let (b, _) ← (finder.shuffle 42).take tokens documentTokens.size
   let (c, _) ← (finder.shuffle 43).take tokens documentTokens.size
-  LeanTest.assertEqual (← readTokens a) (← readTokens b) "Same seed reproduces actual batches"
-  LeanTest.assertTrue ((← readTokens a) != (← readTokens c)) "Different seeds change actual token order"
+  LeanTest.assertEqual (readTokens a) (readTokens b) "Same seed reproduces actual batches"
+  LeanTest.assertTrue ((readTokens a) != (readTokens c)) "Different seeds change actual token order"
 
 @[test] def testResolveShardPathsDirectoryAndPrefix : IO Unit := IO.FS.withTempDir fun dir => do
   writeTokens (dir / "fineweb_train_0.bin") #[1, 2]
@@ -108,7 +108,7 @@ private def documentTokens : Array UInt64 :=
   for expected in #[#[1, 2, 3, 4], #[5, 6, 7, 8], #[9, 10, 1, 2]] do
     let (batch, next) ← gen.nextBatch 1 4
     let some batch := batch | throw <| IO.userError "Missing stream batch"
-    LeanTest.assertEqual (← readTokens batch) expected "File tails are packed before epoch rollover"
+    LeanTest.assertEqual (readTokens batch) expected "File tails are packed before epoch rollover"
     gen := next
   LeanTest.assertEqual gen.iterator.epoch 1 "Only a complete file cycle advances the epoch"
   LeanTest.assertEqual gen.globalStep 3
@@ -127,7 +127,7 @@ private def documentTokens : Array UInt64 :=
     LeanTest.assertEqual gen.iterator.numTokens partition "Full rank partition survives loading"
     let (_, gen) ← gen.nextTokens 1000000
     let (tail, gen) ← gen.nextTokens 6
-    LeanTest.assertEqual (← readTokens tail) (Array.replicate 6 (if rank == 0 then 101 else 201))
+    LeanTest.assertEqual (readTokens tail) (Array.replicate 6 (if rank == 0 then 101 else 201))
       "Tokens beyond the former one-million limit are consumed"
     LeanTest.assertEqual gen.iterator.shard.bosFinder.currentPos.val partition
 
@@ -137,7 +137,7 @@ private def documentTokens : Array UInt64 :=
   let mut joined : Array UInt64 := #[]
   for rank in #[0, 1, 2] do
     let ⟨_, shard⟩ ← DataShard.load path.toString rank 3 65535
-    joined := joined ++ (← readTokens shard.tokens)
+    joined := joined ++ (readTokens shard.tokens)
   LeanTest.assertEqual joined #[1, 2, 3, 4, 5, 6, 7] "Rank partitions cover every token without overlap"
   assertRejected (do let _ ← DataShard.load path.toString 0 0 0; pure ()) "Zero world size is rejected"
   assertRejected (do let _ ← DataShard.load path.toString 3 3 0; pure ()) "Invalid rank is rejected"
@@ -160,8 +160,8 @@ private def documentTokens : Array UInt64 :=
     let (b, nextB) ← restored.nextBatchGPT 1 4
     let some (ai, targetA) := a | throw <| IO.userError "Missing continued GPT batch"
     let some (bi, bt) := b | throw <| IO.userError "Missing restored GPT batch"
-    LeanTest.assertEqual (← readTokens ai) (← readTokens bi) "Resume reproduces GPT inputs through file/epoch changes"
-    LeanTest.assertEqual (← readTokens targetA) (← readTokens bt) "Resume reproduces shifted GPT targets"
+    LeanTest.assertEqual (readTokens ai) (readTokens bi) "Resume reproduces GPT inputs through file/epoch changes"
+    LeanTest.assertEqual (readTokens targetA) (readTokens bt) "Resume reproduces shifted GPT targets"
     continued := nextA
     restored := nextB
   LeanTest.assertEqual continued.cursor.position restored.cursor.position
@@ -199,7 +199,7 @@ private def documentTokens : Array UInt64 :=
   writeTokens path #[1, 2, 3, 4, 5, 6]
   let ⟨_, loader⟩ ← SequentialLoader.fromFile path.toString
   let (input, target) ← loader.sampleRandomBatch 2 2
-  LeanTest.assertEqual (← readTokens input) #[1, 2, 4, 5]
-  LeanTest.assertEqual (← readTokens target) #[2, 3, 5, 6]
+  LeanTest.assertEqual (readTokens input) #[1, 2, 4, 5]
+  LeanTest.assertEqual (readTokens target) #[2, 3, 5, 6]
   assertRejected (do let _ ← loader.sampleRandomBatch 3 2; pure ())
     "Random batches validate the whole batch before choosing an offset"

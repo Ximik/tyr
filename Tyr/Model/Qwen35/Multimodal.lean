@@ -39,7 +39,7 @@ private def linear2d {tokens in_dim out_dim : Nat}
 
 private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
   let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (mask.toInt64) 1 false) #[batch]
-  let counts ← Tensor.toUInt64Array row
+  let counts := Tensor.toUInt64Array row
   pure (counts.foldl (· + ·.toNat) 0)
 
 /-- Row and column of each patch of an `h × w` grid, in `merge × merge` block order. -/
@@ -531,7 +531,7 @@ private def rotaryFor {batch seq : Nat}
   if images.isNone && videos.isNone then return none
   unless batch == 1 do
     throw <| IO.userError s!"multimodal positions need a single prompt, got a batch of {batch}"
-  let ids := (← inputIds.toFinArray).map (·.val)
+  let ids := (inputIds.toFinArray).map (·.val)
   let (positions, delta) ← IO.ofExcept <|
     ropeIndex cfg ids ((images.map (·.frames)).getD #[]) ((videos.map (·.frames)).getD #[])
   some <$> mropeTables cfg.text_config positions delta rows device

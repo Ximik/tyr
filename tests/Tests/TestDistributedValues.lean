@@ -35,7 +35,7 @@ def testUninitializedCollectivesReturnErrors : IO Unit := do
     LeanTest.assertTrue (error.toString.containsSubstr "not initialized")
     pure true
   LeanTest.assertTrue rejectedAsync "An async launch failure must return an IO error"
-  LeanTest.assertEqual (← input.toFloatArray) #[2.0, 3.0]
+  LeanTest.assertEqual (input.toFloatArray) #[2.0, 3.0]
 
 @[test]
 def testInvalidDistributedDeviceIndicesReturnErrors : IO Unit := do
@@ -67,55 +67,55 @@ def checkTwoRankValues (rank : Nat) : IO Unit := do
   let rankValue := rank.toFloat + 1.0
   let input ← (Tensor.fromFloatArray #[rankValue]).setRequiresGrad true
   let reduced ← Distributed.allReduce input .sum
-  LeanTest.assertEqual (← input.toFloatArray) #[rankValue]
-  LeanTest.assertEqual (← reduced.toFloatArray) #[3.0]
+  LeanTest.assertEqual (input.toFloatArray) #[rankValue]
+  LeanTest.assertEqual (reduced.toFloatArray) #[3.0]
   LeanTest.assertTrue (input.requiresGrad && reduced.requiresGrad && reduced.isLeaf)
     "Completed reductions preserve trainability without changing the input"
   let broadcast ← Distributed.broadcast input 0
-  LeanTest.assertEqual (← input.toFloatArray) #[rankValue]
-  LeanTest.assertEqual (← broadcast.toFloatArray) #[1.0]
+  LeanTest.assertEqual (input.toFloatArray) #[rankValue]
+  LeanTest.assertEqual (broadcast.toFloatArray) #[1.0]
   LeanTest.assertTrue (broadcast.requiresGrad && broadcast.isLeaf)
     "Broadcast results retain the input's trainability"
 
   let template ← (Tensor.zeros #[1]).setRequiresGrad true
   let gathered ← Distributed.allGatherList #[template, template] input
-  LeanTest.assertEqual (← template.toFloatArray) #[0.0]
-  LeanTest.assertEqual (← (← Tests.get gathered 0).toFloatArray) #[1.0]
-  LeanTest.assertEqual (← (← Tests.get gathered 1).toFloatArray) #[2.0]
+  LeanTest.assertEqual (template.toFloatArray) #[0.0]
+  LeanTest.assertEqual ((← Tests.get gathered 0).toFloatArray) #[1.0]
+  LeanTest.assertEqual ((← Tests.get gathered 1).toFloatArray) #[2.0]
   LeanTest.assertTrue (gathered.all Tensor.requiresGrad)
   let next ← Distributed.allGatherList #[template, template] (Tensor.fromFloatArray #[rankValue + 10.0])
-  LeanTest.assertEqual (← (← Tests.get next 0).toFloatArray) #[11.0]
-  LeanTest.assertEqual (← (← Tests.get next 1).toFloatArray) #[12.0]
-  LeanTest.assertEqual (← (← Tests.get gathered 0).toFloatArray) #[1.0]
-  LeanTest.assertEqual (← (← Tests.get gathered 1).toFloatArray) #[2.0]
+  LeanTest.assertEqual ((← Tests.get next 0).toFloatArray) #[11.0]
+  LeanTest.assertEqual ((← Tests.get next 1).toFloatArray) #[12.0]
+  LeanTest.assertEqual ((← Tests.get gathered 0).toFloatArray) #[1.0]
+  LeanTest.assertEqual ((← Tests.get gathered 1).toFloatArray) #[2.0]
 
   let scattered ← Distributed.reduceScatterList template
     #[input, Tensor.fromFloatArray #[rankValue + 10.0]] .sum
-  LeanTest.assertEqual (← template.toFloatArray) #[0.0]
-  LeanTest.assertEqual (← scattered.toFloatArray) #[if rank == 0 then 3.0 else 23.0]
+  LeanTest.assertEqual (template.toFloatArray) #[0.0]
+  LeanTest.assertEqual (scattered.toFloatArray) #[if rank == 0 then 3.0 else 23.0]
   LeanTest.assertTrue scattered.requiresGrad
 
   -- A dynamic static dtype must not turn native integer collectives into FP32.
   let integerInput := (Tensor.fromInt64Array #[(rank + 1).toInt64])
   let integerGathered ← Distributed.allGather 2 integerInput
   LeanTest.assertEqual integerGathered.raw.dtype .Int64
-  LeanTest.assertEqual (← integerGathered.toFloatArray) #[1.0, 2.0]
+  LeanTest.assertEqual (integerGathered.toFloatArray) #[1.0, 2.0]
   let integerChunks := (Tensor.fromInt64Array
     #[(rank + 1).toInt64, (rank + 11).toInt64])
   let integerScattered ← Distributed.reduceScatter 2 integerChunks .sum
   LeanTest.assertEqual integerScattered.raw.dtype .Int64
-  LeanTest.assertEqual (← integerScattered.toFloatArray) #[if rank == 0 then 3.0 else 23.0]
+  LeanTest.assertEqual (integerScattered.toFloatArray) #[if rank == 0 then 3.0 else 23.0]
 
   let awaiting ← Distributed.allReduceAsync input .sum
-  LeanTest.assertEqual (← input.toFloatArray) #[rankValue]
+  LeanTest.assertEqual (input.toFloatArray) #[rankValue]
   let completed ← awaiting
-  LeanTest.assertEqual (← completed.toFloatArray) #[3.0]
+  LeanTest.assertEqual (completed.toFloatArray) #[3.0]
   LeanTest.assertTrue (completed.requiresGrad && completed.isLeaf)
   let awaitingTree ← Distributed.allReduceGradsAsync (input, input) .sum
-  LeanTest.assertEqual (← input.toFloatArray) #[rankValue]
+  LeanTest.assertEqual (input.toFloatArray) #[rankValue]
   let completedTree ← awaitingTree
-  LeanTest.assertEqual (← completedTree.1.toFloatArray) #[3.0]
-  LeanTest.assertEqual (← completedTree.2.toFloatArray) #[3.0]
+  LeanTest.assertEqual (completedTree.1.toFloatArray) #[3.0]
+  LeanTest.assertEqual (completedTree.2.toFloatArray) #[3.0]
   LeanTest.assertTrue (completedTree.1.requiresGrad && completedTree.2.requiresGrad)
 
 open Examples.NanoChat in
@@ -155,8 +155,8 @@ def checkNanoChatOptimizer (rank : Nat) : IO Unit := do
   let split ← run sh #[rows[rank]!] 1 (by decide)
   let pairs := whole.namedTensors.zip split.namedTensors
   for ((name, a), (_, b)) in pairs do
-    let xs ← RawTensor.toFloatArray (RawTensor.castDType a .Float32)
-    let ys ← RawTensor.toFloatArray (RawTensor.castDType b .Float32)
+    let xs := RawTensor.toFloatArray (RawTensor.castDType a .Float32)
+    let ys := RawTensor.toFloatArray (RawTensor.castDType b .Float32)
     let diff := (xs.zip ys).foldl (fun m (x, y) => max m (Float.abs (x - y))) 0.0
     LeanTest.assertTrue (diff ≤ 2e-3) s!"{name} differs by {diff} between one rank and two"
 

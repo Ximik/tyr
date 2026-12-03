@@ -49,7 +49,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     Tensor.reshape features.inputFeatures #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])
   let mask := features.featureAttentionMask
 
-  let featureLens := (← (Tensor.sumDim mask 1 false).toUInt64Array).map (·.toNat)
+  let featureLens := ((Tensor.sumDim mask 1 false).toUInt64Array).map (·.toNat)
   let audioTokens := (AudioEncoderConfig.featExtractOutputLengths featureLens).getD 0 0
   let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO mel featureLens false)
   let encoderRaw := Tensor.toTensor (Tensor.castDType encoded .Float32)
@@ -61,7 +61,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
   let forced ← LM.tokenMatrix #[request.forced] 1 request.forced.size cfg.thinkerConfig.textConfig.vocabSize device
   let ⟨outSeq, generated⟩ ← part device "generate" (model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[])
-  let flat := (← generated.toFinArray).map (·.val)
+  let flat := (generated.toFinArray).map (·.val)
   let tokens := flat.extract promptIds.size outSeq
   let logits ← part device "forced" (model.thinker.forcedLogitsByStep prompt (some mel) (some mask) forced)
   pure {

@@ -650,7 +650,7 @@ def runEndToEnd (args : Args) : IO Unit := do
     let trimmed : Tensor { shape := #[codeLen, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } := Tensor.slice codes2 0 0 codeLen
     let flat : Tensor { shape := #[codeLen * cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } :=
       Tensor.reshape trimmed #[codeLen * cfg.talkerConfig.numCodeGroups]
-    let codeVals ← Tensor.toUInt64Array flat
+    let codeVals := Tensor.toUInt64Array flat
 
     ensureParentDir codesPath
     let codesText := formatCodesRows codeVals cfg.talkerConfig.numCodeGroups

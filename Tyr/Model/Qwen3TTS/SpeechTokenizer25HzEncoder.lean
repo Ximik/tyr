@@ -367,7 +367,7 @@ def encodeWaveToCodes
         let melChunk : Tensor { shape := #[128, cur], dtype := dtype.val, device := device } := Tensor.reshape melChunk3 #[128, cur] (by simp)
         let idx : Tensor { shape := #[vqFrames cur], dtype := .Int64, device := device } := encodeMelChunk m melChunk
           (by simp only [conv2Frames, cur, remaining, chunkMel]; split <;> omega)
-        let vals ← Tensor.toUInt64Array idx
+        let vals := Tensor.toUInt64Array idx
         outVals := outVals ++ vals
       start := start + cur
     else

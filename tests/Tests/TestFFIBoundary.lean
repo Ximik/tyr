@@ -9,23 +9,23 @@ open Tyr
 
 namespace Tests.TestFFIBoundary
 
-private def values {σ : StaticSpec} (t : Tensor σ) : IO (Array Float) :=
+private def values {σ : StaticSpec} (t : Tensor σ) : Array Float :=
   t.toFloatArray
 
 /-- Exercise boxed Lean Int/Nat arguments through the real native bridge. -/
 @[test]
 def testBoxedIndexAndUnbind : IO Unit := do
   let x := (Tensor.arangeFrom 0 6).reshape #[2, 3]
-  LeanTest.assertEqual (← values (x.getOp 0)) #[0.0, 1.0, 2.0]
-  LeanTest.assertEqual (← values (x.getOp 1)) #[3.0, 4.0, 5.0]
+  LeanTest.assertEqual (values (x.getOp 0)) #[0.0, 1.0, 2.0]
+  LeanTest.assertEqual (values (x.getOp 1)) #[3.0, 4.0, 5.0]
   let rows := Tensor.unbind x 0
   LeanTest.assertEqual rows.size 2
   LeanTest.assertEqual (← Tests.get rows 0).runtimeShape #[3]
-  LeanTest.assertEqual (← values (← Tests.get rows 1)) #[3.0, 4.0, 5.0]
+  LeanTest.assertEqual (values (← Tests.get rows 1)) #[3.0, 4.0, 5.0]
   let columns := Tensor.unbind x 1
   LeanTest.assertEqual columns.size 3
   LeanTest.assertEqual (← Tests.get columns 0).runtimeShape #[2]
-  LeanTest.assertEqual (← values (← Tests.get columns 2)) #[2.0, 5.0]
+  LeanTest.assertEqual (values (← Tests.get columns 2)) #[2.0, 5.0]
 
 @[test]
 def testArangeLengthAndScalarWidths : IO Unit := do
@@ -35,15 +35,15 @@ def testArangeLengthAndScalarWidths : IO Unit := do
     if h : 0 < step then
       let x := Tensor.arangeFrom start stop step h
       LeanTest.assertEqual x.runtimeShape #[Tensor.rangeLength start stop step]
-  LeanTest.assertEqual (← values (Tensor.arangeFrom 0 5 2)) #[0.0, 2.0, 4.0]
+  LeanTest.assertEqual (values (Tensor.arangeFrom 0 5 2)) #[0.0, 2.0, 4.0]
   -- Host arrays use float32 conversion; item preserves these int64 values.
   let wide := Tensor.arangeFrom 4294967296 4294967299
   LeanTest.assertEqual (Tensor.item ((wide.getOp 0).reshape #[])) 4294967296.0
   LeanTest.assertEqual (Tensor.item ((wide.getOp 1).reshape #[])) 4294967297.0
   LeanTest.assertEqual (Tensor.item ((wide.getOp 2).reshape #[])) 4294967298.0
   LeanTest.assertEqual (Tensor.eye 2).runtimeShape #[2, 2]
-  LeanTest.assertEqual (← values (Tensor.linspace 0.0 1.0 3)) #[0.0, 0.5, 1.0]
-  LeanTest.assertEqual (← values (Tensor.logspace 0.0 2.0 3)) #[1.0, 10.0, 100.0]
+  LeanTest.assertEqual (values (Tensor.linspace 0.0 1.0 3)) #[0.0, 0.5, 1.0]
+  LeanTest.assertEqual (values (Tensor.logspace 0.0 2.0 3)) #[1.0, 10.0, 100.0]
 
 @[test]
 def testExactScalarReshape : IO Unit := do

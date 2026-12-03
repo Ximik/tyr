@@ -16,18 +16,18 @@ open Tyr
   let shapes := TensorStruct.fold (fun t acc => acc.push t.runtimeShape) #[] moved
   LeanTest.assertEqual shapes #[#[2], #[2, 2]]
   let summed := FloatingTensorStruct.zipWith Tensor.add values moved
-  LeanTest.assertEqual (← (← Tests.get summed 0).2.toFloatArray) #[3, 5]
-  LeanTest.assertEqual (← (← Tests.get summed 1).2.toFloatArray) #[7, 9, 11, 13]
+  LeanTest.assertEqual ((← Tests.get summed 0).2.toFloatArray) #[3, 5]
+  LeanTest.assertEqual ((← Tests.get summed 1).2.toFloatArray) #[7, 9, 11, 13]
   Checkpoint.saveParams summed dir.toString
   let loaded ← Checkpoint.loadParams values dir.toString
   for i in [:loaded.size] do
     LeanTest.assertEqual (← Tests.get loaded i).1 (← Tests.get values i).1
-    LeanTest.assertEqual (← (← Tests.get loaded i).2.toFloatArray) (← (← Tests.get summed i).2.toFloatArray)
+    LeanTest.assertEqual ((← Tests.get loaded i).2.toFloatArray) ((← Tests.get summed i).2.toFloatArray)
 
 @[test] def testKittenCumsumBoundary : IO Unit := do
   let input := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[2, 3]
   let output := KittenTTS.cumsumTensor input 1
-  LeanTest.assertEqual (← output.toFloatArray) #[1, 3, 6, 4, 9, 15]
+  LeanTest.assertEqual (output.toFloatArray) #[1, 3, 6, 4, 9, 15]
 
 @[test] def testShapePackedTensorADRebuild : IO Unit := do
   let value : ShapePackedTensor .Float32 .CPU := ((Tensor.ones #[2, 3]).packShape)

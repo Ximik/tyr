@@ -95,8 +95,8 @@ private def loadBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlo
 /-- Max abs / max rel (denominator clamped by 1e-3) error in FP32. -/
 private def maxErrors {s : Shape} {d e : DType}
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) : IO (Float × Float) := do
-  let a ← Tensor.toFloatArray got.toFloat32
-  let b ← Tensor.toFloatArray expected.toFloat32
+  let a := Tensor.toFloatArray got.toFloat32
+  let b := Tensor.toFloatArray expected.toFloat32
   let mut maxAbs := 0.0
   let mut maxRel := 0.0
   for i in [:a.size] do
@@ -109,8 +109,8 @@ private def maxErrors {s : Shape} {d e : DType}
 
 private def countViolations {s : Shape} {d e : DType}
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) (rtol atol : Float) : IO Float := do
-  let a ← Tensor.toFloatArray got.toFloat32
-  let b ← Tensor.toFloatArray expected.toFloat32
+  let a := Tensor.toFloatArray got.toFloat32
+  let b := Tensor.toFloatArray expected.toFloat32
   let mut violations := 0.0
   for i in [:a.size] do
     if !(a[i]! - b[i]!).abs.isFinite || (a[i]! - b[i]!).abs > atol + rtol * b[i]!.abs then
@@ -139,8 +139,8 @@ private def runCase (path : String) (device : Device) : IO Unit := do
   let (sortedGot, _) := Tensor.topKLast2d idx.toTensor 2
   have := (← IO.ofExcept (DType.ordered? idxExp.1)).down
   let (sortedExp, _) := Tensor.topKLast2d (idxExp.2.to device) 2
-  let gotIds ← Tensor.toUInt64Array sortedGot.toInt64
-  let expectedIds ← Tensor.toUInt64Array sortedExp.toInt64
+  let gotIds := Tensor.toUInt64Array sortedGot.toInt64
+  let expectedIds := Tensor.toUInt64Array sortedExp.toInt64
   let idxMismatch := (gotIds.zip expectedIds).foldl (fun n (a, b) => n + if a == b then 0 else 1) (0 : Nat)
   check (idxMismatch == 0) s!"router [{lbl}] selected expert sets match (mismatches={idxMismatch})"
   let (wGotSorted, _) := Tensor.topKLast2d (Tensor.toFloat32 w) 2
@@ -171,7 +171,7 @@ private def checkScatterDimension : IO Unit := do
   let indices ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 0]).reshape #[2, 1]) 3)
   let values := (Tensor.fromFloatArray #[5.0, 7.0]).reshape #[2, 1]
   let out := Tensor.scatterAdd input 1 indices values
-  check ((← Tensor.toFloatArray out) == #[0.0, 0.0, 5.0, 7.0, 0.0, 0.0])
+  check ((Tensor.toFloatArray out) == #[0.0, 0.0, 5.0, 7.0, 0.0, 0.0])
     "scatter-add passes its dimension across the native ABI"
 
 def main : IO Unit := do

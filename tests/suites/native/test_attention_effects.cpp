@@ -55,8 +55,7 @@ std::vector<double> values(lean_object* result, bool io) {
   }
   require(!lean_is_scalar(tensor) && lean_is_external(tensor), "Attention payload is not a tensor");
   Object observed(lean_torch_tensor_to_float_array_dynamic(tensor), lean_dec);
-  require(lean_io_result_is_ok(observed.get()), "Could not inspect attention output");
-  auto* array = lean_io_result_get_value(observed.get());
+  auto* array = observed.get();
   std::vector<double> output;
   for (size_t i = 0; i < lean_array_size(array); ++i)
     output.push_back(lean_unbox_float(lean_array_get_core(array, i)));
