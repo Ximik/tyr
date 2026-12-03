@@ -126,8 +126,15 @@ def maskedSelect {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev)
 def eq {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (i : Fin n) : Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.eqScalar ix.storage i.val.toInt64
 
-def toFinArray {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) : IO (Array (Fin n)) :=
-  Tensor.toFinArray n ix.storage
+private unsafe def toFinArrayUnsafe {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) :
+    Array (Fin n) :=
+  unsafeCast (RawTensor.toNatArrayBelow ix.storage.raw n)
+
+/-- The indices as host values. They lie below `n` by construction of `Indices`,
+so `Fin n` needs no check in Lean; `Fin n` has the runtime representation of
+its `Nat`. -/
+@[implemented_by toFinArrayUnsafe]
+opaque toFinArray {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) : Array (Fin n)
 
 end Indices
 

@@ -28,8 +28,8 @@ private def check (cond : Bool) (msg : String) : IO Unit := do
     two tensors, computed in FP32. -/
 private def maxErrors {s : Shape} {d e : DType}
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) : IO (Float × Float) := do
-  let a ← Tensor.toFloatArray got.toFloat32
-  let b ← Tensor.toFloatArray expected.toFloat32
+  let a := Tensor.toFloatArray got.toFloat32
+  let b := Tensor.toFloatArray expected.toFloat32
   let mut maxAbs := 0.0
   let mut maxRel := 0.0
   for i in [:a.size] do

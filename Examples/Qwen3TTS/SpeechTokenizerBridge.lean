@@ -245,7 +245,7 @@ def encodeAudioToCodes
         audio0.to encoder.conv0Weight.device
       let frames : Nat := encodedFrames samples
       let ⟨groups, codes⟩ := encoder.encodeMonoFrameMajorWithRoPEOffsetDynamic (Tensor.castLike encoder.conv0Weight audio) hWave
-      let vals := (← (Indices.reshape codes #[frames * groups]).toFinArray).map (·.val.toUInt64)
+      let vals := ((Indices.reshape codes #[frames * groups]).toFinArray).map (·.val.toUInt64)
       IO.FS.writeFile codesPath (formatCodesRows vals groups)
     else
       let expectedRows : Nat := (encodedFrames samples)

@@ -38,7 +38,7 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
     LeanTest.assertEqual packed.2.raw.dtype dtype
     let converted : Tensor ⟨#[2], .Float32, .CPU⟩ ←
       pure (packed.2.castDType .Float32)
-    LeanTest.assertEqual (← converted.toFloatArray) #[1.5, -2.0]
+    LeanTest.assertEqual (converted.toFloatArray) #[1.5, -2.0]
     LeanTest.assertEqual packed.2.raw.dtype dtype
 
 @[test] def testSourceRejectsStoredLayoutMismatch : IO Unit :=
@@ -61,7 +61,7 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   Tests.assertThrows (src.loadAs "weight" ⟨#[2], .BFloat16⟩) (some "Expected dtype")
   Tests.assertThrows (src.loadAs? "weight" ⟨#[2], .BFloat16⟩) (some "Expected dtype")
   let loaded ← src.loadAs "weight" ⟨#[2], .Float32⟩
-  LeanTest.assertEqual (← loaded.toFloatArray) #[2, 3]
+  LeanTest.assertEqual (loaded.toFloatArray) #[2, 3]
 
 /-- Scalars are stored with shape `[]` (e.g. NVFP4 global scales) and load as such. -/
 @[test] def testSourceLoadsScalars : IO Unit :=
@@ -72,7 +72,7 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   LeanTest.assertTrue (src.spec? "global_scale" == some ⟨#[], .Float32⟩)
     "a scalar is stored with shape []"
   let scalar ← src.loadAs "global_scale" ⟨#[], .Float32⟩
-  LeanTest.assertEqual (← (scalar.reshape #[1]).toFloatArray) #[0.5]
+  LeanTest.assertEqual ((scalar.reshape #[1]).toFloatArray) #[0.5]
   Tests.assertThrows (src.load "global_scale" #[1]) (some "Expected shape")
 
 @[test] def testSourceOptionalMissingAndReadErrors : IO Unit :=
@@ -86,7 +86,7 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   LeanTest.assertTrue (← sharded.load? "absent" #[2]).isNone
   let some packed ← sharded.load? "weight" #[2] | throw (IO.userError "expected stored weight")
   LeanTest.assertEqual packed.1 .Float32
-  LeanTest.assertEqual (← packed.2.toFloatArray) #[2, 3]
+  LeanTest.assertEqual (packed.2.toFloatArray) #[2, 3]
   Tests.assertThrows (sharded.load "absent" #[2]) (some "not found")
   Tests.assertThrows (Source.open (dir / "absent.safetensors").toString)
     (some "no such file or directory")
@@ -102,8 +102,8 @@ other `.safetensors` files in it are never read. -/
     Tests.assertThrows (Source.open dir.toString) (some "No model.safetensors.index.json")
     writeIndex dir [("a", "model-1.safetensors"), ("b", "model-2.safetensors")]
     let src ← Source.open dir.toString
-    LeanTest.assertEqual (← (← src.loadAs "a" ⟨#[1], .Float32⟩).toFloatArray) #[1]
-    LeanTest.assertEqual (← (← src.loadAs "b" ⟨#[1], .Float32⟩).toFloatArray) #[2]
+    LeanTest.assertEqual ((← src.loadAs "a" ⟨#[1], .Float32⟩).toFloatArray) #[1]
+    LeanTest.assertEqual ((← src.loadAs "b" ⟨#[1], .Float32⟩).toFloatArray) #[2]
     LeanTest.assertTrue (!src.contains "c") "files missing from the index are not shards"
   IO.FS.withTempDir fun dir => do
     (Tensor.fromFloatArray #[1]).saveSafeTensor (dir / "model.safetensors").toString "a"
@@ -134,7 +134,7 @@ other `.safetensors` files in it are never read. -/
   for src in #[← Source.open path, ← Source.open dir.toString] do
     let norm ← Qwen.loadRMSNorm src "model.norm" 2
     LeanTest.assertEqual norm.weight.raw.dtype .Float32
-    LeanTest.assertEqual (← norm.weight.toFloatArray) #[1.5, -2.0]
+    LeanTest.assertEqual (norm.weight.toFloatArray) #[1.5, -2.0]
 
 @[test] def testExactDTypeFP8DequantizationKeepsIndependentScaleDType : IO Unit := do
   let weight := (Tensor.ones #[128, 128]).castDType .Float8E4M3FN

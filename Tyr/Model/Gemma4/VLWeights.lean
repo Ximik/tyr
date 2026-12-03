@@ -54,7 +54,7 @@ private def tryLoadVisionScalar (src : Source) (name : String) : IO (Option Floa
   let t? ← ((src.find? (visionTensorNameCandidates name)).mapM (src.load · #[] .CPU))
   match t? with
   | some t =>
-    let vals ← Tensor.toFloatArray t.2
+    let vals := Tensor.toFloatArray t.2
     pure (vals[0]?)
   | none =>
     pure none

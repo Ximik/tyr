@@ -159,7 +159,7 @@ def testTypedDtypePromotionMatrix : IO Unit := do
           assertValid (Tensor.add a b) s!"{lhs} + {rhs}"
   let u8 ← (← SafeTensors.Source.open path).loadAs "UInt8" ⟨#[1], .UInt8⟩
   let i8 ← (← SafeTensors.Source.open path).loadAs "Int8" ⟨#[1], .Int8⟩
-  LeanTest.assertEqual (← (Tensor.add u8 i8).toFloatArray) #[254.0]
+  LeanTest.assertEqual ((Tensor.add u8 i8).toFloatArray) #[254.0]
   for dtype in #[DType.Float8E4M3FN, DType.Float8E5M2] do
     let raw ← (← SafeTensors.Source.open path).loadAs dtype.canonicalName ⟨#[1], dtype⟩
     LeanTest.assertEqual raw.actualSpec.dtype dtype
@@ -188,8 +188,8 @@ def testTypedComplexArithmetic : IO Unit := do
   let magnitude128 : Tensor ⟨#[2], .Float64, .CPU⟩ := product.abs
   assertValid magnitude64 "Complex64 absolute value is Float32"
   assertValid magnitude128 "Complex128 absolute value is Float64"
-  LeanTest.assertEqual (← magnitude64.toFloatArray) #[2, 3]
-  LeanTest.assertEqual (← magnitude128.toFloatArray) #[8, 18]
+  LeanTest.assertEqual (magnitude64.toFloatArray) #[2, 3]
+  LeanTest.assertEqual (magnitude128.toFloatArray) #[8, 18]
 
 @[test]
 def testTypedRuntimeShapeResults : IO Unit := do
@@ -207,8 +207,8 @@ def testTypedRuntimeShapeResults : IO Unit := do
     "softmax axes 0 and 1 differ on a 2x3 matrix"
   LeanTest.assertTrue (Tensor.allclose matrix.logSoftmax (matrix.logSoftmax 1))
     "logSoftmax defaults to the last axis"
-  LeanTest.assertEqual (← (matrix.cat matrix 1).toFloatArray) #[1, 2, 3, 1, 2, 3, 4, 5, 6, 4, 5, 6]
-  LeanTest.assertEqual (← (matrix.permute #[1, 0]).toFloatArray) #[1, 4, 2, 5, 3, 6]
+  LeanTest.assertEqual ((matrix.cat matrix 1).toFloatArray) #[1, 2, 3, 1, 2, 3, 4, 5, 6, 4, 5, 6]
+  LeanTest.assertEqual ((matrix.permute #[1, 0]).toFloatArray) #[1, 4, 2, 5, 3, 6]
 
 example (_input : Tensor ⟨#[2, 1], .Float32, .CPU⟩) (_weight : Tensor ⟨#[1], .Float32, .CPU⟩)
     (_wide : Tensor ⟨#[3], .Float32, .CPU⟩) : True := by
@@ -290,7 +290,7 @@ def testBroadcastOpsParity : IO Unit := do
   let bias := Tensor.full #[3] 2.0
   let y := x.addB bias
   assertValid y "addB bias pattern"
-  let vals ← y.toFloatArray
+  let vals := y.toFloatArray
   LeanTest.assertEqual vals.size 6 "bias add yields 2x3 elements"
   for v in vals do
     LeanTest.assertTrue (v == 3.0) s!"1 + 2 broadcast value, got {v}"
@@ -311,7 +311,7 @@ def testBroadcastOpsParity : IO Unit := do
   -- broadcastability proof is discharged at the call site
   let opSum := x +ᵇ bias
   assertValid opSum "operator +ᵇ broadcasts"
-  let opVals ← opSum.toFloatArray
+  let opVals := opSum.toFloatArray
   for v in opVals do
     LeanTest.assertTrue (v == 3.0) s!"operator broadcast value, got {v}"
   assertValid (x *ᵇ bias) "operator *ᵇ broadcasts"
@@ -339,12 +339,12 @@ def testTypedStackArrayOwnership : IO Unit := do
     let b := Tensor.fromFloatArray #[4, 5, 6]
     let vectors := #[a, b]
     let stacked := Tensor.stack1d vectors
-    LeanTest.assertEqual (← stacked.toFloatArray) #[i.toFloat, 2, 3, 4, 5, 6]
+    LeanTest.assertEqual (stacked.toFloatArray) #[i.toFloat, 2, 3, 4, 5, 6]
     -- Allocate additional shape arrays and reuse the original tensor handles.
     let reshaped := stacked.reshape #[3, 2]
     LeanTest.assertEqual reshaped.runtimeShape #[3, 2]
-    LeanTest.assertEqual (← a.toFloatArray) #[i.toFloat, 2, 3]
-    LeanTest.assertEqual (← (Tensor.stack1d vectors).toFloatArray)
+    LeanTest.assertEqual (a.toFloatArray) #[i.toFloat, 2, 3]
+    LeanTest.assertEqual ((Tensor.stack1d vectors).toFloatArray)
       #[i.toFloat, 2, 3, 4, 5, 6]
 
 @[test]
@@ -357,7 +357,7 @@ def testTypedExplicitCotangentBackward : IO Unit := do
     "Detached output should not retain its graph"
   let cotangent := Tensor.fromFloatArray #[4.0, 5.0]
   Tensor.backward output cotangent
-  LeanTest.assertEqual (← (← input.gradOf).toFloatArray) #[16.0, 30.0]
+  LeanTest.assertEqual ((← input.gradOf).toFloatArray) #[16.0, 30.0]
     "Backward must multiply the derivative by the explicit cotangent"
 
 @[test]
@@ -365,9 +365,9 @@ def testTypedTokenPositions : IO Unit := do
   let tokens := Tensor.fromInt64Array #[-1, 4, -1, 7]
   let ⟨count, positions⟩ ← Tensor.findTokenPositions tokens (-1)
   LeanTest.assertEqual count 2
-  LeanTest.assertEqual (← positions.toUInt64Array) #[0, 2]
+  LeanTest.assertEqual (positions.toUInt64Array) #[0, 2]
   let ⟨count, positions⟩ ← Tensor.findTokenPositions tokens 99
   LeanTest.assertEqual count 0
-  LeanTest.assertEqual (← positions.toUInt64Array) #[]
+  LeanTest.assertEqual (positions.toUInt64Array) #[]
 
 end Tests.TestTyped

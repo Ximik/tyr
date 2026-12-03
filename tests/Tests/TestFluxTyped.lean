@@ -20,8 +20,8 @@ example (_model : FluxModel (device := .CPU) cfg .BFloat16)
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-5) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
-  let xs ← x.toFloatArray
-  let ys ← y.toFloatArray
+  let xs := x.toFloatArray
+  let ys := y.toFloatArray
   for i in [:xs.size] do
     LeanTest.assertTrue (xs[i]!.isFinite && (xs[i]! - ys[i]!).abs <= tol)
       s!"Flux mismatch at {i}: {xs[i]!} vs {ys[i]!}"
@@ -29,10 +29,10 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 @[test] def testFluxPositionIds : IO Unit := do
   let image ← computeImagePositionIds 2 3
   LeanTest.assertEqual image.actualSpec.dtype .Int64
-  LeanTest.assertEqual (← image.toUInt64Array)
+  LeanTest.assertEqual (image.toUInt64Array)
     #[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0]
   let text ← computeTextPositionIds 3
-  LeanTest.assertEqual (← text.toUInt64Array) #[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]
+  LeanTest.assertEqual (text.toUInt64Array) #[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]
 
 @[test] def testFluxRotaryReferenceAndDType : IO Unit := do
   let ids := (Tensor.fromInt64Array #[1, 0, 0, 0]).reshape #[1, 1, 4]
@@ -74,11 +74,11 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let y := model.forward cfg image text (Tensor.full #[2] 0.5) imageIds textIds
     LeanTest.assertEqual y.runtimeShape #[2, 6, 4]
     LeanTest.assertEqual y.actualSpec.dtype (if bf16 then .BFloat16 else .Float32)
-    for v in (← y.toFloatArray) do LeanTest.assertTrue v.isFinite
+    for v in (y.toFloatArray) do LeanTest.assertTrue v.isFinite
     close (denoise cfg model image text imageIds textIds 0) image 0.0
     let out := denoise cfg model image text imageIds textIds 2
     LeanTest.assertEqual out.actualSpec.dtype y.actualSpec.dtype
-    for v in (← out.toFloatArray) do LeanTest.assertTrue v.isFinite
+    for v in (out.toFloatArray) do LeanTest.assertTrue v.isFinite
 
 @[test] def testFluxLatentPackRoundTrip : IO Unit := do
   let values := Array.ofFn (n := 2 * 32 * 4 * 6) fun i => i.val.toFloat
@@ -86,7 +86,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
   let packed := packLatents (packed_H := 2) (packed_W := 3) spatial
   LeanTest.assertEqual packed.runtimeShape #[2, 6, 128]
   close (unpackLatents (packed_H := 2) (packed_W := 3) packed) spatial 0.0
-  let actual ← packed.toFloatArray
+  let actual := packed.toFloatArray
   LeanTest.assertEqual (actual.extract 0 8) #[0, 1, 6, 7, 24, 25, 30, 31]
 
 @[test] def testFluxPPMNativeBoundary : IO Unit := IO.FS.withTempDir fun dir => do
@@ -163,7 +163,7 @@ private def writeFluxCheckpoint (path : System.FilePath) (bf16 : Bool)
     let textIds ← computeTextPositionIds 3
     let y := model.forward cfg image text (Tensor.full #[1] 0.5) imageIds textIds
     LeanTest.assertEqual y.actualSpec.dtype dtype
-    for v in (← y.toFloatArray) do LeanTest.assertTrue v.isFinite
+    for v in (y.toFloatArray) do LeanTest.assertTrue v.isFinite
   let mixedPath := dir / "mixed.safetensors"
   writeFluxCheckpoint mixedPath false "txt_in.weight"
   Tests.assertThrows (loadFluxModel mixedPath.toString cfg)

@@ -14,21 +14,21 @@ open Tyr
   let full := Tensor.attention q q v false
   let causal := Tensor.attention q q v true
   for output in #[full, causal] do
-  LeanTest.assertEqual (← full.toFloatArray) #[4, 6, 4, 6]
-  LeanTest.assertEqual (← causal.toFloatArray) #[2, 4, 4, 6]
+  LeanTest.assertEqual (full.toFloatArray) #[4, 6, 4, 6]
+  LeanTest.assertEqual (causal.toFloatArray) #[2, 4, 4, 6]
 
 @[test] def testTypedNeuralGatherAndMasks : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[2, 3]
   let indices ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 0, 1, 1]).reshape #[2, 2]) 3)
   let selected := Tensor.gather x 1 indices
-  LeanTest.assertEqual (← selected.toFloatArray) #[3, 1, 5, 5]
+  LeanTest.assertEqual (selected.toFloatArray) #[3, 1, 5, 5]
     "gather along the last axis"
   let mask := (Tensor.fromInt64Array #[1, 0, 1, 0, 0, 1]).reshape #[2, 3] |>.eqScalar 1
   let packed := Tensor.maskedSelect x mask
   LeanTest.assertEqual packed.1 3
-  LeanTest.assertEqual (← packed.2.toFloatArray) #[1, 3, 6]
+  LeanTest.assertEqual (packed.2.toFloatArray) #[1, 3, 6]
   let replaced := Tensor.maskedScatter x mask (Tensor.fromFloatArray #[10, 30, 60])
-  LeanTest.assertEqual (← replaced.toFloatArray) #[10, 2, 30, 4, 5, 60]
+  LeanTest.assertEqual (replaced.toFloatArray) #[10, 2, 30, 4, 5, 60]
   let empty := Tensor.maskedSelect x (Tensor.fullInt #[2, 3] 0 |>.eqScalar 1)
   LeanTest.assertEqual empty.1 0
   LeanTest.assertEqual empty.2.runtimeShape #[0]
@@ -45,22 +45,22 @@ open Tyr
 @[test] def testMultinomialSamplesTheSupportedColumn : IO Unit := do
   let probs := (Tensor.fromFloatArray #[0, 0, 1, 0, 1, 0, 0, 0]).reshape #[2, 4]
   let samples ← Tensor.multinomial probs 1
-  LeanTest.assertEqual ((← samples.toFinArray).map (·.val)) #[2, 0]
+  LeanTest.assertEqual ((samples.toFinArray).map (·.val)) #[2, 0]
 
 @[test] def testTypedNeuralConvAndExistentialConcat : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6, 7, 8, 9]).reshape #[1, 1, 3, 3]
   let kernel := Tensor.ones #[1, 1, 2, 2]
   let result := Tensor.conv2dBias x kernel (Tensor.full #[1] 0.5)
   LeanTest.assertEqual result.runtimeShape #[1, 1, 2, 2]
-  LeanTest.assertEqual (← result.toFloatArray) #[12.5, 16.5, 24.5, 28.5]
+  LeanTest.assertEqual (result.toFloatArray) #[12.5, 16.5, 24.5, 28.5]
   let joined ← IO.ofExcept <| Tensor.catMany?
     #[(Tensor.fromFloatArray #[1, 2]).packShape, (Tensor.fromFloatArray #[3]).packShape] 0 #[3]
-  LeanTest.assertEqual (← joined.toFloatArray) #[1, 2, 3]
+  LeanTest.assertEqual (joined.toFloatArray) #[1, 2, 3]
 
 @[test] def testTypedRandintSignedBounds : IO Unit := do
   let sampled ← Tensor.randint (-7) (-6) #[16]
   LeanTest.assertEqual sampled.actualSpec.dtype DType.Int64
-  LeanTest.assertEqual (← sampled.toFloatArray) (Array.replicate 16 (-7.0))
+  LeanTest.assertEqual (sampled.toFloatArray) (Array.replicate 16 (-7.0))
     "Lean Int64 bounds cross the C ABI with their signed bit pattern intact"
 
 example (_q : Tensor ⟨#[1, 1, 2, 2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[1, 1, 2, 2], .Int64, .CPU⟩) : True := by
@@ -72,7 +72,7 @@ example (_q : Tensor ⟨#[1, 1, 2, 2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[1
   let q := Tensor.zeros #[1, 1, 2, 2]
   let v := (Tensor.fromFloatArray #[2, 4, 6, 8]).reshape #[1, 1, 2, 2]
   let result := Tensor.attentionGQAQKV q q v
-  LeanTest.assertEqual (← result.toFloatArray) #[4, 6, 4, 6]
+  LeanTest.assertEqual (result.toFloatArray) #[4, 6, 4, 6]
   LeanTest.assertTrue (result.actualSpec == q.actualSpec)
   for dropout in #[-0.5, 1.5] do
     let rejected ← try
@@ -117,19 +117,19 @@ example (_matrix : Tensor ⟨#[2, 3], .Float32, .CPU⟩) : True := by
       (norm.forward4d (x.reshape #[1, 1, 2, 4])).reshape #[1, 2, 4]]
     for actual in outputs do
       LeanTest.assertEqual actual.actualSpec.dtype x.actualSpec.dtype
-      LeanTest.assertEqual (← actual.toFloatArray) (← expected.toFloatArray)
+      LeanTest.assertEqual (actual.toFloatArray) (expected.toFloatArray)
         "RMSNorm restores activation dtype before multiplying non-unit weights"
 
 @[test] def testTypedGroupedAndTransposeConvolution : IO Unit := do
   let x := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[1, 2, 3]
   let w := (Tensor.fromFloatArray #[2, 3]).reshape #[2, 1, 1]
   let grouped := Tensor.conv1dGroups x w (Tensor.zeros #[2]) 1 0 1 2
-  LeanTest.assertEqual (← grouped.toFloatArray) #[2, 4, 6, 12, 15, 18]
+  LeanTest.assertEqual (grouped.toFloatArray) #[2, 4, 6, 12, 15, 18]
   let z := (Tensor.fromFloatArray #[1, 2]).reshape #[1, 1, 2]
   let kernel := (Tensor.fromFloatArray #[1, 2]).reshape #[1, 1, 2]
   let expanded := Tensor.convTranspose1d z kernel (Tensor.zeros #[1]) 2
   LeanTest.assertEqual expanded.runtimeShape #[1, 1, 4]
-  LeanTest.assertEqual (← expanded.toFloatArray) #[1, 2, 2, 4]
+  LeanTest.assertEqual (expanded.toFloatArray) #[1, 2, 2, 4]
 
 @[test] def testTypedStreamingWav : IO Unit := IO.FS.withTempDir fun dir => do
   let path := (dir / "stream.wav").toString

@@ -668,7 +668,7 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
 
       let firstCode := frameOut.firstCode
       historyCols := historyCols.push firstCode
-      let firstCodes ← (firstCode.reshape #[batch]).toFinArray
+      let firstCodes := (firstCode.reshape #[batch]).toFinArray
       for i in [:batch] do
         let isDone := done.getD i false
         let tok := (firstCodes[i]?.map (·.val)).getD cfg.codecEosTokenId.toNat

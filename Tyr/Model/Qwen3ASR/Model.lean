@@ -51,7 +51,7 @@ private def buildLengthMask {batch maxLen : Nat} (lengths : Array Nat) : Tensor 
 
 private def maskRowCounts {batch seq : Nat} (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) : IO (Array Nat) := do
   let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals ← Tensor.toUInt64Array flat
+  let vals := Tensor.toUInt64Array flat
   let mut counts : Array Nat := Array.mkEmpty batch
   for b in [:batch] do
     let mut c : Nat := 0
@@ -67,7 +67,7 @@ private def positionRowsFromMask {batch seq : Nat}
     (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     : IO (Array (Array Nat)) := do
   let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals ← Tensor.toUInt64Array flat
+  let vals := Tensor.toUInt64Array flat
   let mut rows : Array (Array Nat) := Array.mkEmpty batch
   for b in [:batch] do
     let mut row : Array Nat := Array.mkEmpty seq
@@ -264,7 +264,7 @@ private def featureLengthsFromFeatureMask (cfg : ThinkerConfig) {batch featureSe
     : IO (Array Nat) := do
   let _ := cfg
   let featureLensTensor : Tensor { device := device, shape := #[batch], dtype := .Int64 } := (Tensor.sumDim (Tensor.toInt64 featureAttentionMask) 1 false).reshape #[batch]
-  let featureLensRaw := (← Tensor.toUInt64Array featureLensTensor).map (·.toNat)
+  let featureLensRaw := (Tensor.toUInt64Array featureLensTensor).map (·.toNat)
   pure <| featureLensRaw.map (min · featureSeq)
 
 private def getPlaceholderMask2d (cfg : ThinkerConfig) {batch seq : Nat}
@@ -300,7 +300,7 @@ private def buildInputsEmbeds {batch seq frames : Nat}
   | some feats =>
     let placeholderMask2d := getPlaceholderMask2d cfg inputIds
     let placeholderLensTensor : Tensor { device := device, shape := #[batch], dtype := .Int64 } := (Tensor.sumDim (Tensor.toInt64 placeholderMask2d) 1 false).reshape #[batch]
-    let placeholderLens := (← Tensor.toUInt64Array placeholderLensTensor).map (·.toNat)
+    let placeholderLens := (Tensor.toUInt64Array placeholderLensTensor).map (·.toNat)
     let (expectedAudioLens, source) ←
       match featureAttentionMask with
       | some fm =>
@@ -348,7 +348,7 @@ def ropeDeltas {batch seq : Nat}
     (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     : IO (Tensor { device := device, shape := #[batch, 1], dtype := .Int64 }) := do
   let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals ← Tensor.toUInt64Array flat
+  let vals := Tensor.toUInt64Array flat
 
   let mut deltaVals : Array Int64 := Array.mkEmpty batch
 
@@ -562,7 +562,7 @@ def forwardWithAux {batch seq frames : Nat}
     | some mask =>
       let ropeRaw ← m.ropeDeltas mask
       let rawVals : Array Nat :=
-        (← Tensor.toUInt64Array (Tensor.reshape (Tensor.toInt64 ropeRaw) #[batch])).map (·.toNat)
+        (Tensor.toUInt64Array (Tensor.reshape (Tensor.toInt64 ropeRaw) #[batch])).map (·.toNat)
       let validCounts ← maskRowCounts mask
       let mut out : Array Int64 := Array.mkEmpty batch
       for b in [:batch] do

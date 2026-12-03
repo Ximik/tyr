@@ -33,7 +33,7 @@ structure Request where
 def frequencies {vocab : Nat} {device : Device} (logits : Tensor ⟨#[1, vocab], .Float32, device⟩)
     (temperature : Float) (topK : TopK) (draws : Nat) (hVocab : 0 < vocab) : IO (Array Float) := do
   let ids ← Inference.sampleNextToken (logits.broadcastTo #[draws, vocab]) temperature topK hVocab
-  let counts := (← ids.toTensor.toUInt64Array).foldl (fun c t => c.modify t.toNat (· + 1)) (Array.replicate vocab 0)
+  let counts := (ids.toTensor.toUInt64Array).foldl (fun c t => c.modify t.toNat (· + 1)) (Array.replicate vocab 0)
   pure (counts.map fun c => c.toFloat / draws.toFloat)
 
 /-- The logits after the prompt and after each forced token but the last. -/

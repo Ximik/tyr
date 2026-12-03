@@ -28,14 +28,14 @@ def testEffectfulFactoryShapeValidation : IO Unit := do
 @[test]
 def testModelConstantInitializers : IO Unit := do
   let norm ← Flux.initLayerNorm 2
-  LeanTest.assertEqual (← norm.weight.toFloatArray) #[1.0, 1.0]
-  LeanTest.assertEqual (← norm.bias.toFloatArray) #[0.0, 0.0]
+  LeanTest.assertEqual (norm.weight.toFloatArray) #[1.0, 1.0]
+  LeanTest.assertEqual (norm.bias.toFloatArray) #[0.0, 0.0]
   LeanTest.assertTrue norm.weight.requiresGrad
 
 @[test]
 def testRandomTemplateFactories : IO Unit := do
   let values ← KittenTTS.uniformTensor (device := .CPU) #[2] 0 1
-  LeanTest.assertTrue ((← values.toFloatArray).all fun x => x >= 0 && x <= 1)
+  LeanTest.assertTrue ((values.toFloatArray).all fun x => x >= 0 && x <= 1)
   LeanTest.assertEqual values.runtimeShape #[2]
 
 /-- Device validation is a separate acquisition, before constructing tensors. -/
@@ -49,8 +49,8 @@ def testPureConstantFactoriesPreserveSpecification : IO Unit := do
   let ones := Tensor.onesFor { shape := #[2], dtype := .BFloat16, device := .CPU }
   LeanTest.assertEqual zeros.raw.dtype .Float64
   LeanTest.assertEqual ones.raw.dtype .BFloat16
-  LeanTest.assertEqual (← zeros.toFloatArray) #[0.0, 0.0]
-  LeanTest.assertEqual (← ones.toFloatArray) #[1.0, 1.0]
+  LeanTest.assertEqual (zeros.toFloatArray) #[0.0, 0.0]
+  LeanTest.assertEqual (ones.toFloatArray) #[1.0, 1.0]
   LeanTest.assertTrue (!zeros.requiresGrad && !ones.requiresGrad)
   let single := Tensor.ones #[2]
   LeanTest.assertEqual single.raw.dtype .Float32
@@ -60,6 +60,6 @@ def testPureConstantFactoriesPreserveSpecification : IO Unit := do
   LeanTest.assertTrue norm.weight.requiresGrad
   let identity := Tensor.eyeFor (n := 2) .Float64
   LeanTest.assertEqual identity.raw.dtype .Float64
-  LeanTest.assertEqual (← identity.toFloatArray) #[1.0, 0.0, 0.0, 1.0]
+  LeanTest.assertEqual (identity.toFloatArray) #[1.0, 0.0, 0.0, 1.0]
 
 end Tests.TestFactoryRecovery

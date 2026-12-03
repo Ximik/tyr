@@ -32,7 +32,7 @@ example {_otherDevice : Device} (_packed : SomeDTypeTensor #[2] .CPU) : True := 
     LeanTest.assertEqual packed.2.raw.dtype dtype
     LeanTest.assertEqual packed.2.runtimeShape #[2]
     LeanTest.assertTrue (packed.2.runtimeDevice == .CPU)
-    LeanTest.assertEqual (← packed.2.toFloatArray) #[2, -3]
+    LeanTest.assertEqual (packed.2.toFloatArray) #[2, -3]
     LeanTest.assertEqual source.raw.dtype dtype
 
 private def alignDType {shape : Shape} {device : Device}
@@ -48,12 +48,12 @@ private def alignDType {shape : Shape} {device : Device}
   let aligned ← IO.ofExcept (alignDType left right)
   let floating ← IO.ofExcept (DType.realFloating? left.1)
   have := floating.down
-  LeanTest.assertEqual (← (Tensor.mm left.2 aligned).toFloatArray) #[7, 10, 15, 22]
+  LeanTest.assertEqual ((Tensor.mm left.2 aligned).toFloatArray) #[7, 10, 15, 22]
   let different := (source.castDType .BFloat16).packDType
   LeanTest.assertTrue (left.sameDType? different).toOption.isNone
   LeanTest.assertTrue (left.atDType? .Int64).toOption.isNone
   let recovered ← IO.ofExcept (left.atDType? .Float32)
-  LeanTest.assertEqual (← recovered.toFloatArray) #[1, 2, 3, 4]
+  LeanTest.assertEqual (recovered.toFloatArray) #[1, 2, 3, 4]
 
 @[test] def testExactDTypePackagingPreservesAutogradIdentity : IO Unit := do
   let parameter ← (Tensor.fromFloatArray #[2, 3]).parameter
@@ -64,15 +64,15 @@ private def alignDType {shape : Shape} {device : Device}
   LeanTest.assertFalse recovered.hasGradFn
   let intermediate := recovered * recovered
   Tensor.backwardLoss (Tensor.sumAll intermediate) (retainGraph := some true)
-  LeanTest.assertEqual (← (← parameter.gradOf).toFloatArray) #[4, 6]
-  LeanTest.assertEqual (← (← recovered.gradOf).toFloatArray) #[4, 6]
+  LeanTest.assertEqual ((← parameter.gradOf).toFloatArray) #[4, 6]
+  LeanTest.assertEqual ((← recovered.gradOf).toFloatArray) #[4, 6]
   parameter.zeroGrad
   let graph := intermediate.packDType
   let recoveredGraph ← IO.ofExcept (graph.atDType? .Float32)
   LeanTest.assertTrue recoveredGraph.requiresGrad
   LeanTest.assertTrue recoveredGraph.hasGradFn
   Tensor.backwardLoss (Tensor.sumAll recoveredGraph)
-  LeanTest.assertEqual (← (← parameter.gradOf).toFloatArray) #[4, 6]
+  LeanTest.assertEqual ((← parameter.gradOf).toFloatArray) #[4, 6]
 
 @[test] def testExactDTypeReificationKeepsImaginaryValues : IO Unit := do
   let negative : Tensor ⟨#[1], .Complex64, .CPU⟩ :=
@@ -80,7 +80,7 @@ private def alignDType {shape : Shape} {device : Device}
   let imaginary := Tensor.sqrt negative
   let packed := imaginary.packDType
   let recovered ← IO.ofExcept (packed.atDType? .Complex64)
-  LeanTest.assertEqual (← (Tensor.abs recovered).toFloatArray) #[2]
-  LeanTest.assertEqual (← (recovered * recovered).toFloatArray) #[-4]
+  LeanTest.assertEqual ((Tensor.abs recovered).toFloatArray) #[2]
+  LeanTest.assertEqual ((recovered * recovered).toFloatArray) #[-4]
 
 end Tests.ExactDType

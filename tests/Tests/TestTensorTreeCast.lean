@@ -75,8 +75,8 @@ example (_model : TargetModel) : True := by
   LeanTest.assertEqual output.weight.raw.dtype .BFloat16
   LeanTest.assertEqual output.norm.raw.dtype .Float32
   LeanTest.assertEqual output.indices.raw.dtype .Int64
-  LeanTest.assertEqual (← output.weight.toFloatArray) #[1, 1, 1, 1]
-  LeanTest.assertEqual (← output.indices.toUInt64Array) #[4, 9]
+  LeanTest.assertEqual (output.weight.toFloatArray) #[1, 1, 1, 1]
+  LeanTest.assertEqual (output.indices.toUInt64Array) #[4, 9]
   LeanTest.assertEqual output.config.val "mixed target"
   LeanTest.assertTrue (output.weight.staticSpec.device == .CPU)
   LeanTest.assertEqual input.weight.raw.dtype .Float32
@@ -94,7 +94,7 @@ abbrev TargetLeaves := Array (Option (Tensor { shape := #[2], dtype := .Float64,
   let some first := output[0]! | LeanTest.fail "Missing converted first leaf"
   LeanTest.assertEqual first.raw.dtype .Float64
   LeanTest.assertTrue (first.device == .CPU)
-  LeanTest.assertEqual (← first.toFloatArray) #[1.25, 2.5]
+  LeanTest.assertEqual (first.toFloatArray) #[1.25, 2.5]
   let pair ← TensorStruct.castTo
     (Frozen { shape := #[2], dtype := .BFloat16, device := .CPU } × List (Tensor { shape := #[2], dtype := .Float64, device := .CPU }))
     ((Frozen.mk (Tensor.ones #[2])), [Tensor.ones #[2], Tensor.full #[2] 3])
@@ -171,6 +171,6 @@ derive_tensor_tree_cast SourceModel => WrongShapeModel
     pure true
   LeanTest.assertTrue rejected "An unsupported quantized conversion must return an IO error"
   LeanTest.assertEqual (← Tests.get input 0).raw.dtype .Float32
-  LeanTest.assertEqual (← (← Tests.get input 0).toFloatArray) #[1, 1]
+  LeanTest.assertEqual ((← Tests.get input 0).toFloatArray) #[1, 1]
 
 end Tests.TensorTreeCast

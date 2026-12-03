@@ -26,7 +26,7 @@ private def check (cond : Bool) (msg : String) : IO Unit := do
   else
     throw (IO.userError s!"FAIL: {msg}")
 
-private def floatsOf {σ : StaticSpec} (t : Tensor σ) : IO (Array Float) :=
+private def floatsOf {σ : StaticSpec} (t : Tensor σ) : Array Float :=
   Tensor.toFloatArray t
 
 private def maxAbsDiff (a b : Array Float) : IO Float := do
@@ -39,7 +39,7 @@ private def maxAbsDiff (a b : Array Float) : IO Float := do
   pure m
 
 private def tensorMaxAbsDiff {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor τ) : IO Float := do
-  maxAbsDiff (← floatsOf a) (← floatsOf b)
+  maxAbsDiff (floatsOf a) (floatsOf b)
 
 private def findFixture : IO String := do
   let candidates := #[
@@ -89,7 +89,7 @@ def main : IO Unit := do
   check (invFreq.size == 32) s!"YaRN inv_freq has 32 entries (got {invFreq.size})"
   let refInv ← src.load "yarn_inv_freq" #[32]
   let refInv := refInv.2
-  let dInv ← maxAbsDiff invFreq (← floatsOf refInv)
+  let dInv ← maxAbsDiff invFreq (floatsOf refInv)
   check (dInv < 1e-6) s!"YaRN inv_freq matches python reference (max|Δ| = {dInv})"
 
   -- 2. CPU tables vs python reference.

@@ -126,17 +126,17 @@ def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
     let (out0, c1) ← step fresh (by decide) "Prefill step retains model dtype"
     let (out1, c2) ← step c1 (by decide) "Prefill step retains model dtype"
     let (out2, prefixCache) ← step c2 (by decide) "Prefill step retains model dtype"
-    let prefixK ← Tensor.toFloatArray prefixCache.kStore
-    let prefixV ← Tensor.toFloatArray prefixCache.vStore
+    let prefixK := Tensor.toFloatArray prefixCache.kStore
+    let prefixV := Tensor.toFloatArray prefixCache.vStore
     let (out3, c4) ← step prefixCache (by decide) "Decode step retains model dtype"
     let (out4, cache) ← step c4 (by decide) "Decode step retains model dtype"
     let outputs : Array (Sigma (fun shape => Tensor { shape := shape, dtype, device := .CPU })) :=
       #[out0.packShape, out1.packShape, out2.packShape, out3.packShape, out4.packShape]
     LeanTest.assertEqual cache.kStore.actualSpec.dtype x.actualSpec.dtype "K cache follows projected key dtype"
     LeanTest.assertEqual cache.vStore.actualSpec.dtype x.actualSpec.dtype "V cache follows projected value dtype"
-    LeanTest.assertEqual (← Tensor.toFloatArray prefixCache.kStore) prefixK
+    LeanTest.assertEqual (Tensor.toFloatArray prefixCache.kStore) prefixK
       "Later decode leaves the functional K snapshot unchanged"
-    LeanTest.assertEqual (← Tensor.toFloatArray prefixCache.vStore) prefixV
+    LeanTest.assertEqual (Tensor.toFloatArray prefixCache.vStore) prefixV
       "Later decode leaves the functional V snapshot unchanged"
     LeanTest.assertEqual (Tensor.item (Tensor.sumAll fresh.kStore)) 0.0 "Fresh K snapshot remains empty"
     LeanTest.assertEqual (Tensor.item (Tensor.sumAll fresh.vStore)) 0.0 "Fresh V snapshot remains empty"
@@ -160,7 +160,7 @@ def testQwen3TTSBFloat16Generation : IO Unit := do
   LeanTest.assertEqual out.codes.toTensor.runtimeShape #[1, 3, cfg.numCodeGroups]
     "BF16 generation completes the requested frames and code groups"
   LeanTest.assertEqual out.lengths #[3] "EOS is suppressed for all requested frames"
-  let codes ← Tensor.toUInt64Array out.codes.toTensor
+  let codes := Tensor.toUInt64Array out.codes.toTensor
   LeanTest.assertEqual codes.size (3 * cfg.numCodeGroups) "Every generated code materializes"
   for i in [:codes.size] do
     let upper := if i % cfg.numCodeGroups == 0 then cfg.vocabSize else cfg.codePredictorConfig.vocabSize
@@ -177,7 +177,7 @@ def testQwen3TTSGreedyCodesRegression : IO Unit := do
   let prompt := TalkerModel.buildInputsFromText cfg talker.model ids
   let out ← TalkerForConditionalGeneration.generateCodesWithLengths cfg talker prompt
     5 5 1.0 1 1.0 1.0 1 1.0 1.2 0
-  LeanTest.assertEqual (← Tensor.toUInt64Array out.codes.toTensor)
+  LeanTest.assertEqual (Tensor.toUInt64Array out.codes.toTensor)
     #[85, 63, 9, 39, 99, 24, 27, 21, 115, 55, 9, 21, 18, 10, 9, 21, 77, 4, 9, 39]
 
 @[test]
@@ -198,7 +198,7 @@ def testQwen3TTSGenerateFromText : IO Unit := do
   let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes.toTensor 2 0 1
   let firstBook2 : Tensor { shape := #[batch, maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook3 #[batch, maxFrames]
   let flat : Tensor { shape := #[batch * maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook2 #[batch * maxFrames]
-  let toks ← Tensor.toUInt64Array flat
+  let toks := Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * maxFrames) "flattened token count should match batch*frames"
 
   for len in out.lengths do
@@ -223,7 +223,7 @@ def testQwen3TTSGenerateFromInstructText : IO Unit := do
   let firstBook3 : Tensor { shape := #[batch, maxFrames, 1], dtype := .Int64, device := .CPU } := Tensor.slice out.codes.toTensor 2 0 1
   let firstBook2 : Tensor { shape := #[batch, maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook3 #[batch, maxFrames]
   let flat : Tensor { shape := #[batch * maxFrames], dtype := .Int64, device := .CPU } := Tensor.reshape firstBook2 #[batch * maxFrames]
-  let toks ← Tensor.toUInt64Array flat
+  let toks := Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * maxFrames) "flattened token count should match batch*frames"
 
   for len in out.lengths do

@@ -49,7 +49,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     (device := device)
   let mel : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] } :=
     Tensor.reshape features.inputFeatures #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])
-  let featureLens := (← (Tensor.sumDim features.featureAttentionMask 1 false).toUInt64Array).map (·.toNat)
+  let featureLens := ((Tensor.sumDim features.featureAttentionMask 1 false).toUInt64Array).map (·.toNat)
   let audioTokens := (AudioEncoderConfig.featExtractOutputLengths featureLens).getD 0 0
   let (words, text) := Qwen3ForceAlignProcessor.encodeTimestampText request.transcript language
   let promptIds ← IO.ofExcept <| ({} : Qwen3ASRProcessor).encodeWithExpandedAudioTokenIds tok text
@@ -58,7 +58,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
   let logits ← model.forward prompt (some mel) (some features.featureAttentionMask)
 
-  let predicted ← (Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)).toTensor.toUInt64Array
+  let predicted := (Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)).toTensor.toUInt64Array
   let marker := cfg.timestampTokenId.toNat
   let classes := (Array.range promptIds.size).filterMap fun i =>
     if promptIds[i]! == marker then some (predicted[i]!.toNat) else none

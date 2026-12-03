@@ -57,13 +57,13 @@ private def addPacked (x y : Sigma fun device => Tensor ⟨#[2], .Float32, devic
   let sum ← match addPacked x.packDevice y.packDevice with
     | .ok result => pure result
     | .error message => LeanTest.fail message
-  LeanTest.assertEqual (← sum.toFloatArray) #[7, 10]
+  LeanTest.assertEqual (sum.toFloatArray) #[7, 10]
   for device in ← Tests.acceleratorDevices do
     match x.atDevice? device with
     | .ok _ => LeanTest.fail "CPU tensor acquired accelerator identity without transfer"
     | .error _ => pure ()
   let moved : Tensor ⟨#[2], .Float32, .CPU⟩ := x.to .CPU
-  LeanTest.assertEqual (← moved.toFloatArray) #[2, 3]
+  LeanTest.assertEqual (moved.toFloatArray) #[2, 3]
   LeanTest.assertTrue (moved.runtimeDevice == moved.device)
 
 end Tests.DeviceIdentity

@@ -754,7 +754,7 @@ def pushEncodeStreamDynamic
     throw <| IO.userError "speech tokenizer stream chunk is empty"
   let ⟨codeGroups, codesChunk⟩ := encodeMonoFrameMajorWithRoPEOffsetDynamic m audioChunk hChunk ropeStartPos
   let flatChunk : Indices #[framesChunk * codeGroups] 2048 device := Indices.reshape codesChunk #[framesChunk * codeGroups]
-  let valsChunk ← Tensor.toUInt64Array flatChunk.toTensor
+  let valsChunk := Tensor.toUInt64Array flatChunk.toTensor
 
   let groupsNat : Nat := codeGroups
   let dropRows : Nat := (encodedFrames st.history.size)

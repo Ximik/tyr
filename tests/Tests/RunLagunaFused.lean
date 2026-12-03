@@ -270,8 +270,8 @@ private def timeCuda (warmup iters : Nat) (f : IO Unit) : IO (Float × Float) :=
 /-- Count elements violating `|got - exp| > atol + rtol * |exp|` (FP32). -/
 private def countViolations {s : Shape} {d e : DType}
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) (rtol atol : Float) : IO Float := do
-  let a ← Tensor.toFloatArray got.toFloat32
-  let b ← Tensor.toFloatArray expected.toFloat32
+  let a := Tensor.toFloatArray got.toFloat32
+  let b := Tensor.toFloatArray expected.toFloat32
   let mut count := 0.0
   for i in [:a.size] do
     if !(a[i]! - b[i]!).abs.isFinite || (a[i]! - b[i]!).abs > atol + rtol * b[i]!.abs then

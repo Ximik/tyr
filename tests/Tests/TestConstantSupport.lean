@@ -42,9 +42,9 @@ def testConstantSupportCoversExactCPUCapabilities : IO Unit := do
       LeanTest.assertEqual zeros.raw.dtype dtype
       LeanTest.assertEqual ones.raw.dtype dtype
       LeanTest.assertEqual eye.raw.dtype dtype
-      LeanTest.assertEqual (← zeros.toFloatArray) #[0.0, 0.0]
-      LeanTest.assertEqual (← ones.toFloatArray) #[1.0, 1.0]
-      LeanTest.assertEqual (← eye.toFloatArray) #[1.0, 0.0, 0.0, 1.0]
+      LeanTest.assertEqual (zeros.toFloatArray) #[0.0, 0.0]
+      LeanTest.assertEqual (ones.toFloatArray) #[1.0, 1.0]
+      LeanTest.assertEqual (eye.toFloatArray) #[1.0, 0.0, 0.0, 1.0]
     else
       Tests.assertThrows (dtype.acquireConstantSupport .CPU)
 
@@ -61,7 +61,7 @@ def testConstantSupportChecksAcquiredAcceleratorPlacement : IO Unit := do
     let _ := support.down
     let tensor := Tensor.onesFor ⟨#[2], .Float32, device⟩
     LeanTest.assertTrue (tensor.raw.device == device)
-    LeanTest.assertEqual (← tensor.toFloatArray) #[1.0, 1.0]
+    LeanTest.assertEqual (tensor.toFloatArray) #[1.0, 1.0]
   if ← cuda_is_available then check (← Device.cuda 0)
   if ← mps_is_available_stable then
     let device ← Device.mps

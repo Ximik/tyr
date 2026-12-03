@@ -129,8 +129,8 @@ private def moveModel {cfg : Config} {source : Device}
 private def maxAbsDiff {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor τ) : IO Float := do
   if a.runtimeShape != b.runtimeShape then
     throw <| IO.userError "Tensor comparison runtime shape mismatch"
-  let av ← Tensor.toFloatArray a.toFloat32
-  let bv ← Tensor.toFloatArray b.toFloat32
+  let av := Tensor.toFloatArray a.toFloat32
+  let bv := Tensor.toFloatArray b.toFloat32
   let mut largest := 0.0
   for i in [:av.size] do
     let diff := (av[i]! - bv[i]!).abs
@@ -175,8 +175,8 @@ private def mixedErrorStats {σ τ : StaticSpec} (got : Tensor σ) (expected : T
     throw <| IO.userError "Tensor comparison runtime shape mismatch"
   if !rtol.isFinite || !atol.isFinite || rtol < 0.0 || atol <= 0.0 then
     throw <| IO.userError "Invalid tensor comparison tolerance"
-  let values ← Tensor.toFloatArray (got.toFloat32)
-  let references ← Tensor.toFloatArray (expected.toFloat32)
+  let values := Tensor.toFloatArray (got.toFloat32)
+  let references := Tensor.toFloatArray (expected.toFloat32)
   if values.size != references.size then
     throw <| IO.userError "Tensor comparison element count mismatch"
   let mut stats : MixedErrorStats := {}
@@ -513,7 +513,7 @@ private def runGenerateCheck (device : Device) : IO Unit := do
   -- 2) Forced EOS: first greedy token of run 1 as EOS → stops after 1 token.
   let ⟨hLen⟩ ← if h : 6 ≤ r1.1 then pure (PLift.up h) else throw (IO.userError s!"generated {r1.1} tokens, expected at least 6")
   let firstCol : Tensor { shape := #[1, 1], dtype := .Int64, device := device } := r1.2.toTensor.slice 1 5 1 (_bounds := by simp; omega)
-  let toks ← Tensor.toUInt64Array (firstCol)
+  let toks := Tensor.toUInt64Array (firstCol)
   let t0 := toks.getD 0 0
   let r2 ← model.generate lagunaTiny ids 6 .greedy #[t0.toUInt32]
   check (r2.1 == 6) s!"(c) [{lbl}] EOS termination (eos={t0}): outSeq={r2.1} == 6"
@@ -601,11 +601,11 @@ private def runPaddedBatchCheck (device : Device) : IO Unit := do
   let ⟨n, generated⟩ ← model.generate cfg batchIds 4 .greedy #[] pad
   let ⟨n0, generated0⟩ ← model.generate cfg (← lagunaIds long 1 12 device) 4 .greedy #[]
   let ⟨n1, generated1⟩ ← model.generate cfg (← lagunaIds short 1 7 device) 4 .greedy #[]
-  let flat {b k : Nat} (ids : Indices #[b, k] cfg.vocab_size device) : IO (Array UInt64) :=
+  let flat {b k : Nat} (ids : Indices #[b, k] cfg.vocab_size device) : Array UInt64 :=
     Tensor.toUInt64Array (ids.toTensor.reshape #[b * k])
-  let rows ← flat generated
-  check (rows.extract 12 n == (← flat generated0).extract 12 n0 &&
-      rows.extract (n + 12) (2 * n) == (← flat generated1).extract 7 n1)
+  let rows := flat generated
+  check (rows.extract 12 n == (flat generated0).extract 12 n0 &&
+      rows.extract (n + 12) (2 * n) == (flat generated1).extract 7 n1)
     s!"(e) [{lbl}] each padded row's greedy continuation matches the row alone"
 
 def main : IO Unit := do

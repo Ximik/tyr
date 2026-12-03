@@ -17,7 +17,7 @@ private def tinyCfg : Config := {
   rms_norm_eps := 1e-6
 }
 
-private def flattenIds {batch seq : Nat} (ids : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU }) : IO (Array UInt64) := do
+private def flattenIds {batch seq : Nat} (ids : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU }) : Array UInt64 :=
   let flat : Tensor { shape := #[batch * seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 ids) #[batch * seq]
   Tensor.toUInt64Array flat
 
@@ -47,8 +47,8 @@ def testQwen3GreedyCachedUncachedParity : IO Unit := do
 
   let cachedFlat : Tensor { shape := #[outSeqCached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outCached.toTensor) #[outSeqCached]
   let uncachedFlat : Tensor { shape := #[outSeqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.toInt64 outUncached.toTensor) #[outSeqUncached]
-  let cachedIds ← Tensor.toUInt64Array cachedFlat
-  let uncachedIds ← Tensor.toUInt64Array uncachedFlat
+  let cachedIds := Tensor.toUInt64Array cachedFlat
+  let uncachedIds := Tensor.toUInt64Array uncachedFlat
 
   LeanTest.assertEqual cachedIds uncachedIds
     "cached and uncached greedy decoding should produce identical tokens"
@@ -133,8 +133,8 @@ def testQwen3GreedyZeroNewTokensIdentity : IO Unit := do
   LeanTest.assertEqual seqUncached 3 "uncached generation with maxNewTokens=0 should preserve prompt length"
   let flatCached : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape outCached.toTensor #[seqCached]
   let flatUncached : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape outUncached.toTensor #[seqUncached]
-  let gotCached ← Tensor.toUInt64Array flatCached
-  let gotUncached ← Tensor.toUInt64Array flatUncached
+  let gotCached := Tensor.toUInt64Array flatCached
+  let gotUncached := Tensor.toUInt64Array flatUncached
   LeanTest.assertEqual gotCached #[4, 5, 6] "cached generation should return identity sequence when no new tokens requested"
   LeanTest.assertEqual gotUncached #[4, 5, 6] "uncached generation should return identity sequence when no new tokens requested"
 
@@ -159,7 +159,7 @@ def testQwen3BatchedEosIsRowAware : IO Unit := do
           let row1 := promptRows.getD j #[3, 2, 1]
           let ids : Tensor { shape := #[2, 3], dtype := .Int64, device := .CPU } := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (row0 ++ row1) #[2, 3]))
           let ⟨seqBase, outBase⟩ ← model.generateGreedy (← IO.ofExcept (Indices.ofTensor? ids _)) 2 #[]
-          let baseVals ← flattenIds outBase.toTensor
+          let baseVals := flattenIds outBase.toTensor
           let row0Step1 := rowToken baseVals seqBase 0 3
           let row0Step2 := rowToken baseVals seqBase 0 4
           let row1Step1 := rowToken baseVals seqBase 1 3
@@ -176,8 +176,8 @@ def testQwen3BatchedEosIsRowAware : IO Unit := do
     LeanTest.assertEqual seqCached seqUncached
       "cached and uncached EOS-aware decode should stop at same sequence length"
 
-    let cachedVals ← flattenIds outCached.toTensor
-    let uncachedVals ← flattenIds outUncached.toTensor
+    let cachedVals := flattenIds outCached.toTensor
+    let uncachedVals := flattenIds outUncached.toTensor
     LeanTest.assertEqual cachedVals uncachedVals
       "cached and uncached EOS-aware decode should match token-by-token"
 
@@ -233,8 +233,8 @@ private def tinyIds (vals : Array Nat) (batch seq : Nat) : IO (Indices #[batch, 
   pure (ids.reshape #[batch, seq] (by simp [h]))
 
 private def assertClose {σ τ : StaticSpec} (actual : Tensor σ) (expected : Tensor τ) (what : String) : IO Unit := do
-  let a ← actual.toFloatArray
-  let b ← expected.toFloatArray
+  let a := actual.toFloatArray
+  let b := expected.toFloatArray
   LeanTest.assertEqual a.size b.size what
   for i in [:a.size] do
     LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"{what}: element {i}: {a[i]!} vs {b[i]!}"
@@ -257,8 +257,8 @@ def testQwen3PaddedBatchMatchesRows : IO Unit := do
   let ⟨n, generated⟩ ← model.generateGreedy batchIds 4 (pad := pad)
   let ⟨n0, generated0⟩ ← model.generateGreedy (← tinyIds long 1 5) 4
   let ⟨n1, generated1⟩ ← model.generateGreedy (← tinyIds short 1 3) 4
-  let rows ← flattenIds generated.toTensor
-  let row0 ← flattenIds generated0.toTensor
-  let row1 ← flattenIds generated1.toTensor
+  let rows := flattenIds generated.toTensor
+  let row0 := flattenIds generated0.toTensor
+  let row1 := flattenIds generated1.toTensor
   LeanTest.assertEqual (rows.extract 5 n) (row0.extract 5 n0) "long row's continuation"
   LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) (row1.extract 3 n1) "short row's continuation"

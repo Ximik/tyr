@@ -28,18 +28,18 @@ def main (args : List String) : IO UInt32 := do
     IO.println "deliberately reshaping four raw elements into three..."
     (← IO.getStdout).flush
     let invalid := RawTensor.reshape! m.raw #[3]
-    IO.println s!"unexpected reshape success: {← RawTensor.toFloatArray invalid}"
+    IO.println s!"unexpected reshape success: {RawTensor.toFloatArray invalid}"
     pure 1
   | ["admission"] =>
     IO.println "deliberately admitting a [2, 2] handle as [3]..."
     (← IO.getStdout).flush
     let wrong := Tests.FfiCrashProbe.wrongShapeBinding m
-    IO.println s!"unexpected admission success: {← wrong.toFloatArray}"
+    IO.println s!"unexpected admission success: {wrong.toFloatArray}"
     pure 1
   | ["admission-ok"] =>
     let same : Tensor { shape := #[2, 2], dtype := .Float32, device := .CPU } :=
       Tensor.ofRaw! m.raw
-    IO.println s!"admitted: {← same.toFloatArray}"
+    IO.println s!"admitted: {same.toFloatArray}"
     pure 0
   | _ =>
     IO.eprintln "usage: ffi_crash_probe (libtorch | admission | admission-ok)"

@@ -65,8 +65,8 @@ private def ids : Indices #[1, 7] cfg.vocab_size .CPU :=
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-4) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
-  let a ← x.toFloatArray
-  let b ← y.toFloatArray
+  let a := x.toFloatArray
+  let b := y.toFloatArray
   for i in [:a.size] do
     LeanTest.assertTrue (a[i]!.isFinite && b[i]!.isFinite && (a[i]! - b[i]!).abs <= tol)
       s!"tensor mismatch at {i}: {a[i]!} vs {b[i]!}, tolerance {tol}"
@@ -101,13 +101,13 @@ private def tinyIds (vals : Array Nat) (batch seq : Nat) : IO (Indices #[batch, 
   pure (ids.reshape #[batch, seq] (by simp [h]))
 
 private def assertNear {σ τ : StaticSpec} (actual : Tensor σ) (expected : Tensor τ) (what : String) : IO Unit := do
-  let a ← actual.toFloatArray
-  let b ← expected.toFloatArray
+  let a := actual.toFloatArray
+  let b := expected.toFloatArray
   LeanTest.assertEqual a.size b.size what
   for i in [:a.size] do
     LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"{what}: element {i}: {a[i]!} vs {b[i]!}"
 
-private def idsOf {batch seq : Nat} (ids : Indices #[batch, seq] cfg.vocab_size .CPU) : IO (Array UInt64) :=
+private def idsOf {batch seq : Nat} (ids : Indices #[batch, seq] cfg.vocab_size .CPU) : Array UInt64 :=
   Tensor.toUInt64Array (ids.toTensor.reshape #[batch * seq])
 
 /-- Each row of a batch padded on the left gives what it gives alone: the
@@ -127,9 +127,9 @@ logits of forced tokens and the greedy continuation. -/
   let ⟨n, generated⟩ ← model.generate cfg batchIds 4 .greedy #[] pad
   let ⟨n0, generated0⟩ ← model.generate cfg (← tinyIds long 1 5) 4 .greedy #[]
   let ⟨n1, generated1⟩ ← model.generate cfg (← tinyIds short 1 3) 4 .greedy #[]
-  let rows ← idsOf generated
-  LeanTest.assertEqual (rows.extract 5 n) ((← idsOf generated0).extract 5 n0) "long row's continuation"
-  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) ((← idsOf generated1).extract 3 n1) "short row's continuation"
+  let rows := idsOf generated
+  LeanTest.assertEqual (rows.extract 5 n) ((idsOf generated0).extract 5 n0) "long row's continuation"
+  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) ((idsOf generated1).extract 3 n1) "short row's continuation"
 
 @[test] def testGemma4GenerationDTypesAndStreaming : IO Unit := do
   for bf16 in #[false, true] do
@@ -140,14 +140,14 @@ logits of forced tokens and the greedy continuation. -/
     let m := textModel cfg dtype
     let prediction := m.forward cfg ids
     LeanTest.assertEqual prediction.actualSpec.dtype (if bf16 then .BFloat16 else .Float32)
-    for v in (← prediction.toFloatArray) do LeanTest.assertTrue v.isFinite
+    for v in (prediction.toFloatArray) do LeanTest.assertTrue v.isFinite
     let plain ← m.generate cfg ids 3 .greedy #[]
     let steps ← IO.mkRef (#[] : Array UInt64)
     let streamed ← m.generateStream cfg ids (fun _ tok => do
       LeanTest.assertEqual tok.toTensor.actualSpec.dtype .Int64
-      steps.modify (· ++ (← tok.toTensor.toUInt64Array))) 3 .greedy #[]
+      steps.modify (· ++ (tok.toTensor.toUInt64Array))) 3 .greedy #[]
     LeanTest.assertEqual plain.1 10
-    LeanTest.assertEqual (← plain.2.toTensor.toUInt64Array) (← streamed.2.toTensor.toUInt64Array)
+    LeanTest.assertEqual (plain.2.toTensor.toUInt64Array) (streamed.2.toTensor.toUInt64Array)
     LeanTest.assertEqual (← steps.get).size 3
 
 @[test] def testGemma4EmptyPromptAndEmptyForward : IO Unit := do
@@ -189,8 +189,8 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
   LeanTest.assertEqual probs.actualSpec.dtype .Float32
   LeanTest.assertEqual weights.actualSpec.dtype .Float32
   LeanTest.assertEqual indices.actualSpec.dtype .Int64
-  for v in (← weights.toFloatArray) do LeanTest.assertTrue v.isFinite
-  let rows ← probs.toFloatArray
+  for v in (weights.toFloatArray) do LeanTest.assertTrue v.isFinite
+  let rows := probs.toFloatArray
   for row in [:2] do
     let total := rows[row * 3]! + rows[row * 3 + 1]! + rows[row * 3 + 2]!
     LeanTest.assertTrue ((total - 1.0).abs < 1e-6)
@@ -203,8 +203,8 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
   let weights := (Tensor.fromFloatArray #[0.7, 0.3, 0.2, 0.8]).reshape #[2, 2]
   let actual := routedTextExpertsForward x gate down weights indices
   let mut expected := Tensor.zeros #[2, 4]
-  let expertIds ← indices.toUInt64Array
-  let scales ← weights.toFloatArray
+  let expertIds := indices.toUInt64Array
+  let scales := weights.toFloatArray
   for ht : token in [:2] do
     let row := x.slice 0 token 1 (_bounds := by have := ht.upper; simp at this ⊢; omega)
     let mut sum := Tensor.zeros #[1, 4]
@@ -260,7 +260,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     input_min := some (-1.0), input_max := some 1.0
     output_min := some (-0.5), output_max := some 0.5 }
   let input := (Tensor.fromFloatArray #[-2.0, 3.0]).reshape #[1, 2]
-  LeanTest.assertEqual (← (clipped.forward2d input).toFloatArray) #[-0.5, 0.5]
+  LeanTest.assertEqual ((clipped.forward2d input).toFloatArray) #[-0.5, 0.5]
   let a := weight #[4, 4, 12] 0.1
   let b := weight #[2, 4, 12] 0.2
   let some ⟨n, features⟩ ← (multimodalModel).getImageFeaturesMany vlCfg #[⟨4, ⟨4, a⟩⟩, ⟨2, ⟨4, b⟩⟩]
@@ -269,8 +269,8 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
   let ⟨total, repeated⟩ := Gemma4ForConditionalGeneration.repeatFeaturesForBatch (batch := 3) vlCfg features
   LeanTest.assertEqual total 18
   LeanTest.assertEqual repeated.runtimeShape #[18, 8]
-  let values ← features.toFloatArray
-  LeanTest.assertEqual (← repeated.toFloatArray) (values ++ values ++ values)
+  let values := features.toFloatArray
+  LeanTest.assertEqual (repeated.toFloatArray) (values ++ values ++ values)
   LeanTest.assertTrue (values.all Float.isFinite)
 
 @[test] def testGemma4MultimodalDTypesAndPlaceholderChecks : IO Unit := do
@@ -283,7 +283,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     let prompt ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 15, 15, 15, 15, 3, 4]).reshape #[1, 7]) _)
     let out ← m.forwardWithImageFeatures vlCfg prompt features
     LeanTest.assertEqual out.runtimeShape #[1, 7, 16]
-    for value in (← out.toFloatArray) do LeanTest.assertTrue value.isFinite
+    for value in (out.toFloatArray) do LeanTest.assertTrue value.isFinite
     let wrong := features.slice 0 0 3
     Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "placeholder token count mismatch")
     let generated ← m.generate vlCfg prompt 2 .greedy #[] (some ⟨4, features⟩)
@@ -299,7 +299,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     LeanTest.assertTrue (rows > 0 && cols > 0 && rows % 2 == 0 && cols % 2 == 0)
     LeanTest.assertEqual grid.runtimeShape #[rows, cols, 12]
     LeanTest.assertEqual grid.actualSpec.dtype .Float32
-    LeanTest.assertTrue ((← grid.toFloatArray).all Float.isFinite)
+    LeanTest.assertTrue ((grid.toFloatArray).all Float.isFinite)
   else
     Tests.assertThrows (Media.loadImagePatchGrid vlCfg path.toString) (some "requires macOS")
 
@@ -309,7 +309,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
   let features := vision.forward vlCfg (weight #[4, 4, 12] 0.1) (by decide)
   LeanTest.assertEqual features.actualSpec.dtype .Float32
   LeanTest.assertEqual vision.patch_embedder.input_proj.weight.actualSpec.dtype .BFloat16
-  LeanTest.assertTrue ((← features.toFloatArray).all Float.isFinite)
+  LeanTest.assertTrue ((features.toFloatArray).all Float.isFinite)
 
 private def writeTensorEntries (directory : System.FilePath)
     (entries : Array (String × Shape × Bool)) (sharded : Bool) : IO Unit := do
@@ -359,11 +359,11 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
       let _ := support.down
       LeanTest.assertEqual selected.val .BFloat16
       LeanTest.assertEqual model.model.norm.weight.1 .Float32
-      LeanTest.assertEqual (← model.model.norm.weight.2.toFloatArray)
+      LeanTest.assertEqual (model.model.norm.weight.2.toFloatArray)
         (Array.replicate c.hidden_size 0.125)
       let prediction := model.forward c ids
       LeanTest.assertEqual prediction.actualSpec.dtype .BFloat16
-      LeanTest.assertTrue ((← prediction.toFloatArray).all Float.isFinite)
+      LeanTest.assertTrue ((prediction.toFloatArray).all Float.isFinite)
     IO.FS.withTempDir fun directory => do
       writeDTypeFixture directory c true sharded
       Tests.assertThrows (do

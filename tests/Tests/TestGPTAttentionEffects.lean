@@ -37,8 +37,8 @@ private def attentionOnlyBlock : Examples.GPT.BlockParams (device := .CPU) 2 := 
   let q := Tensor.zeros #[1, 1, 2, 2]
   let v := (Tensor.fromFloatArray #[2, 4, 6, 8]).reshape #[1, 1, 2, 2]
   let training ← Tensor.attentionIO q q v 1 true true
-  LeanTest.assertEqual (← training.toFloatArray) #[0, 0, 0, 0]
+  LeanTest.assertEqual (training.toFloatArray) #[0, 0, 0, 0]
   let evaluation ← Tensor.attentionIO q q v 1 false true
-  LeanTest.assertEqual (← evaluation.toFloatArray) #[2, 4, 4, 6]
+  LeanTest.assertEqual (evaluation.toFloatArray) #[2, 4, 4, 6]
 
 end Tests.GPTAttentionEffects

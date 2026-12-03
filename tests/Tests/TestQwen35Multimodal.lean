@@ -122,7 +122,7 @@ def testQwen35MultimodalGenerateStreamBatched : IO Unit := do
   let callbacksRef ← IO.mkRef (0 : Nat)
   let onStep : StreamCallback 2 _ := fun _ nextTok => do
     let flat : Tensor { shape := #[2], dtype := .Int64, device := .CPU } := nextTok.toTensor
-    let vals ← Tensor.toUInt64Array flat
+    let vals := Tensor.toUInt64Array flat
     if vals.size == 2 then
       callbacksRef.modify (fun n => n + 1)
 
@@ -160,7 +160,7 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   let callbacksRef ← IO.mkRef (0 : Nat)
   let onStep : StreamCallback 1 _ := fun _ nextTok => do
     let flat : Tensor { shape := #[1], dtype := .Int64, device := .CPU } := nextTok.toTensor
-    let vals ← Tensor.toUInt64Array flat
+    let vals := Tensor.toUInt64Array flat
     if vals.size == 1 then
       callbacksRef.modify (fun n => n + 1)
 
@@ -190,8 +190,8 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
 
   let streamFlat : Tensor { shape := #[seqStream], dtype := .Int64, device := .CPU } := Tensor.reshape (id outStream.toTensor) #[seqStream]
   let plainFlat : Tensor { shape := #[seqPlain], dtype := .Int64, device := .CPU } := Tensor.reshape (id outPlain.toTensor) #[seqPlain]
-  let streamIds ← Tensor.toUInt64Array streamFlat
-  let plainIds ← Tensor.toUInt64Array plainFlat
+  let streamIds := Tensor.toUInt64Array streamFlat
+  let plainIds := Tensor.toUInt64Array plainFlat
   LeanTest.assertEqual streamIds plainIds
     "multimodal streaming and non-streaming generation should produce identical token ids"
 
@@ -208,7 +208,7 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
     LeanTest.assertEqual count 1
     LeanTest.assertEqual patches.runtimeShape #[1, 12]
     LeanTest.assertEqual patches.actualSpec.dtype DType.Float32
-    LeanTest.assertTrue ((← patches.toFloatArray).all Float.isFinite)
+    LeanTest.assertTrue ((patches.toFloatArray).all Float.isFinite)
   else
     Tests.assertThrows (Media.loadImagePatches tinyVLCfg path.toString) (some "requires macOS")
   Tests.assertThrows (Media.loadVideoPatches tinyVLCfg (dir / "missing.mov").toString)

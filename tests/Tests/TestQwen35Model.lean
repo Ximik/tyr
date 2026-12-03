@@ -122,7 +122,7 @@ private def batchedEosDeterministicModel : IO (Qwen35ForCausalLM (device := .CPU
 private def rowTokenIds {seq : Nat}
     (tokens : Tensor { shape := #[2, seq], dtype := .Int64, device := .CPU })
     (row : Fin 2)
-    : IO (Array UInt64) := do
+    : Array UInt64 :=
   let row2d : Tensor { shape := #[1, seq], dtype := .Int64, device := .CPU } :=
     Tensor.slice tokens 0 row 1 (_bounds := by simp; omega)
   let flat : Tensor { shape := #[seq], dtype := .Int64, device := .CPU } := Tensor.reshape (id row2d) #[seq]
@@ -163,8 +163,8 @@ def testQwen35DenseGreedyCachedUncachedParity : IO Unit := do
 
   let cachedFlat : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape (id outCached.toTensor) #[seqCached]
   let uncachedFlat : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape (id outUncached.toTensor) #[seqUncached]
-  let cachedIds ← Tensor.toUInt64Array cachedFlat
-  let uncachedIds ← Tensor.toUInt64Array uncachedFlat
+  let cachedIds := Tensor.toUInt64Array cachedFlat
+  let uncachedIds := Tensor.toUInt64Array uncachedFlat
 
   LeanTest.assertEqual cachedIds uncachedIds
     "cached and uncached greedy should produce the same tokens"
@@ -209,7 +209,7 @@ def testQwen35AttentionUsesPerHeadQGateLayout : IO Unit := do
     Tensor.reshape (floatArrayDynamic #[1.0, 2.0, 3.0, 4.0]) #[1, 1, cfg.hidden_size]
   let (cos, sin) := Tensor.rotaryFreqs 1 (Config.rotaryHalfDim cfg) cfg.rope_theta x.device
   let out : Tensor { shape := #[1, 1, cfg.hidden_size], device := .CPU, dtype := .Float32 } := attn.forward cfg x cos sin true
-  let vals ← Tensor.toFloatArray (id out)
+  let vals := Tensor.toFloatArray (id out)
   LeanTest.assertTrue (approxEq vals[0]! (1.0 / (1.0 + Float.exp (-10.0))) 1e-4)
     "head 0 dim 0 should use the head-local gate rows"
   LeanTest.assertTrue (approxEq vals[1]! (2.0 / (1.0 + Float.exp (-20.0))) 1e-4)
@@ -225,7 +225,7 @@ def testQwen35RMSNormCheckpointWeightIsZeroCentered : IO Unit := do
   let norm := Qwen35RMSNorm.fromCheckpointWeight ⟨.Float32, raw⟩
   let x : Tensor { shape := #[1, 2], device := .CPU, dtype := .Float32 } := Tensor.reshape (floatArrayDynamic #[1.0, 1.0]) #[1, 2]
   let out := norm.forward2d x
-  let vals ← Tensor.toFloatArray (id out)
+  let vals := Tensor.toFloatArray (id out)
   LeanTest.assertTrue (approxEq vals[0]! 1.25 1e-5)
     "checkpoint RMSNorm weight should be preserved directly"
   LeanTest.assertTrue (approxEq vals[1]! 0.5 1e-5)
@@ -239,7 +239,7 @@ def testQwen35DenseGreedyStreamParity : IO Unit := do
   let streamedRef ← IO.mkRef (#[] : Array UInt64)
   let onStep : StreamCallback 1 _ := fun _ nextTok => do
     let flat : Tensor { shape := #[1], dtype := .Int64, device := .CPU } := nextTok.toTensor
-    let vals ← Tensor.toUInt64Array flat
+    let vals := Tensor.toUInt64Array flat
     streamedRef.modify (fun xs => xs ++ vals)
 
   let ⟨seqStream, outStream⟩ ←
@@ -252,8 +252,8 @@ def testQwen35DenseGreedyStreamParity : IO Unit := do
 
   let streamFlat : Tensor { shape := #[seqStream], dtype := .Int64, device := .CPU } := Tensor.reshape (id outStream.toTensor) #[seqStream]
   let plainFlat : Tensor { shape := #[seqPlain], dtype := .Int64, device := .CPU } := Tensor.reshape (id outPlain.toTensor) #[seqPlain]
-  let streamIds ← Tensor.toUInt64Array streamFlat
-  let plainIds ← Tensor.toUInt64Array plainFlat
+  let streamIds := Tensor.toUInt64Array streamFlat
+  let plainIds := Tensor.toUInt64Array plainFlat
   LeanTest.assertEqual streamIds plainIds
     "streaming and non-streaming cached generation should produce identical token ids"
 
@@ -275,10 +275,10 @@ def testQwen35BatchedEosStopsPerRow : IO Unit := do
   LeanTest.assertEqual seqUncached 3
     "uncached generation should append maxNewTokens when at least one row is unfinished"
 
-  let row0Cached ← rowTokenIds outCached.toTensor 0
-  let row1Cached ← rowTokenIds outCached.toTensor 1
-  let row0Uncached ← rowTokenIds outUncached.toTensor 0
-  let row1Uncached ← rowTokenIds outUncached.toTensor 1
+  let row0Cached := rowTokenIds outCached.toTensor 0
+  let row1Cached := rowTokenIds outCached.toTensor 1
+  let row0Uncached := rowTokenIds outUncached.toTensor 0
+  let row1Uncached := rowTokenIds outUncached.toTensor 1
 
   LeanTest.assertEqual row0Cached #[0, 2, 2]
     "cached path should keep finished rows at EOS while other rows continue"
@@ -322,7 +322,7 @@ def testQwen35BFloat16ExpertsFloat32Routing : IO Unit := do
   let indices ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
   let actual := experts.forward2d cfg hidden weights indices
   LeanTest.assertEqual actual.actualSpec.dtype .BFloat16
-  for value in (← actual.toFloatArray) do
+  for value in (actual.toFloatArray) do
     LeanTest.assertTrue (approxEq value 0.73046875 0.005)
       s!"Float32 routing weights must scale BF16 expert outputs: got {value}"
 
@@ -336,8 +336,8 @@ def testQwen35BFloat16IntegerPaddingMask : IO Unit := do
   let (expected, _) := net.forward tinyDenseCfg masked
   let (actual, _) := net.forward tinyDenseCfg hidden (some mask)
   LeanTest.assertEqual actual.actualSpec.dtype .BFloat16
-  let expectedValues ← expected.toFloatArray
-  let actualValues ← actual.toFloatArray
+  let expectedValues := expected.toFloatArray
+  let actualValues := actual.toFloatArray
   LeanTest.assertEqual actualValues.size expectedValues.size
   for i in [:actualValues.size] do
     LeanTest.assertTrue (approxEq actualValues[i]! expectedValues[i]! 1e-6)
@@ -407,8 +407,8 @@ blocks, the full layer its keys and values. -/
     let logits := Tensor.linear3d hidden model.lmHead
     let want : Tensor { shape := #[1, n, tinyDenseCfg.vocab_size], dtype := .Float32, device := .CPU } :=
       expected.slice 1 len n (_bounds := by simp; omega)
-    let a ← logits.toFloatArray
-    let b ← want.toFloatArray
+    let a := logits.toFloatArray
+    let b := want.toFloatArray
     for i in [:a.size] do
       LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"logit {i} after {len} positions: {a[i]!} vs {b[i]!}"
     pure next
@@ -424,13 +424,13 @@ private def tinyIds (vals : Array Nat) (batch seq : Nat) : IO (Indices #[batch, 
   pure (ids.reshape #[batch, seq] (by simp [h]))
 
 private def assertNear {σ τ : StaticSpec} (actual : Tensor σ) (expected : Tensor τ) (what : String) : IO Unit := do
-  let a ← actual.toFloatArray
-  let b ← expected.toFloatArray
+  let a := actual.toFloatArray
+  let b := expected.toFloatArray
   LeanTest.assertEqual a.size b.size what
   for i in [:a.size] do
     LeanTest.assertTrue ((a[i]! - b[i]!).abs <= 1e-4) s!"{what}: element {i}: {a[i]!} vs {b[i]!}"
 
-private def idsOf {batch seq : Nat} (ids : Indices #[batch, seq] tinyDenseCfg.vocab_size .CPU) : IO (Array UInt64) :=
+private def idsOf {batch seq : Nat} (ids : Indices #[batch, seq] tinyDenseCfg.vocab_size .CPU) : Array UInt64 :=
   Tensor.toUInt64Array (ids.toTensor.reshape #[batch * seq])
 
 /-- Each row of a batch padded on the left gives what it gives alone: the
@@ -450,9 +450,9 @@ logits of forced tokens and the greedy continuation. -/
   let ⟨n, generated⟩ ← model.generate tinyDenseCfg batchIds 4 .greedy #[] pad
   let ⟨n0, generated0⟩ ← model.generate tinyDenseCfg (← tinyIds long 1 5) 4 .greedy #[]
   let ⟨n1, generated1⟩ ← model.generate tinyDenseCfg (← tinyIds short 1 3) 4 .greedy #[]
-  let rows ← idsOf generated
-  LeanTest.assertEqual (rows.extract 5 n) ((← idsOf generated0).extract 5 n0) "long row's continuation"
-  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) ((← idsOf generated1).extract 3 n1) "short row's continuation"
+  let rows := idsOf generated
+  LeanTest.assertEqual (rows.extract 5 n) ((idsOf generated0).extract 5 n0) "long row's continuation"
+  LeanTest.assertEqual (rows.extract (n + 5) (2 * n)) ((idsOf generated1).extract 3 n1) "short row's continuation"
 
 @[test] def testQwen35BFloat16HybridCache : IO Unit := do
   let model ← Qwen35ForCausalLM.init tinyDenseCfg false (dtype := .BFloat16)
@@ -462,14 +462,14 @@ logits of forced tokens and the greedy continuation. -/
   let caches ← Qwen35Model.allocCacheIO (dtype := .BFloat16) tinyDenseCfg 1 8 .CPU (by decide)
   let (hidden, caches) := Qwen35Model.forwardCached tinyDenseCfg model.model embeds cos sin caches (by decide)
   LeanTest.assertEqual hidden.actualSpec.dtype DType.BFloat16
-  LeanTest.assertTrue ((← hidden.toFloatArray).all Float.isFinite)
+  LeanTest.assertTrue ((hidden.toFloatArray).all Float.isFinite)
   caches.foldlM (init := ()) fun _ i state => do
     match tinyDenseCfg.isFullAttentionLayer i, state with
     | false, .ofFalse linear => LeanTest.assertEqual linear.recurrent.actualSpec.dtype DType.Float32
     | true, .ofTrue _ => pure ()
   let ⟨_, cached⟩ ← model.generate tinyDenseCfg ids 3 .greedy #[]
   let ⟨_, uncached⟩ ← model.generateUncached tinyDenseCfg ids 3 .greedy #[]
-  LeanTest.assertEqual (← cached.toTensor.toUInt64Array) (← uncached.toTensor.toUInt64Array)
+  LeanTest.assertEqual (cached.toTensor.toUInt64Array) (uncached.toTensor.toUInt64Array)
 
 private def qwen35CheckpointEntries (cfg : Config) (optionalWeights : Bool) : Array (String × Shape) := Id.run do
   let mut entries := #[ ("model.embed_tokens.weight", #[cfg.vocab_size, cfg.hidden_size]),
@@ -573,7 +573,7 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
             let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2, 3]).reshape #[1, 3]) _)
             let logits := model.forward cfg ids
             LeanTest.assertEqual logits.actualSpec.dtype dtype
-            LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
+            LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
             let ⟨length, tokens⟩ ← model.generate cfg ids 2 .greedy #[]
             LeanTest.assertEqual length 5
             LeanTest.assertEqual tokens.toTensor.actualSpec.dtype DType.Int64
@@ -589,12 +589,12 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
       let _ := support.down
       LeanTest.assertEqual dtype.val DType.BFloat16
       LeanTest.assertEqual model.model.norm.weight.1 DType.Float32
-      LeanTest.assertEqual (← model.model.norm.weight.2.toFloatArray)
+      LeanTest.assertEqual (model.model.norm.weight.2.toFloatArray)
         (Array.replicate tinyDenseCfg.hidden_size 0.125)
       let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2]).reshape #[1, 2]) _)
       let logits := model.forward tinyDenseCfg ids
       LeanTest.assertEqual logits.actualSpec.dtype DType.BFloat16
-      LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
+      LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
 @[test] def testQwen35LoaderRejectsMixedProjectionDType : IO Unit := do
   for sharded in #[false, true] do

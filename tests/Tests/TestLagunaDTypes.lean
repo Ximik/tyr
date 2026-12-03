@@ -56,12 +56,12 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         let ⟨selected, model⟩ ← LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg
         LeanTest.assertEqual selected.val .BFloat16
         LeanTest.assertEqual model.model.norm.1 .Float32
-        LeanTest.assertEqual (← model.model.norm.2.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
+        LeanTest.assertEqual (model.model.norm.2.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
         LeanTest.assertEqual model.tieWordEmbeddings (mode == 3)
         let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
         let logits ← model.forward cfg ids
         LeanTest.assertEqual logits.actualSpec.dtype .BFloat16
-        LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
+        LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
 @[test] def testLagunaLoaderRejectsNonFloatingCompute : IO Unit := do
   for sharded in #[false, true] do

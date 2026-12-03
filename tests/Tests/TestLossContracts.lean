@@ -14,7 +14,7 @@ private def checkCrossEntropy (dtype : DType) [DType.RealFloating dtype] : IO Un
   LeanTest.assertEqual mean.raw.dtype dtype
   LeanTest.assertEqual losses.raw.dtype dtype
   LeanTest.assertTrue (Float.abs (mean.item - Float.log 2) < 1e-6)
-  let values ← losses.toFloatArray
+  let values := losses.toFloatArray
   LeanTest.assertEqual values.size 2
   for value in values do
     LeanTest.assertTrue (Float.abs (value - Float.log 2) < 1e-6)

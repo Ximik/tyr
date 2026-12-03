@@ -46,7 +46,7 @@ def testOfTensorAdmitsOnlyTheExactShapeAndDType : IO Unit := do
   let raw := (Tensor.full #[2, 3] 7).raw
   match Tensor.ofTensor (shape := #[2, 3]) .Float32 raw with
   | .error message => LeanTest.fail message
-  | .ok tensor => LeanTest.assertEqual (← tensor.toFloatArray) #[7, 7, 7, 7, 7, 7]
+  | .ok tensor => LeanTest.assertEqual (tensor.toFloatArray) #[7, 7, 7, 7, 7, 7]
   LeanTest.assertTrue ((Tensor.ofTensor (shape := #[6]) .Float32 raw).toOption.isNone)
     "Checked raw conversion must not reshape equal-size storage"
   LeanTest.assertTrue ((Tensor.ofTensor (shape := #[2, 3]) .Int64 raw).toOption.isNone)
@@ -62,7 +62,7 @@ def testCopyIntoAfterExplicitConversion : IO Unit := do
   let destination := Tensor.fullInt #[2] 9
   let source := Tensor.fromFloatArray #[1.75, 2.25]
   let destination ← Tensor.copyInto destination source.toInt64
-  LeanTest.assertEqual (← destination.toFloatArray) #[1, 2]
+  LeanTest.assertEqual (destination.toFloatArray) #[1, 2]
     "Explicit native conversion remains available"
 
 example (_input : Tensor ⟨#[2, 2], .Int32, .CPU⟩) : True := by
@@ -81,7 +81,7 @@ def testSumDimAccumulatesSmallIntsAsInt64 : IO Unit := do
 def testExplicitConversionsCheckNativeResults : IO Unit := do
   let original := (Tensor.fromFloatArray #[1.25, 2.75, 3.5, 4.5]).reshape #[2, 2]
   let converted := original.castDType .Int64
-  LeanTest.assertEqual (← converted.toFloatArray) #[1, 2, 3, 4]
+  LeanTest.assertEqual (converted.toFloatArray) #[1, 2, 3, 4]
   LeanTest.assertEqual converted.runtimeShape #[2, 2]
   LeanTest.assertEqual converted.raw.dtype .Int64
   LeanTest.assertEqual (original.reshape #[4]).runtimeShape #[4]
@@ -90,7 +90,7 @@ def testExplicitConversionsCheckNativeResults : IO Unit := do
   LeanTest.assertEqual converted.raw.dtype .BFloat16
   LeanTest.assertTrue (converted.staticSpec.device == .CPU)
     "Explicit tree conversion retains placement policy"
-  LeanTest.assertEqual (← converted.toFloatArray) #[1, 1]
+  LeanTest.assertEqual (converted.toFloatArray) #[1, 1]
   LeanTest.assertEqual pinned.raw.dtype .Float32
     "A tree cast preserves the original tensor's concrete dtype"
 
@@ -111,7 +111,7 @@ def testExistentialTensorPreservesFullSpec : IO Unit := do
   let packed : Sigma Tensor := (Tensor.onesFor spec).toSome
   LeanTest.assertTrue (packed.fst == spec)
     "Existential tensors must retain shape, dtype, and concrete device"
-  LeanTest.assertEqual (← packed.snd.toFloatArray) #[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  LeanTest.assertEqual (packed.snd.toFloatArray) #[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
   let ⟨dtype, tensor⟩ := (Tensor.onesFor spec).packDType
   LeanTest.assertEqual dtype .Float64
   LeanTest.assertEqual tensor.runtimeShape #[2, 3]
@@ -137,11 +137,11 @@ def testTypedConv1dValuesAndMetadata : IO Unit := do
   let input := (Tensor.fromFloatArray #[1, 2, 3, 4, 5]).reshape #[1, 1, 5]
   let weight := Tensor.ones #[1, 1, 3]
   let plain : Tensor { shape := #[1, 1, 3], dtype := .Float32, device := .CPU } := input.conv1d weight
-  LeanTest.assertEqual (← plain.toFloatArray) #[6.0, 9.0, 12.0]
+  LeanTest.assertEqual (plain.toFloatArray) #[6.0, 9.0, 12.0]
   LeanTest.assertEqual plain.runtimeShape #[1, 1, 3]
   let strided : Tensor { shape := #[1, 1, 3], dtype := .Float32, device := .CPU } := input.conv1d weight 2 1
-  LeanTest.assertEqual (← strided.toFloatArray) #[3.0, 9.0, 9.0]
+  LeanTest.assertEqual (strided.toFloatArray) #[3.0, 9.0, 9.0]
   let dilated : Tensor { shape := #[1, 1, 1], dtype := .Float32, device := .CPU } := input.conv1d weight 1 0 2
-  LeanTest.assertEqual (← dilated.toFloatArray) #[9.0]
+  LeanTest.assertEqual (dilated.toFloatArray) #[9.0]
 
 end Tests.TypedConvolution

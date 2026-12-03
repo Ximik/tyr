@@ -99,7 +99,7 @@ def generatedIdsFromBatch
     {batch outSeq vocab : Nat}
     (ids : Indices #[batch, outSeq] vocab device)
     : IO (Array (Array UInt64)) := do
-  let flat := (← ids.toFinArray).map (·.val.toUInt64)
+  let flat := (ids.toFinArray).map (·.val.toUInt64)
   let mut out : Array (Array UInt64) := #[]
   for i in [:batch] do
     let vals := flat.extract (i * outSeq) ((i + 1) * outSeq)
@@ -156,7 +156,7 @@ def makeStreamCallback
     {batch vocab : Nat}
     (chunkStart : Nat)
     : StreamCallback (device := device) batch vocab := fun _step nextTok => do
-  let vals := (← nextTok.toFinArray).map (·.val.toUInt64)
+  let vals := (nextTok.toFinArray).map (·.val.toUInt64)
   if batch == 1 then
     match vals[0]? with
     | some v => IO.print (decodeOne v.toUInt32)

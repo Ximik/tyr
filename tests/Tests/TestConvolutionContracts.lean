@@ -70,7 +70,7 @@ def testConvolutionSpatialPairsAreHeightThenWidth : IO Unit := do
   LeanTest.assertEqual padded.runtimeShape #[1, 1, 6, 4]
   let dilated := Tensor.conv2dBias input weight bias (dilation := (2, 1))
   LeanTest.assertEqual dilated.runtimeShape #[1, 1, 3, 4]
-  LeanTest.assertEqual (← dilated.toFloatArray) (Array.replicate 12 4)
+  LeanTest.assertEqual (dilated.toFloatArray) (Array.replicate 12 4)
 
 @[test]
 def testConvolutionRetainsWideDTypes : IO Unit := do
@@ -78,11 +78,11 @@ def testConvolutionRetainsWideDTypes : IO Unit := do
   let square := (Tensor.ones #[1, 1, 2, 2]).castDType .Float64
   let wide := Tensor.conv2dBias image square ((Tensor.zeros #[1]).castDType .Float64)
   LeanTest.assertEqual wide.raw.dtype .Float64
-  LeanTest.assertEqual (← wide.toFloatArray) #[4, 4, 4, 4]
+  LeanTest.assertEqual (wide.toFloatArray) #[4, 4, 4, 4]
   let line := ((Tensor.fromFloatArray #[1, 2, 3]).reshape #[1, 1, 3]).castDType .Complex64
   let kernel := (Tensor.ones #[1, 1, 2]).castDType .Complex64
   let complex := Tensor.conv1d line kernel
   LeanTest.assertEqual complex.raw.dtype .Complex64
-  LeanTest.assertEqual (← complex.toFloat32.toFloatArray) #[3, 5]
+  LeanTest.assertEqual (complex.toFloat32.toFloatArray) #[3, 5]
 
 end Tests.TestConvolutionContracts

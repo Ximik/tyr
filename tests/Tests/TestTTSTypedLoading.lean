@@ -131,10 +131,10 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
           let prompt := model.buildTalkerInputsFromText ids
           let logits := TalkerForConditionalGeneration.forward cfg.talkerConfig model.talker prompt
           LeanTest.assertEqual logits.actualSpec.dtype dtype
-          LeanTest.assertTrue ((← logits.toFloatArray).all Float.isFinite)
+          LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
           if !projection then
             let identity := (Tensor.eye 8).toFloatArray
-            LeanTest.assertEqual (← model.talker.codePredictor.inputProjection.toFloatArray) (← identity)
+            LeanTest.assertEqual model.talker.codePredictor.inputProjection.toFloatArray identity
           let generated ← model.generateCodesWithLengths prompt 2 2 1.0 1 1.0
           LeanTest.assertEqual generated.codes.toTensor.actualSpec.dtype DType.Int64
           LeanTest.assertEqual generated.codes.toTensor.runtimeShape (#[1, 2, 2] : Shape)
@@ -195,7 +195,7 @@ example (cfg : Qwen3TTSConfig) (dtypes : DTypeLayout)
       let mel := Tensor.ones #[1, 3, 4]
       let embedding ← model.extractSpeakerEmbedding mel
       LeanTest.assertEqual embedding.dtype speakerDType
-      LeanTest.assertTrue ((← embedding.toFloatArray).all Float.isFinite)
+      LeanTest.assertTrue ((embedding.toFloatArray).all Float.isFinite)
 
 @[test] def testTTSLoadingRejectsInconsistentSpeakerDType : IO Unit := do
   IO.FS.withTempDir fun dir => do

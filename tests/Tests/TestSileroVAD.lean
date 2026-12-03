@@ -122,14 +122,14 @@ def testSileroVADExactLoadingRetainsFloat32InferencePolicy : IO Unit := do
       writeSileroCheckpoint path bf16
       let stored ← (← SafeTensors.Source.open path.toString).load "conv1.bias" #[128]
       LeanTest.assertEqual stored.1 (if bf16 then .BFloat16 else .Float32)
-      LeanTest.assertEqual (← stored.2.toFloatArray) (Array.replicate 128 0.25)
+      LeanTest.assertEqual (stored.2.toFloatArray) (Array.replicate 128 0.25)
       let model ← SileroVAD.load path.toString
       let valid := TensorStruct.fold (fun {σ} (tensor : Tensor σ) valid =>
         valid && tensor.raw.dtype == .Float32 && tensor.runtimeDevice == .CPU &&
           tensor.runtimeShape == σ.shape && !tensor.requiresGrad) true model
       LeanTest.assertTrue valid "All loaded model fields must be exact Float32 CPU inference tensors"
-      LeanTest.assertEqual (← model.conv1Bias.toFloatArray) (Array.replicate 128 0.25)
-      LeanTest.assertEqual (← model.finalConvBias.toFloatArray) #[0.5]
+      LeanTest.assertEqual (model.conv1Bias.toFloatArray) (Array.replicate 128 0.25)
+      LeanTest.assertEqual (model.finalConvBias.toFloatArray) #[0.5]
       LeanTest.assertEqual stored.2.raw.dtype (if bf16 then .BFloat16 else .Float32)
       let (probability, _) ← (SileroVADRuntime.init model).step (Array.replicate 512 0.0)
       let expected := 1.0 / (1.0 + Float.exp (-0.5))

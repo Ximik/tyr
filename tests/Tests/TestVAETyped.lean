@@ -21,8 +21,8 @@ private abbrev mixedStatistics : AutoEncoderDTypes := {
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-5) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
-  let xs ← x.toFloatArray
-  let ys ← y.toFloatArray
+  let xs := x.toFloatArray
+  let ys := y.toFloatArray
   for i in [:xs.size] do
     LeanTest.assertTrue (xs[i]!.isFinite && (xs[i]! - ys[i]!).abs <= tol)
       s!"VAE mismatch at {i}: {xs[i]!} vs {ys[i]!}"
@@ -70,14 +70,14 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let z := block.forward y (by decide) (by decide)
     LeanTest.assertEqual z.runtimeShape #[2, 64, 2, 3]
     LeanTest.assertEqual z.actualSpec.dtype y.actualSpec.dtype
-    for v in (← z.toFloatArray) do LeanTest.assertTrue v.isFinite
+    for v in (z.toFloatArray) do LeanTest.assertTrue v.isFinite
 
 @[test] def testVAEFullDecoderIndexedSpatialShape : IO Unit := do
   let dec ← Decoder.init
   let x ← Tensor.randn #[1, 32, 2, 3]
   let output := dec.forward x (by decide) (by decide)
   LeanTest.assertEqual output.runtimeShape #[1, 3, 16, 24]
-  for v in (← output.toFloatArray) do LeanTest.assertTrue v.isFinite
+  for v in (output.toFloatArray) do LeanTest.assertTrue v.isFinite
   let ae : AutoEncoder (device := .CPU) mixedStatistics := {
     decoder := dec
     bn_running_mean := (Tensor.ones #[128]).toBFloat16
@@ -92,7 +92,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 @[test] def testVAELatentUnpack : IO Unit := do
   let xs := Array.ofFn (n := 128 * 16 * 16) fun i => i.val.toFloat
   let input := (Tensor.fromFloatArray xs).reshape #[1, 128, 16, 16] (by simp [xs])
-  let result ← (AutoEncoder.unpackLatents input).toFloatArray
+  let result := (AutoEncoder.unpackLatents input).toFloatArray
   for c in [:32] do
     for h in [:32] do
       for w in [:32] do

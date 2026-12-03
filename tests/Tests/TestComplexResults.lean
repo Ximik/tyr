@@ -41,7 +41,7 @@ private def checkRowNorms (complex real : DType) [DType.FloatingOrComplex comple
   let input := diagonal complex
   let norms := Tensor.rowNorms input
   LeanTest.assertEqual norms.raw.dtype real
-  LeanTest.assertEqual (← norms.toFloatArray) #[3, 4]
+  LeanTest.assertEqual (norms.toFloatArray) #[3, 4]
   LeanTest.assertTrue (norms.raw.device == input.raw.device)
   LeanTest.assertEqual (Tensor.frobeniusNorm input) 5
   LeanTest.assertEqual (Tensor.maxRowNorm input) 4
@@ -54,7 +54,7 @@ private def checkSingularValues (complex real : DType) [DType.FloatingOrComplex 
   let input := diagonal complex
   let values := Tensor.svdvals input
   LeanTest.assertEqual values.raw.dtype real
-  LeanTest.assertEqual (← values.toFloatArray) #[4, 3]
+  LeanTest.assertEqual (values.toFloatArray) #[4, 3]
   LeanTest.assertTrue (values.raw.device == input.raw.device)
 
 @[test] def testComplexSingularValuesAreReal : IO Unit := do
@@ -67,12 +67,12 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
     LeanTest.assertEqual values.raw.dtype real
     LeanTest.assertEqual u.raw.dtype complex
     LeanTest.assertEqual vh.raw.dtype complex
-    LeanTest.assertEqual (← values.toFloatArray) #[4, 3]
+    LeanTest.assertEqual (values.toFloatArray) #[4, 3]
     -- Singular values are converted explicitly only when reconstructing a
     -- complex matrix with the same-dtype matrix-multiplication primitive.
     let diagonalValues := (Tensor.diagflat values).castDType complex
     let reconstructed := Tensor.mm (Tensor.mm u diagonalValues) vh
-    LeanTest.assertEqual (← reconstructed.toFloatArray) #[3, 0, 0, 4]
+    LeanTest.assertEqual (reconstructed.toFloatArray) #[3, 0, 0, 4]
 
 @[test] def testComplexSVDKeepsComplexVectorsAndRealValues : IO Unit := do
   checkSVD .Complex64 .Float32
@@ -129,9 +129,9 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
     for tensor in #[norms, values, singular] do
       LeanTest.assertEqual tensor.raw.dtype .Float64
       LeanTest.assertTrue (tensor.raw.device == input.raw.device)
-    LeanTest.assertEqual (← norms.toFloatArray) #[3, 4]
-    LeanTest.assertEqual (← values.toFloatArray) #[4, 3]
-    LeanTest.assertEqual (← singular.toFloatArray) #[4, 3]
+    LeanTest.assertEqual (norms.toFloatArray) #[3, 4]
+    LeanTest.assertEqual (values.toFloatArray) #[4, 3]
+    LeanTest.assertEqual (singular.toFloatArray) #[4, 3]
     LeanTest.assertEqual u.raw.dtype .Complex128
     LeanTest.assertEqual vh.raw.dtype .Complex128
   | .error _ => LeanTest.fail "Valid exact complex factorization was rejected"

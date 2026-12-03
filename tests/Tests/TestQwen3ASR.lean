@@ -656,7 +656,7 @@ def testQwen3ASRForwardFromMel : IO Unit := do
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs.toTensor #[batch * outSeq]
-  let toks ← Tensor.toUInt64Array flat
+  let toks := Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
 
 @[test]
@@ -730,7 +730,7 @@ def testQwen3ASRForwardFromOutputWav : IO Unit := do
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * outSeq], dtype := .Int64, device := .CPU } := idxs.toTensor.reshape #[batch * outSeq]
-  let toks ← Tensor.toUInt64Array flat
+  let toks := Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size (batch * outSeq) "flattened argmax token count should match output length"
 
 @[test]
@@ -797,7 +797,7 @@ def testQwen3ASRFrontendWavWhisperFeatures : IO Unit := do
   LeanTest.assertTrue (Float.isFinite s) "Whisper frontend mel sum should be finite"
 
   let flatMask : Tensor { shape := #[64], dtype := .Int64, device := .CPU } := Tensor.reshape fmask #[64]
-  let maskVals ← Tensor.toUInt64Array (Tensor.toInt64 flatMask)
+  let maskVals := Tensor.toUInt64Array (Tensor.toInt64 flatMask)
   LeanTest.assertEqual maskVals.size 64 "feature mask length should equal configured frames"
   LeanTest.assertTrue (maskVals.all (fun v => v == 1))
     "feature mask should be fully valid for full-length deterministic fixture"
@@ -815,7 +815,7 @@ def testQwen3ASRForwardForcedAlignerHead : IO Unit := do
 
   let idxs := Tensor.argmax logits 2 (_nonempty := by simpa using ThinkerConfig.lmHeadOutDim_pos _)
   let flat : Tensor { shape := #[batch * seq], dtype := .Int64, device := .CPU } := Tensor.reshape idxs.toTensor #[batch * seq]
-  let ids ← Tensor.toUInt64Array flat
+  let ids := Tensor.toUInt64Array flat
   LeanTest.assertTrue (ids.all (fun i => i.toNat < cfg.thinkerConfig.classifyNum))
     "argmax ids should be within forced-aligner classify_num range"
 
@@ -838,7 +838,7 @@ def testQwen3ASRForwardWithAuxRopeDeltas : IO Unit := do
     LeanTest.fail "forwardWithAux should populate ropeDeltas when attention mask is provided"
   | some d =>
     let flat : Tensor { shape := #[batch], dtype := .Int64, device := .CPU } := Tensor.reshape d #[batch]
-    let arr ← Tensor.toUInt64Array (Tensor.toInt64 flat)
+    let arr := Tensor.toUInt64Array (Tensor.toInt64 flat)
     LeanTest.assertEqual arr.size batch "ropeDeltas batch size should match"
 
 @[test]
@@ -870,7 +870,7 @@ def testQwen3ASRGreedyGenerateFromWav : IO Unit := do
   LeanTest.assertEqual outSeq (promptSeq + 3) "greedy generation should append max_new_tokens when eos set is empty"
 
   let flat : Tensor { shape := #[outSeq], dtype := .Int64, device := .CPU } := Tensor.reshape outIds.toTensor #[outSeq]
-  let toks ← Tensor.toUInt64Array flat
+  let toks := Tensor.toUInt64Array flat
   LeanTest.assertEqual toks.size outSeq "generated token tensor should match reported output sequence length"
 
 @[test]
@@ -915,8 +915,8 @@ def testQwen3ASRGreedyCachedMatchesUncached : IO Unit := do
   LeanTest.assertEqual seqCached seqUncached "cached and uncached generation should produce same output length"
   let flatCached : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape idsCached.toTensor #[seqCached]
   let flatUncached : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape idsUncached.toTensor #[seqUncached]
-  let toksCached ← Tensor.toUInt64Array flatCached
-  let toksUncached ← Tensor.toUInt64Array flatUncached
+  let toksCached := Tensor.toUInt64Array flatCached
+  let toksUncached := Tensor.toUInt64Array flatUncached
   LeanTest.assertEqual toksCached toksUncached "cached and uncached generation should produce identical token ids"
 
 @[test]
@@ -942,8 +942,8 @@ def testQwen3ASRGreedyCachedMatchesUncachedWithTrainedHead : IO Unit := do
   let outCached ← model.generateGreedy inputIds (some mel) (some fmask) 6 #[]
   let outUncached ← model.generateGreedyUncached inputIds (some mel) (some fmask) 6 #[]
   LeanTest.assertEqual outCached.1 outUncached.1 "cached and uncached generation should produce same output length"
-  let toksCached ← Tensor.toUInt64Array (Tensor.reshape outCached.2.toTensor #[outCached.1])
-  let toksUncached ← Tensor.toUInt64Array (Tensor.reshape outUncached.2.toTensor #[outUncached.1])
+  let toksCached := Tensor.toUInt64Array (Tensor.reshape outCached.2.toTensor #[outCached.1])
+  let toksUncached := Tensor.toUInt64Array (Tensor.reshape outUncached.2.toTensor #[outUncached.1])
   LeanTest.assertEqual toksCached toksUncached "cached and uncached generation should produce identical token ids"
   LeanTest.assertTrue ((toksCached.extract promptSeq toksCached.size).any (· != 0))
     "a trained head generates tokens that depend on the logits"
@@ -980,8 +980,8 @@ def testQwen3ASRGreedyCachedMatchesUncachedWhenAudioTokenIsGenerated : IO Unit :
     "cached and uncached generation should stay aligned even when the generated token equals the audio placeholder id"
   let flatCached : Tensor { shape := #[seqCached], dtype := .Int64, device := .CPU } := Tensor.reshape idsCached.toTensor #[seqCached]
   let flatUncached : Tensor { shape := #[seqUncached], dtype := .Int64, device := .CPU } := Tensor.reshape idsUncached.toTensor #[seqUncached]
-  let toksCached ← Tensor.toUInt64Array flatCached
-  let toksUncached ← Tensor.toUInt64Array flatUncached
+  let toksCached := Tensor.toUInt64Array flatCached
+  let toksUncached := Tensor.toUInt64Array flatUncached
   LeanTest.assertEqual toksCached toksUncached
     "cached and uncached generation should produce identical token ids even when the audio placeholder id is generated"
   LeanTest.assertTrue (toksCached.drop promptSeq |>.all (· == 0))
@@ -1012,8 +1012,8 @@ def testQwen3ASRMaskedPositionsMatchTrimmedLeftPad : IO Unit := do
     (attentionMask := (none : Option (Tensor { shape := #[batch, 4], dtype := .Int64, device := .CPU })))
 
   let logitsMaskedValid : Tensor { dtype := .Float32, shape := #[batch, 4, ThinkerLmVocabSize cfg.thinkerConfig], device := .CPU } := Tensor.slice logitsMasked 1 2 4
-  let a ← Tensor.toFloatArray (logitsMaskedValid)
-  let b ← Tensor.toFloatArray (logitsTrim)
+  let a := Tensor.toFloatArray (logitsMaskedValid)
+  let b := Tensor.toFloatArray (logitsTrim)
   let mut maxErr : Float := 0.0
   for i in [:a.size] do
     let err := Float.abs (a.getD i 0.0 - b.getD i 0.0)
@@ -1113,14 +1113,14 @@ def testQwen3ASRBFloat16VariableLengthGeneration : IO Unit := do
   let explicit ← model.generateGreedy (← IO.ofExcept (Indices.ofTensor? ids _)) (some (Tensor.toBFloat16 mel)) (some mask) 3 #[]
   LeanTest.assertEqual generated.1 9 "Greedy decoding appends all requested tokens"
   LeanTest.assertEqual generated.2.toTensor.runtimeShape #[2, 9] "Both variable-length rows complete decoding"
-  LeanTest.assertEqual (← Tensor.toUInt64Array generated.2.toTensor)
-    (← Tensor.toUInt64Array explicit.2.toTensor)
+  LeanTest.assertEqual (Tensor.toUInt64Array generated.2.toTensor)
+    (Tensor.toUInt64Array explicit.2.toTensor)
     "Float32 frontend features produce the same tokens as an explicit BF16 cast"
   let ⟨hLen⟩ ← if h : 6 ≤ generated.1 then pure (PLift.up h) else throw (IO.userError "generated sequence is shorter than the prompt")
   let prefixIds : Tensor { shape := #[2, 6], dtype := .Int64, device := .CPU } :=
     Tensor.slice generated.2.toTensor 1 0 6 (_bounds := by simp; omega)
-  LeanTest.assertEqual (← Tensor.toUInt64Array prefixIds)
-    (← Tensor.toUInt64Array ids) "Generation preserves both prompts"
+  LeanTest.assertEqual (Tensor.toUInt64Array prefixIds)
+    (Tensor.toUInt64Array ids) "Generation preserves both prompts"
 
 @[test]
 def testQwen3ASRVarLenAudioEncoderChunkedPath : IO Unit := do

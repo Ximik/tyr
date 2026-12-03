@@ -324,7 +324,7 @@ def forward2d {tokens : Nat}
       -- instead of scanning all num_experts with a GPU mask + host sync per
       -- expert (that is ~256 syncs/layer, fatal at decode). Iteration stays in
       -- ascending expert order, matching the HF `expert_hit` accumulation order.
-      let flatIdxHost ← flatIdx.toFinArray
+      let flatIdxHost := flatIdx.toFinArray
       let hitExperts : Array (Fin cfg.num_experts) := Id.run do
         let mut seen : Array (Fin cfg.num_experts) := #[]
         for id in flatIdxHost do

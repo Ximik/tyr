@@ -21,8 +21,8 @@ private def tokens : Indices #[1, 4] cfg.vocabSize .CPU :=
 
 private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Float := 1e-4) : IO Unit := do
   LeanTest.assertEqual x.runtimeShape y.runtimeShape
-  let xs ← x.toFloatArray
-  let ys ← y.toFloatArray
+  let xs := x.toFloatArray
+  let ys := y.toFloatArray
   for i in [:xs.size] do
     LeanTest.assertTrue (xs[i]!.isFinite && (xs[i]! - ys[i]!).abs <= tol)
       s!"Whisper mismatch at {i}: {xs[i]!} vs {ys[i]!}, tolerance {tol}"
@@ -52,7 +52,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
         pure next
     let _ ← step (← step (← step (← step initial (by decide)) (by decide)) (by decide)) (by decide)
     let untouched := initial.get 0 (by decide)
-    let stored ← untouched.kStore.toFloatArray
+    let stored := untouched.kStore.toFloatArray
     LeanTest.assertTrue (stored.all (· == 0)) "incremental updates must preserve the input cache snapshot"
     let (again, _) := model.decodeWithCache (encSeq := 3) (tokens.slice 1 0 1) cross initial (by decide) (by decide)
     close again ((expected.slice 1 0 1).reshape #[1, 16]) (if bf16 then 0.08 else 1e-4)
@@ -218,7 +218,7 @@ private def writeWhisperCheckpoint (dir : System.FilePath) (bf16 : Bool) (badBia
       let encoded ← model.encode features (by decide)
       let logits ← model.decode tokens encoded
       LeanTest.assertEqual logits.actualSpec.dtype dtype
-      for v in (← logits.toFloatArray) do LeanTest.assertTrue v.isFinite
+      for v in (logits.toFloatArray) do LeanTest.assertTrue v.isFinite
 
   IO.FS.withTempDir fun dir => do
     writeWhisperCheckpoint dir false true

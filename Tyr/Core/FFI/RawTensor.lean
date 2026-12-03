@@ -275,12 +275,15 @@ An invalid label or a native failure aborts through Tyr's fatal libtorch error r
 @[extern "lean_torch_conv1d"] opaque conv1d!
     (input weight : @& RawTensor) (stride padding dilation : @& Nat) : RawTensor
 @[extern "lean_torch_tensor_to_float_array_dynamic"] opaque toFloatArray
-    (t : @& RawTensor) : IO (Array Float)
+    (t : @& RawTensor) : Array Float
 @[extern "lean_torch_any"] opaque any (t : @& RawTensor) : Bool
 /-- Whether every value of an integral tensor lies in `[0, max]`; `max` fits in `Int64`. -/
 @[extern "lean_torch_all_in_range"] opaque allInRange (t : @& RawTensor) (max : @& Nat) : Bool
 @[extern "lean_torch_tensor_to_uint64_array_dynamic"] opaque toUInt64Array
-    (t : @& RawTensor) : IO (Array UInt64)
+    (t : @& RawTensor) : Array UInt64
+/-- The values of an integral tensor whose values lie in `[0, bound)`, as `Nat`s. -/
+@[extern "lean_torch_tensor_to_nat_array_below"] opaque toNatArrayBelow
+    (t : @& RawTensor) (bound : @& Nat) : Array Nat
 @[extern "lean_torch_randint"] opaque randint (low high : Int64) (shape : Shape)
     (device : Device) : IO RawTensor
 

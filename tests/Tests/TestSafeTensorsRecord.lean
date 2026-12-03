@@ -31,12 +31,12 @@ example : True := by
 @[test] def testSafeTensorsRecordTraversalCapabilities : IO Unit := do
   let weights ← TraversalSafe.Weights.load (← SafeTensors.Source.open (fixture "traversal.safetensors")) ""
   let doubled := TensorStruct.scale weights.weights 2.0
-  LeanTest.assertEqual (← doubled.left.toFloatArray) #[2.0, 4.0]
-  LeanTest.assertEqual (← doubled.right.toFloatArray) #[6.0]
+  LeanTest.assertEqual (doubled.left.toFloatArray) #[2.0, 4.0]
+  LeanTest.assertEqual (doubled.right.toFloatArray) #[6.0]
   let combined := Tensor.add weights.weights.left doubled.left
-  LeanTest.assertEqual (← combined.toFloatArray) #[3.0, 6.0]
+  LeanTest.assertEqual (combined.toFloatArray) #[3.0, 6.0]
   let detached := TensorStruct.detach weights
-  LeanTest.assertEqual (← detached.step.toFloatArray) #[7.0]
+  LeanTest.assertEqual (detached.step.toFloatArray) #[7.0]
 
 -- Generated records carry the stored shape and dtype in their field types.
 example (weights : SingleSafe.Weights) : Tensor ⟨#[2, 3], .Float32, .CPU⟩ := weights.linear.weight
@@ -220,7 +220,7 @@ def testSafeTensorsRecordIndexedHierarchy : IO Unit := do
 @[test]
 def testSafeTensorsRecordNestedArrays : IO Unit := do
   let weights ← NestedSafe.Weights.load (← SafeTensors.Source.open (fixture "nested.safetensors")) ""
-  let values ← weights.blocks.mapM fun row => row.mapM fun item => item.weight.toFloatArray
+  let values := weights.blocks.map fun row => row.map fun item => item.weight.toFloatArray
   LeanTest.assertEqual values #[#[#[0.0], #[1.0], #[2.0]], #[#[10.0], #[11.0], #[12.0]]]
     "blocks.i.j.weight holds 10 * i + j"
 

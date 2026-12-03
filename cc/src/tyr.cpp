@@ -2384,59 +2384,53 @@ lean_object* lean_torch_find_bos_positions(
 
 // Convert a 1D int64 tensor to a Lean Array UInt64
 static lean_object* tensorToUInt64Array(b_lean_obj_arg tensor) {
-  try {
-    auto t = borrowTensor(tensor);
-
-    // Ensure tensor is on CPU and contiguous
-    t = t.to(torch::kCPU).contiguous().to(torch::kInt64);
-
-    // Get number of elements
-    int64_t numel = t.numel();
-
-    // Create Lean array
-    lean_object* arr = lean_mk_empty_array();
-
-    // Get data pointer
-    auto* ptr = t.data_ptr<int64_t>();
-
-    // Push each element
-    for (int64_t i = 0; i < numel; i++) {
-      arr = lean_array_push(arr, lean_box_uint64(static_cast<uint64_t>(ptr[i])));
-    }
-
-    return lean_io_result_mk_ok(arr);
-  } catch (const c10::Error& e) {
-    return tyr::ioErrorResult("tensor_to_uint64_array failed", e.what());
-  } catch (const std::exception& e) {
-    return tyr::ioErrorResult("tensor_to_uint64_array failed", e.what());
+  auto t = borrowTensor(tensor).to(torch::kCPU).contiguous().to(torch::kInt64);
+  const int64_t numel = t.numel();
+  lean_object* arr = lean_mk_empty_array();
+  const auto* ptr = t.data_ptr<int64_t>();
+  for (int64_t i = 0; i < numel; i++) {
+    arr = lean_array_push(arr, lean_box_uint64(static_cast<uint64_t>(ptr[i])));
   }
+  return arr;
 }
 
 // Convert a dynamically-shaped int64 tensor to a Lean Array UInt64
 lean_object* lean_torch_tensor_to_uint64_array_dynamic(
     b_lean_obj_arg tensor
 ) {
-  return tyr::ioCall("toUInt64Array", [&] {
   return tensorToUInt64Array(tensor);
-  });
+}
+
+// The values of an `Indices` tensor as Lean `Nat`s. Construction bounds them
+// by `bound`; the check is a backstop against a bound-breaking operation.
+lean_object* lean_torch_tensor_to_nat_array_below(
+    b_lean_obj_arg tensor,
+    b_lean_obj_arg bound_obj
+) {
+  const auto bound = tyr::natTo<int64_t>(bound_obj, "bound");
+  auto t = borrowTensor(tensor).to(torch::kCPU).contiguous().to(torch::kInt64);
+  const int64_t numel = t.numel();
+  lean_object* arr = lean_mk_empty_array();
+  const auto* ptr = t.data_ptr<int64_t>();
+  for (int64_t i = 0; i < numel; i++) {
+    TORCH_CHECK(ptr[i] >= 0 && ptr[i] < bound, "index ", ptr[i], " outside [0, ", bound, ")");
+    arr = lean_array_push(arr, lean_usize_to_nat(static_cast<size_t>(ptr[i])));
+  }
+  return arr;
 }
 
 // Convert a dynamically-shaped float tensor to a Lean Array Float
 lean_object* lean_torch_tensor_to_float_array_dynamic(
     b_lean_obj_arg tensor
 ) {
-  return tyr::ioCall("toFloatArray", [&] {
-  auto t = borrowTensor(tensor);
-  t = t.to(torch::kCPU).contiguous().to(torch::kFloat32);
-  int64_t numel = t.numel();
-
+  auto t = borrowTensor(tensor).to(torch::kCPU).contiguous().to(torch::kFloat32);
+  const int64_t numel = t.numel();
   lean_object* arr = lean_mk_empty_array();
-  auto* ptr = t.data_ptr<float>();
+  const auto* ptr = t.data_ptr<float>();
   for (int64_t i = 0; i < numel; i++) {
     arr = lean_array_push(arr, lean_box_float(static_cast<double>(ptr[i])));
   }
-  return lean_io_result_mk_ok(arr);
-  });
+  return arr;
 }
 
 // Hann window for spectral analysis
