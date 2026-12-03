@@ -218,8 +218,20 @@ static bool canReuseTensorValue(const torch::Tensor& tensor) {
   return observer.pointer.is_uniquely_owned();
 }
 
+// Value updates that copied their destination instead of writing in place,
+// and the bytes copied, since the process started.
+static_assert(std::atomic<uint64_t>::is_always_lock_free);
+static std::atomic<uint64_t> g_value_update_copies{0};
+static std::atomic<uint64_t> g_value_update_copy_bytes{0};
+
+static void countValueUpdateCopy(const torch::Tensor& tensor) {
+  g_value_update_copies.fetch_add(1, std::memory_order_relaxed);
+  g_value_update_copy_bytes.fetch_add(tensor.nbytes(), std::memory_order_relaxed);
+}
+
 static torch::Tensor tensorForValueUpdate(torch::Tensor tensor) {
   if (canReuseTensorValue(tensor)) return tensor;
+  countValueUpdateCopy(tensor);
   return tensor.clone();
 }
 
@@ -227,6 +239,7 @@ static torch::Tensor tensorForValueUpdate(torch::Tensor tensor) {
 // silently turn a trainable parameter into a tensor with requires_grad=false.
 static torch::Tensor tensorForNoGradValueUpdate(torch::Tensor tensor) {
   if (canReuseTensorValue(tensor)) return tensor;
+  countValueUpdateCopy(tensor);
   auto result = tensor.clone();
   result.requires_grad_(tensor.requires_grad());
   return result;
@@ -1784,6 +1797,14 @@ lean_object* lean_torch_clone_inference_io(b_lean_obj_arg src) {
 }
 
 // Effectful cache value update: consume the destination, reuse only when safe.
+lean_object* lean_torch_value_update_copies() {
+  return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copies.load(std::memory_order_relaxed)));
+}
+
+lean_object* lean_torch_value_update_copy_bytes() {
+  return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copy_bytes.load(std::memory_order_relaxed)));
+}
+
 lean_object* lean_torch_copy_slice_io(lean_obj_arg input,
   b_lean_obj_arg dim_obj, b_lean_obj_arg start_obj, b_lean_obj_arg src
 ) {

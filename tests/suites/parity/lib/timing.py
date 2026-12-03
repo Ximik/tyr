@@ -1,10 +1,10 @@
 """Wall time of named parts of a stage, written by `run.py` to the stage's
-`seconds.json`, where a probe writes its own parts."""
+`stats.json`, where a probe writes its own parts."""
 
 import time
 from contextlib import contextmanager
 
-PARTS: dict[str, float] = {}
+PARTS: dict[str, dict[str, float]] = {}
 
 
 def _sync(device: str) -> None:
@@ -22,4 +22,4 @@ def part(name: str, device: str):
     start = time.monotonic()
     yield
     _sync(device)
-    PARTS[name] = time.monotonic() - start
+    PARTS[name] = {"seconds": time.monotonic() - start}

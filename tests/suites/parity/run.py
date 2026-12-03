@@ -15,8 +15,9 @@ repositories, is read from the environment or the repository's `.env`. Steps:
 Devices default to CPU, plus CUDA when the build is a CUDA build and CUDA is
 available. Results go to `<out>/<sha>/<cpu|gpu>/` (`-dirty` after the sha if
 the tree has changes): `<test>/<case>/{reference,tyr}/`, their logs,
-`<test>/<case>/result.json` (with each stage's `seconds`, and the parts a stage
-timed in its `seconds.json`), `build.log`,
+`<test>/<case>/result.json` (with each stage's `seconds`, and as `parts` what a
+stage wrote to its `stats.json`: each part's seconds and, from a probe, its
+value-update copies), `build.log`,
 `run.json`. Exits 1 if any case is
 FAIL or ERROR. `--prepare` does only steps 1 to 3 and exits 1 if any of them
 failed.
@@ -93,7 +94,7 @@ def run_stage(args) -> None:
         PARITY / "cases" / f"{args.case}.json", Path(args.weights), args.device[0], args.dtype, out,
     )
     if timing.PARTS:
-        path = out / "seconds.json"
+        path = out / "stats.json"
         parts = json.loads(path.read_text()) if path.exists() else {}
         path.write_text(json.dumps(parts | timing.PARTS))
 
@@ -154,10 +155,12 @@ def run_case(module, python: Path, case: str, device: str, dtype: str, weights: 
     """The case's result; `seconds` holds each stage's wall time, also on ERROR.
     `python` is the test's venv; `weights` the directory holding every manifest key."""
     seconds: dict[str, float] = {}
+    parts: dict[str, dict] = {}
     try:
-        return run_stages(module, python, case, device, dtype, weights, case_dir, seconds) | {"seconds": seconds}
+        return run_stages(module, python, case, device, dtype, weights, case_dir, seconds, parts) | {
+            "seconds": seconds, "parts": parts}
     except Exception:
-        return {"verdict": "ERROR", "error": traceback.format_exc(), "seconds": seconds}
+        return {"verdict": "ERROR", "error": traceback.format_exc(), "seconds": seconds, "parts": parts}
 
 
 def run_check(check, case_dir: Path, device: str) -> dict:
@@ -168,7 +171,7 @@ def run_check(check, case_dir: Path, device: str) -> dict:
 
 
 def run_stages(module, python: Path, case: str, device: str, dtype: str, weights: Path, case_dir: Path,
-               seconds: dict[str, float]) -> dict:
+               seconds: dict[str, float], parts: dict[str, dict]) -> dict:
     for stage in STAGES:
         key = module.TEST.weights_for(stage)
         start = time.monotonic()
@@ -180,15 +183,30 @@ def run_stages(module, python: Path, case: str, device: str, dtype: str, weights
                 stdout=log, stderr=subprocess.STDOUT,
             ).returncode
         seconds[stage] = round(time.monotonic() - start, 1)
-        parts = case_dir / stage / "seconds.json"
-        if parts.exists():
-            seconds[f"{stage} parts"] = {k: round(v, 1) for k, v in json.loads(parts.read_text()).items()}
+        stats = case_dir / stage / "stats.json"
+        if stats.exists():
+            parts[stage] = json.loads(stats.read_text())
         if code != 0:
             raise RuntimeError(f"{stage} exited with {code}; see {stage}.log")
     start = time.monotonic()
     checks = {check.name: run_check(check, case_dir, device) for check in module.CHECKS}
     seconds["checks"] = round(time.monotonic() - start, 1)
     return {"verdict": worst(c["verdict"] for c in checks.values()), "checks": checks}
+
+
+def report(result: dict) -> str:
+    """Each stage's seconds, then its parts: seconds and, when a probe counted
+    them, value-update copies."""
+    def part(name: str, stats: dict) -> str:
+        text = f"{name} {stats['seconds']:.1f}s"
+        return text + (f" {stats['copies']} copies" if "copies" in stats else "")
+    words = []
+    for stage, seconds in result.get("seconds", {}).items():
+        words.append(f"{stage} {seconds}s")
+        stage_parts = result.get("parts", {}).get(stage)
+        if stage_parts:
+            words.append("[" + ", ".join(part(n, s) for n, s in stage_parts.items()) + "]")
+    return " ".join(words)
 
 
 def run_device(tests: dict, pythons: dict[str, Path], device: str, failures: dict[str, str], build_log: str,
@@ -212,10 +230,7 @@ def run_device(tests: dict, pythons: dict[str, Path], device: str, failures: dic
                 result = run_case(module, pythons[module.TEST.env], case, device, dtype, weights_root, case_dir)
             (case_dir / "result.json").write_text(json.dumps(result, indent=2))
             verdicts[name][case] = result["verdict"]
-            timing = " ".join(
-                f"{k} [{' '.join(f'{p} {t}s' for p, t in v.items())}]" if isinstance(v, dict) else f"{k} {v}s"
-                for k, v in result.get("seconds", {}).items())
-            print(f"{device} {name} {case}: {result['verdict']} ({timing})", flush=True)
+            print(f"{device} {name} {case}: {result['verdict']} ({report(result)})", flush=True)
 
     run = {
         "sha": sha,

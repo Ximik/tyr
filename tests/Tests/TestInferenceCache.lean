@@ -41,6 +41,20 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
   LeanTest.assertEqual (values cache.vStore) #[7, 7, 13, 13, 0, 0, 0, 0]
     "Ordered appends preserve preceding value slots"
 
+@[test] def testInferenceCacheWritesInPlaceUnlessRetained : IO Unit := do
+  let before ← Data.valueUpdateCopies
+  let cache := (← alloc 2).append (token 3) (token 5) (by decide)
+  LeanTest.assertEqual (values cache.vStore) #[5, 5, 0, 0]
+  let afterUnique ← Data.valueUpdateCopies
+  LeanTest.assertEqual (afterUnique.count - before.count) 0 "A cache held once is written in place"
+  let retained ← IO.mkRef cache
+  let updated := cache.append (token 7) (token 9) (by decide)
+  LeanTest.assertEqual (values updated.vStore) #[5, 5, 9, 9]
+  let afterRetained ← Data.valueUpdateCopies
+  LeanTest.assertEqual (values (← retained.get).vStore) #[5, 5, 0, 0]
+  LeanTest.assertEqual (afterRetained.count - afterUnique.count) 2
+    "A retained cache is copied once per store (K and V)"
+
 @[test] def testInferenceCacheAppendPreservesRetainedCacheAndViews : IO Unit := do
   let original := (← alloc 2).append (token 3) (token 5) (by decide)
   let (_, view) := original.lastKV 1 (by decide) (by decide)

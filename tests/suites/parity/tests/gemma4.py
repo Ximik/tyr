@@ -1,5 +1,5 @@
 from lib import lm, timing
-from lib.compare import LmTokens
+from lib.compare import LmTokens, ValueCopies
 from lib.test import Test
 
 TEST = Test(
@@ -11,7 +11,7 @@ TEST = Test(
     cases=["gemma4/short", "gemma4/long", "gemma4/batch"],
 )
 
-CHECKS = [LmTokens(margin=0.25, logits_atol=2.0)]
+CHECKS = [LmTokens(margin=0.25, logits_atol=2.0), ValueCopies()]
 
 
 def reference(case, weights, device, dtype, out):
