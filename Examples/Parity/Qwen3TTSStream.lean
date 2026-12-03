@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSStream.lean
 
-  Parity probe for `parity/tests/qwen3tts_stream.py`. Request:
+  Parity probe for `tests/suites/parity/tests/qwen3tts_stream.py`. Request:
   `{"dtype", "tensors": <safetensors path>, "max_frames", "repetition_penalty",
   "chunk_frames", "left_context"}`, the file holding the reference's talker
   inputs as for `Examples/Parity/Qwen3TTSTalker.lean`. Streams greedily from
@@ -66,7 +66,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let samples ← IO.mkRef (#[] : Array Float)
   let callbacks : Qwen3TTSForConditionalGeneration.StreamingCallbacks (device := device) := {
     onAudioChunk := fun ⟨_, _, chunk⟩ => do
-      let values ← (chunk.castDType .Float32).toFloatArray
+      let values := (chunk.castDType .Float32).toFloatArray
       samples.modify (· ++ values)
   }
   let out ← model.streamFromTalkerInputs (inputs.castDType dtypes.talker.val) opts (some decoder) callbacks

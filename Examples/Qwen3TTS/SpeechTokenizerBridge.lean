@@ -26,11 +26,7 @@ variable {device : Device}
 open Tyr.Log
 
 structure SpeechTokenizerBridgeConfig where
-  pythonExe : String := "uv"
-  qwenRepo : String := "../Qwen3-TTS"
   speechTokenizerDir : Option String := none
-  decodeScript : String := "scripts/qwen3tts_decode_codes.py"
-  deviceMap : Option String := none
   deriving Repr
 
 private def ensureParentDir (path : String) : IO Unit := do
@@ -39,22 +35,6 @@ private def ensureParentDir (path : String) : IO Unit := do
       if parent.toString != "" && parent.toString != "." then
         IO.FS.createDirAll parent
   | none => pure ()
-
-private def pythonPrefix (pythonExe : String) : Array String :=
-  if pythonExe == "uv" then #["run", "python"] else #[]
-
-private def runBridgeCommand (pythonExe : String) (args : Array String) (errorPrefix : String)
-    (log : Handlers := {})
-    : IO Unit := do
-  let result ← IO.Process.output {
-    cmd := pythonExe
-    args := args
-  }
-  if result.exitCode != 0 then
-    throw <| IO.userError s!"{errorPrefix} (exit={result.exitCode}):\n{result.stderr}"
-  let stdout := result.stdout.trimAscii.toString
-  if !stdout.isEmpty then
-    log.onInfo stdout
 
 private def resolveSpeechTokenizerDir (bridge : SpeechTokenizerBridgeConfig) (modelDir : String) : IO String := do
   match bridge.speechTokenizerDir with
@@ -232,37 +212,6 @@ private def formatCodesRows (flat : Array UInt64) (numCodeGroups : Nat) : String
   else
     String.intercalate "\n" lines.toList ++ "\n"
 
-/-- Decode codec ID rows to a waveform file using the speech tokenizer bridge. -/
-def decodeCodesToWav
-    (bridge : SpeechTokenizerBridgeConfig)
-    (modelDir : String)
-    (talkerCfg : TalkerConfig)
-    (codesPath wavPath : String)
-    (log : Handlers := {})
-    : IO Unit := do
-  let decodeScript ← expandHome bridge.decodeScript
-  let qwenRepo ← expandHome bridge.qwenRepo
-  let speechTokenizerDir ← resolveSpeechTokenizerDir bridge modelDir
-  let codesPath ← expandHome codesPath
-  let wavPath ← expandHome wavPath
-  ensureParentDir wavPath
-
-  let baseArgs :=
-    pythonPrefix bridge.pythonExe ++
-      #[
-        decodeScript,
-        "--speech-tokenizer-dir", speechTokenizerDir,
-        "--codes", codesPath,
-        "--num-code-groups", toString talkerCfg.numCodeGroups,
-        "--output-wav", wavPath,
-        "--qwen3-tts-repo", qwenRepo
-      ]
-  let args :=
-    match bridge.deviceMap with
-    | some dm => baseArgs ++ #["--device-map", dm]
-    | none => baseArgs
-  runBridgeCommand bridge.pythonExe args "Speech tokenizer decode failed" log
-
 /-- Encode an audio input into codec ID rows using the speech tokenizer bridge. -/
 def encodeAudioToCodes
     (bridge : SpeechTokenizerBridgeConfig)
@@ -296,7 +245,7 @@ def encodeAudioToCodes
         audio0.to encoder.conv0Weight.device
       let frames : Nat := encodedFrames samples
       let ⟨groups, codes⟩ := encoder.encodeMonoFrameMajorWithRoPEOffsetDynamic (Tensor.castLike encoder.conv0Weight audio) hWave
-      let vals := (← (Indices.reshape codes #[frames * groups]).toFinArray).map (·.val.toUInt64)
+      let vals := ((Indices.reshape codes #[frames * groups]).toFinArray).map (·.val.toUInt64)
       IO.FS.writeFile codesPath (formatCodesRows vals groups)
     else
       let expectedRows : Nat := (encodedFrames samples)

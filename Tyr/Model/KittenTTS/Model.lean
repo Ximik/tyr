@@ -515,7 +515,7 @@ def forward {seq : Nat}
   let kh : Tensor { shape := #[1, cfg.numAttentionHeads, seq, AlbertConfig.headDim cfg], dtype := .Float32, device := device } := Tensor.splitHeads k
   let vh : Tensor { shape := #[1, cfg.numAttentionHeads, seq, AlbertConfig.headDim cfg], dtype := .Float32, device := device } := Tensor.splitHeads v
   let attn : Tensor { shape := #[1, cfg.numAttentionHeads, seq, AlbertConfig.headDim cfg], dtype := .Float32, device := device } :=
-    Tensor.attentionGQA qh kh vh false true
+    Tensor.attentionGQA qh kh vh false
   let out4 : Tensor { shape := #[1, seq, cfg.numAttentionHeads, AlbertConfig.headDim cfg], dtype := .Float32, device := device } := Tensor.joinHeads attn
   let out3 : Tensor { shape := #[1, seq, AlbertConfig.allHeadSize cfg], dtype := .Float32, device := device } :=
     Tensor.reshape out4 #[1, seq, AlbertConfig.allHeadSize cfg]
@@ -1738,7 +1738,7 @@ def predictDurations {seq : Nat}
       m.predictor.durationLogits durEnc
     let durSig : Tensor { shape := #[1, seq, cfg.maxDur], dtype := .Float32, device := device } := Tensor.sigmoid durLogits
     let durSum : Tensor { shape := #[1, seq], dtype := .Float32, device := device } := Tensor.reshape (Tensor.sumDim durSig 2 false) #[1, seq]
-    let durVals ← Tensor.toFloatArray durSum
+    let durVals := Tensor.toFloatArray durSum
     let predDurations := durationToFrames durVals speed
     let frames := predDurations.sum
     pure {

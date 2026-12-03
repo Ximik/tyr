@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatBaseTrain.lean
 
-  Parity probe for `parity/tests/nanochat_base_train.py`. The request holds the
+  Parity probe for `tests/suites/parity/tests/nanochat_base_train.py`. The request holds the
   arguments of nanochat's `base_train.py` (`-1` for unset) and `vocab_size`.
   The result holds the model configuration, the parameter counts, FLOPs per
   token, the horizon and batch size as integers, and the scaling factors and

@@ -59,7 +59,7 @@ private def clampRange {s : Shape}
 
 private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
   let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (Tensor.toInt64 mask) 1 false) #[batch]
-  let counts ← Tensor.toUInt64Array row
+  let counts := Tensor.toUInt64Array row
   pure (counts.foldl (· + ·.toNat) 0)
 
 private def positionIds (patchRows patchCols : Nat) :
@@ -223,7 +223,7 @@ def forward {patchRows patchCols : Nat}
   let kh : Tensor { device := device, shape := #[1, cfg.num_key_value_heads, tokens, cfg.head_dim], dtype := dtype } := transposeAttention k3
   let vh : Tensor { device := device, shape := #[1, cfg.num_key_value_heads, tokens, cfg.head_dim], dtype := dtype } := transposeAttention v2
   let attn : Tensor { device := device, shape := #[1, cfg.num_attention_heads, tokens, cfg.head_dim], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh false true (_heads := .ofDvd cfg.kvHeadsDivide)
+    Tensor.attentionGQA qh kh vh false (hkv := cfg.kvHeadsDivide)
   let out : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[tokens, cfg.hidden_size] (by simp [Nat.mul_assoc, Gemma4VisionConfig.head_dim, cfg.queryHeadsSplit])
   m.o_proj.forward2d out
@@ -436,7 +436,7 @@ private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
     let row2 : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } :=
       Tensor.slice inputIds.toTensor 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
     let row1 : Tensor { device := device, shape := #[seq], dtype := .Int64 } := Tensor.reshape row2 #[seq]
-    let ids ← Tensor.toUInt64Array row1
+    let ids := Tensor.toUInt64Array row1
     let mut groupIds : Array Int64 := Array.replicate ids.size (-1)
     let mut nextGroup : Int64 := 0
 
@@ -499,7 +499,6 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
     pure <|
       m.language_model.forwardEmbedsWithPerLayerInputsBidirectionalVision
         cfg.text_config
-        inputIds
         inputsEmbeds
         perLayerInputs
         slidingMask
@@ -508,7 +507,6 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
     pure <|
       m.language_model.forwardEmbedsWithPerLayerInputs
         cfg.text_config
-        inputIds
         inputsEmbeds
         perLayerInputs
 
@@ -544,7 +542,21 @@ def forcedLogits {batch seq steps : Nat}
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
   let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
   let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
-  m.language_model.forcedLogitsFromEmbedsWithPerLayerInputs cfg.text_config inputIds inputsEmbeds perLayerInputs forced
+  m.language_model.forcedLogitsFromEmbedsWithPerLayerInputs cfg.text_config inputsEmbeds perLayerInputs forced
+    prefillMasks
+
+/-- `forcedLogits` with each forced token a decode step, the path `generate`
+    takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : VLConfig)
+    (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
+    (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
+  let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
+  let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
+  m.language_model.forcedLogitsByStepFromEmbedsWithPerLayerInputs cfg.text_config inputsEmbeds perLayerInputs forced
     prefillMasks
 
 def generateStream {batch seq : Nat}

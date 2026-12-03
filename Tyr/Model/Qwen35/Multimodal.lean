@@ -39,7 +39,7 @@ private def linear2d {tokens in_dim out_dim : Nat}
 
 private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
   let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (mask.toInt64) 1 false) #[batch]
-  let counts ← Tensor.toUInt64Array row
+  let counts := Tensor.toUInt64Array row
   pure (counts.foldl (· + ·.toNat) 0)
 
 /-- Row and column of each patch of an `h × w` grid, in `merge × merge` block order. -/
@@ -213,7 +213,7 @@ def forward {tokens : Nat}
   let vh : Tensor { device := device, shape := #[1, cfg.num_heads, tokens, VisionConfig.headDim cfg], dtype := dtype } := Tensor.splitHeads v
 
   let attn : Tensor { device := device, shape := #[1, cfg.num_heads, tokens, VisionConfig.headDim cfg], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh false true
+    Tensor.attentionGQA qh kh vh false
   let out : Tensor { device := device, shape := #[1, tokens, cfg.num_heads, VisionConfig.headDim cfg], dtype := dtype } := Tensor.joinHeads attn
   let outFlat : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } := Tensor.reshape out #[tokens, cfg.hidden_size] (by simp [Nat.mul_assoc, VisionConfig.heads_mul_headDim cfg])
   linear2d outFlat m.proj_weight m.proj_bias
@@ -531,7 +531,7 @@ private def rotaryFor {batch seq : Nat}
   if images.isNone && videos.isNone then return none
   unless batch == 1 do
     throw <| IO.userError s!"multimodal positions need a single prompt, got a batch of {batch}"
-  let ids := (← inputIds.toFinArray).map (·.val)
+  let ids := (inputIds.toFinArray).map (·.val)
   let (positions, delta) ← IO.ofExcept <|
     ropeIndex cfg ids ((images.map (·.frames)).getD #[]) ((videos.map (·.frames)).getD #[])
   some <$> mropeTables cfg.text_config positions delta rows device
@@ -604,6 +604,19 @@ def forcedLogits {batch seq steps : Nat}
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
   let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
   m.language_model.forcedLogitsFromEmbeds cfg.text_config inputsEmbeds forced
+    (← rotaryFor cfg inputIds images videos (seq + steps))
+
+/-- `forcedLogits` with each forced token a decode step, the path `generate`
+    takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : VLConfig)
+    (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
+    (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
+  let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
+  m.language_model.forcedLogitsByStepFromEmbeds cfg.text_config inputsEmbeds forced
     (← rotaryFor cfg inputIds images videos (seq + steps))
 
 /-- Cached multimodal generation with per-step token callback (streaming). -/

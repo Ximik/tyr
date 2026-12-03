@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatTokenizer.lean
 
-  Parity probe for `parity/tests/nanochat_tokenizer.py`. The request gives the
+  Parity probe for `tests/suites/parity/tests/nanochat_tokenizer.py`. The request gives the
   training `texts`, `vocab_size`, strings to `encode` and id lists to `decode`;
   `--weights` holds the reference's `tokenizer.tiktoken`. The result holds the
   ranks tyr trains (as `.tiktoken` lines), and the encodings, decodings,
@@ -34,7 +34,7 @@ def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
     | none => throw <| IO.userError s!"no special token {s}"
   let specialTexts ← specialIds.mapM fun id => IO.ofExcept (decode? tok #[id])
   let tokenBytes ← IO.ofExcept (TokenBytes.ofTokenizer tok)
-  let counts ← tokenBytes.bytes.toInt64.toUInt64Array
+  let counts := tokenBytes.bytes.toInt64.toUInt64Array
   pure { json := Json.mkObj [
     ("ranks", toJson lines),
     ("encoded", toJson (request.encode.map fun t => (encode tok t).map (·.toNat))),

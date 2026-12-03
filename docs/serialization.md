@@ -103,8 +103,9 @@ def T.load (src : Source) (name : String) (device : Device := .CPU) : IO (T devi
 
 which loads the subtree under the dotted prefix `name` (`""` for the root).
 KittenTTS uses one (`Tyr/Model/KittenTTS/Checkpoint.lean`); its checkpoint is
-published only as a PyTorch file, so `scripts/kittentts_record.sh` downloads the
-pinned revision, converts it and regenerates the record.
+published only as a PyTorch file, so the record is generated from the
+`model.safetensors` that `scripts/kokoro_to_safetensors.py` writes:
+`lake exe GenerateSafeTensorsRecord <dir>/model.safetensors Tyr.KittenTTS.KokoroCheckpoint`.
 
 ### HuggingFace Hub resolution
 
@@ -248,7 +249,7 @@ SafeTensors export.
 
 ## Usage examples
 
-Reconstructed example (from `Tests/TestSafeTensorsRecord.lean`):
+Reconstructed example (from `tests/Tests/TestSafeTensorsRecord.lean`):
 
 ```lean
 import Tests.SafeTensorsRecords.Single
@@ -256,7 +257,7 @@ import Tests.SafeTensorsRecords.Single
 open Tyr
 
 def demo : IO Unit := do
-  let src ← safetensors.Source.open "Tests/fixtures/safetensors/single.safetensors"
+  let src ← safetensors.Source.open "tests/Tests/fixtures/safetensors/single.safetensors"
   let weights ← SingleSafe.Weights.load src ""
   -- weights.linear.weight : Tensor ⟨#[2, 3], .Float32, .CPU⟩
   IO.println s!"weight shape: {weights.linear.weight.runtimeShape}"

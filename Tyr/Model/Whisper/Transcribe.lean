@@ -82,7 +82,7 @@ private structure BeamState (cfg : WhisperConfig) (dtype : DType := .Float32) wh
   measuredNoSpeech : Bool := false
   finished : Bool := false
   nextPos : Nat := 0
-  caches : WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions nextPos := { layers := #[] }
+  caches : WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions nextPos
   lastLogits? : Option (Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] }) := none
   /-- Decode steps this beam may still take; `fits` keeps every one inside the cache. -/
   budget : Nat := 0
@@ -560,7 +560,7 @@ private def tokenLogProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (tokenId : UInt32)
     : IO Float := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let logProbs := logProbsFromLogitsArray vals
   pure (logProbs.getD tokenId.toNat (-100.0))
 
@@ -568,7 +568,7 @@ private def tokenProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (tokenId : UInt32)
     : IO Float := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let logProbs := logProbsFromLogitsArray vals
   pure (Float.exp (logProbs.getD tokenId.toNat (-100.0)))
 
@@ -606,7 +606,7 @@ private def argmaxTokenFromLogits {vocab : Nat}
     (rules : DecodeTokenRules := {})
     : IO UInt32 := do
   let kNat := Nat.max 1 (Nat.min 64 vocab)
-  let logProbs := logProbsFromLogitsArray (← Tensor.toFloatArray logits)
+  let logProbs := logProbsFromLogitsArray (Tensor.toFloatArray logits)
   let topPairs := topKLogProbPairs logProbs kNat
   for p in topPairs do
     let id := p.1.toUInt32
@@ -614,7 +614,7 @@ private def argmaxTokenFromLogits {vocab : Nat}
       return id
   let indices := Tensor.argmax logits 1 (_nonempty := by simpa using hVocab)
   let nextTokRaw : Tensor { device := device, shape := #[1], dtype := .Int64 } := indices.toTensor.reshape #[1]
-  let nextVals ← Tensor.toUInt64Array nextTokRaw
+  let nextVals := Tensor.toUInt64Array nextTokRaw
   pure (nextVals[0]?.map (·.toUInt32) |>.getD fallback)
 
 private def sampleTokenFromLogits {vocab : Nat}
@@ -623,14 +623,14 @@ private def sampleTokenFromLogits {vocab : Nat}
     (rules : DecodeTokenRules := {})
     (fallback : UInt32 := 0)
     : IO UInt32 := do
-  let vals ← Tensor.toFloatArray logits
+  let vals := Tensor.toFloatArray logits
   let probsVals := (logProbsFromLogitsArray vals).map Float.exp
   let probs : Tensor { device := device, shape := #[1, vocab], dtype := .Float32 } := (← IO.ofExcept (Tensor.fromFloatArrayAs? probsVals #[1, vocab])).to device
   let mut tries : Nat := 0
   while tries < 8 do
     let sampled ← Tensor.multinomial probs 1 false
     let sampledFlat : Tensor { device := device, shape := #[1], dtype := .Int64 } := Tensor.reshape sampled.toTensor #[1]
-    let sampledVals ← Tensor.toUInt64Array sampledFlat
+    let sampledVals := Tensor.toUInt64Array sampledFlat
     let id := (sampledVals.getD 0 0).toUInt32
     if !isForbiddenToken rules id then
       return id
@@ -641,31 +641,25 @@ private def prefillPromptCaches
     {cfg : WhisperConfig}
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     : IO (Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] } × WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions promptIds.size) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let ⟨hNonempty⟩ ← if h : 0 < promptIds.size then pure (PLift.up h) else
     throw <| IO.userError "Whisper cached decode prompt is empty"
-  let rec go (i : Nat) (hi : i < promptIds.size) (caches : WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions i)
-      : IO (Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] } × WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions promptIds.size) := do
-    let tok ← buildSingleTokenOnDevice (cfg := cfg) promptIds[i] device
-    let (logits, caches') ←
-      model.decodeStepWithCache (encSeq := encSeq) tok crossCaches caches (by omega) (Nat.le_refl _)
-    if hNext : i + 1 < promptIds.size then
-      go (i + 1) hNext caches'
-    else
-      have hEnd : i + 1 = promptIds.size := by omega
-      pure (logits, hEnd ▸ caches')
-  termination_by promptIds.size - i
-  go 0 hNonempty (model.initLayerKVCaches cfg.maxTargetPositions device (h := cfg.maxTargetPositionsPos))
+  let ids ← IO.ofExcept (Indices.ofArray? (promptIds.map (·.toNat)) cfg.vocabSize)
+  let ids : Indices #[1, promptIds.size] cfg.vocabSize device := ((ids.reshape #[1, promptIds.size] (by simp)).to device)
+  let caches0 ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype) 1
+    cfg.maxTargetPositions device cfg.maxTargetPositionsPos
+  let (logits, caches) := model.decodeWithCache (encSeq := encSeq) ids crossCaches caches0 (by omega) (Nat.le_refl _)
+  pure (logits, Nat.zero_add promptIds.size ▸ caches)
 
 private partial def decodeLoopCached
     {cfg : WhisperConfig}
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (noSpeechTokenId : Option UInt32)
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
@@ -726,8 +720,8 @@ private partial def decodeLoopCached
       pure state'
     else
       let tokenIds ← buildSingleTokenOnDevice (cfg := cfg) nextId device
-      let (nextLogits, caches') ←
-        model.decodeStepWithCache (encSeq := encSeq) tokenIds crossCaches caches (by omega) (Nat.le_refl _)
+      let (nextLogits, caches') :=
+        model.decodeWithCache (encSeq := encSeq) tokenIds crossCaches caches (by omega) (Nat.le_refl _)
       decodeLoopCached
         (encSeq := encSeq)
         model
@@ -759,7 +753,7 @@ private def expandBeamCached
     {cfg : WhisperConfig}
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (noSpeechTokenId : Option UInt32)
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
@@ -782,7 +776,7 @@ private def expandBeamCached
           | none => pure 0.0
           | some tid => tokenProbFromLogits last tid
       let kNat := Nat.min beamWidth cfg.vocabSize
-      let logitsArr ← Tensor.toFloatArray last
+      let logitsArr := Tensor.toFloatArray last
       let logProbs := logProbsFromLogitsArray logitsArr
       let topPairs := topKLogProbPairs logProbs kNat
       let stepRules :=
@@ -821,8 +815,8 @@ private def expandBeamCached
           }
         else
           let tokenIds ← buildSingleTokenOnDevice (cfg := cfg) nextId device
-          let (nextLogits, caches') ←
-            model.decodeStepWithCache (encSeq := encSeq) tokenIds crossCaches beam.caches
+          let (nextLogits, caches') :=
+            model.decodeWithCache (encSeq := encSeq) tokenIds crossCaches beam.caches
               (by have := beam.fits; omega) (Nat.le_refl _)
           out := out.push {
             allIds := beam.allIds.push nextId
@@ -844,7 +838,7 @@ private partial def beamDecodeLoopCached
     {cfg : WhisperConfig}
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (noSpeechTokenId : Option UInt32)
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
@@ -898,7 +892,7 @@ private def decodeBeamCached
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (_encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32)
     (noSpeechTokenId : Option UInt32)
     (rules : DecodeTokenRules)
@@ -973,7 +967,7 @@ private def decodeAtTemperature
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     (noSpeechTokenId : Option UInt32)
     (rules : DecodeTokenRules)
@@ -1057,7 +1051,7 @@ private partial def decodeWithFallbackLoop
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
-    (crossCaches : Array (WhisperForConditionalGeneration.LayerCrossCache (device := device) (dtype := dtype) cfg 1 encSeq))
+    (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     (promptIdsFallback : Array UInt32) (hFallback : promptIdsFallback.size ≤ cfg.maxTargetPositions)
     (noSpeechTokenId : Option UInt32)
@@ -1121,7 +1115,7 @@ private def decodeWithFallback
     (maxNewTokens : Nat)
     (opts : WhisperDecodeOptions)
     : IO (WhisperDecodeCandidate × Bool) := do
-  let crossCaches ← model.precomputeCrossCaches encoderHidden
+  let crossCaches := model.precomputeCrossCaches encoderHidden
   let temperatures := decodeTemperatures opts
   decodeWithFallbackLoop
     model

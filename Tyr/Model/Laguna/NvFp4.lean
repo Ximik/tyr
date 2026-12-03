@@ -27,6 +27,9 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.Typed.Indices
+import Tyr.Core.TensorStruct
+import Tyr.Core.TensorStruct.Derive
+import Tyr.Core.TensorStruct.DeriveCast
 
 namespace Tyr.Laguna.NVFP4
 
@@ -48,27 +51,25 @@ private def e2m1LutLo : Tensor { device := .CPU, shape := #[256], dtype := .Floa
 private def e2m1LutHi : Tensor { device := .CPU, shape := #[256], dtype := .Float32 } :=
   (Tensor.fromFloatArray (Array.ofFn (n := 256) fun b => e2m1Value (b.val / 16))).reshape #[256] (by simp)
 
-/-- Shared dequant kernel.
+/-- NVFP4-packed matrices `[experts, outFeatures, inFeatures]`: two E2M1 values
+per byte along the input dimension, one F8_E4M3 scale per group of 16 input
+values, one F32 global scale per matrix. -/
+structure Bank (experts outFeatures inFeatures : Nat) where
+  packed : Tensor { device := device, shape := #[experts, outFeatures, inFeatures / 2], dtype := .UInt8 }
+  scale : Tensor { device := device, shape := #[experts, outFeatures, inFeatures / 16], dtype := .Float8E4M3FN }
+  global : Tensor { device := device, shape := #[experts], dtype := .Float32 }
+  deriving TensorStruct
 
-    - `packed`: U8 tensor, runtime shape `[lead, out, in/2]`
-    - `scales`: F8_E4M3 tensor, runtime shape `[lead, out, in/16]`
-    - `globalB`: F32 tensor broadcastable against `[lead, 1, 1, 1]`
-      (i.e. one global scale per leading slice)
-
-    Returns BF16 tensor of runtime shape `[lead, out, in]`. -/
-private def dequantCore {sd : DType}
-    (lead outFeatures inFeatures : Nat)
+/-- BF16 `[lead, outFeatures, inFeatures]` from packed values, scales and one
+global scale per leading slice. -/
+private def dequantCore (lead outFeatures inFeatures : Nat) (h16 : 16 ∣ inFeatures)
     (packed : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 2], dtype := .UInt8 })
-    (scales : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 16], dtype := sd })
+    (scales : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 16], dtype := .Float8E4M3FN })
     (globalB : Tensor { device := device, shape := #[lead, 1, 1, 1], dtype := .Float32 })
-    : IO (Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := .BFloat16 }) := do
-  let ⟨h16⟩ ← if h : 16 ∣ inFeatures then pure (PLift.up h) else
-    throw <| IO.userError
-      s!"nvfp4.dequantCore: inFeatures={inFeatures} not divisible by 16"
+    : Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := .BFloat16 } :=
   have h2 : 2 ∣ inFeatures := Nat.dvd_trans (by decide) h16
   let numGroups := inFeatures / 16
   let numPacked := lead * outFeatures * (inFeatures / 2)
-  let device := packed.device
   let lutLo := (e2m1LutLo.to device).reshape #[256, 1]
   let lutHi := (e2m1LutHi.to device).reshape #[256, 1]
   let idx := Indices.ofBytes (packed.reshape #[numPacked])
@@ -82,53 +83,36 @@ private def dequantCore {sd : DType}
   let globalExpanded := Tensor.broadcastTo globalB #[lead, outFeatures, numGroups, 1]
   let scaleDiv := scalesF / globalExpanded
   let prod4 := (Tensor.broadcastTo scaleDiv #[lead, outFeatures, numGroups, 16]) * vals4
-  pure (prod4.reshape #[lead, outFeatures, inFeatures]
+  (prod4.reshape #[lead, outFeatures, inFeatures]
     (by simp +zetaDelta [Nat.mul_assoc, Nat.div_mul_cancel h16])).toBFloat16
 
-/-- Validate the caller's indexed input shape before reshaping a packed bank. -/
-private def checkShape {s : Shape} {d : DType}
-    (name : String) (_tensor : Tensor { device := device, shape := s, dtype := d }) (expected : Shape) :
-    IO (PLift (s = expected)) := do
-  if h : s = expected then pure ⟨h⟩ else
-    throw <| IO.userError s!"nvfp4: {name} must have shape {expected}, got {s}"
+namespace Bank
 
-private def checkBytes {s : Shape} {d : DType} (_packed : Tensor { device := device, shape := s, dtype := d }) :
-    IO (PLift (d = .UInt8)) :=
-  if h : d = .UInt8 then pure (PLift.up h) else
-    throw <| IO.userError s!"nvfp4: packed values must be UInt8, got {d}"
+/-- Every matrix of the bank in BF16. -/
+def dequant {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
+    (h16 : 16 ∣ inFeatures) :
+    Tensor { device := device, shape := #[experts, outFeatures, inFeatures], dtype := .BFloat16 } :=
+  dequantCore experts outFeatures inFeatures h16 bank.packed bank.scale (bank.global.reshape #[experts, 1, 1, 1])
 
-/-- Dequantize an NVFP4 matrix into a shape- and BF16-indexed result.
-Packed values must be UInt8; float8 scales retain their actual checkpoint dtype.
-Shapes are validated before any reshape. Global scale must contain one value. -/
-def dequantMatrix {ps ss gs : Shape} {pd sd gd : DType}
-    (packed : Tensor { device := device, shape := ps, dtype := pd }) (scales : Tensor { device := device, shape := ss, dtype := sd }) (globalScale : Tensor { device := device, shape := gs, dtype := gd })
-    (outFeatures inFeatures : Nat)
-    : IO (Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := .BFloat16 }) := do
-  let ⟨hp⟩ ← checkShape "packed" packed #[outFeatures, inFeatures / 2]
-  let ⟨hpd⟩ ← checkBytes packed
-  let packed : Tensor { device := device, shape := ps, dtype := .UInt8 } := hpd ▸ packed
-  let ⟨hs⟩ ← checkShape "scales" scales #[outFeatures, inFeatures / 16]
-  let ⟨hg⟩ ← if h : gs = #[] ∨ gs = #[1] then pure (PLift.up h) else
-    throw <| IO.userError s!"nvfp4: global scale must be scalar or [1], got {gs}"
-  let globalB := globalScale.toFloat32.reshape #[1, 1, 1, 1] (by rcases hg with rfl | rfl <;> simp)
-  let packed3 := packed.reshape #[1, outFeatures, inFeatures / 2] (by subst hp; simp)
-  let scales3 := scales.reshape #[1, outFeatures, inFeatures / 16] (by subst hs; simp)
-  let out3 ← dequantCore 1 outFeatures inFeatures packed3 scales3 globalB
-  pure (out3.reshape #[outFeatures, inFeatures])
+/-- The matrices `ids` of the bank, in that order. -/
+def select {experts outFeatures inFeatures k : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
+    (ids : Indices #[k] experts device) : Bank (device := device) k outFeatures inFeatures where
+  packed := (Tensor.embedding1d ids (bank.packed.reshape #[experts, outFeatures * (inFeatures / 2)])).reshape
+    #[k, outFeatures, inFeatures / 2]
+  scale := (Tensor.embedding1d ids (bank.scale.reshape #[experts, outFeatures * (inFeatures / 16)])).reshape
+    #[k, outFeatures, inFeatures / 16]
+  global := (Tensor.embedding1d ids (bank.global.reshape #[experts, 1])).reshape #[k]
 
-/-- Dequantize an NVFP4 expert bank, preserving expert and matrix dimensions. -/
-def dequantBank {ps ss gs : Shape} {pd sd gd : DType}
-    (packed : Tensor { device := device, shape := ps, dtype := pd }) (scales : Tensor { device := device, shape := ss, dtype := sd }) (globalScale : Tensor { device := device, shape := gs, dtype := gd })
-    (numExperts outFeatures inFeatures : Nat)
-    : IO (Tensor { device := device, shape := #[numExperts, outFeatures, inFeatures], dtype := .BFloat16 }) := do
-  let ⟨hp⟩ ← checkShape "packed" packed #[numExperts, outFeatures, inFeatures / 2]
-  let ⟨hpd⟩ ← checkBytes packed
-  let packed : Tensor { device := device, shape := ps, dtype := .UInt8 } := hpd ▸ packed
-  let ⟨hs⟩ ← checkShape "scales" scales #[numExperts, outFeatures, inFeatures / 16]
-  let ⟨hg⟩ ← checkShape "global scale" globalScale #[numExperts]
-  let globalB := globalScale.toFloat32.reshape #[numExperts, 1, 1, 1] (by subst hg; simp)
-  dequantCore numExperts outFeatures inFeatures
-    (packed.reshape #[numExperts, outFeatures, inFeatures / 2] (by subst hp; simp))
-    (scales.reshape #[numExperts, outFeatures, inFeatures / 16] (by subst hs; simp)) globalB
+/-- Matrix `e` of the bank in BF16. -/
+def dequantAt {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
+    (h16 : 16 ∣ inFeatures) (e : Fin experts) :
+    Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := .BFloat16 } :=
+  let one : Bank (device := device) 1 outFeatures inFeatures := {
+    packed := bank.packed.slice 0 e 1
+    scale := bank.scale.slice 0 e 1
+    global := bank.global.slice 0 e 1 }
+  (one.dequant h16).reshape #[outFeatures, inFeatures]
+
+end Bank
 
 end Tyr.Laguna.NVFP4

@@ -3,9 +3,9 @@ import Tyr.IO.SafeTensors.Source
 /-
   Tyr/Model/KittenTTS/Pretrained.lean
 
-  Resolve/load KittenTTS-compatible Kokoro checkpoints from either:
+  Resolve/load KittenTTS-compatible Kokoro checkpoints in safetensors from either:
   - a local model directory, or
-  - a HuggingFace repo id (download + convert on demand).
+  - a HuggingFace repo id.
 -/
 import Tyr.IO.Hub
 import Tyr.Model.KittenTTS.ConfigIO
@@ -19,142 +19,28 @@ open Tyr.Hub
 
 def defaultRepoId : String := "hexgrad/Kokoro-82M"
 
-private def repoModelFilename (repoId : String) : String :=
-  if repoId == "hexgrad/Kokoro-82M-v1.1-zh" then
-    "kokoro-v1_1-zh.pth"
-  else
-    "kokoro-v1_0.pth"
-
-private def findRawModelFile? (modelDir : String) : IO (Option String) := do
-  let candidates :=
-    #[
-      s!"{modelDir}/kokoro-v1_0.pth",
-      s!"{modelDir}/kokoro-v1_1-zh.pth"
-    ]
-  for path in candidates do
-    if ← System.FilePath.pathExists path then
-      return some path
-  let dir : System.FilePath := ⟨modelDir⟩
-  if !(← dir.pathExists) then
-    return none
-  let entries ← dir.readDir
-  for entry in entries do
-    if entry.path.extension == some "pth" then
-      return some entry.path.toString
-  pure none
-
-private partial def findRepoRootFrom (path : System.FilePath) : IO (Option System.FilePath) := do
-  if ← (path / "lakefile.lean").pathExists then
-    return some path
-  match path.parent with
-  | some parent =>
-    if parent == path then
-      pure none
-    else
-      findRepoRootFrom parent
-  | none => pure none
-
-private def converterScriptPath : IO String := do
-  let cwd ← IO.currentDir
-  match (← findRepoRootFrom cwd) with
-  | some root =>
-    let script := root / "scripts" / "kokoro_to_safetensors.py"
-    if ← script.pathExists then
-      pure script.toString
-    else
-      throw <| IO.userError s!"Missing converter script at {script}"
-  | none =>
-    throw <| IO.userError "Could not locate Tyr repo root from current working directory."
-
-private def ensureConvertedCheckpoint (modelDir rawPath : String) : IO Unit := do
-  let safetensorsPath := s!"{modelDir}/model.safetensors"
-  if ← System.FilePath.pathExists safetensorsPath then
-    pure ()
-  else
-    let script ← converterScriptPath
-    discard <| IO.Process.run { cmd := "uv", args := #[
-        "run", "--with", "torch", "--with", "safetensors",
-        "python", script,
-        "--checkpoint", rawPath,
-        "--checkpoint-out", safetensorsPath
-      ] }
-
-private def ensureConvertedVoice (voicePtPath : String) : IO String := do
-  let voiceStPath :=
-    if voicePtPath.endsWith ".pt" then
-      (voicePtPath.dropEnd 3).toString ++ ".safetensors"
-    else
-      voicePtPath ++ ".safetensors"
-  if ← System.FilePath.pathExists voiceStPath then
-    pure voiceStPath
-  else
-    let script ← converterScriptPath
-    discard <| IO.Process.run { cmd := "uv", args := #[
-        "run", "--with", "torch", "--with", "safetensors",
-        "python", script,
-        "--voice", voicePtPath,
-        "--voice-out", voiceStPath
-      ] }
-    pure voiceStPath
-
-/-- Resolve a source into a local model directory and ensure `model.safetensors` exists. -/
+/-- A local model directory with `config.json`, or a HuggingFace repo id resolved to one. -/
 def resolvePretrainedDir (source : String) (opts : Hub.DownloadOptions := {}) : IO String := do
   let sourceExpanded ← expandHome source
   if ← System.FilePath.isDir sourceExpanded then
     if !(← System.FilePath.pathExists s!"{sourceExpanded}/config.json") then
       throw <| IO.userError s!"Missing config.json in {sourceExpanded}"
-    if !(← System.FilePath.pathExists s!"{sourceExpanded}/model.safetensors") then
-      if let some rawModel ← findRawModelFile? sourceExpanded then
-        ensureConvertedCheckpoint sourceExpanded rawModel
-      else
-        throw <| IO.userError s!"No model.safetensors or raw .pth checkpoint found in {sourceExpanded}"
     pure sourceExpanded
   else
-    try
-      Hub.resolvePretrainedDir source { opts with includeTokenizer := false }
-    catch _ =>
-      let modelDir ← modelDirForRepo opts.cacheDir source opts.revision
-      IO.FS.createDirAll ⟨modelDir⟩
-      if !(← System.FilePath.pathExists s!"{modelDir}/config.json") then
-        ensureRemoteFile source opts.revision "config.json" s!"{modelDir}/config.json"
-      if !(← System.FilePath.pathExists s!"{modelDir}/model.safetensors") then
-        if let some rawModel ← findRawModelFile? modelDir then
-          ensureConvertedCheckpoint modelDir rawModel
-        else
-          let rawRel := repoModelFilename source
-          let rawPath := s!"{modelDir}/{rawRel}"
-          ensureRemoteFile source opts.revision rawRel rawPath
-          ensureConvertedCheckpoint modelDir rawPath
-      pure modelDir
+    Hub.resolvePretrainedDir source { opts with includeTokenizer := false }
 
 def ensureVoiceSafetensors (source revision modelDir voice : String) : IO String := do
-  let normalized ←
-    if voice.endsWith ".safetensors" || voice.endsWith ".pt" then
-      pure voice
-    else
-      do
-      let stRel := s!"voices/{voice}.safetensors"
-      let ptRel := s!"voices/{voice}.pt"
-      let stLocal := s!"{modelDir}/{stRel}"
-      pure <| if (← System.FilePath.pathExists stLocal) then stRel else ptRel
+  let normalized :=
+    if voice.endsWith ".safetensors" then voice else s!"voices/{voice}.safetensors"
   let localPath :=
     if normalized.startsWith "/" || normalized.startsWith "~" then
       normalized
     else
       s!"{modelDir}/{normalized}"
   let localPath ← expandHome localPath
-  if normalized.endsWith ".safetensors" then
-    if ← System.FilePath.pathExists localPath then
-      pure localPath
-    else
-      throw <| IO.userError s!"Missing voice safetensors file at {localPath}"
-  else
-    if !(← System.FilePath.pathExists localPath) then
-      if source == modelDir then
-        throw <| IO.userError s!"Missing voicepack file at {localPath}"
-      else
-        ensureRemoteFile source revision normalized localPath
-    ensureConvertedVoice localPath
+  if !(← System.FilePath.pathExists localPath) && source != modelDir then
+    ensureRemoteFile source revision normalized localPath
+  pure localPath
 
 end Tyr.KittenTTS.Pretrained
 

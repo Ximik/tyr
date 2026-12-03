@@ -79,36 +79,46 @@ temperature.
 
 ### KV caches
 
-The shared incremental cache is `GroupedQueryAttention.KVCache` (`Tyr/Lib/Attention.lean`):
+The shared incremental cache is `Tyr.KVCache` (`Tyr/Lib/KVCache.lean`):
 
 ```lean
-variable {device : Device}
-
-structure KVCache (batch num_kv_heads head_dim cap len : Nat) (dtype : DType := .Float32) where
-  kStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
-  vStore : Tensor { device := device, shape := #[batch, num_kv_heads, cap, head_dim], dtype := dtype }
+structure KVCache (batch heads headDim cap len : Nat) (dtype : DType := .Float32) where
+  kStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
+  vStore : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype }
   cap_pos : 0 < cap
-  len_le : len ≤ cap
 ```
 
-Buffers are preallocated at capacity `cap` (`initKVCache maxLen device dtype`,
-or `KVCache.allocIO` with its own storage); the filled length `len` is in the
-type, so `appendIO` of `t` positions requires `len + t ≤ cap`. See
-[audio.md](../audio.md) for the cache operations.
+`len` positions have been written; buffers hold `cap` slots. `KVCache.allocIO`
+gives each cache its own storage (`init` is pure, and Lean may share the zeros
+of equal pure values). A block of `n` positions extends a cache in one call:
 
-Two families extend it: Qwen3.5's `HybridCache` (`Qwen35/Model.lean`) adds per-layer depthwise-conv states `[batch, convDim, kernel]` and recurrent states `[batch, vHeads, kDim, vDim]` for the gated-delta linear-attention layers; Gemma 4's `Gemma4Cache` (`Gemma4/Model.lean`) is one KV cache per layer. `GroupedQueryAttention.forwardStep` attends over the cache with libtorch scaled-dot-product attention.
+- `attend` (full attention, requires `len + n ≤ cap`): query `i` sees the
+  positions up to `len + i`; the block is written at `[len, len + n)`.
+- `attendWindow` (sliding attention): the cache is a ring of `cap` slots, slot
+  `p % cap` holding position `p`, and query `q` sees `(q - cap, q]`. Slot order
+  after the ring wraps does not matter, since keys carry their RoPE.
+- `attendWith`/`attendWindowWith` return the attention as a function of the
+  queries, for layers that reuse another layer's keys and values (Gemma 4).
+- `attendMaskedWith`/`attendWindowMaskedWith`: a first block with an explicit mask.
 
-Laguna generation uses `LagunaCacheSession`, an inference-only cache with private
-storage and serialized IO updates. Full-attention layers reserve `maxLen`
-positions; sliding layers reserve `min maxLen sliding_window` positions in a
-ring. Prefill keeps the newest window, and decode writes one K/V position in
-place. Every layer tracks the absolute sequence position separately from its
-physical ring slot. `LagunaModel.initCacheSession`,
-`LagunaForCausalLM.prefillSession`, and `decodeSession` expose this path;
-`LagunaCacheSession.fork` clones storage for independent continuations.
-Aliasing a session shares its state. Invalid positions and table coverage are
-rejected before mutation; a failure during a transition invalidates the session.
-The existing functional Laguna cache methods preserve earlier tensor snapshots.
+A write reuses the buffers in place when the cache value is the only reference;
+otherwise it copies, and an earlier value keeps its contents.
+
+Rows of different lengths are padded on the left: `KVCache.Padding batch` gives
+each row's padded positions, and the attend operations take it to mask those
+keys. A query at a padded position attends only itself. Positions stay the
+padded indices, also for RoPE, whose scores depend only on the difference of
+positions, which padding a row does not change. The models' `generate*` and
+`forcedLogits` take `pad : Option (Vector (Fin seq) batch)`.
+
+Model caches are `IndexedList`s over layers, the entry type chosen by the
+layer's kind: Laguna's `LagunaCache` (`Laguna/Model.lean`, sliding layers a ring
+of `min cap sliding_window` slots) and Gemma 4's `Gemma4Cache`
+(`Gemma4/Model.lean`, sliding rings of `sliding_window` slots, one entry per
+layer that computes its own keys and values). Qwen3.5's `HybridCache`
+(`Qwen35/Model.lean`) adds per-layer depthwise-conv states
+`[batch, convDim, kernel]` and recurrent states `[batch, vHeads, kDim, vDim]`
+for the gated-delta linear-attention layers.
 
 Full Laguna attention uses implicit causal GQA. The portable SDPA fallback
 processes bounded query chunks and avoids materialized K/V head repeats;
@@ -117,11 +127,6 @@ backends remain available without changing process-global backend preferences.
 The bounds concern inference temporaries: training autograd can retain
 intermediates across all chunks. Rectangular cache decode uses non-causal SDPA,
 since every retained key is attendable after its absolute-position RoPE.
-
-`TYR_LAGUNA_CACHE_BENCH=1 lake exe LagunaModelTest` runs an optional
-functional/session comparison at capacities 128 and 8192, reporting synchronized
-decode timings and cache tensor bytes. The normal model gate covers ring wrap,
-forks, functional snapshots, and FP32/BF16 parity.
 
 ### Qwen base layer (`Tyr.Qwen`)
 
@@ -142,18 +147,18 @@ inductive LayerType where
 
 Presets: `Config.qwen35_0_8B`, `Config.qwen35_9B`, `Config.qwen35_35B_A3B`, `Config.qwen36_35B_A3B`. Derived dimensions (`rotaryDim`, `linearKeyDim`, `linearConvDim`, `numHeadsPerKVGroup`, `isMoE`) are functions of the config; `Config.normalize` fills in `layer_types` from `full_attention_interval` when absent.
 
-`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a pure-Lean MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, one-hot dispatch + `einsum2`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `Tyr.Qwen35.Media` are Apple-only. `Tyr.Qwen35.Qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
+`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, routed experts through `Experts.GatedExperts`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `Tyr.Qwen35.Media` are Apple-only. `Tyr.Qwen35.Qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
 
 ### Gemma 4 (`Tyr.Gemma4`)
 
-`Gemma4Config` (`Tyr/Model/Gemma4/Config.lean`) uses a sliding/full attention schedule (`LayerType.slidingAttention | .fullAttention`), separate RoPE thetas and head dims for the two kinds, KV-shared layers, per-layer input projections, optional MoE, and final logit softcapping (`final_logit_softcapping`, default 30.0, applied via the model softcap helper). Presets: `Config.gemma4_E2B`, `gemma4_E4B`, `gemma4_26B_A4B`, `gemma4_31B`. Embeddings are scaled by `sqrt(hidden_size)` (`Gemma4/Model.lean`). Unlike the other families the MoE path is a fused C++ extern (`routedTextExpertsForward`). The generate family is `generate` / `generateStream` / `generateFromEmbeds(Stream)` (+ per-layer-input variants) — there is no `generateUncached` reference loop. `Gemma4ForConditionalGeneration` (`Gemma4/Multimodal.lean`) adds the vision tower. Note there are currently no Gemma 4 tests in `Tests/`.
+`Gemma4Config` (`Tyr/Model/Gemma4/Config.lean`) uses a sliding/full attention schedule (`LayerType.slidingAttention | .fullAttention`), separate RoPE thetas and head dims for the two kinds, KV-shared layers, per-layer input projections, optional MoE, and final logit softcapping (`final_logit_softcapping`, default 30.0, applied via the model softcap helper). Presets: `Config.gemma4_E2B`, `gemma4_E4B`, `gemma4_26B_A4B`, `gemma4_31B`. Embeddings are scaled by `sqrt(hidden_size)` (`Gemma4/Model.lean`). The generate family is `generate` / `generateStream` / `generateFromEmbeds(Stream)` (+ per-layer-input variants) — there is no `generateUncached` reference loop. `Gemma4ForConditionalGeneration` (`Gemma4/Multimodal.lean`) adds the vision tower. Note there are currently no Gemma 4 tests in `tests/Tests/`.
 
 ### FFI-backed kernels
 
 Native kernels behind the layer forwards:
 
 - `Tensor.chunkGatedDeltaRule` / `Tensor.recurrentGatedDeltaRule` — gated delta rule, `Tyr/Core/Typed/GatedDelta.lean` → `cc/src/tyr_gated_delta.cpp`.
-- `routedTextExpertsForward` — Gemma 4 fused MoE expert forward, `Gemma4/Model.lean` → `cc/src/tyr.cpp`.
+- `Tensor.gatedExperts` — routed gated experts of Gemma 4, Qwen3.5/3.6 and dense Laguna banks: grouped GEMMs over the pairs sorted by expert, `Tyr/Core/Typed/Experts.lean` → `cc/include/tyr_experts.h`.
 
 ### Model utils (`Tyr.Model`)
 
@@ -264,7 +269,7 @@ def main : IO Unit := do
 
 ### Random-weight Qwen3: forward and cached/uncached parity
 
-Reconstructed example (from `Tests/TestQwen3Model.lean`):
+Reconstructed example (from `tests/Tests/TestQwen3Model.lean`):
 
 ```lean
 import Tyr
@@ -287,7 +292,7 @@ def main : IO Unit := do
   IO.println s!"logits: {logits.runtimeShape}, generated {outSeq} tokens total"
 ```
 
-This tiny-config pattern is how the test suites exercise the models without checkpoints; `Tests/TestQwen35Model.lean` does the same for dense and MoE Qwen3.5 configs, including cached-vs-uncached parity.
+This tiny-config pattern is how the test suites exercise the models without checkpoints; `tests/Tests/TestQwen35Model.lean` does the same for dense and MoE Qwen3.5 configs, including cached-vs-uncached parity.
 
 ### Flux text encoding with the Qwen embedder
 

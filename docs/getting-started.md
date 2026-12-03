@@ -123,7 +123,7 @@ Runtime variables a user actually sets:
 
 ## Running tests
 
-`test_runner` (`Tests/RunTests.lean`) is the main LeanTest suite and is marked
+`test_runner` (`tests/Tests/RunTests.lean`) is the main LeanTest suite and is marked
 `@[test_driver]` in `lakefile.lean`, so `lake test` also works:
 
 ```bash

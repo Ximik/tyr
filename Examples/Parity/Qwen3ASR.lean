@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3ASR.lean
 
-  Parity probe for `parity/tests/qwen3asr.py`. `--weights` is the model
+  Parity probe for `tests/suites/parity/tests/qwen3asr.py`. `--weights` is the model
   directory with its tokenizer files. Request:
   `{"dtype", "audio": <16 kHz PCM16 WAV path>, "language", "max_new_tokens", "forced": [token]}`.
   Features and the prompt, forcing `language`, are built as transcription
@@ -40,7 +40,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let pre ← Audio.LogMelConfig.loadFromPretrainedDir weights (requiredSamplingRate := some 16000)
   let ⟨hMel⟩ ← if h : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins then pure (PLift.up h) else
     throw <| IO.userError s!"feature_size {pre.featureSize} is not num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}"
-  let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
+  let ⟨dtype, model⟩ ← part device "load" (Qwen3ASRForConditionalGeneration.loadSharded weights cfg device {} (some dtype))
   have : DType.RealFloating dtype.val := inferInstance
 
   let ⟨frames, features⟩ ← Audio.logMelFeaturesDynamic pre (← Audio.normalizeAudioTo16kFromWav request.audio)
@@ -49,9 +49,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     Tensor.reshape features.inputFeatures #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])
   let mask := features.featureAttentionMask
 
-  let featureLens := (← (Tensor.sumDim mask 1 false).toUInt64Array).map (·.toNat)
+  let featureLens := ((Tensor.sumDim mask 1 false).toUInt64Array).map (·.toNat)
   let audioTokens := (AudioEncoderConfig.featExtractOutputLengths featureLens).getD 0 0
-  let encoded ← model.thinker.encodeAudioVarLenIO mel featureLens false
+  let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO mel featureLens false)
   let encoderRaw := Tensor.toTensor (Tensor.castDType encoded .Float32)
   let encoder := RawTensor.reshape! (RawTensor.slice encoderRaw 1 0 audioTokens) #[audioTokens, cfg.thinkerConfig.audioConfig.outputDim]
 
@@ -60,10 +60,10 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let promptIds := promptIds.map (·.toNat)
   let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
   let forced ← LM.tokenMatrix #[request.forced] 1 request.forced.size cfg.thinkerConfig.textConfig.vocabSize device
-  let ⟨outSeq, generated⟩ ← model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[]
-  let flat := (← generated.toFinArray).map (·.val)
+  let ⟨outSeq, generated⟩ ← part device "generate" (model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[])
+  let flat := (generated.toFinArray).map (·.val)
   let tokens := flat.extract promptIds.size outSeq
-  let logits ← model.thinker.forcedLogits prompt (some mel) (some mask) forced
+  let logits ← part device "forced" (model.thinker.forcedLogitsByStep prompt (some mel) (some mask) forced)
   pure {
     json := Json.mkObj [("prompt", toJson promptIds), ("tokens", toJson #[tokens])]
     tensors := #[

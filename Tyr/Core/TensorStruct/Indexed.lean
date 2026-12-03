@@ -134,6 +134,18 @@ def ofFnM {m : Type → Type} [Monad m] (f : (i : Nat) → m (α i)) :
     let head ← f start
     pure (.cons head (← ofFnM f (start + 1) count))
 
+private def ofFnInAux {lo hi : Nat} (f : (i : Nat) → lo ≤ i ∧ i < hi → α i) :
+    (start count : Nat) → lo ≤ start → start + count ≤ hi → IndexedList α start count
+  | _, 0, _, _ => .nil
+  | start, count + 1, hlo, hhi =>
+    .cons (f start ⟨hlo, by omega⟩) (ofFnInAux f (start + 1) count (by omega) (by omega))
+
+/-- `f start, f (start + 1), …`, where `f` receives each position `i` with
+`start ≤ i < start + count`. -/
+def ofFnIn {start count : Nat} (f : (i : Nat) → start ≤ i ∧ i < start + count → α i) :
+    IndexedList α start count :=
+  ofFnInAux f start count (Nat.le_refl _) (Nat.le_refl _)
+
 def mapM {m : Type → Type} [Monad m] (f : (i : Nat) → α i → m (β i)) {start count : Nat} :
     IndexedList α start count → m (IndexedList β start count)
   | .nil => pure .nil
@@ -149,6 +161,17 @@ def zipWith {γ : Nat → Type} (f : (i : Nat) → α i → β i → γ i) {star
     IndexedList α start count → IndexedList β start count → IndexedList γ start count
   | .nil, .nil => .nil
   | .cons x xs, .cons y ys => .cons (f _ x y) (zipWith f xs ys)
+
+/-- `zipWith` threading `s` through the pairs in order. Each element is an
+argument of `f`, not held by a pending action, so the only reference to an
+element of lists held once reaches `f` as the only reference. -/
+def zipWithAccum {σ : Type} {γ : Nat → Type} (f : (i : Nat) → σ → α i → β i → σ × γ i) (s : σ)
+    {start count : Nat} : IndexedList α start count → IndexedList β start count → σ × IndexedList γ start count
+  | .nil, .nil => (s, .nil)
+  | .cons x xs, .cons y ys =>
+    let (s, head) := f _ s x y
+    let (s, tail) := zipWithAccum f s xs ys
+    (s, .cons head tail)
 
 /-- Fold in order; `f` receives each element's position. -/
 def foldlM {m : Type → Type} [Monad m] {γ : Type} (f : γ → (i : Nat) → α i → m γ) (init : γ)
@@ -169,6 +192,25 @@ def foldlMIn {m : Type → Type} [Monad m] {γ : Type} {start count : Nat}
     (f : γ → (i : Nat) → start ≤ i ∧ i < start + count → α i → m γ) (init : γ)
     (xs : IndexedList α start count) : m γ :=
   foldlMInAux f init (Nat.le_refl _) (Nat.le_refl _) xs
+
+private def mapAccumInAux {σ : Type} {lo hi : Nat}
+    (f : (i : Nat) → lo ≤ i ∧ i < hi → σ → α i → σ × β i) (s : σ) :
+    {start count : Nat} → lo ≤ start → start + count ≤ hi → IndexedList α start count →
+      σ × IndexedList β start count
+  | _, _, _, _, .nil => (s, .nil)
+  | _, _, hlo, hhi, .cons x xs =>
+    let (s, head) := f _ ⟨hlo, by omega⟩ s x
+    let (s, tail) := mapAccumInAux f s (by omega) (by omega) xs
+    (s, .cons head tail)
+
+/-- `map` threading `s` through the elements in order; `f` receives each
+element's position `i` with `start ≤ i < start + count`. Each element is an
+argument of `f`, not held by a pending action, so the only reference to an
+element of a list held once reaches `f` as the only reference. -/
+def mapAccumIn {σ : Type} {start count : Nat}
+    (f : (i : Nat) → start ≤ i ∧ i < start + count → σ → α i → σ × β i) (s : σ)
+    (xs : IndexedList α start count) : σ × IndexedList β start count :=
+  mapAccumInAux f s (Nat.le_refl _) (Nat.le_refl _) xs
 
 def foldl {γ : Type} (f : γ → (i : Nat) → α i → γ) (init : γ) {start count : Nat}
     (xs : IndexedList α start count) : γ :=

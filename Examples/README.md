@@ -82,7 +82,7 @@ lake build FluxDemo
 
 ## Qwen3TTSEndToEnd
 
-End-to-end Qwen3-TTS demo: Lean loads real talker/speaker weights, does Lean tokenization + generation, and uses thin Python bridge scripts only for speech-tokenizer/audio frontend tasks (decode/encode/mel prep).
+End-to-end Qwen3-TTS demo in Lean: tokenization, talker generation, speaker embedding from reference audio, and speech-tokenizer encode and decode. The decoder supports the 12Hz tokenizer with 16 code groups.
 
 **Model directory layout (local HuggingFace export):**
 - `config.json`
@@ -101,13 +101,9 @@ lake exe Qwen3TTSEndToEnd --device cuda \
 Useful flags:
 - `--skip-decode` to only emit codec tokens
 - `--codes-path <path>` output codec token file
-- `--decode-script scripts/qwen3tts_decode_codes.py` Python decoder bridge
-- `--encode-audio-path <wav>` + `--encode-only` for audio -> codec IDs bridge
+- `--encode-audio-path <wav>` + `--encode-only` for audio -> codec IDs
 - `--ref-audio-path <wav>` to derive speaker embedding from reference audio
 - `--speaker-mel-path <path>` intermediate speaker mel safetensors file
-- `--qwen-repo ../Qwen3-TTS` local repo fallback for importing `qwen_tts` if not installed as a package
-
-Bridge scripts are launched with `uv run python` by default (`--python uv`).
 
 ## Qwen35RunHF
 

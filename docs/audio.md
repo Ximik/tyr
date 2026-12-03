@@ -43,11 +43,11 @@ frontend.
 
 ### Inference: a preallocated, shape-indexed KV cache
 
-`Tyr.Attention.GroupedQueryAttention.KVCache` (`Tyr/Lib/Attention.lean`) is one
-layer's key/value cache for decode loops:
+`Tyr.KVCache` (`Tyr/Lib/KVCache.lean`) is one layer's key/value cache for
+decode loops:
 `KVCache batch numKvHeads headDim cap len dtype` holds K and V buffers of shape
 `[batch, numKvHeads, cap, headDim]` whose first `len` positions are filled. The
-position is in the type: `appendIO` of `t` positions needs `len + t ≤ cap` and
+position is in the type: `append` of `t` positions needs `len + t ≤ cap` and
 returns the cache at `len + t`, and `lastKV n` needs `n ≤ len`.
 
 ## Key APIs
@@ -101,7 +101,7 @@ the async tone has finished (hazard documented at
 | Operation | Behavior |
 | --- | --- |
 | `KVCache.allocIO` | Allocates independent K and V buffers of capacity `cap` on a device, in `IO` |
-| `KVCache.appendIO` | Writes `t` positions of K and V at `len` and returns the cache at `len + t` |
+| `KVCache.append` | Writes `t` positions of K and V at `len` and returns the cache at `len + t` |
 | `KVCache.lastKV` | The K and V of the last `n` filled positions |
 | `KVCache.expandBatchIO` | A cache of `n` rows, each a copy of a one-row cache |
 
@@ -159,19 +159,19 @@ both the success and `catch` branches — see
 One decode step of a layer with GQA, attending to every filled position:
 
 ```lean
-import Tyr.Lib.Attention
-open Tyr Tyr.Attention.GroupedQueryAttention
+import Tyr.Lib.KVCache
+open Tyr
 
 def decodeStep {batch cap len kvHeads : Nat}
     (cache : KVCache (device := .CPU) batch kvHeads 128 cap len .BFloat16) (h : len < cap)
     (q : Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU })
     (k v : Tensor { shape := #[batch, kvHeads, 1, 128], dtype := .BFloat16, device := .CPU })
-    (heads : Tensor.AttentionHeads 32 kvHeads true) :
-    IO (KVCache (device := .CPU) batch kvHeads 128 cap (len + 1) .BFloat16 ×
-      Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU }) := do
-  let cache ← cache.appendIO k v h
+    (hkv : kvHeads ∣ 32) :
+    KVCache (device := .CPU) batch kvHeads 128 cap (len + 1) .BFloat16 ×
+      Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU } :=
+  let cache := cache.append k v h
   let (keys, values) := cache.lastKV (len + 1) (Nat.le_refl _)
-  pure (cache, Tensor.attentionGQAQKV q keys values false true heads)
+  (cache, Tensor.attentionGQAQKV q keys values false hkv)
 ```
 
 ## Related guides

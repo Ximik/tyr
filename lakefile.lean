@@ -105,6 +105,7 @@ target libtyr pkg : Dynlib := do
     | error "lakefile.lean: no TyrFFI library"
   let ffiModules ← ffiLib.getModuleArray
   let ffiHeader := generatedDir / "tyr_ffi.h"
+  let ffiResults := pkg.buildDir / "ffi" / "tyr_ffi_results.tsv"
   let mut ffiInputs := (← ffiGenerator.exe.fetch).map fun _ => ()
   for mod in ffiModules do
     ffiInputs := ffiInputs.mix (← mod.olean.fetch)
@@ -113,6 +114,15 @@ target libtyr pkg : Dynlib := do
       proc {
         cmd := ffiGenerator.file.toString
         args := #[ffiHeader.toString] ++ ffiModules.map (·.name.toString)
+        env := generatorEnv
+      }
+  -- The result kind of every `TyrFFI` extern, read by checks of the native
+  -- exception guards; nothing in the build reads it.
+  let resultsJob ← ffiInputs.mapM fun _ => do
+    buildUnlessUpToDate ffiResults (← getTrace) (pkg.buildDir / "codegen" / "ffi-results.trace") do
+      proc {
+        cmd := ffiGenerator.file.toString
+        args := #["--results", ffiResults.toString] ++ ffiModules.map (·.name.toString)
         env := generatorEnv
       }
 
@@ -148,7 +158,7 @@ target libtyr pkg : Dynlib := do
         args := #["--check-exports", tyrCLib.toString] ++ ffiModules.map (·.name.toString)
         env := generatorEnv
       }
-  let doneJob ← (libJob.zipWith (fun libTrace _ => libTrace) checkJob).mapM fun libTrace => do
+  let doneJob ← (libJob.zipWith (fun libTrace _ => libTrace) (checkJob.mix resultsJob)).mapM fun libTrace => do
     setTrace libTrace
     -- Stage a relative symlink in `pkg.sharedLibDir` (`.lake/build/lib`), which
     -- Lake puts on `DYLD_LIBRARY_PATH` / `LD_LIBRARY_PATH` for `lake exe`,
@@ -194,7 +204,9 @@ lean_lib Tools where
 
 /-- Test library containing all tests -/
 lean_lib Tests where
+  srcDir := "tests"
   roots := #[`Tests]
+  globs := #[.andSubmodules `Tests]
   precompileModules := false
 
 /-- Examples library -/
@@ -202,17 +214,25 @@ lean_lib Examples where
   roots := #[`Examples]
   precompileModules := false
 
+/-- Print `<executable> <root module>` for each executable of this package. -/
+script executables do
+  for exe in (← getRootPackage).leanExes do
+    IO.println s!"{exe.name} {exe.config.root}"
+  return 0
+
 /-! ## Executables -/
 
 /-- Main test runner using LeanTest -/
 @[test_driver]
 lean_exe test_runner where
   root := `Tests.RunTests
+  srcDir := "tests"
   supportInterpreter := true
 
-/-- Two-rank CPU collective value regressions; launched by scripts/test_distributed_values.py. -/
+/-- Two-rank CPU collective value regressions; launched by tests/suites/lean/test_distributed_values.py. -/
 lean_exe RunDistributedValues where
   root := `Tests.RunDistributedValues
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Fail on an import from a later layer under `Tyr/` (`docs/architecture.md`). -/
@@ -228,6 +248,10 @@ lean_exe GenerateSafeTensorsRecord where
 lean_exe GenerateUnicodeTables where
   root := `Tools.GenerateUnicodeTables
 
+/-- Describe the compiled modules under a directory: imports and LeanTest tests. -/
+lean_exe TestModules where
+  root := `Tools.TestModules
+
 /-- Write the C prototypes of `TyrFFI`'s extern declarations. Imports only
     `Lean`, so it does not link `libTyrC`. -/
 lean_exe GenerateFfiHeader where
@@ -238,11 +262,13 @@ lean_exe GenerateFfiHeader where
     intelligible message instead of a bare SIGABRT/SIGSEGV. -/
 lean_exe ffi_crash_probe where
   root := `Tests.FfiCrashProbe
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Focused LeanTest runner for the Riemannian nanoGPT tests. -/
 lean_exe RunRiemannianNanoGPTTests where
   root := `Tests.RunRiemannianNanoGPTTests
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- GPT training executable -/
@@ -273,36 +299,43 @@ lean_exe Qwen3ASRLiveMicTrueStream where
 /-- Diffusion tests executable -/
 lean_exe TestDiffusion where
   root := `Tests.RunTestDiffusion
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- DataLoader test executable -/
 lean_exe TestDataLoader where
   root := `Tests.RunTestDataLoader
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna NVFP4 dequantization tests. -/
 lean_exe LagunaNvFp4Test where
   root := `Tests.RunLagunaNvFp4
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna MoE block (router + packed experts) tests. -/
 lean_exe LagunaMoeTest where
   root := `Tests.RunLagunaMoe
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna attention/model forward tests. -/
 lean_exe LagunaModelTest where
   root := `Tests.RunLagunaModel
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna fused NVFP4 MoE kernel tests. -/
 lean_exe LagunaFusedTest where
   root := `Tests.RunLagunaFused
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna rotary (YaRN + plain) table tests. -/
 lean_exe LagunaRopeTest where
   root := `Tests.RunLagunaRope
+  srcDir := "tests"
   supportInterpreter := true
 
 /-- Laguna-S-2.1 model loader/generation demo with HF repo-id resolution. -/
@@ -360,7 +393,7 @@ lean_exe Gemma4RunHF where
   root := `Examples.Gemma4.RunHF
   supportInterpreter := true
 
-/-! Parity probes run by `parity/run.py`: `Parity<Name>` is `Examples/Parity/<Name>.lean`. -/
+/-! Parity probes run by `tests/suites/parity/run.py`: `Parity<Name>` is `Examples/Parity/<Name>.lean`. -/
 
 lean_exe ParityQwen3 where
   root := `Examples.Parity.Qwen3
@@ -425,6 +458,7 @@ lean_exe ParityKittenTTS where
 /-- Focused native acceptance path while model tensor migration is in progress. -/
 lean_exe test_typed_models where
   root := `Tests.RunTypedModels
+  srcDir := "tests"
   supportInterpreter := true
 
 lean_exe ParityFluxText where

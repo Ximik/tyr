@@ -137,7 +137,7 @@ structure BOSFinder (n : Nat) where
 def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, device := device }) (bosToken : UInt64)
     : IO (BOSFinder n) := do
   let ⟨_, positionsTensor⟩ ← Tensor.findTokenPositions tokens bosToken.toInt64
-  let positions ← positionsTensor.toFinArray n
+  let positions ← IO.ofExcept (positionsTensor.toFinArray? n)
   -- Preserve a prefix before the first BOS as a document fragment. Rank
   -- partitions may begin inside a document; no tokens are discarded.
   let positions :=
@@ -271,7 +271,7 @@ def parseFinewebHeader? {n : Nat} (tokens : Tensor { shape := #[n], dtype := .In
   let ⟨h6⟩ ← if h : 6 ≤ n then pure (PLift.up h) else return none
 
   let hdr6 : Tensor { shape := #[6], dtype := .Int64, device := device } := tokens.slice 0 0 6
-  let vals ← hdr6.toUInt64Array
+  let vals := hdr6.toUInt64Array
   if vals.size < 6 then
     return none
 

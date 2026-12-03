@@ -1,19 +1,25 @@
 import Lean
+import Tools.FfiResultKind
 
 /-!
 Write the C prototypes of every `@[extern]` declared in the given modules, as
 Lean's compiler sees them. `libTyrC` includes the result, so a native
 definition whose signature disagrees with its Lean declaration fails to compile.
 
-It also writes `tyr::lean::DType`, `tyr::lean::DeviceKind` and
-`tyr::lean::ReduceOp`, C++ enums of those inductives' constructor tags, so
+It also writes `tyr::lean::DType`, `tyr::lean::DeviceKind`,
+`tyr::lean::ReduceOp` and `tyr::lean::GatedActivation`, C++ enums of those inductives' constructor tags, so
 native code never hard-codes them.
+
+With `--results`, it instead writes one line per C symbol: what its declaration
+returns once applied to all its arguments (`resultKind`), and the module
+declaring it, tab-separated.
 
 With `--check-exports`, it instead fails if the library exports a `lean_*`
 symbol that no `@[extern]` in the given modules declares: the header only
 checks definitions Lean knows about, so an orphaned one would go unchecked.
 
 Usage: `GenerateFfiHeader <out.h> <Module> [<Module> ...]`
+       `GenerateFfiHeader --results <out.tsv> <Module> [<Module> ...]`
        `GenerateFfiHeader --check-exports <lib> <Module> [<Module> ...]`
 -/
 
@@ -54,6 +60,28 @@ def prototypes (env : Environment) (modules : NameSet) : Except String (Array St
     byName := byName.insert cName proto
   return byName.toArray.qsort (·.1 < ·.1) |>.map (·.2)
 
+/-- One line per C symbol: its result kind and the module declaring it. -/
+def results (env : Environment) (modules : NameSet) : Except String (Array String) := do
+  let mut byName : Std.HashMap String String := {}
+  for (name, cName) in externs env modules do
+    let some info := env.find? name | throw s!"{name}: extern without a declaration"
+    let kind ← (resultKind env info.type).mapError (s!"{name}: " ++ ·)
+    let some idx := env.getModuleIdxFor? name | throw s!"{name}: extern without a module"
+    let line := s!"{cName}\t{kind}\t{env.header.moduleNames[idx.toNat]!}"
+    if let some other := byName[cName]? then
+      if (other.splitOn "\t").take 2 != (line.splitOn "\t").take 2 then
+        throw s!"{cName}: declarations with different result kinds"
+    byName := byName.insert cName line
+  return byName.toArray.qsort (·.1 < ·.1) |>.map (·.2)
+
+/-- Write `text` to `out` unless it already holds exactly that: rewriting the
+header would make Make recompile every includer. -/
+def writeIfChanged (out : System.FilePath) (text : String) : IO Unit := do
+  if (← out.pathExists) then
+    if (← IO.FS.readFile out) == text then return
+  if let some dir := out.parent then IO.FS.createDirAll dir
+  IO.FS.writeFile out text
+
 /-- `tyr::lean::<Name>`: the constructor tags of `name` in declaration order,
 and `tyr::lean::<Name>Count`, the number of constructors. -/
 def tagEnum (env : Environment) (name : Name) : Except String String := do
@@ -87,19 +115,25 @@ def checkExports (env : Environment) (modules : NameSet) (lib : String) : IO UIn
   return 1
 
 def main (args : List String) : IO UInt32 := do
-  let (check?, out, modules) ← match args with
-    | "--check-exports" :: lib :: modules@(_ :: _) => pure (true, lib, modules)
-    | out :: modules@(_ :: _) => pure (false, out, modules)
+  let (mode, out, modules) ← match args with
+    | "--check-exports" :: lib :: modules@(_ :: _) => pure ("check", lib, modules)
+    | "--results" :: out :: modules@(_ :: _) => pure ("results", out, modules)
+    | out :: modules@(_ :: _) => pure ("header", out, modules)
     | _ =>
-      IO.eprintln "Usage: GenerateFfiHeader [--check-exports <lib> | <out.h>] <Module> [<Module> ...]"
+      IO.eprintln "Usage: GenerateFfiHeader [--check-exports <lib> | --results <out.tsv> | <out.h>] <Module> [<Module> ...]"
       return 1
   let modules := modules.map String.toName
   initSearchPath (← findSysroot)
   let env ← importModules (modules.toArray.map ({ module := · })) {}
-  if check? then return ← checkExports env (modules.foldl NameSet.insert {}) out
+  let moduleSet := modules.foldl NameSet.insert {}
+  if mode == "check" then return ← checkExports env moduleSet out
+  if mode == "results" then
+    match results env moduleSet with
+    | .error message => IO.eprintln s!"GenerateFfiHeader: {message}"; return 1
+    | .ok kinds => writeIfChanged out ("\n".intercalate kinds.toList ++ "\n"); return 0
   let generated := do
-    let protos ← prototypes env (modules.foldl NameSet.insert {})
-    let enums ← #[`Tyr.DType, `Tyr.DeviceKind, `Tyr.Distributed.ReduceOp].mapM (tagEnum env)
+    let protos ← prototypes env moduleSet
+    let enums ← #[`Tyr.DType, `Tyr.DeviceKind, `Tyr.Distributed.ReduceOp, `Tyr.GatedActivation].mapM (tagEnum env)
     return (protos, enums)
   match generated with
   | .error message => IO.eprintln s!"GenerateFfiHeader: {message}"; return 1
@@ -108,11 +142,5 @@ def main (args : List String) : IO UInt32 := do
       "#pragma once", "#include <lean/lean.h>", "", "#ifdef __cplusplus", "extern \"C\" {",
       "#endif"] ++ protos ++ #["#ifdef __cplusplus", "}", "", "namespace tyr::lean {"] ++
       enums ++ #["}", "#endif"]
-    let text := "\n".intercalate lines.toList ++ "\n"
-    let out : System.FilePath := out
-    -- Rewriting identical content would make Make recompile every includer.
-    if (← out.pathExists) then
-      if (← IO.FS.readFile out) == text then return 0
-    if let some dir := out.parent then IO.FS.createDirAll dir
-    IO.FS.writeFile out text
+    writeIfChanged out ("\n".intercalate lines.toList ++ "\n")
     return 0

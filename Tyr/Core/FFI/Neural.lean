@@ -1,7 +1,19 @@
 import Tyr.Core.FFI.RawTensor
 
 /-! Native neural-network operations. Only typed adapters consume these handles. -/
-namespace Tyr.RawTensor
+namespace Tyr
+
+/-- The activation `act` of a gated feed-forward layer `down (act (gate x) * up x)`. -/
+inductive GatedActivation where
+  | silu
+  /-- GELU with the tanh approximation. -/
+  | geluTanh
+  deriving Repr, DecidableEq
+
+namespace RawTensor
+
+@[extern "lean_torch_gated_experts"] opaque gatedExperts!
+    (x gate up down ids weights : @& RawTensor) (activation : GatedActivation) : RawTensor
 
 @[extern "lean_torch_copy_"] opaque copyInto
     (dst : RawTensor) (src : @& RawTensor) : IO RawTensor
@@ -13,17 +25,17 @@ namespace Tyr.RawTensor
 @[extern "lean_torch_tensor_sin"] opaque sin! (t : @& RawTensor) : RawTensor
 @[extern "lean_torch_tensor_cos"] opaque cos! (t : @& RawTensor) : RawTensor
 @[extern "lean_torch_sdpa_gqa"] opaque attentionGQA!
-    (q k v : @& RawTensor) (causal gqa : Bool) : RawTensor
+    (q k v : @& RawTensor) (causal : Bool) : RawTensor
 @[extern "lean_torch_sdpa_gqa_io"] opaque attentionGQAIO
-    (q k v : @& RawTensor) (dropout : Float) (causal gqa : Bool) : IO RawTensor
+    (q k v : @& RawTensor) (dropout : Float) (causal : Bool) : IO RawTensor
 @[extern "lean_torch_sdpa_gqa_mask"] opaque attentionGQAMask!
-    (q k v mask : @& RawTensor) (causal gqa : Bool) : RawTensor
+    (q k v mask : @& RawTensor) (causal : Bool) : RawTensor
 @[extern "lean_torch_sdpa_gqa_mask_io"] opaque attentionGQAMaskIO
-    (q k v mask : @& RawTensor) (dropout : Float) (causal gqa : Bool) : IO RawTensor
+    (q k v mask : @& RawTensor) (dropout : Float) (causal : Bool) : IO RawTensor
 @[extern "lean_torch_sdpa_gqa_mask_qkv"] opaque attentionGQAMaskQKV!
-    (query key value mask : @& RawTensor) (gqa : Bool) : RawTensor
+    (query key value mask : @& RawTensor) : RawTensor
 @[extern "lean_torch_sdpa_gqa_mask_qkv_io"] opaque attentionGQAMaskQKVIO
-    (query key value mask : @& RawTensor) (dropout : Float) (gqa : Bool) : IO RawTensor
+    (query key value mask : @& RawTensor) (dropout : Float) : IO RawTensor
 
 @[extern "lean_torch_gather"] opaque gather
     (input : @& RawTensor) (dim : @& Nat) (indices : @& RawTensor) : RawTensor
@@ -55,9 +67,9 @@ namespace Tyr.RawTensor
 @[extern "lean_torch_conv_transpose1d_bias"] opaque convTranspose1d!
     (input weight bias : @& RawTensor) (stride padding outputPadding dilation : @& Nat) : RawTensor
 @[extern "lean_torch_sdpa_gqa_window"] opaque attentionWindow!
-    (q k v : @& RawTensor) (causal gqa : Bool) (window : @& Nat) : RawTensor
+    (q k v : @& RawTensor) (window : @& Nat) : RawTensor
 @[extern "lean_torch_sdpa_gqa_window_io"] opaque attentionWindowIO
-    (q k v : @& RawTensor) (dropout : Float) (causal gqa : Bool) (window : @& Nat) : IO RawTensor
+    (q k v : @& RawTensor) (dropout : Float) (window : @& Nat) : IO RawTensor
 
 @[extern "lean_torch_tensor_elu"] opaque elu! (input : @& RawTensor) : RawTensor
 
@@ -117,7 +129,8 @@ namespace Tyr.RawTensor
     (maxPeriod timeFactor : Float) : RawTensor
 @[extern "lean_torch_save_ppm"] opaque savePPM (image : @& RawTensor) (path : @& String) : IO Unit
 
-end Tyr.RawTensor
+end RawTensor
+end Tyr
 
 namespace Tyr.RawTensor
 @[extern "lean_torch_cat_dyn_try"] opaque catMany? (tensors : @& Array RawTensor) (dim : @& Nat) : Except String RawTensor

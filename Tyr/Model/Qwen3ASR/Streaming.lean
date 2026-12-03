@@ -117,9 +117,7 @@ private def detachDecodeCache (cache : StreamingDecodeCache (device := device) (
         promptEmbeds := prompt.promptEmbeds.detach
         cosAll := prompt.cosAll.detach
         sinAll := prompt.sinAll.detach
-        kvCaches := prompt.kvCaches.map fun kv =>
-          { kv with kStore := kv.kStore.detach
-                    vStore := kv.vStore.detach }
+        kvCaches := prompt.kvCaches.map fun _ kv => kv.detach
         lastLogits := prompt.lastLogits.detach }
     audioEncoderCache := cache.audioEncoderCache.map fun audio =>
       { audio with audioEmbedsValidDyn := audio.audioEmbedsValidDyn.detach }
@@ -1071,7 +1069,7 @@ def decodeStreamingChunkWithModelStateCached
       else
         let newSeq := outSeq - seq
         let newOnly := outIds.slice 1 seq newSeq
-        let ids := (← (newOnly.reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
+        let ids := ((newOnly.reshape #[newSeq]).toFinArray).map (·.val.toUInt32)
         pure (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok ids, some nextCache)
 
 /-- Lean decode helper that runs one model generation from `(prompt, audio)` pair

@@ -12,16 +12,9 @@
     routed[t] = Σ_p w[t,p] · expert_{idx[t,p]}(x[t])
     expert_e(x) = down( silu(gate x) * up x )
 
-  It returns ONLY the routed sum (`[tokens, hidden]`, BF16); the
-  `moe_routed_scaling_factor` multiplication and the shared expert stay in
-  Lean (see `LagunaSparseMoeBlock.forwardDecode1` in
-  `Tyr/Model/Laguna/MoE.lean`).
-
-  Bank layouts (same as `LagunaPackedExperts`):
-  - gate/up: packed U8 `[E, moeInt, hidden/2]`, scales F8_E4M3
-    `[E, moeInt, hidden/16]`, globals F32 `[E]`
-  - down: packed U8 `[E, hidden, moeInt/2]`, scales F8_E4M3
-    `[E, hidden, moeInt/16]`, globals F32 `[E]`
+  It returns only the routed sum (`[tokens, hidden]`, BF16); scaling and the
+  shared expert are the caller's. The banks are `NVFP4.Bank`s: gate and up
+  `[E, moeInt, hidden]`, down `[E, hidden, moeInt]`.
 
   Backend selection is internal to the C++ operation. Decode, small prefills,
   older CUDA toolkits, and non-SM12x GPUs use the portable weight-streaming
@@ -31,85 +24,40 @@
   intentionally architecture-neutral so server-Blackwell acceleration can be
   added as another backend without changing model code.
 
-  Preconditions (validated by `lagunaMoeFp4Forward` before crossing the FFI;
-  the C++ side re-checks everything and reports IO errors instead of raising
-  exceptions that cannot unwind across the boundary):
-  - `hidden % 32 == 0` and `moeInt % 32 == 0`
-  - `x`/`topW` BF16, `topIdx` Int64, all on CUDA, all contiguous
-  - `1 ≤ tokens * k ≤ 65535`
+  Its arguments' types carry every precondition: BF16 activations and weights,
+  Int64 expert ids below the bank size, the bank dtypes and shapes, a CUDA
+  device, `hidden` and `moeInt` multiples of 32, and `1 ≤ tokens * k ≤ 65535`.
+  The kernel re-checks them as backstops.
 -/
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 import Tyr.Core.FFI.Laguna
+import Tyr.Model.Laguna.NvFp4
 
 namespace Tyr.Laguna
 
 variable {device : Device}
-private def lagunaMoeFp4Fail {α : Type} (msg : String) : IO α :=
-  throw (IO.userError s!"lagunaMoeFp4Forward: {msg}")
+/-- Whether `device` is a CUDA device, which the fused kernel requires. -/
+def onCuda (device : Device) : Bool :=
+  match device.val with
+  | .CUDA _ => true
+  | _ => false
 
-private def lagunaMoeFp4CheckShape
-    {σ : StaticSpec} (name : String) (t : Tensor σ) (expected : Array Nat) : IO Unit := do
-  if t.runtimeShape != expected then
-    lagunaMoeFp4Fail s!"{name} must have shape {expected}, got {t.runtimeShape}"
-
-/-- Fused NVFP4 MoE routed-expert sum on CUDA.
-    - `x`: BF16 `[tokens, hidden]`
-    - `topIdx`: Int64 `[tokens, k]` (expert ids from the router)
-    - `topW`: BF16 `[tokens, k]` (routing weights)
-    - the nine packed expert bank tensors (`LagunaPackedExperts` fields)
-    Returns BF16 `[tokens, hidden]` with `Σ_p w[t,p] · expert_{idx[t,p]}(x[t])`. -/
-def lagunaMoeFp4Forward
-    {xs ids ws gp gs gg up us ug dp ds dg : Shape}
-    {xd wd gpd gsd ggd upd usd ugd dpd dsd dgd : DType}
-    (x : Tensor { device := device, shape := xs, dtype := xd }) (topIdx : Tensor { device := device, shape := ids, dtype := .Int64 }) (topW : Tensor { device := device, shape := ws, dtype := wd })
-    (gatePacked : Tensor { device := device, shape := gp, dtype := gpd }) (gateScale : Tensor { device := device, shape := gs, dtype := gsd }) (gateGlobal : Tensor { device := device, shape := gg, dtype := ggd })
-    (upPacked : Tensor { device := device, shape := up, dtype := upd }) (upScale : Tensor { device := device, shape := us, dtype := usd }) (upGlobal : Tensor { device := device, shape := ug, dtype := ugd })
-    (downPacked : Tensor { device := device, shape := dp, dtype := dpd }) (downScale : Tensor { device := device, shape := ds, dtype := dsd }) (downGlobal : Tensor { device := device, shape := dg, dtype := dgd })
-    (numExperts moeInt hidden : Nat) : IO (Tensor { device := device, shape := xs, dtype := .BFloat16 }) := do
-  if hidden == 0 || hidden % 32 != 0 then
-    lagunaMoeFp4Fail s!"hidden={hidden} must be a positive multiple of 32"
-  if moeInt == 0 || moeInt % 32 != 0 then
-    lagunaMoeFp4Fail s!"moeInt={moeInt} must be a positive multiple of 32"
-  if numExperts == 0 then
-    lagunaMoeFp4Fail "numExperts must be positive"
-  match x.device.kind with
-  | .CUDA _ => pure ()
-  | _ => lagunaMoeFp4Fail "x must be on a CUDA device"
-  if x.actualSpec.dtype != .BFloat16 then lagunaMoeFp4Fail "x must be BF16"
-  if topIdx.actualSpec.dtype != .Int64 then lagunaMoeFp4Fail "topIdx must be Int64"
-  if topW.actualSpec.dtype != .BFloat16 then lagunaMoeFp4Fail "topW must be BF16"
-  if gatePacked.actualSpec.dtype != .UInt8 || upPacked.actualSpec.dtype != .UInt8 || downPacked.actualSpec.dtype != .UInt8 then
-    lagunaMoeFp4Fail "packed banks must be UInt8"
-  if gateGlobal.actualSpec.dtype != .Float32 || upGlobal.actualSpec.dtype != .Float32 || downGlobal.actualSpec.dtype != .Float32 then
-    lagunaMoeFp4Fail "global scales must be Float32"
-  if gateScale.actualSpec.dtype != .Float8E4M3FN || upScale.actualSpec.dtype != .Float8E4M3FN || downScale.actualSpec.dtype != .Float8E4M3FN then
-    lagunaMoeFp4Fail "block scales must be Float8E4M3FN"
-  let xs := x.runtimeShape
-  if xs.size != 2 || xs.getD 1 0 != hidden then
-    lagunaMoeFp4Fail s!"x must be [tokens, hidden={hidden}], got {xs}"
-  let tokens := xs.getD 0 0
-  let is := topIdx.runtimeShape
-  if is.size != 2 || is.getD 0 0 != tokens then
-    lagunaMoeFp4Fail s!"topIdx must be [tokens={tokens}, k], got {is}"
-  let k := is.getD 1 0
-  if topW.runtimeShape != is then
-    lagunaMoeFp4Fail s!"topW must match topIdx shape {is}, got {topW.runtimeShape}"
-  if tokens == 0 || k == 0 || tokens * k > 65535 then
-    lagunaMoeFp4Fail s!"require 1 ≤ tokens*k ≤ 65535, got tokens={tokens} k={k}"
-  lagunaMoeFp4CheckShape "gatePacked" gatePacked #[numExperts, moeInt, hidden / 2]
-  lagunaMoeFp4CheckShape "gateScale" gateScale #[numExperts, moeInt, hidden / 16]
-  lagunaMoeFp4CheckShape "gateGlobal" gateGlobal #[numExperts]
-  lagunaMoeFp4CheckShape "upPacked" upPacked #[numExperts, moeInt, hidden / 2]
-  lagunaMoeFp4CheckShape "upScale" upScale #[numExperts, moeInt, hidden / 16]
-  lagunaMoeFp4CheckShape "upGlobal" upGlobal #[numExperts]
-  lagunaMoeFp4CheckShape "downPacked" downPacked #[numExperts, hidden, moeInt / 2]
-  lagunaMoeFp4CheckShape "downScale" downScale #[numExperts, hidden, moeInt / 16]
-  lagunaMoeFp4CheckShape "downGlobal" downGlobal #[numExperts]
-  let raw ← RawTensor.lagunaMoeFp4Forward x.raw topIdx.raw topW.raw
-    gatePacked.raw gateScale.raw gateGlobal.raw
-    upPacked.raw upScale.raw upGlobal.raw
-    downPacked.raw downScale.raw downGlobal.raw
-    numExperts moeInt hidden
-  pure (Tensor.ofRaw! raw)
+/-- The routed-expert sum `Σ_p w[t,p] · expert_{idx[t,p]}(x[t])` in BF16, with
+`expert_e(x) = down(silu(gate x) * up x)` from NVFP4-packed banks. -/
+def lagunaMoeFp4Forward {tokens k experts moeInt hidden : Nat}
+    (x : Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 })
+    (topIdx : Indices #[tokens, k] experts device)
+    (topW : Tensor { device := device, shape := #[tokens, k], dtype := .BFloat16 })
+    (gate up : NVFP4.Bank (device := device) experts moeInt hidden)
+    (down : NVFP4.Bank (device := device) experts hidden moeInt)
+    (_cuda : onCuda device = true) (_dims : 32 ∣ hidden ∧ 32 ∣ moeInt) (_experts : 0 < experts)
+    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) :
+    Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 } :=
+  Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward x.raw topIdx.toTensor.raw topW.raw
+    gate.packed.raw gate.scale.raw gate.global.raw
+    up.packed.raw up.scale.raw up.global.raw
+    down.packed.raw down.scale.raw down.global.raw
+    experts moeInt hidden)
 
 end Tyr.Laguna

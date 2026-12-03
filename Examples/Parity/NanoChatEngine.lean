@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatEngine.lean
 
-  Parity probe for `parity/tests/nanochat_engine.py`. `--weights` holds
+  Parity probe for `tests/suites/parity/tests/nanochat_engine.py`. `--weights` holds
   `model.safetensors`, `config.json` and `tokenizer/tokenizer.tiktoken`. The
   request gives `dtype`, `prompt`, `max_tokens`, the reference's generated
   tokens `forced` and `calculator` expressions; the result is the greedy
@@ -33,7 +33,7 @@ structure Request where
 def frequencies {vocab : Nat} {device : Device} (logits : Tensor ⟨#[1, vocab], .Float32, device⟩)
     (temperature : Float) (topK : TopK) (draws : Nat) (hVocab : 0 < vocab) : IO (Array Float) := do
   let ids ← Inference.sampleNextToken (logits.broadcastTo #[draws, vocab]) temperature topK hVocab
-  let counts := (← ids.toTensor.toUInt64Array).foldl (fun c t => c.modify t.toNat (· + 1)) (Array.replicate vocab 0)
+  let counts := (ids.toTensor.toUInt64Array).foldl (fun c t => c.modify t.toNat (· + 1)) (Array.replicate vocab 0)
   pure (counts.map fun c => c.toFloat / draws.toFloat)
 
 /-- The logits after the prompt and after each forced token but the last. -/
@@ -54,7 +54,7 @@ def forcedLogits {cfg : Config} {dtype : DType} {device : Device} [Compute dtype
     | 0 | 1 => pure acc
     | k + 2 =>
       let ids ← IO.ofExcept (Indices.ofArray? #[forced[len - T]!] cfg.vocabSize)
-      let (next, cache) ← m.decode rope ((ids.reshape #[1, 1] (by simp)).to device) cache (by omega) hCap
+      let (next, cache) := m.decode rope ((ids.reshape #[1, 1] (by simp)).to device) cache (by omega) hCap
       loop (k + 1) (len + 1) (by omega) cache (acc.push next)
   loop forced.size T (by omega) cache #[first]
 

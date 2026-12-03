@@ -92,6 +92,8 @@ structure LagunaConfig where
   /-- Layers that use a dense MLP instead of the MoE block. -/
   mlp_only_layers : Array Nat := #[0]
   layer_types : Array LayerType := defaultLayerTypes num_hidden_layers
+  /-- Layers whose routed experts are stored NVFP4-packed; the others store them in `dtype`. -/
+  routed_experts_packed : Vector Bool num_hidden_layers := Vector.replicate num_hidden_layers false
 
   eos_token_ids : Array UInt32 := #[2, 24]
 
@@ -110,6 +112,10 @@ structure LagunaConfig where
   mlpOnlyLayersValid : ∀ i ∈ mlp_only_layers, i < num_hidden_layers := by decide
   /-- MoE routes each token to between one and `num_experts` experts; checked when the config is built. -/
   expertsValid : 0 < num_experts → 0 < num_experts_per_tok ∧ num_experts_per_tok ≤ num_experts := by decide
+  /-- The fused NVFP4 kernel works in blocks of 32 along both projection dimensions, and
+      dequantization in groups of 16; checked when the config is built. -/
+  packedDims : routed_experts_packed.any id = true → 32 ∣ hidden_size ∧ 32 ∣ moe_intermediate_size := by
+    first | exact fun _ => ⟨by decide, by decide⟩ | (intro h; simp at h)
   /-- YaRN rescales from a nonzero original context; checked when the config is built. -/
   yarnContextPos : 0 < yarn_original_max_position_embeddings := by decide
   /-- RoPE frequencies, YaRN and RMSNorm divide by or take logs of these; checked when the
@@ -175,6 +181,19 @@ def isFullAttentionLayer (cfg : Config) (i : Nat) : Bool :=
 /-- Whether layer `i` has a sparse MoE block (otherwise a dense MLP). -/
 def isMoELayer (cfg : Config) (i : Nat) : Bool :=
   cfg.isMoE && !cfg.isDenseMlpLayer i
+
+/-- Whether layer `i`'s routed experts are NVFP4-packed. -/
+def routedPacked (cfg : Config) (i : Nat) : Bool :=
+  if h : i < cfg.num_hidden_layers then cfg.routed_experts_packed[i] else false
+
+theorem packedDims_of_routed {cfg : Config} {i : Nat} (h : cfg.routedPacked i = true) :
+    32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size := by
+  apply cfg.packedDims
+  unfold routedPacked at h
+  split at h
+  · simp only [Vector.any_eq_true]
+    exact ⟨_, by assumption, by simpa using h⟩
+  · contradiction
 
 end Config
 

@@ -51,8 +51,14 @@ int g_world_size = 1;
 bool g_initialized = false;
 std::mutex g_dist_mutex;
 
-// Future storage for async operations
-std::unordered_map<uint64_t, c10::intrusive_ptr<c10d::Work>> g_pending_work;
+// An asynchronous collective reads and writes its tensors until it is waited
+// on. Holding them here makes them non-unique to in-place value updates
+// (canReuseTensorValue in tyr.cpp), whatever the backend itself retains.
+struct PendingWork {
+    c10::intrusive_ptr<c10d::Work> work;
+    std::vector<torch::Tensor> tensors;
+};
+std::unordered_map<uint64_t, PendingWork> g_pending_work;
 std::atomic<uint64_t> g_next_work_id{1};
 
 // Work::wait throws on failure but returns false on abortion. Both outcomes
@@ -60,6 +66,18 @@ std::atomic<uint64_t> g_next_work_id{1};
 void waitForCompletion(const c10::intrusive_ptr<c10d::Work>& work) {
     if (!work->wait())
         throw std::runtime_error("Distributed operation was aborted");
+}
+
+// Caller holds g_dist_mutex. Returns the work ID, or 0 after a synchronous wait.
+lean_object* completeCollective(c10::intrusive_ptr<c10d::Work> work,
+                                std::vector<torch::Tensor> tensors, uint8_t async_op) {
+    if (!async_op) {
+        waitForCompletion(work);
+        return lean_io_result_mk_ok(lean_box_uint64(0));
+    }
+    uint64_t work_id = g_next_work_id++;
+    g_pending_work[work_id] = PendingWork{std::move(work), std::move(tensors)};
+    return lean_io_result_mk_ok(lean_box_uint64(work_id));
 }
 
 enum class BackendKind { Gloo, Nccl };
@@ -247,9 +265,9 @@ lean_object* lean_torch_dist_destroy_process_group() {
       // Attempt every wait, including after an earlier failure. Always release
       // residual state, even when initialization never reached its commit point.
       std::exception_ptr first_error;
-      for (auto& [id, work] : g_pending_work) {
+      for (auto& [id, pending] : g_pending_work) {
           try {
-              if (work) waitForCompletion(work);
+              if (pending.work) waitForCompletion(pending.work);
           } catch (...) {
               if (!first_error) first_error = std::current_exception();
           }
@@ -310,14 +328,7 @@ lean_object* lean_torch_dist_all_reduce(
 
       auto work = g_process_group->allreduce(tensors, opts);
 
-      if (async_op) {
-          uint64_t work_id = g_next_work_id++;
-          g_pending_work[work_id] = work;
-          return lean_io_result_mk_ok(lean_box_uint64(work_id));
-      } else {
-          waitForCompletion(work);
-          return lean_io_result_mk_ok(lean_box_uint64(0));
-      }
+      return completeCollective(std::move(work), {t}, async_op);
   });
 }
 
@@ -397,14 +408,7 @@ lean_object* lean_torch_dist_reduce_scatter_tensor(
           input_tensor_lists,
           opts);
 
-      if (async_op) {
-          uint64_t work_id = g_next_work_id++;
-          g_pending_work[work_id] = work;
-          return lean_io_result_mk_ok(lean_box_uint64(work_id));
-      } else {
-          waitForCompletion(work);
-          return lean_io_result_mk_ok(lean_box_uint64(0));
-      }
+      return completeCollective(std::move(work), {out_tensor, in_tensor}, async_op);
   });
 }
 
@@ -494,14 +498,7 @@ lean_object* lean_torch_dist_all_gather_into_tensor(
           output_tensor_lists,
           input_tensors);
 
-      if (async_op) {
-          uint64_t work_id = g_next_work_id++;
-          g_pending_work[work_id] = work;
-          return lean_io_result_mk_ok(lean_box_uint64(work_id));
-      } else {
-          waitForCompletion(work);
-          return lean_io_result_mk_ok(lean_box_uint64(0));
-      }
+      return completeCollective(std::move(work), {out_tensor, in_tensor}, async_op);
   });
 }
 
@@ -565,10 +562,10 @@ lean_object* lean_torch_dist_wait(uint64_t work_id) {
       }
 
       // Remove before waiting so both standard and unknown exceptions release the
-      // handle exactly once; the local owning pointer keeps work alive until exit.
-      auto work = std::move(it->second);
+      // handle exactly once; the local owner keeps work and tensors alive until exit.
+      auto pending = std::move(it->second);
       g_pending_work.erase(it);
-      waitForCompletion(work);
+      waitForCompletion(pending.work);
       return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -589,7 +586,7 @@ lean_object* lean_torch_dist_is_completed(uint64_t work_id) {
           return tyr::ioErrorResult("lean_torch_dist_is_completed", "Invalid work ID");
       }
 
-      const auto& work = it->second;
+      const auto& work = it->second.work;
       bool completed = work->isCompleted();
       if (completed && !work->isSuccess()) {
           if (auto error = work->exception()) std::rethrow_exception(error);

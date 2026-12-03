@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Tokenizer.lean
 
-  Parity probe for `parity/tests/tokenizer_*.py`. `--weights` is a directory
+  Parity probe for `tests/suites/parity/tests/tokenizer_*.py`. `--weights` is a directory
   with the family's tokenizer files. Request:
   `{"family", "texts", "prompts", "reference_ids"}`, `family` one of `qwen3`,
   `qwen35`, `qwen36`, `gemma4`, `laguna`, and `reference_ids` the reference's

@@ -480,7 +480,7 @@ private def forwardAttention {batch seq : Nat}
   let vh : Tensor { shape := #[batch, 8, seq, 64], dtype := dtypes.compute.val, device := device } := Tensor.splitHeads v
 
   let attn : Tensor { shape := #[batch, 8, seq, 64], dtype := dtypes.compute.val, device := device } :=
-    Tensor.attentionWindow qh kh vh true true 250
+    Tensor.attentionWindow qh kh vh 250
   let attn : Tensor { shape := #[batch, seq, 8, 64], dtype := dtypes.compute.val, device := device } := Tensor.joinHeads attn
   let attn : Tensor { shape := #[batch, seq, 512], dtype := dtypes.compute.val, device := device } := Tensor.reshape attn #[batch, seq, 512]
   Tensor.linear3d attn layer.oProj
@@ -754,7 +754,7 @@ def pushEncodeStreamDynamic
     throw <| IO.userError "speech tokenizer stream chunk is empty"
   let ⟨codeGroups, codesChunk⟩ := encodeMonoFrameMajorWithRoPEOffsetDynamic m audioChunk hChunk ropeStartPos
   let flatChunk : Indices #[framesChunk * codeGroups] 2048 device := Indices.reshape codesChunk #[framesChunk * codeGroups]
-  let valsChunk ← Tensor.toUInt64Array flatChunk.toTensor
+  let valsChunk := Tensor.toUInt64Array flatChunk.toTensor
 
   let groupsNat : Nat := codeGroups
   let dropRows : Nat := (encodedFrames st.history.size)

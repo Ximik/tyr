@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen25Omni.lean
 
-  Parity probe for `parity/tests/qwen25omni.py`, the thinker's text model only;
+  Parity probe for `tests/suites/parity/tests/qwen25omni.py`, the thinker's text model only;
   request and result as in `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM
@@ -19,9 +19,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
-  let model ← Qwen25OmniForCausalLM.load weights cfg {} device
-  let ⟨_, generated⟩ ← model.generateGreedy inputs.prompts inputs.request.max_new_tokens
-  LM.output inputs.seq generated (← model.forcedLogits inputs.prompts inputs.forced)
+  let model ← part device "load" (Qwen25OmniForCausalLM.load weights cfg {} device)
+  let ⟨_, generated⟩ ← part device "generate" (model.generateGreedy inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad))
+  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep inputs.prompts inputs.forced inputs.pad))
 
 end Examples.Parity.Qwen25Omni
 

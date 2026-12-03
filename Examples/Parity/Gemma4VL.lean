@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Gemma4VL.lean
 
-  Parity probe for `parity/tests/gemma4_vl.py`. Request as in
+  Parity probe for `tests/suites/parity/tests/gemma4_vl.py`. Request as in
   `Examples.Parity.LM`, plus `"inputs"` holding the processor's
   `image_position_ids` (`[1, patches, 2]`, `(x, y)` per patch, padding
   negative) and `"tensors"`: a safetensors path holding its `pixel_values`
@@ -48,7 +48,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← VLConfig.loadFromPretrainedDir weights
   let inputs ← LM.Inputs.parse json device cfg.text_config.vocab_size
-  let ⟨textDType, _, _, model⟩ ← Gemma4ForConditionalGeneration.load weights cfg (device := device) (textDType? := some dtype)
+  let ⟨textDType, _, _, model⟩ ← part device "load" (Gemma4ForConditionalGeneration.load weights cfg (device := device) (textDType? := some dtype))
   let ⟨hText⟩ ← if h : textDType.val = dtype.val then pure (PLift.up h) else
     throw <| IO.userError s!"the text model loaded as {textDType.val}, not {dtype.val}"
   let model : Gemma4ForConditionalGeneration (device := device) cfg dtype.val dtype.val dtype.val := {
@@ -72,8 +72,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨hFits⟩ ← Gemma4ForConditionalGeneration.gridFits cfg rows cols
   let features := model.getImageFeatures cfg (grid.castDType dtype.val) hFits
   let imageFeatures := some ⟨_, features⟩
-  let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] imageFeatures
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced imageFeatures)
+  let ⟨_, generated⟩ ← part device "generate" (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] imageFeatures)
+  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced imageFeatures))
 
 end Examples.Parity.Gemma4VL
 

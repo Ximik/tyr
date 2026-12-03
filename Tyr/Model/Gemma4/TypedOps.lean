@@ -1,5 +1,4 @@
 import Tyr.Core.Typed.Neural
-import Tyr.Core.FFI.Gemma4
 
 namespace Tyr.Gemma4
 
@@ -10,21 +9,6 @@ def transposeAttention {b s h d : Nat} {dt : DType}
 
 def softcap {σ : StaticSpec} (x : Tensor σ) (cap : Float) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.softcap x.raw cap)
-
-def routedTextExpertsForward {tokens numExperts topK inter hidden : Nat} {routingDType : DType}
-    (x : Tensor { device := device, shape := #[tokens, hidden], dtype := dtype }) (gateUp : Tensor { device := device, shape := #[numExperts, 2 * inter, hidden], dtype := dtype })
-    (down : Tensor { device := device, shape := #[numExperts, hidden, inter], dtype := dtype }) (weights : Tensor { device := device, shape := #[tokens, topK], dtype := routingDType })
-    (indices : Tensor { device := device, shape := #[tokens, topK], dtype := .Int64 }) : Tensor { device := device, shape := #[tokens, hidden], dtype := dtype } :=
-  Tensor.ofRaw! (RawTensor.gemma4TextExperts tokens numExperts topK inter hidden
-    x.raw gateUp.raw down.raw weights.raw indices.raw)
-
-/-- Deterministic inference attention; dropout is available only through IO. -/
-def maskedAttention {b h kh qs ks d : Nat} {dm : DType} [DType.RealFloating dtype]
-    (q : Tensor { device := device, shape := #[b, h, qs, d], dtype := dtype }) (k v : Tensor { device := device, shape := #[b, kh, ks, d], dtype := dtype })
-    (mask : Tensor { device := device, shape := #[b, qs, ks], dtype := dm }) (gqa : Bool := false)
-    (_heads : Tensor.AttentionHeads h kh gqa := by attention_heads) :
-    Tensor { device := device, shape := #[b, h, qs, d], dtype := dtype } :=
-  Tensor.ofRaw! (RawTensor.attentionGQAMaskQKV! q.raw k.raw v.raw mask.raw gqa)
 
 def onesFloatOn {s : Shape} (device : Device) : Tensor { device := device, shape := s, dtype := .Float32 } :=
   (Tensor.ones s).to device

@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSTalker.lean
 
-  Parity probe for `parity/tests/qwen3tts_talker.py`. Request:
+  Parity probe for `tests/suites/parity/tests/qwen3tts_talker.py`. Request:
   `{"dtype", "tensors": <safetensors path>, "max_frames", "repetition_penalty"}`,
   the file holding the reference's talker inputs: `inputs_embeds`
   (`[1, seq, hidden]`), `trailing_text_hidden` (`[1, steps, hidden]`) and
@@ -53,7 +53,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     (ttsPadEmbed := some (pad.castDType dtypes.talker.val))
   let groups := cfg.talkerConfig.numCodeGroups
   let frames := out.lengths.getD 0 0
-  let codes := (← out.codes.toFinArray).map (·.val)
+  let codes := (out.codes.toFinArray).map (·.val)
   let rows := (Array.range frames).map fun f => codes.extract (groups * f) (groups * f + groups)
   pure { json := Json.mkObj [("codes", toJson rows)] }
 

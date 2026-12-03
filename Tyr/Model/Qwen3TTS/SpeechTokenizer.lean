@@ -538,7 +538,7 @@ private def forwardAttention {batch seq : Nat}
   let vh : Tensor { shape := #[batch, 16, seq, 64], dtype := dtypes.compute.val, device := device } := Tensor.splitHeads v
 
   let attn : Tensor { shape := #[batch, 16, seq, 64], dtype := dtypes.compute.val, device := device } :=
-    Tensor.attentionWindow qh kh vh true true 72
+    Tensor.attentionWindow qh kh vh 72
   let attn : Tensor { shape := #[batch, seq, 16, 64], dtype := dtypes.compute.val, device := device } := Tensor.joinHeads attn
   let attn : Tensor { shape := #[batch, seq, 1024], dtype := dtypes.compute.val, device := device } := Tensor.reshape attn #[batch, seq, 1024]
   Tensor.linear3d attn layer.oProj

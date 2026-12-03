@@ -53,16 +53,11 @@ structure Args where
   codesPath : String := "output/qwen3tts_codes.txt"
   wavPath : String := "output/qwen3tts.wav"
   skipDecode : Bool := false
-  pythonExe : String := "uv"
-  decodeScript : String := "scripts/qwen3tts_decode_codes.py"
-  deviceMap : Option String := none
   speakerEmbeddingPath : Option String := none
   refAudioPath : Option String := none
   speakerMelPath : String := ""
   speakerMelFramesPath : String := ""
-  qwenRepo : String := "../Qwen3-TTS"
   speechTokenizerDir : Option String := none
-  decodeViaPython : Bool := false
   streamingDecode : Bool := false
   trueStreaming : Bool := false
   streamChunkFrames : Nat := 4
@@ -153,9 +148,6 @@ private partial def parseArgsLoop : List String → Args → Args
   | "--encode-only" :: rest, acc => parseArgsLoop rest { acc with encodeOnly := true }
   | "--codes-path" :: v :: rest, acc => parseArgsLoop rest { acc with codesPath := v }
   | "--wav-path" :: v :: rest, acc => parseArgsLoop rest { acc with wavPath := v }
-  | "--python" :: v :: rest, acc => parseArgsLoop rest { acc with pythonExe := v }
-  | "--decode-script" :: v :: rest, acc => parseArgsLoop rest { acc with decodeScript := v }
-  | "--device-map" :: v :: rest, acc => parseArgsLoop rest { acc with deviceMap := some v }
   | "--speaker-embedding-path" :: v :: rest, acc =>
       parseArgsLoop rest { acc with speakerEmbeddingPath := some v }
   | "--ref-audio-path" :: v :: rest, acc =>
@@ -163,11 +155,8 @@ private partial def parseArgsLoop : List String → Args → Args
   | "--speaker-mel-path" :: v :: rest, acc => parseArgsLoop rest { acc with speakerMelPath := v }
   | "--speaker-mel-frames-path" :: v :: rest, acc =>
       parseArgsLoop rest { acc with speakerMelFramesPath := v }
-  | "--qwen-repo" :: v :: rest, acc => parseArgsLoop rest { acc with qwenRepo := v }
   | "--speech-tokenizer-dir" :: v :: rest, acc =>
       parseArgsLoop rest { acc with speechTokenizerDir := some v }
-  | "--decode-via-python" :: rest, acc =>
-      parseArgsLoop rest { acc with decodeViaPython := true }
   | "--streaming-decode" :: rest, acc =>
       parseArgsLoop rest { acc with streamingDecode := true }
   | "--true-streaming" :: rest, acc =>
@@ -193,17 +182,16 @@ private def takesValueFlag (flag : String) : Bool :=
     "--repetition-penalty", "--suppress-tail", "--subtalker-temperature",
     "--subtalker-top-k", "--subtalker-top-p", "--subtalker-temp-by-group",
     "--subtalker-top-k-by-group", "--subtalker-top-p-by-group", "--encode-audio-path",
-    "--encode-out-codes-path", "--codes-path", "--wav-path", "--python",
-    "--decode-script", "--device-map",
+    "--encode-out-codes-path", "--codes-path", "--wav-path",
     "--speaker-embedding-path", "--ref-audio-path", "--speaker-mel-path",
-    "--speaker-mel-frames-path", "--qwen-repo", "--speech-tokenizer-dir",
+    "--speaker-mel-frames-path", "--speech-tokenizer-dir",
     "--stream-chunk-frames", "--decode-chunk-size", "--decode-left-context",
     "--token-ids-path"
   ].contains flag
 
 private def switchFlag (flag : String) : Bool :=
   #[
-    "--encode-only", "--decode-via-python", "--streaming-decode",
+    "--encode-only", "--streaming-decode",
     "--true-streaming", "--skip-decode", "--help"
   ].contains flag
 
@@ -276,19 +264,14 @@ private def printUsage : IO Unit := do
   IO.println "  --codes-path <path>           Output codec-token text file"
   IO.println "  --wav-path <path>             Output wav path"
   IO.println "  --skip-decode                 Skip waveform decode (codes only)"
-  IO.println "  --python <exe>                Python launcher (default: uv; uses `uv run python`)"
-  IO.println "  --decode-script <path>        Codec decode bridge script path"
-  IO.println "  --device-map <v>              Optional HF device_map for speech tokenizer bridge"
   IO.println "  --speaker-embedding-path <p>  Optional speaker embedding tensor path ([enc_dim])"
   IO.println "  --ref-audio-path <path>       Optional reference audio to derive speaker embedding"
   IO.println "  --speaker-mel-path <path>     Optional debug dump: intermediate speaker mel safetensors"
   IO.println "  --speaker-mel-frames-path <p> Optional debug dump: intermediate mel frame-count file"
   IO.println "  --token-ids-path <path>       Output token IDs file from Lean tokenizer"
-  IO.println "  --qwen-repo <path>            Local Qwen3-TTS repo path (fallback import)"
   IO.println "  --speech-tokenizer-dir <path> Speech tokenizer dir (default: <model-dir>/speech_tokenizer)"
-  IO.println "  --decode-via-python           Force Python decode bridge (auto-used for non-16 code groups)"
   IO.println "  --streaming-decode            Use chunked Lean decoder for long-form decode (12Hz/16-group only)"
-  IO.println "  --true-streaming              Online frame-by-frame generation (Lean decode when compatible)"
+  IO.println "  --true-streaming              Online frame-by-frame generation and decode (12Hz/16-group only)"
   IO.println "  --stream-chunk-frames <n>     Frame chunk size emitted by true streaming decoder (default: 4)"
   IO.println "  --decode-chunk-size <n>       Codec-frame chunk size for --streaming-decode (default: 300)"
   IO.println "  --decode-left-context <n>     Left context codec frames for chunked decode (default: 25)"
@@ -477,11 +460,7 @@ private def buildTalkerInputsEquivalent
   pure ((⟨outLen, talkerInputs⟩), ttsPadEmbed)
 
 private def buildBridgeConfig (args : Args) : SpeechTokenizerBridgeConfig := {
-  pythonExe := args.pythonExe
-  qwenRepo := args.qwenRepo
   speechTokenizerDir := args.speechTokenizerDir
-  decodeScript := args.decodeScript
-  deviceMap := args.deviceMap
 }
 
 def runEndToEnd (args : Args) : IO Unit := do
@@ -494,15 +473,7 @@ def runEndToEnd (args : Args) : IO Unit := do
   let speakerMelFramesPath ← expandHome args.speakerMelFramesPath
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let targetDevice ← Device.acquireNamed deviceName
-  let bridgeCfgBase := buildBridgeConfig args
-  let bridgeCfg : SpeechTokenizerBridgeConfig :=
-    match bridgeCfgBase.deviceMap with
-    | some _ => bridgeCfgBase
-    | none =>
-        match targetDevice.kind with
-        | DeviceKind.MPS => { bridgeCfgBase with deviceMap := some "mps" }
-        | DeviceKind.CUDA _ => { bridgeCfgBase with deviceMap := some "cuda" }
-        | _ => bridgeCfgBase
+  let bridgeCfg := buildBridgeConfig args
 
   IO.println "=== Qwen3-TTS End-to-End (Lean) ==="
   IO.println s!"Model dir: {modelDir}"
@@ -608,39 +579,23 @@ def runEndToEnd (args : Args) : IO Unit := do
 
   let maxFrames : Nat := args.maxFrames
   if args.trueStreaming then
-    let canUseLeanStreamingDecode : Bool :=
-      !args.skipDecode && !args.decodeViaPython && cfg.talkerConfig.numCodeGroups == 16
-    let mut usePythonDecodeAfterStream : Bool := !args.skipDecode && !canUseLeanStreamingDecode
-
     ensureParentDir codesPath
     let speechDecoder? ←
-      if canUseLeanStreamingDecode then
-        try
-          let speechTokenizerDir ←
-            match args.speechTokenizerDir with
-            | some d => expandHome d
-            | none => pure s!"{modelDir}/speech_tokenizer"
-          IO.println s!"Loading Lean speech-tokenizer decoder from {speechTokenizerDir}..."
-          let dec ← SpeechTokenizer12HzDecoder.loadFromDir speechTokenizerDir targetDevice
-          ensureParentDir wavPath
-          Tensor.wavBegin wavPath dec.2.outputSampleRate
-          pure (some dec)
-        catch e =>
-          usePythonDecodeAfterStream := !args.skipDecode
-          IO.println
-            s!"Lean true-streaming decode unavailable ({e.toString}); falling back to Python decode bridge after generation."
-          pure none
-      else
+      if args.skipDecode then
         pure none
-
-    if usePythonDecodeAfterStream then
-      if args.decodeViaPython then
-        IO.println "Using Python decode bridge for true streaming (--decode-via-python)."
-      else if cfg.talkerConfig.numCodeGroups != 16 then
-        IO.println
-          s!"Lean true-streaming decode supports 16 code groups; got {cfg.talkerConfig.numCodeGroups}. Falling back to Python decode bridge after generation."
       else
-        pure ()
+        if cfg.talkerConfig.numCodeGroups != 16 then
+          throw <| IO.userError
+            s!"the Lean speech-tokenizer decoder supports 16 code groups; got {cfg.talkerConfig.numCodeGroups}"
+        let speechTokenizerDir ←
+          match args.speechTokenizerDir with
+          | some d => expandHome d
+          | none => pure s!"{modelDir}/speech_tokenizer"
+        IO.println s!"Loading Lean speech-tokenizer decoder from {speechTokenizerDir}..."
+        let dec ← SpeechTokenizer12HzDecoder.loadFromDir speechTokenizerDir targetDevice
+        ensureParentDir wavPath
+        Tensor.wavBegin wavPath dec.2.outputSampleRate
+        pure (some dec)
 
     let callbacks : Qwen3TTSForConditionalGeneration.StreamingCallbacks (device := targetDevice) := {
       onAudioChunk := fun chunk => Tensor.wavAppend chunk.2.2 wavPath
@@ -676,9 +631,6 @@ def runEndToEnd (args : Args) : IO Unit := do
     if speechDecoder?.isSome then
       Tensor.wavFinalize wavPath
       IO.println s!"Saved waveform to {wavPath} (Lean true streaming decode)"
-    else if usePythonDecodeAfterStream then
-      decodeCodesToWav bridgeCfg modelDir cfg.talkerConfig codesPath wavPath
-      IO.println s!"Saved waveform to {wavPath} (Python decode bridge after true streaming)"
     else
       IO.println "Skipping waveform decode (--skip-decode enabled)."
   else
@@ -698,7 +650,7 @@ def runEndToEnd (args : Args) : IO Unit := do
     let trimmed : Tensor { shape := #[codeLen, cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } := Tensor.slice codes2 0 0 codeLen
     let flat : Tensor { shape := #[codeLen * cfg.talkerConfig.numCodeGroups], dtype := .Int64, device := targetDevice } :=
       Tensor.reshape trimmed #[codeLen * cfg.talkerConfig.numCodeGroups]
-    let codeVals ← Tensor.toUInt64Array flat
+    let codeVals := Tensor.toUInt64Array flat
 
     ensureParentDir codesPath
     let codesText := formatCodesRows codeVals cfg.talkerConfig.numCodeGroups
@@ -710,34 +662,24 @@ def runEndToEnd (args : Args) : IO Unit := do
       IO.println "Skipping waveform decode (--skip-decode enabled)."
     else
       ensureParentDir wavPath
-      if hPython : args.decodeViaPython ∨ cfg.talkerConfig.numCodeGroups ≠ 16 then
-        if !args.decodeViaPython && cfg.talkerConfig.numCodeGroups != 16 then
-          IO.println
-            s!"Lean speech-tokenizer decoder supports 16 code groups; got {cfg.talkerConfig.numCodeGroups}. Falling back to Python decode bridge."
-        decodeCodesToWav bridgeCfg modelDir cfg.talkerConfig codesPath wavPath
-        IO.println s!"Saved waveform to {wavPath} (Python decode bridge)"
+      let ⟨hGroups⟩ ← if h : cfg.talkerConfig.numCodeGroups = 16 then pure (PLift.up h) else
+        throw <| IO.userError
+          s!"the Lean speech-tokenizer decoder supports 16 code groups; got {cfg.talkerConfig.numCodeGroups}"
+      let speechTokenizerDir ←
+        match args.speechTokenizerDir with
+        | some d => expandHome d
+        | none => pure s!"{modelDir}/speech_tokenizer"
+      IO.println s!"Loading Lean speech-tokenizer decoder from {speechTokenizerDir}..."
+      let ⟨_codecDTypes, speechDecoder⟩ ← SpeechTokenizer12HzDecoder.loadFromDir speechTokenizerDir targetDevice
+      let trimmed16 : Tensor { shape := #[codeLen, 16], dtype := .Int64, device := targetDevice } := Tensor.reshape trimmed #[codeLen, 16]
+        (by simp [hGroups])
+      if args.streamingDecode then
+        speechDecoder.decodeFrameMajorChunkedToWav
+          (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath args.decodeChunkSize args.decodeLeftContext
+        IO.println s!"Saved waveform to {wavPath} (Lean decoder, chunked streaming)"
       else
-        try
-          let speechTokenizerDir ←
-            match args.speechTokenizerDir with
-            | some d => expandHome d
-            | none => pure s!"{modelDir}/speech_tokenizer"
-          IO.println s!"Loading Lean speech-tokenizer decoder from {speechTokenizerDir}..."
-          let ⟨_codecDTypes, speechDecoder⟩ ← SpeechTokenizer12HzDecoder.loadFromDir speechTokenizerDir targetDevice
-          let trimmed16 : Tensor { shape := #[codeLen, 16], dtype := .Int64, device := targetDevice } := Tensor.reshape trimmed #[codeLen, 16]
-            (by simp at hPython; simp [hPython.2])
-          if args.streamingDecode then
-            speechDecoder.decodeFrameMajorChunkedToWav
-              (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath args.decodeChunkSize args.decodeLeftContext
-            IO.println s!"Saved waveform to {wavPath} (Lean decoder, chunked streaming)"
-          else
-            speechDecoder.decodeFrameMajorToWav (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath
-            IO.println s!"Saved waveform to {wavPath} (Lean decoder)"
-        catch e =>
-          IO.println
-            s!"Lean speech-tokenizer decode unavailable ({e.toString}); falling back to Python decode bridge."
-          decodeCodesToWav bridgeCfg modelDir cfg.talkerConfig codesPath wavPath
-          IO.println s!"Saved waveform to {wavPath} (Python decode bridge)"
+        speechDecoder.decodeFrameMajorToWav (← IO.ofExcept (Indices.ofTensor? trimmed16 _)) wavPath
+        IO.println s!"Saved waveform to {wavPath} (Lean decoder)"
 
 def _root_.main (rawArgs : List String) : IO UInt32 := do
   match validateRawArgs rawArgs with

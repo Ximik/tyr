@@ -47,7 +47,7 @@ def asciiDecode (tokens : Array Int64) : String :=
 
 /-- Convert tensor to array for decoding -/
 def tensorToArray {n vocab : Nat} (t : Tokens #[n] vocab) : IO (Array Int64) := do
-  return (← t.toFinArray).map (·.val.toInt64)
+  return (t.toFinArray).map (·.val.toInt64)
 
 /-- Render mask with confidence-based background color -/
 def renderMask (conf : Float) : String :=
@@ -147,7 +147,7 @@ def sampleAnimatedMultiple {cfg : Config}
 
       -- Extract arrays for display
       let tokensArr ← tensorToArray (x.reshape #[cfg.seq_len])
-      let confArr ← (Tensor.reshape confidences #[cfg.seq_len]).toFloatArray
+      let confArr := (Tensor.reshape confidences #[cfg.seq_len]).toFloatArray
 
       let remaining := tokensArr.foldl (fun acc t =>
         if t == cfg.mask_token_id.val.toInt64 then acc + 1 else acc) 0

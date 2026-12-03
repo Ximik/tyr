@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatRL.lean
 
-  Parity probe for `parity/tests/nanochat_rl.py`. `NANOCHAT_BASE_DIR` holds
+  Parity probe for `tests/suites/parity/tests/nanochat_rl.py`. `NANOCHAT_BASE_DIR` holds
   the tokenizer, GSM8K's hub files and the SFT checkpoint. The request gives
   `chat_rl.py`'s arguments, the training and test rows in the reference's
   order, and the reference's samples in the order it drew them, each with its
