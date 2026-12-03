@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Laguna.lean
 
-  Parity probe for `parity/tests/laguna.py`; request and result as in
+  Parity probe for `tests/suites/parity/tests/laguna.py`; request and result as in
   `Examples.Parity.LM`. The model runs in the checkpoint's dtype.
 -/
 import Examples.Parity.LM

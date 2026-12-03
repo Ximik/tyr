@@ -1,7 +1,7 @@
 /-
   Examples/Parity/FluxStep.lean
 
-  Parity probe for `parity/tests/flux_step.py`. `--weights` is a FLUX.2-klein
+  Parity probe for `tests/suites/parity/tests/flux_step.py`. `--weights` is a FLUX.2-klein
   directory with `transformer/config.json` and
   `flux-2-klein-4b.safetensors`. Request:
   `{"dtype", "height", "width", "inputs": <safetensors path>}`, the file holding

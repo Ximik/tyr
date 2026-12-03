@@ -146,7 +146,7 @@ Presets: `Config.qwen35_0_8B`, `Config.qwen35_9B`, `Config.qwen35_35B_A3B`, `Con
 
 ### Gemma 4 (`Tyr.Gemma4`)
 
-`Gemma4Config` (`Tyr/Model/Gemma4/Config.lean`) uses a sliding/full attention schedule (`LayerType.slidingAttention | .fullAttention`), separate RoPE thetas and head dims for the two kinds, KV-shared layers, per-layer input projections, optional MoE, and final logit softcapping (`final_logit_softcapping`, default 30.0, applied via the model softcap helper). Presets: `Config.gemma4_E2B`, `gemma4_E4B`, `gemma4_26B_A4B`, `gemma4_31B`. Embeddings are scaled by `sqrt(hidden_size)` (`Gemma4/Model.lean`). Unlike the other families the MoE path is a fused C++ extern (`routedTextExpertsForward`). The generate family is `generate` / `generateStream` / `generateFromEmbeds(Stream)` (+ per-layer-input variants) — there is no `generateUncached` reference loop. `Gemma4ForConditionalGeneration` (`Gemma4/Multimodal.lean`) adds the vision tower. Note there are currently no Gemma 4 tests in `Tests/`.
+`Gemma4Config` (`Tyr/Model/Gemma4/Config.lean`) uses a sliding/full attention schedule (`LayerType.slidingAttention | .fullAttention`), separate RoPE thetas and head dims for the two kinds, KV-shared layers, per-layer input projections, optional MoE, and final logit softcapping (`final_logit_softcapping`, default 30.0, applied via the model softcap helper). Presets: `Config.gemma4_E2B`, `gemma4_E4B`, `gemma4_26B_A4B`, `gemma4_31B`. Embeddings are scaled by `sqrt(hidden_size)` (`Gemma4/Model.lean`). Unlike the other families the MoE path is a fused C++ extern (`routedTextExpertsForward`). The generate family is `generate` / `generateStream` / `generateFromEmbeds(Stream)` (+ per-layer-input variants) — there is no `generateUncached` reference loop. `Gemma4ForConditionalGeneration` (`Gemma4/Multimodal.lean`) adds the vision tower. Note there are currently no Gemma 4 tests in `tests/Tests/`.
 
 ### FFI-backed kernels
 
@@ -264,7 +264,7 @@ def main : IO Unit := do
 
 ### Random-weight Qwen3: forward and cached/uncached parity
 
-Reconstructed example (from `Tests/TestQwen3Model.lean`):
+Reconstructed example (from `tests/Tests/TestQwen3Model.lean`):
 
 ```lean
 import Tyr
@@ -287,7 +287,7 @@ def main : IO Unit := do
   IO.println s!"logits: {logits.runtimeShape}, generated {outSeq} tokens total"
 ```
 
-This tiny-config pattern is how the test suites exercise the models without checkpoints; `Tests/TestQwen35Model.lean` does the same for dense and MoE Qwen3.5 configs, including cached-vs-uncached parity.
+This tiny-config pattern is how the test suites exercise the models without checkpoints; `tests/Tests/TestQwen35Model.lean` does the same for dense and MoE Qwen3.5 configs, including cached-vs-uncached parity.
 
 ### Flux text encoding with the Qwen embedder
 

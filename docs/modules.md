@@ -246,7 +246,7 @@ With `deriving TensorStruct`, generic tree operations (`TensorStruct.map` for de
 
 ### Modular norms and LR budgets
 
-Reconstructed example (from `Tests/TestModularNorm.lean` and `Tests/TestModularManifold.lean`):
+Reconstructed example (from `tests/Tests/TestModularNorm.lean` and `tests/Tests/TestModularManifold.lean`):
 
 ```lean
 import Tyr.Lib.Optim.Modular
@@ -271,7 +271,7 @@ let cfg' := applyMatrixBudgetFromModules baseCfg {} #[net]
 
 ### Manifold-constrained linear layer
 
-Reconstructed example (from `Tests/TestModularManifold.lean`):
+Reconstructed example (from `tests/Tests/TestModularManifold.lean`):
 
 ```lean
 import Tyr.Lib.Optim.Modular

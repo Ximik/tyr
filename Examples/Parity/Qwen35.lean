@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen35.lean
 
-  Parity probe for `parity/tests/qwen35.py`, the text model only; request and
+  Parity probe for `tests/suites/parity/tests/qwen35.py`, the text model only; request and
   result as in `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM

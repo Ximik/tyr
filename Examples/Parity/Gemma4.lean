@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Gemma4.lean
 
-  Parity probe for `parity/tests/gemma4.py` and `gemma4_moe.py`, the text model
+  Parity probe for `tests/suites/parity/tests/gemma4.py` and `gemma4_moe.py`, the text model
   only; request and result as in `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM

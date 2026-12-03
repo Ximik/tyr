@@ -341,7 +341,7 @@ let (w', st') := NorMuon.matrixStep muon false weight weightGrad (NorMuon.Matrix
 
 ### Manifold matrix backend via DualOptimizer
 
-Reconstructed example (from `Tests/TestDualOptimizerDispatch.lean`):
+Reconstructed example (from `tests/Tests/TestDualOptimizerDispatch.lean`):
 
 ```lean
 let cfg : DualOptimizer.Config := {
@@ -353,7 +353,7 @@ let (W1, st1) ← DualOptimizer.stepMatrixSingle W gW st0 cfg 0 1.0 1.0
 
 ### Direct manifold steps
 
-Reconstructed example (from `Tests/TestManifoldMuon.lean`):
+Reconstructed example (from `tests/Tests/TestManifoldMuon.lean`):
 
 ```lean
 open Tyr.Lib.Optim.Manifolds

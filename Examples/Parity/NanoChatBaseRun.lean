@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatBaseRun.lean
 
-  Parity probe for `parity/tests/nanochat_base_run.py`. `NANOCHAT_BASE_DIR`
+  Parity probe for `tests/suites/parity/tests/nanochat_base_run.py`. `NANOCHAT_BASE_DIR`
   holds the shards, the tokenizer and the initial model and metadata of step 0
   under `base_checkpoints/<tag>/`. The probe saves step 0 with a fresh
   optimizer, trains with the request's `base_train.py` arguments from step 0

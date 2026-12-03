@@ -52,7 +52,7 @@ zero factory.
 Runtime representation casts are private **unsafe** implementations behind
 opaque public declarations. Their safety does not depend on name privacy:
 safe Lean code cannot use them even if it discovers their private names.
-`Tests/TestTensorConstruction.lean` checks attempted construction, record
+`tests/Tests/TestTensorConstruction.lean` checks attempted construction, record
 updates, index conversion, tactic-based construction, and private implementation
 access, alongside checked native admission. These are runtime metadata checks,
 not kernel proofs about LibTorch's implementation.
@@ -106,7 +106,7 @@ BINOP_FUN(add) BINOP_FUN(sub) BINOP_FUN(mul)
 Apple). Unsupported MPS requests and CUDA indices outside the native range
 are rejected.
 
-`scripts/test_native_tensor_ownership.sh` checks reference counts across
+`tests/suites/native/run.py --tests tensor_ownership` checks reference counts across
 successful calls and native exception paths. It also checks that borrowed
 tensor handles remain valid. The generated FFI header cannot enforce owned
 versus borrowed arguments: `lean_obj_arg` and `b_lean_obj_arg` are both
@@ -190,7 +190,7 @@ saved state while tensor values remain readable. Repeating a pure expression doe
 not guarantee a fresh graph, and reuse of consumed saved state returns an IO error.
 `TensorStruct.grad` computes all leaf gradients in one engine invocation, so a
 tree traversal does not require a retaining backward for each leaf.
-`Tests/TestAutogradIdentity.lean` and `scripts/test_native_autograd_lifetime.sh`
+`tests/Tests/TestAutogradIdentity.lean` and `tests/suites/native/run.py --tests autograd_lifetime`
 cover default release, explicit retention, higher derivatives, and tree gradients.
 
 Pure attention exports always pass literal zero dropout to native SDPA and do
@@ -227,7 +227,7 @@ Lean may move or share pure expressions across IO actions. Native guards remain
 local to specific operations such as gradient snapshots and cache copies, where
 the operation's semantics explicitly require detached results.
 
-`scripts/test_native_tensor_values.sh` checks actual exported operations against
+`tests/suites/native/run.py --tests tensor_values` checks actual exported operations against
 Lean aliases, native aliases, storage views, weak observers, and saved autograd
 inputs. It also verifies unique CPU reuse and gradient snapshot stability.
 The Lean regressions cover returned-value use, metadata checks, and effect order.
@@ -235,11 +235,13 @@ The Lean regressions cover returned-value use, metadata checks, and effect order
 ### Error strategy
 
 Native result carriers must match the Lean declaration on every path.
-`scripts/check_ffi_recovery.py` inventories recoverable declarations in
-`Tyr/Core/FFI/`, except `OwnedKV` and the Apple audio bindings. It requires every native implementation, including
+`tests/suites/ffi/check_ffi_recovery.py` checks every extern of `TyrFFI` whose
+result is `IO` or `Except`, except those of `OwnedKV` and the Apple audio
+bindings. It reads them from `.lake/build/ffi/tyr_ffi_results.tsv`, which
+`GenerateFfiHeader --results` writes from the compiled declarations during
+`lake build`, so it runs after a build. It requires every native implementation, including
 inactive platform branches, to enter the common exception guard before doing
-C++ work. The CPU tooling job runs this check alongside ABI and runtime
-regressions; reviewed fixed platform-unavailable stubs are checked separately.
+C++ work; reviewed fixed platform-unavailable stubs are checked separately.
 Both Arrow-enabled and Arrow-disabled Parquet implementations use the guard,
 including error-message construction. Other native subsystems remain outside
 this source gate's reviewed scope.
@@ -249,7 +251,7 @@ takes axis proofs instead.
 The native `randn`/`rand` factories and dropout also catch failures at their IO boundary;
 those random factories enable requested gradients after device transfer so their
 results remain leaf parameters.
-`scripts/test_native_tensor_errors.sh` exercises success and failure carriers,
+`tests/suites/native/run.py --tests tensor_errors` exercises success and failure carriers,
 including borrowed-reference preservation and cleanup on invalid input.
 
 Typed operations take their preconditions in their types and call unguarded
@@ -273,7 +275,7 @@ array before returning it, preserving ownership of its boxed Float values.
 The resampler computes its output length with checked integer arithmetic before
 narrowing it or allocating output storage, and its native body returns C++ failures through
 `IO.Error`. The runtime-service exports in `Tyr.Core.Torch` use the same exception
-guard. `scripts/test_native_torch_recovery.sh` exercises the
+guard. `tests/suites/native/run.py --tests torch_recovery` exercises the
 resampler size failures, borrowed arrays, and runtime error carriers.
 
 All distributed and polar IO exports enter the common guard. Process-group initialization checks port, rank, world size,
@@ -286,7 +288,7 @@ Waiting consumes the handle even when the backend reports an error or abort.
 Teardown attempts every pending wait and resets
 the group and store before reporting its first error. `withDistributed` attempts
 cleanup after both successful and failed actions, preserving the action's error
-if cleanup also fails. `scripts/test_native_distributed_recovery.sh` checks ABI
+if cleanup also fails. `tests/suites/native/run.py --tests distributed_recovery` checks ABI
 carriers and invalid metadata against the library, plus work-lifecycle errors
 with a fake backend. The separate two-rank Gloo lane checks collective values,
 successful cleanup, reinitialization, and cleanup after an action error. These
@@ -327,7 +329,7 @@ cleanup does not run during C++ stack unwinding. Two sites carry workarounds
 for a libc++abi/libstdc++ exception-ABI mismatch (Lean's toolchain vs.
 libtorch's): `lean_torch_manual_seed` seeds only the CPU generator, and CUDA
 synchronization calls `cudaDeviceSynchronize` via cudart directly
-(`cc/src/tyr.cpp`). `Tests/FfiCrashProbe.lean` probes this failure mode and the abort of
+(`cc/src/tyr.cpp`). `tests/Tests/FfiCrashProbe.lean` probes this failure mode and the abort of
 `Tensor.ofRaw!` on a handle that contradicts its spec (own `ffi_crash_probe`
 exe, not part of the test suite).
 
@@ -345,7 +347,7 @@ unguarded pure operation inside a compiled callback terminates with an explicit
 diagnostic, because returning after unwinding generated Lean frames would leave
 their owned references unreleased. Interpreter callback exceptions are also
 unrecoverable. This API does not make arbitrary pure native failures recoverable.
-`scripts/test_functional_grad_callback.sh` checks normal derivatives, recoverable
+`tests/suites/native/run.py --tests functional_grad_callback` checks normal derivatives, recoverable
 setup/result errors without leaks, and fatal callback errors in separate processes.
 
 ### Translation units in `cc/src`
@@ -392,7 +394,7 @@ header changes rebuild their consumers. `cc/build/build-flags.txt` lists every
 value that affects compiled output (compilers, flags, GPU, selected
 objects); objects depend on it, and it is rewritten only when its content
 changes, so a changed flag rebuilds and an unchanged one does not. The inexpensive regression command
-`python3 .github/scripts/test_native_build.py` exercises these rules with tiny sources
+`python3 tests/suites/make/test_native_build.py` exercises these rules with tiny sources
 in a temporary checkout: header edits, architecture switches, renamed headers, and
 clean/incremental output agreement. It does
 not compile LibTorch or CUDA and does not modify workspace build artifacts.

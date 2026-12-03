@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatChatEval.lean
 
-  Parity probe for `parity/tests/nanochat_chat_eval.py`. `--weights` is the
+  Parity probe for `tests/suites/parity/tests/nanochat_chat_eval.py`. `--weights` is the
   reference's directory with `model.safetensors`, `config.json`, the
   tokenizer and the tasks' hub files. The request gives the dtype, the
   evaluation settings and, per task, its hub files and the order of its rows;

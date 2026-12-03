@@ -267,7 +267,7 @@ let text ← IO.ofExcept (decode? tok ids)
 ```
 
 Pretraining batches from fineweb shards — reconstructed example (from
-`Tests/TestDataLoader.lean`):
+`tests/Tests/TestDataLoader.lean`):
 
 ```lean
 import Tyr.Lib.Data.Loader
@@ -288,7 +288,7 @@ returns indexed input/target pairs separated by one token.
 
 
 Fixed-dim Shakespeare batches — reconstructed example (from
-`Tests/TestDataLoader.lean`, definitions in
+`tests/Tests/TestDataLoader.lean`, definitions in
 `Examples/GPT/GPTDataLoader.lean`):
 
 ```lean

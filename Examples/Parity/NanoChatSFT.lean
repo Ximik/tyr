@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatSFT.lean
 
-  Parity probe for `parity/tests/nanochat_sft.py`. `NANOCHAT_BASE_DIR` holds
+  Parity probe for `tests/suites/parity/tests/nanochat_sft.py`. `NANOCHAT_BASE_DIR` holds
   the tokenizer, the tasks' hub files and the base checkpoint. The request
   gives `chat_sft.py`'s arguments and the training and validation mixtures as
   rows `[task, row]` in the reference's order, a task being an index into

@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3ASRAligner.lean
 
-  Parity probe for `parity/tests/qwen3asr_aligner.py`. `--weights` is the
+  Parity probe for `tests/suites/parity/tests/qwen3asr_aligner.py`. `--weights` is the
   model directory with its tokenizer files. Request:
   `{"dtype", "audio": <16 kHz PCM16 WAV path>, "transcript", "language"}`.
   Features, words and prompt are built as alignment builds them. Writes the

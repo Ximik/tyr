@@ -2,7 +2,7 @@
   Examples/Parity/LM.lean
 
   The request and result of the parity probes for models that emit tokens
-  (`parity/lib/lm.py`). Request:
+  (`tests/suites/parity/lib/lm.py`). Request:
   `{"dtype", "prompts": [[token]], "max_new_tokens", "forced": [[token]]}`.
   Result: the greedy continuation of each prompt (`tokens`, without the prompt)
   and the Float32 logits of feeding `forced` through the KV cache (`logits`,

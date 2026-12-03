@@ -90,14 +90,14 @@ identical optimizer step on every rank using the returned gradient tree.
 `Examples/NanoChat/Optim.lean` instead averages each gradient inside its
 optimizer step and shards the optimizer state across ranks.
 
-`Tests/RunDistributedValues.lean` checks retained inputs and earlier outputs,
+`tests/Tests/RunDistributedValues.lean` checks retained inputs and earlier outputs,
 repeated list collectives, actual integer dtypes behind dynamic specifications,
 trainability flags, and async completion on two CPU ranks:
 
 ```sh
 deps/fetch.sh cpu
 lake build --wfail RunDistributedValues
-lake env python3 scripts/test_distributed_values.py
+lake env python3 tests/suites/lean/test_distributed_values.py
 ```
 
 Use `deps/fetch.sh cuda` instead when the checkout has a CUDA configuration.
@@ -309,7 +309,7 @@ Tyr.Train.Pipeline.withTorchrun fun launch => do
 ```
 
 A lighter-weight path for tests — no distributed init, no report — is
-`initPipeline cfg` then `(do stage "a" ...; stage "b" ...).run initial` (`Tests/TestPipeline.lean`).
+`initPipeline cfg` then `(do stage "a" ...; stage "b" ...).run initial` (`tests/Tests/TestPipeline.lean`).
 
 ## Running under torchrun
 
@@ -332,7 +332,7 @@ torchrun --standalone --nproc_per_node=8 --no_python \
 - [Optimization](optimization.md) — `Optim.adamw` / `AdamWState` used by both recipe loops, and the Polar Express kernels hosted in `Tyr/Lib/Distributed.lean`.
 - [Data](data.md) — conversations and tasks.
 - [Serialization](serialization.md) — checkpoint files referenced by `checkpoints.jsonl`.
-- [Examples and testing](examples-and-testing.md) — the NanoChat executables and `Tests/TestPipeline.lean` / `Tests/TestRunLedger.lean`.
+- [Examples and testing](examples-and-testing.md) — the NanoChat executables and `tests/Tests/TestPipeline.lean` / `tests/Tests/TestRunLedger.lean`.
 
 For exhaustive, per-symbol documentation of every definition in these modules,
 see the doc-gen4 API reference generated from `docbuild/`.

@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3TTSEncode.lean
 
-  Parity probe for `parity/tests/qwen3tts_encode.py`. `--weights` is the model
+  Parity probe for `tests/suites/parity/tests/qwen3tts_encode.py`. `--weights` is the model
   directory; its `speech_tokenizer/` is read. Request:
   `{"audio": <24 kHz PCM16 WAV path>}`. Writes the codec codes
   (`codes`, `[frames, groups]`).

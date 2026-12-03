@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Gemma4VL.lean
 
-  Parity probe for `parity/tests/gemma4_vl.py`. Request as in
+  Parity probe for `tests/suites/parity/tests/gemma4_vl.py`. Request as in
   `Examples.Parity.LM`, plus `"inputs"` holding the processor's
   `image_position_ids` (`[1, patches, 2]`, `(x, y)` per patch, padding
   negative) and `"tensors"`: a safetensors path holding its `pixel_values`

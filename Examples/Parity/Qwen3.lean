@@ -1,7 +1,7 @@
 /-
   Examples/Parity/Qwen3.lean
 
-  Parity probe for `parity/tests/qwen3.py`; request and result as in
+  Parity probe for `tests/suites/parity/tests/qwen3.py`; request and result as in
   `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM

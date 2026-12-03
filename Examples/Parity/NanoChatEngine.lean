@@ -1,7 +1,7 @@
 /-
   Examples/Parity/NanoChatEngine.lean
 
-  Parity probe for `parity/tests/nanochat_engine.py`. `--weights` holds
+  Parity probe for `tests/suites/parity/tests/nanochat_engine.py`. `--weights` holds
   `model.safetensors`, `config.json` and `tokenizer/tokenizer.tiktoken`. The
   request gives `dtype`, `prompt`, `max_tokens`, the reference's generated
   tokens `forced` and `calculator` expressions; the result is the greedy
