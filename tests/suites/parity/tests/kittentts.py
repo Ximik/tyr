@@ -2,11 +2,10 @@
 misaki 0.9.4's US dictionaries."""
 
 import json
-import sys
-from pathlib import Path
 
 from lib import probe
 from lib.compare import IntsEqual, TensorsClose
+from lib.kokoro import convert_checkpoint, convert_voice
 from lib.test import Test
 
 TEST = Test(
@@ -65,9 +64,6 @@ def reference(case, weights, device, dtype, out):
 def tyr(case, weights, device, dtype, out):
     """The checkpoint and voice converted to the safetensors tyr reads."""
     import shutil
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from kokoro_to_safetensors import convert_checkpoint, convert_voice
 
     model = out / "model"
     model.mkdir(parents=True, exist_ok=True)
