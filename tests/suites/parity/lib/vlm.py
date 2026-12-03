@@ -12,7 +12,7 @@ tensor file."""
 import json
 from pathlib import Path
 
-from lib import lm, probe
+from lib import lm, probe, timing
 
 CASES = Path(__file__).resolve().parents[1] / "cases"
 
@@ -24,8 +24,9 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
     spec = json.loads(case.read_text())
-    processor = AutoProcessor.from_pretrained(weights)
-    model = AutoModelForImageTextToText.from_pretrained(weights, dtype=getattr(torch, dtype), device_map=device).eval()
+    with timing.part("load", device):
+        processor = AutoProcessor.from_pretrained(weights)
+        model = AutoModelForImageTextToText.from_pretrained(weights, dtype=getattr(torch, dtype), device_map=device).eval()
     image = Image.open(CASES / spec["image"]).convert("RGB")
     messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": spec["prompt"]}]}]
     inputs = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True,
@@ -37,7 +38,7 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     # The model's own `generate` keeps its multimodal positions; without an EOS
     # it runs the full `lm.STEPS`, and `output_logits` are the unprocessed logits.
     model.generation_config.eos_token_id = None
-    with torch.inference_mode():
+    with timing.part("generate", device), torch.inference_mode():
         generated = model.generate(**inputs, max_new_tokens=lm.STEPS, do_sample=False,
                                    output_logits=True, return_dict_in_generate=True)
     logits = [step.float() for step in generated.logits]
@@ -48,11 +49,12 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     margins = [step.topk(2, dim=-1).values for step in logits]
     margins = [top2[:, 0] - top2[:, 1] for top2 in margins]
 
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "result.json").write_text(json.dumps({"tokens": tokens.tolist(), "inputs": saved_inputs}))
-    save_file({"logits": stacked.cpu().contiguous(),
-               "margin": torch.stack(margins, 1).cpu().contiguous(), **floats},
-              str(out / "tensors.safetensors"))
+    with timing.part("write", device):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "result.json").write_text(json.dumps({"tokens": tokens.tolist(), "inputs": saved_inputs}))
+        save_file({"logits": stacked.cpu().contiguous(),
+                   "margin": torch.stack(margins, 1).cpu().contiguous(), **floats},
+                  str(out / "tensors.safetensors"))
 
 
 def tyr(probe_name: str, weights: Path, device: str, dtype: str, out: Path) -> None:

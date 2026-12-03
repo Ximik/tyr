@@ -15,7 +15,8 @@ repositories, is read from the environment or the repository's `.env`. Steps:
 Devices default to CPU, plus CUDA when the build is a CUDA build and CUDA is
 available. Results go to `<out>/<sha>/<cpu|gpu>/` (`-dirty` after the sha if
 the tree has changes): `<test>/<case>/{reference,tyr}/`, their logs,
-`<test>/<case>/result.json` (with each stage's `seconds`), `build.log`,
+`<test>/<case>/result.json` (with each stage's `seconds`, and the parts a stage
+timed in its `seconds.json`), `build.log`,
 `run.json`. Exits 1 if any case is
 FAIL or ERROR. `--prepare` does only steps 1 to 3 and exits 1 if any of them
 failed.
@@ -56,6 +57,7 @@ if "--stage" not in sys.argv[1:]:
     venv.ensure(venvs_root(sys.argv[1:]) / "orchestrator", PARITY / "requirements.txt")
 
 from common import env  # noqa: E402
+from lib import timing  # noqa: E402
 from lib import weights as weight_files  # noqa: E402
 from lib.compare import worst  # noqa: E402
 
@@ -86,9 +88,14 @@ def malformed(tests: dict) -> list[str]:
 
 def run_stage(args) -> None:
     module = importlib.import_module(f"tests.{args.test}")
+    out = Path(args.out)
     getattr(module, args.stage)(
-        PARITY / "cases" / f"{args.case}.json", Path(args.weights), args.device[0], args.dtype, Path(args.out),
+        PARITY / "cases" / f"{args.case}.json", Path(args.weights), args.device[0], args.dtype, out,
     )
+    if timing.PARTS:
+        path = out / "seconds.json"
+        parts = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps(parts | timing.PARTS))
 
 
 def git(*args: str) -> str:
@@ -173,6 +180,9 @@ def run_stages(module, python: Path, case: str, device: str, dtype: str, weights
                 stdout=log, stderr=subprocess.STDOUT,
             ).returncode
         seconds[stage] = round(time.monotonic() - start, 1)
+        parts = case_dir / stage / "seconds.json"
+        if parts.exists():
+            seconds[f"{stage} parts"] = {k: round(v, 1) for k, v in json.loads(parts.read_text()).items()}
         if code != 0:
             raise RuntimeError(f"{stage} exited with {code}; see {stage}.log")
     start = time.monotonic()
@@ -202,7 +212,9 @@ def run_device(tests: dict, pythons: dict[str, Path], device: str, failures: dic
                 result = run_case(module, pythons[module.TEST.env], case, device, dtype, weights_root, case_dir)
             (case_dir / "result.json").write_text(json.dumps(result, indent=2))
             verdicts[name][case] = result["verdict"]
-            timing = " ".join(f"{k} {v}s" for k, v in result.get("seconds", {}).items())
+            timing = " ".join(
+                f"{k} [{' '.join(f'{p} {t}s' for p, t in v.items())}]" if isinstance(v, dict) else f"{k} {v}s"
+                for k, v in result.get("seconds", {}).items())
             print(f"{device} {name} {case}: {result['verdict']} ({timing})", flush=True)
 
     run = {

@@ -1,4 +1,4 @@
-from lib import lm
+from lib import lm, timing
 from lib.compare import LmTokens
 from lib.test import Test
 
@@ -18,9 +18,10 @@ def reference(case, weights, device, dtype, out):
     import torch
     from transformers import Qwen2_5OmniForConditionalGeneration
 
-    model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
-        weights, dtype=getattr(torch, dtype), enable_audio_output=False)
-    lm.reference(model.thinker.to(device).eval(), case, device, out)
+    with timing.part("load", device):
+        model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
+            weights, dtype=getattr(torch, dtype), enable_audio_output=False).thinker.to(device).eval()
+    lm.reference(model, case, device, out)
 
 
 def tyr(case, weights, device, dtype, out):

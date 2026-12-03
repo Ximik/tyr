@@ -94,4 +94,39 @@ def applyFinishedEos {n vocab : Nat}
     : Indices #[n] vocab device :=
   Indices.whereSelect finished (Indices.full #[n] eosToken device) tokens
 
+/-! ## Forced decoding -/
+
+private def forcedByStepLoop {m : Type → Type} [Monad m] {batch steps vocab outVocab seq : Nat}
+    {dtype : DType} {C : Nat → Type}
+    (step : {len : Nat} → Indices #[batch, 1] vocab device → C len → len < seq + steps →
+      m (Tensor { device := device, shape := #[batch, outVocab], dtype := dtype } × C (len + 1)))
+    (forced : Indices #[batch, steps] vocab device)
+    (i : Nat) (hi : i < steps)
+    (state : C (seq + i))
+    (last : Tensor { device := device, shape := #[batch, outVocab], dtype := dtype })
+    (acc : Vector (Tensor { device := device, shape := #[batch, 1, outVocab], dtype := dtype }) i)
+    : m (Vector (Tensor { device := device, shape := #[batch, 1, outVocab], dtype := dtype }) steps) := do
+  let acc := acc.push (last.reshape #[batch, 1, outVocab])
+  if h : i + 1 = steps then
+    return h ▸ acc
+  else
+    let (next, state) ← step (forced.slice 1 i 1) state (by omega)
+    forcedByStepLoop step forced (i + 1) (by omega) state next acc
+termination_by steps - i
+
+/-- The logits at each forced position, one decode step per token: `first`
+scores `forced[:, 0]` after a prompt of `seq` positions held by `state`, and
+`step` feeds `forced[:, i]` to give the logits scoring `forced[:, i + 1]`. -/
+def forcedByStep {m : Type → Type} [Monad m] {batch steps vocab outVocab seq : Nat}
+    {dtype : DType} {C : Nat → Type}
+    (step : {len : Nat} → Indices #[batch, 1] vocab device → C len → len < seq + steps →
+      m (Tensor { device := device, shape := #[batch, outVocab], dtype := dtype } × C (len + 1)))
+    (forced : Indices #[batch, steps] vocab device) (hSteps : 0 < steps)
+    (state : C seq)
+    (first : Tensor { device := device, shape := #[batch, outVocab], dtype := dtype })
+    : m (Tensor { device := device, shape := #[batch, steps, outVocab], dtype := dtype }) := do
+  let rows ← forcedByStepLoop step forced 0 hSteps state first #v[]
+  have hShape : Shape.catVector #[batch, 1, outVocab] 1 steps = #[batch, steps, outVocab] := by simp
+  return hShape ▸ Tensor.catVector rows 1 ⟨by simp, hSteps⟩
+
 end Tyr.Inference
