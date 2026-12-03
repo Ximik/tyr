@@ -1143,6 +1143,34 @@ private def forcedCore {batch seq steps : Nat}
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
 
+/-- `forcedCore` with each forced token a decode step, the path `generateCore`
+takes. -/
+private def forcedByStepCore {batch seq steps : Nat}
+    (cfg : Config)
+    (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
+    (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
+    (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
+    (masks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }))
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
+  let pad := pad.map (·.map (·.val))
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
+  let maxLen := seq + steps
+  let (slidingCosAll, slidingSinAll, fullCosAll, fullSinAll) := precomputeDecodeRotary (maxLen := maxLen) cfg device
+  let caches ← Gemma4Model.allocCacheIO cfg batch maxLen device (by omega)
+  let (first, caches) := prefill cfg m inputsEmbeds perLayerInputs masks caches (by omega) hSeq
+    slidingCosAll slidingSinAll fullCosAll fullSinAll pad
+  let step {len : Nat} (tok : Indices #[batch, 1] cfg.vocab_size device)
+      (caches : Gemma4Cache (dtype := dtype) (device := device) cfg batch maxLen len) (h : len < maxLen) :=
+    decodeStep cfg m tok caches h slidingCosAll slidingSinAll fullCosAll fullSinAll pad
+  return Id.run (Inference.forcedByStep step forced hSteps caches first)
+
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
@@ -1164,6 +1192,28 @@ def forcedLogitsFromEmbedsWithPerLayerInputs {batch seq steps : Nat}
     (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
   forcedCore cfg m inputsEmbeds perLayerInputs prefillMasks forced
+
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : Config)
+    (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
+  let inputsEmbeds := m.model.embedTokens cfg inputIds
+  forcedByStepCore cfg m inputsEmbeds (m.model.computePerLayerInputs cfg inputIds inputsEmbeds) none forced pad
+
+/-- `forcedLogitsByStep` from explicit input embeddings and per-layer inputs,
+the prompt prefilled with `prefillMasks` when given. -/
+def forcedLogitsByStepFromEmbedsWithPerLayerInputs {batch seq steps : Nat}
+    (cfg : Config)
+    (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
+    (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
+    (perLayerInputs : Option (Tensor { device := device, shape := #[batch, seq, cfg.num_hidden_layers, cfg.hidden_size_per_layer_input], dtype := dtype }))
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (prefillMasks : Option (Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 } × Tensor { device := device, shape := #[batch, seq, seq], dtype := .Int64 }) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
+  forcedByStepCore cfg m inputsEmbeds perLayerInputs prefillMasks forced
 
 /-- Generation from `inputIds`, whose row `b` starts at `pad[b]` when given
 (left padding). -/

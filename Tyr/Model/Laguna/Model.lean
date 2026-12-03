@@ -709,6 +709,32 @@ def forcedLogits {batch seq steps : Nat}
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
 
+/-- `forcedLogits` with each forced token a decode step, the path `generate`
+takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : Config)
+    (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, cfg.vocab_size] }) := do
+  let pad := pad.map (·.map (·.val))
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
+  let m := TensorStruct.detach m
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
+  let maxLen := seq + steps
+  let tables ← precomputeRotaryTables cfg maxLen device
+  let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
+  let (first, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
+  let step {len : Nat} (tok : Indices #[batch, 1] cfg.vocab_size device)
+      (caches : LagunaCache (device := device) (dtype := dtype) cfg batch maxLen len) (h : len < maxLen) :=
+    decodeStep cfg m tables (m.embedTokens tok) caches h pad
+  Inference.forcedByStep step forced hSteps caches first
+
 /-- Greedy/sampled generation from token ids. Terminates when every row is
     finished (`eosTokenIds`, default `cfg.eos_token_ids`) or the
     `maxNewTokens` budget is spent. -/

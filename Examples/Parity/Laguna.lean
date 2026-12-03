@@ -21,7 +21,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     throw <| IO.userError s!"the checkpoint loads as {dtype.val}; the request asks for '{inputs.request.dtype}'"
   have : DType.RealFloating dtype.val := inferInstance
   let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] inputs.pad
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced inputs.pad)
+  LM.output inputs.seq generated (← model.forcedLogitsByStep cfg inputs.prompts inputs.forced inputs.pad)
 
 end Examples.Parity.Laguna
 

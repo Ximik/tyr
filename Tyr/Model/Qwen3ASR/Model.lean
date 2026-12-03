@@ -744,6 +744,34 @@ def forcedLogits {batch seq frames steps : Nat}
   have hcount : 1 + (steps - 1) = steps := by omega
   pure ((Tensor.cat first rest 1).reshape #[batch, steps, ThinkerLmVocabSize cfg] (by simp [hcount]))
 
+/-- `forcedLogits` with the prompt as one block and each forced token a decode
+step, the path `generateGreedy` takes. -/
+def forcedLogitsByStep {batch seq frames steps : Nat}
+    (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
+    (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
+    (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }))
+    (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }))
+    (forced : Indices #[batch, steps] cfg.textConfig.vocabSize device)
+    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, ThinkerLmVocabSize cfg] }) := do
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
+  let inputsEmbeds ← buildInputsEmbeds m inputIds inputFeatures featureAttentionMask
+  let cacheDevice := inputsEmbeds.device
+  let cacheMaxLen : Nat := seq + steps
+  let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.textConfig.halfHeadDim cfg.textConfig.ropeTheta cacheDevice
+  let support ← dtype.acquireConstantSupport cacheDevice
+  let _ := support.down
+  let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
+  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega)
+  let caches : LayerKVCaches (device := device) cfg dtype batch cacheMaxLen seq := Nat.zero_add seq ▸ caches
+  let first := logitsAt m hidden (seq - 1) (by omega)
+  let step {len : Nat} (tok : Indices #[batch, 1] cfg.textConfig.vocabSize device)
+      (caches : LayerKVCaches (device := device) cfg dtype batch cacheMaxLen len) (h : len < cacheMaxLen) :=
+    decodeStep m cosAll sinAll (m.embedText tok) caches h
+  pure (Id.run (Inference.forcedByStep step forced hSteps caches first))
+
 /-- Greedy generation with reusable batch=1 prompt-prefix cache.
     Intended for streaming decode where successive prompts typically extend
     previously accepted text prefixes. -/

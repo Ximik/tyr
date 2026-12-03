@@ -74,6 +74,7 @@ export Tyr.Qwen35.Qwen35ForConditionalGeneration (
   generate
   generateStream
   forcedLogits
+  forcedLogitsByStep
   loadFromPretrained
 )
 

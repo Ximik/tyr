@@ -280,6 +280,31 @@ def forcedLogits {batch seq steps : Nat}
   have hcount : 1 + (steps - 1) = steps := by omega
   pure ((Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount]))
 
+/-- `forcedLogits` with the prompt as one block and each forced token a decode
+step, the path `generateGreedy` takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (m : Qwen3ForCausalLM (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := .Float32 }) := do
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
+  let inputsEmbeds := m.embedTokens inputIds
+  let cacheMaxLen : Nat := seq + steps
+  let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.half_head_dim cfg.rope_theta inputsEmbeds.device
+  let caches0 ← Qwen.allocKVCachesIO cfg .Float32 batch cacheMaxLen device (by omega)
+  let pad := pad.map (·.map (·.val))
+  let (hidden, caches) := m.model.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
+  let caches : LayerKVCaches (device := device) cfg batch cacheMaxLen seq := Nat.zero_add seq ▸ caches
+  let first := logitsAt m hidden (seq - 1) (by omega)
+  let step {len : Nat} (tok : Indices #[batch, 1] cfg.vocab_size device)
+      (caches : LayerKVCaches (device := device) cfg batch cacheMaxLen len) (h : len < cacheMaxLen) :=
+    decodeStep m cosAll sinAll (m.embedTokens tok) caches h pad
+  pure (Id.run (Inference.forcedByStep step forced hSteps caches first))
+
 /-- Reference greedy generation by full re-forward on each decode step. -/
 def generateGreedyUncached {batch seq : Nat}
     (m : Qwen3ForCausalLM (device := device) cfg)

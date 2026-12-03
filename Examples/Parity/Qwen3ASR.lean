@@ -63,7 +63,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨outSeq, generated⟩ ← model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[]
   let flat := (← generated.toFinArray).map (·.val)
   let tokens := flat.extract promptIds.size outSeq
-  let logits ← model.thinker.forcedLogits prompt (some mel) (some mask) forced
+  let logits ← model.thinker.forcedLogitsByStep prompt (some mel) (some mask) forced
   pure {
     json := Json.mkObj [("prompt", toJson promptIds), ("tokens", toJson #[tokens])]
     tensors := #[

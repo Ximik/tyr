@@ -44,7 +44,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     | grid => throw <| IO.userError s!"image grid {grid} is not one frame"
   let features ← model.getImageFeatures cfg (pixels.castDType dtype.val) grids
   let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features)
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced (some features))
+  LM.output inputs.seq generated (← model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features))
 
 end Examples.Parity.Qwen35VL
 

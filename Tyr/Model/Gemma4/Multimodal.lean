@@ -545,6 +545,20 @@ def forcedLogits {batch seq steps : Nat}
   m.language_model.forcedLogitsFromEmbedsWithPerLayerInputs cfg.text_config inputsEmbeds perLayerInputs forced
     prefillMasks
 
+/-- `forcedLogits` with each forced token a decode step, the path `generate`
+    takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : VLConfig)
+    (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
+    (imageFeatures : Option (ImageFeatures (dtype := projectorDType) (device := device) cfg) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
+  let (inputsEmbeds, perLayerInputs) ← buildInputEmbedsWithFeatures cfg m inputIds imageFeatures
+  let prefillMasks ← bidirectionalVisionPrefillMasks? cfg inputIds
+  m.language_model.forcedLogitsByStepFromEmbedsWithPerLayerInputs cfg.text_config inputsEmbeds perLayerInputs forced
+    prefillMasks
+
 def generateStream {batch seq : Nat}
     (cfg : VLConfig)
     (m : Gemma4ForConditionalGeneration (visionDType := visionDType) (projectorDType := projectorDType) (dtype := dtype) (device := device) cfg)

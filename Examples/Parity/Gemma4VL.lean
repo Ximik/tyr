@@ -73,7 +73,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let features := model.getImageFeatures cfg (grid.castDType dtype.val) hFits
   let imageFeatures := some ⟨_, features⟩
   let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] imageFeatures
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced imageFeatures)
+  LM.output inputs.seq generated (← model.forcedLogitsByStep cfg inputs.prompts inputs.forced imageFeatures)
 
 end Examples.Parity.Gemma4VL
 

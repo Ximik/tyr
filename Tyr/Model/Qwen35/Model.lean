@@ -1182,6 +1182,42 @@ def forcedLogitsFromEmbeds {batch seq steps : Nat}
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
 
+/-- `forcedLogitsFromEmbeds` with the prompt as one block and each forced token
+a decode step, the path `generate` takes. -/
+def forcedLogitsByStepFromEmbeds {batch seq steps : Nat}
+    (cfg : Config)
+    (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
+    (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (rotary : Option (RotaryTables (device := device) cfg (seq + steps)) := none)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
+  let pad := pad.map (·.map (·.val))
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
+  let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
+  let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
+    throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
+  let maxLen := seq + steps
+  let (cosAll, sinAll) := rotary.getD
+    (Tensor.rotaryFreqs maxLen (Config.rotaryHalfDim cfg) cfg.rope_theta inputsEmbeds.device)
+  let caches ← Qwen35Model.allocCacheIO cfg batch maxLen device (by omega)
+  let (first, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (by omega) hSeq pad
+  let step {len : Nat} (tok : Indices #[batch, 1] cfg.vocab_size device)
+      (caches : HybridCache (dtype := dtype) (device := device) cfg batch maxLen len) (h : len < maxLen) :=
+    decodeStep cfg m cosAll sinAll (m.embedTokens tok) caches h pad
+  return Id.run (Inference.forcedByStep step forced hSteps caches first)
+
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : Config)
+    (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
+  m.forcedLogitsByStepFromEmbeds cfg (m.embedTokens inputIds) forced none pad
+
 def forcedLogits {batch seq steps : Nat}
     (cfg : Config)
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)

@@ -21,7 +21,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨dtype, model⟩ ← Qwen35ForCausalLM.load weights cfg device {} (some dtype)
   have : DType.RealFloating dtype.val := inferInstance
   let ⟨_, generated⟩ ← model.generateGreedy cfg inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad)
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced inputs.pad)
+  LM.output inputs.seq generated (← model.forcedLogitsByStep cfg inputs.prompts inputs.forced inputs.pad)
 
 end Examples.Parity.Qwen35
 

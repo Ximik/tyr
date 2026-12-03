@@ -606,6 +606,19 @@ def forcedLogits {batch seq steps : Nat}
   m.language_model.forcedLogitsFromEmbeds cfg.text_config inputsEmbeds forced
     (← rotaryFor cfg inputIds images videos (seq + steps))
 
+/-- `forcedLogits` with each forced token a decode step, the path `generate`
+    takes. -/
+def forcedLogitsByStep {batch seq steps : Nat}
+    (cfg : VLConfig)
+    (m : Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg)
+    (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
+    (forced : Indices #[batch, steps] cfg.text_config.vocab_size device)
+    (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
+    : IO (Tensor { device := device, shape := #[batch, steps, cfg.text_config.vocab_size], dtype := dtype }) := do
+  let inputsEmbeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
+  m.language_model.forcedLogitsByStepFromEmbeds cfg.text_config inputsEmbeds forced
+    (← rotaryFor cfg inputIds images videos (seq + steps))
+
 /-- Cached multimodal generation with per-step token callback (streaming). -/
 def generateStream {batch seq : Nat}
     (cfg : VLConfig)
