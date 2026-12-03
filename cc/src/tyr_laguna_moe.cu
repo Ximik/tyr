@@ -60,6 +60,7 @@
 
 /* ---------------- CPU stub (no CUDA toolkit): satisfy the Lean extern. --- */
 #include <lean/lean.h>
+#include <stdexcept>
 
 extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     lean_object* /*x*/, lean_object* /*topIdx*/, lean_object* /*topW*/,
@@ -67,7 +68,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     lean_object* /*upPacked*/, lean_object* /*upScale*/, lean_object* /*upGlobal*/,
     lean_object* /*downPacked*/, lean_object* /*downScale*/, lean_object* /*downGlobal*/,
     b_lean_obj_arg /*numExperts*/, b_lean_obj_arg /*moeInt*/, b_lean_obj_arg /*hidden*/) {
-  lean_internal_panic("laguna_moe_fp4_forward: libTyrC was built without CUDA support");
+  throw std::runtime_error("laguna_moe_fp4_forward: libTyrC was built without CUDA support");
 }
 
 #else
