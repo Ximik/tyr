@@ -51,14 +51,14 @@ def allocIO (batch heads headDim cap : Nat) (device : Device) (dtype : DType)
                        vStore := ← Data.cloneInferenceIO template.vStore }
 
 /-- `cache` with `k` and `v` written at positions `[len, len + t)`. -/
-def appendIO {batch heads headDim cap len t : Nat}
+def append {batch heads headDim cap len t : Nat}
     (cache : KVCache (device := device) batch heads headDim cap len dtype)
     (k v : Tensor { device := device, shape := #[batch, heads, t, headDim], dtype := dtype })
     (fits : len + t ≤ cap) :
-    IO (KVCache (device := device) batch heads headDim cap (len + t) dtype) := do
-  pure { kStore := ← Data.copySliceIO cache.kStore 2 len k (by simp) (by simpa using fits)
-         vStore := ← Data.copySliceIO cache.vStore 2 len v (by simp) (by simpa using fits)
-         cap_pos := cache.cap_pos }
+    KVCache (device := device) batch heads headDim cap (len + t) dtype :=
+  let ⟨kStore, vStore, capPos⟩ := cache
+  ⟨Tensor.sliceScatter kStore 2 len k (by simp) (by simpa using fits),
+   Tensor.sliceScatter vStore 2 len v (by simp) (by simpa using fits), capPos⟩
 
 /-- The keys and values of the last `n` filled positions. -/
 def lastKV {batch heads headDim cap len : Nat}

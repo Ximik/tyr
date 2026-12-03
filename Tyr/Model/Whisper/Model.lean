@@ -423,15 +423,9 @@ def decodeWithCache {batch n encSeq cap len : Nat}
     m.model.decoderPositionalEmbedding.slice 0 len n (by simp) (by simp; omega)
   let posB : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
     Tensor.broadcastTo (Tensor.reshape pos #[1, n, cfg.dModel]) #[batch, n, cfg.dModel]
-  let step (i : Nat) (hi : 0 ≤ i ∧ i < 0 + cfg.decoderLayers)
-      (cache : LayerKVCache (device := device) cfg batch cap len dtype) :
-      StateM (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] })
-        (LayerKVCache (device := device) cfg batch cap (len + n) dtype) := do
+  let (h, selfCaches) := selfCaches.mapAccumIn (fun i hi h cache =>
     let cross := crossCaches.get i (by omega)
-    let (h, cache) := (m.model.decoderLayers[i]'(by omega)).forwardCached (← get) cross.k cross.v cache fits
-    set h
-    pure cache
-  let (selfCaches, h) := (selfCaches.mapMIn step).run (Tensor.add tokEmb posB)
+    (m.model.decoderLayers[i]'(by omega)).forwardCached h cross.k cross.v cache fits) (Tensor.add tokEmb posB)
   let hidden : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
     m.model.decoderLayerNorm.forward3d h
   let last : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } :=

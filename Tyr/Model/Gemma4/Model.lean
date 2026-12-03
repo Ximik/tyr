@@ -740,12 +740,9 @@ private def runLayers {batch n : Nat} {C C' : Nat → Type} {H : Type} (cfg : Co
     (shared : (i : Nat) → i < cfg.num_hidden_layers → H →
       KindAttend (device := device) cfg batch n dtype (cfg.isFull i) → H) :
     H × IndexedList C' 0 cfg.ownerLayers :=
-  let step (i : Nat) (hi : 0 ≤ i ∧ i < 0 + cfg.ownerLayers) (cache : C i) :
-      StateM H (C' i × KindAttend (device := device) cfg batch n dtype (cfg.isFull i)) := do
-    let (hidden, cache, attend) := owner i (by omega) (← get) cache
-    set hidden
-    pure (cache, attend)
-  let (results, hidden) := (caches.mapMIn step).run hidden
+  let (hidden, results) := caches.mapAccumIn (fun i hi hidden cache =>
+    let (hidden, cache, attend) := owner i (by omega) hidden cache
+    (hidden, (cache, attend))) hidden
   let attends := results.map fun _ r => r.2
   (sharedFrom attends cfg.ownerLayers (Nat.le_refl _) hidden, results.map fun _ r => r.1)
 where

@@ -502,6 +502,13 @@ def forward {batch seq : Nat}
   let h ← m.layers.foldlM (fun h _ layer => layer.forward cfg h tables) x0
   pure (rmsNormWeighted3d m.norm h cfg.rms_norm_eps)
 
+private def tmpZip {m : Type → Type} [Monad m] {α β γ : Nat → Type} (f : (i : Nat) → α i → β i → m (γ i))
+    {start count : Nat} : IndexedList α start count → IndexedList β start count → m (IndexedList γ start count)
+  | .nil, .nil => pure .nil
+  | .cons x xs, .cons y ys => do
+    let head ← f _ x y
+    pure (.cons head (← tmpZip f xs ys))
+
 /-- The final normalized hidden states of a block of `n` positions after the
 `len` in `caches`, which the block extends; `tables` hold the rotary rows of
 every position up to `cap`. -/
@@ -521,7 +528,7 @@ def forwardCached {batch n cap len : Nat}
     let (h, kv) ← layer.forwardCached cfg (← get) tables kv fits pad
     set h
     pure kv
-  let (caches, h) ← (m.layers.zipWithM step caches).run x
+  let (caches, h) ← (tmpZip step m.layers caches).run x
   return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, caches)
 
 end LagunaModel
