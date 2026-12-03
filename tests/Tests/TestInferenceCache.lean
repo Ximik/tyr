@@ -97,7 +97,7 @@ windowed attention of the whole sequence. -/
   let q ← series #[1, 2, 9, 4] 0.1
   let k ← series #[1, 1, 9, 4] 1.3
   let v ← series #[1, 1, 9, 4] 2.9
-  let full := Tensor.attentionWindow q k v true true 3 (_heads := .ofDvd (by decide))
+  let full := Tensor.attentionWindow q k v 3 (hkv := by decide)
   let cache ← KVCache.allocIO 1 1 4 3 .CPU .Float32 (by decide)
   let block (start n : Nat) (h : start + n ≤ 9 := by decide) :
       Tensor { shape := #[1, 2, n, 4], dtype := .Float32, device := .CPU } ×
@@ -134,8 +134,8 @@ a block after it and single positions. -/
   let alone {h : Nat} (t : Tensor { shape := #[2, h, 7, 4], dtype := .Float32, device := .CPU }) :
       Tensor { shape := #[1, h, 5, 4], dtype := .Float32, device := .CPU } :=
     (t.slice 0 1 1).slice 2 2 5
-  let fullAlone := Tensor.attentionGQA (alone q) (alone k) (alone v) true true (_heads := .ofDvd (by decide))
-  let windowAlone := Tensor.attentionWindow (alone q) (alone k) (alone v) true true 3 (_heads := .ofDvd (by decide))
+  let fullAlone := Tensor.attentionGQA (alone q) (alone k) (alone v) true (hkv := by decide)
+  let windowAlone := Tensor.attentionWindow (alone q) (alone k) (alone v) 3 (hkv := by decide)
   let block (start n : Nat) (h : start + n ≤ 7 := by decide) :
       Tensor { shape := #[2, 2, n, 4], dtype := .Float32, device := .CPU } ×
       Tensor { shape := #[2, 1, n, 4], dtype := .Float32, device := .CPU } ×

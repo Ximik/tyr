@@ -140,15 +140,15 @@ def attendWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating
   let vStore := Tensor.sliceScatter vStore 2 len v (by simp) (by simpa using fits)
   let attend : Attend (device := device) batch heads headDim n dtype :=
     if len = 0 ∧ pad.isNone then
-      fun q => Tensor.attentionGQA q k v true true (_heads := .ofDvd hkv)
+      fun q => Tensor.attentionGQA q k v true (hkv := hkv)
     else
       let keys := kStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
       let values := vStore.slice 2 0 (len + n) (by simp) (by simpa using fits)
       if n = 1 ∧ pad.isNone then
-        fun q => Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv)
+        fun q => Tensor.attentionGQAQKV q keys values false (hkv := hkv)
       else
         let mask := blockMask batch len n device pad
-        fun q => Tensor.attentionGQAMaskQKV q keys values mask true (_heads := .ofDvd hkv)
+        fun q => Tensor.attentionGQAMaskQKV q keys values mask (hkv := hkv)
   (attend, ⟨kStore, vStore, capPos⟩)
 
 /-- `attendWith` applied to the block's queries `q`. -/
@@ -176,7 +176,7 @@ def attendMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DTy
   let ⟨kStore, vStore, capPos⟩ := cache
   let kStore := Tensor.sliceScatter kStore 2 0 k (by simp) (by simpa using fits)
   let vStore := Tensor.sliceScatter vStore 2 0 v (by simp) (by simpa using fits)
-  (fun q => Tensor.attentionGQAMaskQKV q k v mask true (_heads := .ofDvd hkv), ⟨kStore, vStore, capPos⟩)
+  (fun q => Tensor.attentionGQAMaskQKV q k v mask (hkv := hkv), ⟨kStore, vStore, capPos⟩)
 
 /-- `cache` with positions `[len, len + n)` written to slot `p % cap` each; of a
 block longer than the ring only its last `cap` positions remain. -/
@@ -236,17 +236,17 @@ def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFl
     KVCache (device := device) batch kvHeads headDim cap (len + n) dtype :=
   have capPos := cache.cap_pos
   if len = 0 ∧ pad.isNone then
-    (fun q => Tensor.attentionWindow q k v true true cap (_heads := .ofDvd hkv), writeRing cache k v)
+    (fun q => Tensor.attentionWindow q k v cap (hkv := hkv), writeRing cache k v)
   else if n = 1 then
     let cache := writeRing cache k v
     let valid := min (len + n) cap
     let keys := cache.kStore.slice 2 0 valid (by simp) (by simp; omega)
     let values := cache.vStore.slice 2 0 valid (by simp) (by simp; omega)
     match pad with
-    | none => (fun q => Tensor.attentionGQAQKV q keys values false true (_heads := .ofDvd hkv), cache)
+    | none => (fun q => Tensor.attentionGQAQKV q keys values false (hkv := hkv), cache)
     | some pad =>
       let mask := maskOf batch n valid device fun b _ s => admits pad b len (slotPosition cap (len + 1) s)
-      (fun q => Tensor.attentionGQAMaskQKV q keys values mask true (_heads := .ofDvd hkv), cache)
+      (fun q => Tensor.attentionGQAMaskQKV q keys values mask (hkv := hkv), cache)
   else
     let cached := min len cap
     let keys := (Tensor.cat (cache.kStore.slice 2 0 cached (by simp) (by simp; omega)) k 2).reshape
@@ -254,7 +254,7 @@ def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFl
     let values := (Tensor.cat (cache.vStore.slice 2 0 cached (by simp) (by simp; omega)) v 2).reshape
       #[batch, kvHeads, cached + n, headDim]
     let mask := windowMask batch cap len n device pad
-    (fun q => Tensor.attentionGQAMaskQKV q keys values mask true (_heads := .ofDvd hkv), writeRing cache k v)
+    (fun q => Tensor.attentionGQAMaskQKV q keys values mask (hkv := hkv), writeRing cache k v)
 
 /-- `attendWindowWith` applied to the block's queries `q`. -/
 def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
@@ -277,7 +277,7 @@ def attendWindowMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType
     (mask : Tensor { device := device, shape := #[batch, n, n], dtype := dm }) :
     Attend (device := device) batch heads headDim n dtype ×
     KVCache (device := device) batch kvHeads headDim cap (0 + n) dtype :=
-  (fun q => Tensor.attentionGQAMaskQKV q k v mask true (_heads := .ofDvd hkv), writeRing cache k v)
+  (fun q => Tensor.attentionGQAMaskQKV q k v mask (hkv := hkv), writeRing cache k v)
 
 end KVCache
 

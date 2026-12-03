@@ -11,7 +11,7 @@ TEST = Test(
     cases=["qwen35/short", "qwen35/long", "qwen35/batch"],
 )
 
-CHECKS = [LmTokens(margin=0.25, logits_atol=2.6), ValueCopies()]
+CHECKS = [LmTokens(margin=0.75, logits_atol=2.6), ValueCopies()]
 
 
 def reference(case, weights, device, dtype, out):

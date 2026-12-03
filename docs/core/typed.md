@@ -354,9 +354,12 @@ checks arithmetic result dtypes separately from unavailable kernels.
 Attention separates pure inference from stochastic execution. `Tensor.attention`
 and the GQA/masked/window variants accept no dropout probability and use zero
 dropout. They require a real floating dtype, and the
-grouped variants take an `AttentionHeads` proof: the query heads equal the K/V
-heads or, with GQA enabled, are a whole multiple of them. Literal head counts
-discharge it, and a divisibility fact gives it through `AttentionHeads.ofDvd`.
+grouped variants take a proof `kvHeads ∣ heads`: query head `h` attends K/V
+head `h / (heads / kvHeads)`, equal head counts being groups of one. Equal or
+literal head counts discharge it, and a divisibility fact in scope is used as is.
+The query heads reach the native operation grouped by K/V head as
+`[batch, kvHeads, heads / kvHeads, seq, dim]`, a reshape whose element count
+follows from the proof.
 To train with dropout, bind the corresponding IO operation:
 
 ```lean

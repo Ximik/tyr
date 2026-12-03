@@ -166,12 +166,12 @@ def decodeStep {batch cap len kvHeads : Nat}
     (cache : KVCache (device := .CPU) batch kvHeads 128 cap len .BFloat16) (h : len < cap)
     (q : Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU })
     (k v : Tensor { shape := #[batch, kvHeads, 1, 128], dtype := .BFloat16, device := .CPU })
-    (heads : Tensor.AttentionHeads 32 kvHeads true) :
+    (hkv : kvHeads ∣ 32) :
     KVCache (device := .CPU) batch kvHeads 128 cap (len + 1) .BFloat16 ×
       Tensor { shape := #[batch, 32, 1, 128], dtype := .BFloat16, device := .CPU } :=
   let cache := cache.append k v h
   let (keys, values) := cache.lastKV (len + 1) (Nat.le_refl _)
-  (cache, Tensor.attentionGQAQKV q keys values false true heads)
+  (cache, Tensor.attentionGQAQKV q keys values false hkv)
 ```
 
 ## Related guides

@@ -16,6 +16,11 @@ void close(const Tensor& actual, const Tensor& expected, const std::string& labe
       ": max error ", (actual - expected).abs().max().item<double>());
 }
 
+// Query heads [B, H, Q, D] as groups of the K/V heads [B, KV, G, Q, D].
+Tensor grouped(const Tensor& q, const Tensor& k) {
+  return q.unflatten(1, {k.size(1), q.size(1) / k.size(1)});
+}
+
 Tensor reference(const Tensor& q, const Tensor& k, const Tensor& v,
                  const std::optional<Tensor>& mask, AttentionMaskKind kind,
                  bool causal, std::optional<int64_t> window = std::nullopt,
@@ -55,8 +60,8 @@ void parity(const torch::Device& device, int64_t q_len, int64_t kv_len,
     mask->select(0, 0).zero_(); // Entirely masked batch, including gradients.
   }
   const std::optional<double> scale = 0.173;
-  const auto actual = tyr_ops::bounded_sdpa(q, k, v, mask, kind, 0.0,
-      causal, scale, true, window);
+  const auto actual = tyr_ops::bounded_sdpa(grouped(q, k), k, v, mask, kind, 0.0,
+      causal, scale, window).flatten(1, 2);
   const auto expected = reference(q, k, v, mask, kind, causal, window, scale);
   close(actual, expected, label);
   auto cotangent = torch::randn_like(actual);
@@ -93,8 +98,8 @@ void long_window_and_dropout(const torch::Device& device) {
   auto k = torch::zeros({1, 2, length, 8}, options);
   auto positions = torch::arange(length, options);
   auto v = positions.view({1, 1, length, 1}).expand({1, 2, length, 8});
-  auto actual = tyr_ops::bounded_sdpa(q, k, v, std::nullopt,
-      AttentionMaskKind::Padding, 0.0, false, std::nullopt, true, 8);
+  auto actual = tyr_ops::bounded_sdpa(grouped(q, k), k, v, std::nullopt,
+      AttentionMaskKind::Padding, 0.0, false, std::nullopt, 8).flatten(1, 2);
   auto expected = (positions + torch::clamp_min(positions - 7, 0)) / 2;
   close(actual, expected.view({1, 1, length, 1}).expand_as(actual),
       "long window moving average", 1e-5);
@@ -102,13 +107,13 @@ void long_window_and_dropout(const torch::Device& device) {
   q = torch::zeros({1, 4, 17, 8}, options);
   k = torch::zeros({1, 2, 19, 8}, options);
   v = torch::ones_like(k);
-  auto zero = tyr_ops::bounded_sdpa(q, k, v, std::nullopt,
-      AttentionMaskKind::Padding, 1.0, false, std::nullopt, true);
+  auto zero = tyr_ops::bounded_sdpa(grouped(q, k), k, v, std::nullopt,
+      AttentionMaskKind::Padding, 1.0, false, std::nullopt).flatten(1, 2);
   close(zero, torch::zeros_like(q), "dropout probability one");
   auto sum = torch::zeros_like(q);
   for (int i = 0; i < 128; ++i)
-    sum += tyr_ops::bounded_sdpa(q, k, v, std::nullopt,
-        AttentionMaskKind::Padding, 0.25, false, std::nullopt, true);
+    sum += tyr_ops::bounded_sdpa(grouped(q, k), k, v, std::nullopt,
+        AttentionMaskKind::Padding, 0.25, false, std::nullopt).flatten(1, 2);
   close(sum / 128, torch::ones_like(q), "dropout expectation", 0.07);
 }
 
@@ -128,8 +133,8 @@ void cuda_dtype_parity(const torch::Device& device) {
       const auto window = case_id == 2 ? std::optional<int64_t>{31} : std::nullopt;
       const auto keys = case_id == 0 ? k.narrow(2, 0, q.size(2)) : k;
       const auto values = case_id == 0 ? v.narrow(2, 0, q.size(2)) : v;
-      const auto actual = tyr_ops::bounded_sdpa(q, keys, values, std::nullopt,
-          AttentionMaskKind::Padding, 0.0, true, std::nullopt, true, window);
+      const auto actual = tyr_ops::bounded_sdpa(grouped(q, keys), keys, values, std::nullopt,
+          AttentionMaskKind::Padding, 0.0, true, std::nullopt, window).flatten(1, 2);
       const auto expected = reference(q.to(torch::kFloat32), keys.to(torch::kFloat32),
           values.to(torch::kFloat32), std::nullopt, AttentionMaskKind::Padding, true, window);
       close(actual.to(torch::kFloat32), expected,

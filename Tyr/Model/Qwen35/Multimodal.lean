@@ -213,7 +213,7 @@ def forward {tokens : Nat}
   let vh : Tensor { device := device, shape := #[1, cfg.num_heads, tokens, VisionConfig.headDim cfg], dtype := dtype } := Tensor.splitHeads v
 
   let attn : Tensor { device := device, shape := #[1, cfg.num_heads, tokens, VisionConfig.headDim cfg], dtype := dtype } :=
-    Tensor.attentionGQA qh kh vh false true
+    Tensor.attentionGQA qh kh vh false
   let out : Tensor { device := device, shape := #[1, tokens, cfg.num_heads, VisionConfig.headDim cfg], dtype := dtype } := Tensor.joinHeads attn
   let outFlat : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } := Tensor.reshape out #[tokens, cfg.hidden_size] (by simp [Nat.mul_assoc, VisionConfig.heads_mul_headDim cfg])
   linear2d outFlat m.proj_weight m.proj_bias
