@@ -4,7 +4,10 @@
   Pretrained weight loading for poolside Laguna text causal-LM
   (Laguna-S-2.1) from HuggingFace SafeTensors (single-file and sharded).
 
-  Three checkpoint serializations are supported (detected per MoE layer):
+  Each MoE layer's routed experts and shared expert are read in the storage
+  the configuration gives (`Config.routedPacked`, `Config.sharedPacked`, set
+  from the checkpoint's tensor names by `Config.loadFromPretrainedDir`).
+  Routed experts come in three serializations:
 
   A. BF16 exports:
      everything is BF16 with standard `modeling_laguna.py` state_dict names,
@@ -19,7 +22,7 @@
      are PER-EXPERT NVFP4-packed
      `mlp.experts.{i}.{gate,up,down}_proj.{weight_packed,weight_scale,weight_global_scale}`
      (U8 `[out, in/2]`, F8_E4M3 `[out, in/16]`, F32 scalar). The 256 experts
-     are loaded on CPU, stacked into the nine `[E, ...]` banks of
+     are loaded on CPU, stacked into the three `NVFP4.Bank`s of
      `LagunaPackedExperts`, and moved to the target device once per layer
      (layer-by-layer, so peak memory stays ~1 per-layer bank set instead of a
      full-model CPU copy). Experts stay packed — dequantization happens
@@ -29,6 +32,10 @@
      `mlp.experts.{i}.{gate,up,down}_proj.weight` (`[moeInt, hidden]`,
      `[moeInt, hidden]`, `[hidden, moeInt]`), stacked on CPU into the dense
      banks of layout A and moved to the target device once per layer.
+
+  The shared expert is `mlp.shared_expert.{gate,up,down}_proj.weight` in the
+  model dtype, or NVFP4-packed with the three tensors of layout B per
+  projection (`poolside/Laguna-XS-2.1-NVFP4`), loaded as one-matrix banks.
 
   Ignored checkpoint tensors: `self_attn.{k,v}_scale` (BF16 scalars used by
   vLLM KV quantization) and `*.input_global_scale` (activation quantization
@@ -80,10 +87,6 @@ private def stackBankAs (dtype : DType) (tensors : Array (ShapePackedTensor dtyp
   let raw ← RawTensor.convertIO shape tensor.raw device none
   pure (Tensor.ofRaw! (σ := ⟨shape, dtype, device⟩) raw).detach
 
-private def stackBank (dtype : DType) (tensors : Array (ShapePackedTensor dtype .CPU))
-    (shape : Shape) (device : Device) : IO (SomeDTypeTensor shape device) := do
-  pure ⟨dtype, ← stackBankAs dtype tensors shape device⟩
-
 /-- Load one attention block (`numHeads` is the per-layer query head count).
     `self_attn.{k,v}_scale` scalars are intentionally not loaded. -/
 private def loadAttention (src : Source) (cfg : Config) (layerIdx numHeads : Nat)
@@ -127,76 +130,27 @@ private def loadDenseMLP (src : Source) (cfg : Config) (layerIdx : Nat)
     down_proj := Tensor.detach down
   }
 
-/-- Unused placeholder packed banks for the dense-BF16 expert layout
-    (`forward2d` reads `denseExperts` instead). -/
-private def placeholderPackedExperts (cfg : Config) (device : Device) : LagunaPackedExperts (device := device) cfg :=
-  let e := cfg.num_experts
-  let mi := cfg.moe_intermediate_size
-  let h := cfg.hidden_size
-  -- Broadcast views keep the unused placeholders small while retaining true shapes.
-  let z := Tensor.zeros #[] false device
-  {
-    gatePacked := ⟨.Float32, Tensor.broadcastTo z #[e, mi, h / 2]⟩
-    gateScale := ⟨.Float32, Tensor.broadcastTo z #[e, mi, h / 16]⟩
-    gateGlobal := ⟨.Float32, Tensor.broadcastTo z #[e]⟩
-    upPacked := ⟨.Float32, Tensor.broadcastTo z #[e, mi, h / 2]⟩
-    upScale := ⟨.Float32, Tensor.broadcastTo z #[e, mi, h / 16]⟩
-    upGlobal := ⟨.Float32, Tensor.broadcastTo z #[e]⟩
-    downPacked := ⟨.Float32, Tensor.broadcastTo z #[e, h, mi / 2]⟩
-    downScale := ⟨.Float32, Tensor.broadcastTo z #[e, h, mi / 16]⟩
-    downGlobal := ⟨.Float32, Tensor.broadcastTo z #[e]⟩
-  }
-
-/-- Load and stack the per-expert NVFP4-packed banks of one MoE layer
-    (layout B). Expert tensors load on CPU, are stacked into `[E, ...]`
-    banks with one `cat` per bank, and the nine banks move to `device` in
-    one go — peak extra memory is one layer's banks (~1.4 GB for S-2.1). -/
-private def loadPackedExpertBanks (src : Source) (p : String) (cfg : Config)
-    (device : Device) : IO (LagunaPackedExperts (device := device) cfg) := do
-  let e := cfg.num_experts
-  let mi := cfg.moe_intermediate_size
-  let h := cfg.hidden_size
-  let mut gateP : Array (ShapePackedTensor .UInt8 .CPU) := Array.mkEmpty e
-  let mut gateS : Array (ShapePackedTensor .Float8E4M3FN .CPU) := Array.mkEmpty e
-  let mut gateG : Array (ShapePackedTensor .Float32 .CPU) := Array.mkEmpty e
-  let mut upP : Array (ShapePackedTensor .UInt8 .CPU) := Array.mkEmpty e
-  let mut upS : Array (ShapePackedTensor .Float8E4M3FN .CPU) := Array.mkEmpty e
-  let mut upG : Array (ShapePackedTensor .Float32 .CPU) := Array.mkEmpty e
-  let mut downP : Array (ShapePackedTensor .UInt8 .CPU) := Array.mkEmpty e
-  let mut downS : Array (ShapePackedTensor .Float8E4M3FN .CPU) := Array.mkEmpty e
-  let mut downG : Array (ShapePackedTensor .Float32 .CPU) := Array.mkEmpty e
-  for i in [:e] do
-    let ep := s!"{p}.experts.{i}"
-    -- gate_proj / up_proj: packed [mi, h/2], scales [mi, h/16], global scalar.
-    let gp ← src.loadAs s!"{ep}.gate_proj.weight_packed" ⟨#[mi, h / 2], .UInt8⟩
-    let gs ← src.loadAs s!"{ep}.gate_proj.weight_scale" ⟨#[mi, h / 16], .Float8E4M3FN⟩
-    let gg ← src.loadAs s!"{ep}.gate_proj.weight_global_scale" ⟨#[], .Float32⟩
-    let up ← src.loadAs s!"{ep}.up_proj.weight_packed" ⟨#[mi, h / 2], .UInt8⟩
-    let us ← src.loadAs s!"{ep}.up_proj.weight_scale" ⟨#[mi, h / 16], .Float8E4M3FN⟩
-    let ug ← src.loadAs s!"{ep}.up_proj.weight_global_scale" ⟨#[], .Float32⟩
-    -- down_proj: packed [h, mi/2], scales [h, mi/16], global scalar.
-    let dp ← src.loadAs s!"{ep}.down_proj.weight_packed" ⟨#[h, mi / 2], .UInt8⟩
-    let ds ← src.loadAs s!"{ep}.down_proj.weight_scale" ⟨#[h, mi / 16], .Float8E4M3FN⟩
-    let dg ← src.loadAs s!"{ep}.down_proj.weight_global_scale" ⟨#[], .Float32⟩
-    gateP := gateP.push ((Tensor.reshape gp #[1, mi, h / 2]).packShape)
-    gateS := gateS.push ((Tensor.reshape gs #[1, mi, h / 16]).packShape)
-    gateG := gateG.push (Tensor.reshape gg #[1]).packShape
-    upP := upP.push ((Tensor.reshape up #[1, mi, h / 2]).packShape)
-    upS := upS.push ((Tensor.reshape us #[1, mi, h / 16]).packShape)
-    upG := upG.push (Tensor.reshape ug #[1]).packShape
-    downP := downP.push ((Tensor.reshape dp #[1, h, mi / 2]).packShape)
-    downS := downS.push ((Tensor.reshape ds #[1, h, mi / 16]).packShape)
-    downG := downG.push (Tensor.reshape dg #[1]).packShape
+/-- The NVFP4 projections `{prefixOf i}.{weight_packed,weight_scale,weight_global_scale}`
+    for `i < count`, each `[outFeatures, inFeatures]`, stacked on CPU into one bank
+    and moved to `device`. -/
+private def loadPackedBank (src : Source) (count : Nat) (prefixOf : Nat → String)
+    (outFeatures inFeatures : Nat) (device : Device) :
+    IO (NVFP4.Bank (device := device) count outFeatures inFeatures) := do
+  let mut packed : Array (ShapePackedTensor .UInt8 .CPU) := Array.mkEmpty count
+  let mut scales : Array (ShapePackedTensor .Float8E4M3FN .CPU) := Array.mkEmpty count
+  let mut globals : Array (ShapePackedTensor .Float32 .CPU) := Array.mkEmpty count
+  for i in [:count] do
+    let p := prefixOf i
+    let w ← src.loadAs s!"{p}.weight_packed" ⟨#[outFeatures, inFeatures / 2], .UInt8⟩
+    let sc ← src.loadAs s!"{p}.weight_scale" ⟨#[outFeatures, inFeatures / 16], .Float8E4M3FN⟩
+    let g ← src.loadAs s!"{p}.weight_global_scale" ⟨#[], .Float32⟩
+    packed := packed.push (Tensor.reshape w #[1, outFeatures, inFeatures / 2]).packShape
+    scales := scales.push (Tensor.reshape sc #[1, outFeatures, inFeatures / 16]).packShape
+    globals := globals.push (Tensor.reshape g #[1]).packShape
   pure {
-    gatePacked := (← stackBank .UInt8 gateP #[e, mi, h / 2] device)
-    gateScale := (← stackBank .Float8E4M3FN gateS #[e, mi, h / 16] device)
-    gateGlobal := (← stackBank .Float32 gateG #[e] device)
-    upPacked := (← stackBank .UInt8 upP #[e, mi, h / 2] device)
-    upScale := (← stackBank .Float8E4M3FN upS #[e, mi, h / 16] device)
-    upGlobal := (← stackBank .Float32 upG #[e] device)
-    downPacked := (← stackBank .UInt8 downP #[e, h, mi / 2] device)
-    downScale := (← stackBank .Float8E4M3FN downS #[e, h, mi / 16] device)
-    downGlobal := (← stackBank .Float32 downG #[e] device)
+    packed := ← stackBankAs .UInt8 packed #[count, outFeatures, inFeatures / 2] device
+    scale := ← stackBankAs .Float8E4M3FN scales #[count, outFeatures, inFeatures / 16] device
+    global := ← stackBankAs .Float32 globals #[count] device
   }
 
 /-- Load and stack the per-expert unquantized weights of one MoE layer
@@ -223,16 +177,34 @@ private def loadPerExpertDenseBanks (src : Source) (p : String) (cfg : Config)
     downProj := Tensor.detach (← stackBankAs dtype downs #[e, h, mi] device)
   }
 
-/-- Load one sparse MoE block, auto-detecting the expert serialization:
-    fused dense banks (layout A) when `mlp.experts.gate_up_proj` resolves,
-    per-expert unquantized weights (layout C) when `mlp.experts.0.gate_proj.weight`
-    does, otherwise per-expert NVFP4-packed tensors (layout B). -/
+/-- Load the routed experts in `dtype`: fused dense banks (layout A) when
+    `mlp.experts.gate_up_proj` resolves, per-expert weights (layout C) otherwise. -/
+private def loadDenseExperts (src : Source) (p : String) (cfg : Config)
+    (device : Device) (dtype : DType) : IO (LagunaDenseExperts (device := device) cfg dtype) := do
+  let e := cfg.num_experts
+  let mi := cfg.moe_intermediate_size
+  let h := cfg.hidden_size
+  match src.find? (nameCandidates s!"{p}.experts.gate_up_proj") with
+  | some name =>
+    let gu ← src.loadAs name ⟨#[e, 2 * mi, h], dtype⟩ device
+    let down ← src.loadAs (← src.resolve (nameCandidates s!"{p}.experts.down_proj")) ⟨#[e, h, mi], dtype⟩ device
+    -- dim-1 first half gate, second half up (HF `chunk(2, dim=-1)`).
+    pure {
+      gateProj := Tensor.detach (Tensor.reshape (Tensor.slice gu 1 0 mi) #[e, mi, h])
+      upProj := Tensor.detach (Tensor.reshape (Tensor.slice gu 1 mi mi) #[e, mi, h])
+      downProj := Tensor.detach down
+    }
+  | none => loadPerExpertDenseBanks src p cfg device dtype
+
+/-- Load the sparse MoE block of layer `layerIdx`, its routed experts and shared
+    expert stored as the configuration says. -/
 private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
-    (device : Device) (dtype : DType) : IO (LagunaSparseMoeBlock (device := device) cfg dtype) := do
+    (device : Device) (dtype : DType) : IO (LagunaSparseMoeBlock (device := device) cfg dtype layerIdx) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
   let h := cfg.hidden_size
+  let si := cfg.shared_expert_intermediate_size
 
   let routerW ← src.load (← src.resolve (nameCandidates s!"{p}.gate.weight")) #[e, h] device
   -- Optional selection bias; transformers and vLLM-trained checkpoints use
@@ -241,44 +213,29 @@ private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
       ++ nameCandidates s!"{p}.experts.e_score_correction_bias")).mapM
     (src.load · #[e] device)
 
-  let sharedGate ← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.gate_proj.weight"))
-    ⟨#[cfg.shared_expert_intermediate_size, h], dtype⟩ device
-  let sharedUp ← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.up_proj.weight"))
-    ⟨#[cfg.shared_expert_intermediate_size, h], dtype⟩ device
-  let sharedDown ← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.down_proj.weight"))
-    ⟨#[h, cfg.shared_expert_intermediate_size], dtype⟩ device
-
-  let guOpt ← (src.find? (nameCandidates s!"{p}.experts.gate_up_proj")).mapM
-    (src.loadAs · ⟨#[e, 2 * mi, h], dtype⟩ device)
-  let (experts, denseExperts) ←
-    match guOpt with
-    | some gu => do
-      -- Layout A: fused dense banks; dim-1 first half gate, second half up.
-      let down ← src.loadAs (← src.resolve (nameCandidates s!"{p}.experts.down_proj")) ⟨#[e, h, mi], dtype⟩ device
-      let gate3 : Tensor { device := device, dtype := dtype, shape := #[e, mi, h] } := Tensor.reshape (Tensor.slice gu 1 0 mi) #[e, mi, h]
-      let up3 : Tensor { device := device, dtype := dtype, shape := #[e, mi, h] } := Tensor.reshape (Tensor.slice gu 1 mi mi) #[e, mi, h]
-      let dense : LagunaDenseExperts (device := device) cfg dtype := {
-        gateProj := Tensor.detach gate3
-        upProj := Tensor.detach up3
-        downProj := Tensor.detach down
-      }
-      pure (placeholderPackedExperts cfg device, some dense)
-    | none =>
-      if src.contains s!"{p}.experts.0.gate_proj.weight" then do
-        let dense ← loadPerExpertDenseBanks src p cfg device dtype
-        pure (placeholderPackedExperts cfg device, some dense)
-      else do
-        -- Layout B: per-expert NVFP4-packed tensors, stacked into banks.
-        let packed ← loadPackedExpertBanks src p cfg device
-        pure (packed, none)
+  let experts ← Select.build (cfg.routedPacked layerIdx)
+    (loadDenseExperts src p cfg device dtype)
+    (do pure {
+      gate := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.gate_proj") mi h device
+      up := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.up_proj") mi h device
+      down := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.down_proj") h mi device })
+  let shared ← Select.build (cfg.sharedPacked layerIdx)
+    (do pure {
+      gateProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.gate_proj.weight"))
+        ⟨#[si, h], dtype⟩ device)
+      upProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.up_proj.weight"))
+        ⟨#[si, h], dtype⟩ device)
+      downProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.down_proj.weight"))
+        ⟨#[h, si], dtype⟩ device) })
+    (do pure {
+      gate := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.gate_proj") si h device
+      up := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.up_proj") si h device
+      down := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.down_proj") h si device })
 
   pure {
     router := { weight := freezeStored routerW, eScoreCorrectionBias := biasOpt.map freezeStored }
     experts := experts
-    denseExperts := denseExperts
-    sharedGateProj := Tensor.detach sharedGate
-    sharedUpProj := Tensor.detach sharedUp
-    sharedDownProj := Tensor.detach sharedDown
+    shared := shared
   }
 
 /-- Load decoder layer `layerIdx`, with the attention and FFN variants its

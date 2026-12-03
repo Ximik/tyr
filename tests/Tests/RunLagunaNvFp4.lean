@@ -56,64 +56,42 @@ private def findFixture : IO String := do
       return p
   throw (IO.userError "nvfp4.safetensors fixture not found (run from repo root)")
 
-/-- Load the four tensors of one case, run dequant on `device`, and report. -/
+/-- One packed matrix dequantized on `device` against the fixture's BF16 values. -/
 private def runMatrixCase (path : String) (device : Device) : IO Unit := do
   let src ← Tyr.SafeTensors.Source.open path
-  let packed ← src.load "m_packed" #[64, 64]
-  let packed := packed.2
-  let scales ← src.load "m_scales" #[64, 8]
-  let scales := scales.2
-  let globalS ← src.load "m_global" #[1]
-  let globalS := globalS.2
-  let expected ← src.load "m_expected" #[64, 128]
-  let expected := expected.2
-  if device == Device.CPU then
-    check (packed.actualSpec.dtype == .UInt8) s!"m_packed loads as UInt8 (got {packed.actualSpec.dtype})"
-    check (globalS.actualSpec.dtype == .Float32) s!"m_global loads as Float32 (got {globalS.actualSpec.dtype})"
-    check (expected.actualSpec.dtype == .BFloat16) s!"m_expected loads as BFloat16 (got {expected.actualSpec.dtype})"
-    check (scales.actualSpec.dtype == .Float8E4M3FN) s!"m_scales loads as Float8E4M3FN (got {scales.actualSpec.dtype})"
-  let got ← NVFP4.dequantMatrix (packed.to device) (scales.to device) (globalS.to device) 64 128
-  check (got.actualSpec.dtype == .BFloat16) "dequantMatrix preserves BF16 output dtype"
-  if device == .CPU then
-    let wrongShapeRejected ← try
-      let _ ← NVFP4.dequantMatrix (packed.reshape #[32, 128] (by simp)) scales globalS 64 128
-      pure false
-    catch _ => pure true
-    check wrongShapeRejected "dequant rejects equal-numel packed shape mismatch"
-    let wrongGlobalRejected ← try
-      let _ ← NVFP4.dequantMatrix packed scales (globalS.reshape #[1, 1]) 64 128
-      pure false
-    catch _ => pure true
-    check wrongGlobalRejected "dequant rejects non-scalar global-scale layout"
-  let (maxAbs, maxRel) ← maxErrors got (expected.to device)
-  IO.println s!"  dequantMatrix [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
-  check (maxAbs <= 1e-3) s!"dequantMatrix [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
+  let bank : NVFP4.Bank (device := device) 1 64 128 := {
+    packed := ((← src.loadAs "m_packed" ⟨#[64, 64], .UInt8⟩).reshape #[1, 64, 64]).to device
+    scale := ((← src.loadAs "m_scales" ⟨#[64, 8], .Float8E4M3FN⟩).reshape #[1, 64, 8]).to device
+    global := (← src.loadAs "m_global" ⟨#[1], .Float32⟩).to device }
+  let expected := (← src.loadAs "m_expected" ⟨#[64, 128], .BFloat16⟩).to device
+  let got := bank.dequantAt (by decide) ⟨0, by decide⟩
+  let (maxAbs, maxRel) ← maxErrors got expected
+  IO.println s!"  dequantAt [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
+  check (maxAbs <= 1e-3) s!"dequantAt [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
 
+/-- A four-matrix bank dequantized on `device` against the fixture's BF16 values. -/
 private def runBankCase (path : String) (device : Device) : IO Unit := do
   let src ← Tyr.SafeTensors.Source.open path
-  let packed ← src.load "b_packed" #[4, 32, 32]
-  let packed := packed.2
-  let scales ← src.load "b_scales" #[4, 32, 4]
-  let scales := scales.2
-  let globalS ← src.load "b_global" #[4]
-  let globalS := globalS.2
-  let expected ← src.load "b_expected" #[4, 32, 64]
-  let expected := expected.2
-  let got ← NVFP4.dequantBank (packed.to device) (scales.to device) (globalS.to device) 4 32 64
-  let (maxAbs, maxRel) ← maxErrors got (expected.to device)
-  IO.println s!"  dequantBank [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
-  check (maxAbs <= 1e-3) s!"dequantBank [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
+  let bank : NVFP4.Bank (device := device) 4 32 64 := {
+    packed := (← src.loadAs "b_packed" ⟨#[4, 32, 32], .UInt8⟩).to device
+    scale := (← src.loadAs "b_scales" ⟨#[4, 32, 4], .Float8E4M3FN⟩).to device
+    global := (← src.loadAs "b_global" ⟨#[4], .Float32⟩).to device }
+  let expected := (← src.loadAs "b_expected" ⟨#[4, 32, 64], .BFloat16⟩).to device
+  let got := bank.dequant (by decide)
+  let (maxAbs, maxRel) ← maxErrors got expected
+  IO.println s!"  dequant [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
+  check (maxAbs <= 1e-3) s!"dequant [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
 
 def main : IO Unit := do
   let path ← findFixture
   IO.println s!"Using fixture: {path}"
 
-  IO.println "-- dequantMatrix / dequantBank on CPU"
+  IO.println "-- NVFP4 bank dequantization on CPU"
   runMatrixCase path Device.CPU
   runBankCase path Device.CPU
 
   if ← Tyr.cuda_is_available then
-    IO.println "-- dequantMatrix / dequantBank on CUDA"
+    IO.println "-- NVFP4 bank dequantization on CUDA"
     let device ← Device.cuda 0
     runMatrixCase path device
     runBankCase path device

@@ -35,7 +35,7 @@
 
   ## Usage (for the Model.lean author)
 
-    let tables ← precomputeRotaryTables cfg maxLen device
+    let tables := precomputeRotaryTables cfg maxLen device
     -- sliding layers (full rotary, rotary width = headDim = 128):
     let cos : Tensor { shape := #[seq, 64], dtype := .Float32 } := sliceRotaryRows tables.slidingCos 0 seq
     let q' := Tensor.applyRotary q cos sin        -- q : Tensor { shape := #[b, seq, h, 128] }
@@ -151,13 +151,13 @@ def buildCosSinTables (invFreq : Array Float) (maxLen : Nat) (scale : Float := 1
     scalar sin/cos evaluations — pick `maxLen` accordingly (the decode loop only
     ever slices rows). -/
 def precomputeRotaryTables (cfg : Config) (maxLen : Nat) (device : Device)
-    : IO (LagunaRotaryTables (device := device) cfg maxLen) := do
+    : LagunaRotaryTables (device := device) cfg maxLen :=
   let (slidingCos, slidingSin) :=
     buildCosSinTables (plainInvFreq cfg.half_rotary_dim_sliding cfg.rope_theta_sliding)
       maxLen 1.0 device
   let (fullCos, fullSin) :=
     buildCosSinTables (yarnInvFreq cfg) maxLen cfg.yarn_attention_factor device
-  pure {
+  {
     slidingCos := slidingCos.reshape _ (by simp [plainInvFreq])
     slidingSin := slidingSin.reshape _ (by simp [plainInvFreq])
     fullCos := fullCos.reshape _ (by simp [yarnInvFreq])

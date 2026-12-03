@@ -67,8 +67,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     lean_object* /*upPacked*/, lean_object* /*upScale*/, lean_object* /*upGlobal*/,
     lean_object* /*downPacked*/, lean_object* /*downScale*/, lean_object* /*downGlobal*/,
     b_lean_obj_arg /*numExperts*/, b_lean_obj_arg /*moeInt*/, b_lean_obj_arg /*hidden*/) {
-  return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string(
-      "laguna_moe_fp4_forward: libTyrC was built without CUDA support")));
+  lean_internal_panic("laguna_moe_fp4_forward: libTyrC was built without CUDA support");
 }
 
 #else
@@ -1228,7 +1227,6 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     b_lean_obj_arg upPacked, b_lean_obj_arg upScale, b_lean_obj_arg upGlobal,
     b_lean_obj_arg downPacked, b_lean_obj_arg downScale, b_lean_obj_arg downGlobal,
     b_lean_obj_arg numExperts_obj, b_lean_obj_arg moeInt_obj, b_lean_obj_arg hidden_obj) {
-  return tyr::ioCall("lagunaMoeFp4Forward", [&] {
   const uint64_t numExperts = tyr::natTo<int>(numExperts_obj, "numExperts");
   const uint64_t moeInt = tyr::natTo<int>(moeInt_obj, "moeInt");
   const uint64_t hidden = tyr::natTo<int>(hidden_obj, "hidden");
@@ -1249,38 +1247,33 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     const int64_t mi = static_cast<int64_t>(moeInt);
     const int64_t h = static_cast<int64_t>(hidden);
 
-    /* Validation returns IO errors (no TORCH_CHECK: c10::Error cannot
-       reliably unwind across the Lean FFI boundary on this toolchain). */
+    /* The Lean types guarantee these; the checks are backstops and abort
+       through the terminate handler like any contract violation. */
     if (E <= 0 || mi <= 0 || h <= 0 || (h % 32) != 0 || (mi % 32) != 0) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward",
-          "require hidden%32==0 and moeInt%32==0");
+      TORCH_CHECK(false, "require hidden%32==0 and moeInt%32==0");
     }
     if (!x_.is_cuda() || x_.scalar_type() != at::kBFloat16 ||
         x_.dim() != 2 || x_.size(1) != h) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward",
-          "x must be CUDA BFloat16 [tokens, hidden]");
+      TORCH_CHECK(false, "x must be CUDA BFloat16 [tokens, hidden]");
     }
     const int64_t tokens = x_.size(0);
     if (!topIdx_.is_cuda() || topIdx_.scalar_type() != at::kLong ||
         topIdx_.dim() != 2 || topIdx_.size(0) != tokens) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward",
-          "topIdx must be CUDA Int64 [tokens, k]");
+      TORCH_CHECK(false, "topIdx must be CUDA Int64 [tokens, k]");
         }
     const int64_t k = topIdx_.size(1);
     if (!topW_.is_cuda() || topW_.scalar_type() != at::kBFloat16 ||
         topW_.dim() != 2 || topW_.size(0) != tokens || topW_.size(1) != k) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward",
-          "topW must be CUDA BFloat16 [tokens, k]");
+      TORCH_CHECK(false, "topW must be CUDA BFloat16 [tokens, k]");
         }
     if (tokens < 1 || k < 1 || tokens * k > 65535) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward",
-          "require 1 <= tokens*k <= 65535");
+      TORCH_CHECK(false, "require 1 <= tokens*k <= 65535");
     }
     std::string bankErr;
     if (!checkBank(gp_, gs_, gg_, E, mi, h, "gate", bankErr) ||
         !checkBank(up_, us_, ug_, E, mi, h, "up", bankErr) ||
         !checkBank(dp_, ds_, dg_, E, h, mi, "down", bankErr)) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward", bankErr);
+      TORCH_CHECK(false, bankErr);
     }
 
     const c10::cuda::OptionalCUDAGuard guard(x_.device());
@@ -1315,11 +1308,10 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
               xc, ic, wc,
               gpc, gsc, ggc, upc, usc, ugc, dpc, dsc, dgc,
               E, mi, h, nativeOut, nativeErr)) {
-        return tyr::ioErrorResult("lagunaMoeFp4Forward",
-            "native NVFP4 prefill failed: " +
+        TORCH_CHECK(false, "native NVFP4 prefill failed: " +
             nativeErr);
       }
-      return lean_io_result_mk_ok(giveTensor(nativeOut));
+      return giveTensor(nativeOut);
     }
 #endif
 
@@ -1423,7 +1415,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     }
     cudaError_t errA = cudaGetLastError();
     if (errA != cudaSuccess) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward", std::string(
+      TORCH_CHECK(false, std::string(
           "laguna_moe_fp4_forward: stage A launch failed: ") +
           cudaGetErrorString(errA));
     }
@@ -1464,14 +1456,13 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     }
     cudaError_t errB = cudaGetLastError();
     if (errB != cudaSuccess) {
-      return tyr::ioErrorResult("lagunaMoeFp4Forward", std::string(
+      TORCH_CHECK(false, std::string(
           "laguna_moe_fp4_forward: stage B launch failed: ") +
           cudaGetErrorString(errB));
     }
 
     at::Tensor out = routed.to(at::kBFloat16);
-    return lean_io_result_mk_ok(giveTensor(out));
-  });
+    return giveTensor(out);
 }
 
 #endif  // __CUDACC__

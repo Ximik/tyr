@@ -87,7 +87,10 @@ private def lagunaTiny : Config := { LagunaConfig.laguna_s_2_1 with
   headsPos := by decide
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
+  routed_experts_packed := Vector.replicate _ true
+  shared_expert_packed := Vector.replicate _ false
   expertsValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide, by decide⟩
   eosInVocab := by native_decide }
 
 /-- Same shape as `lagunaTiny` but all-dense FFN (num_experts = 0) — the
@@ -101,16 +104,22 @@ private def cfgSlidingOnly : Config := { lagunaTiny with
   num_hidden_layers := 1
   layer_types := #[.slidingAttention]
   mlp_only_layers := #[0]
+  routed_experts_packed := Vector.replicate _ false
+  shared_expert_packed := Vector.replicate _ false
   layerTypesSize := by decide
-  mlpOnlyLayersValid := by decide }
+  mlpOnlyLayersValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
 
 /-- Single full-attention layer, dense MLP. -/
 private def cfgFullOnly : Config := { lagunaTiny with
   num_hidden_layers := 1
   layer_types := #[.fullAttention]
   mlp_only_layers := #[0]
+  routed_experts_packed := Vector.replicate _ false
+  shared_expert_packed := Vector.replicate _ false
   layerTypesSize := by decide
-  mlpOnlyLayersValid := by decide }
+  mlpOnlyLayersValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
 
 private def deviceLabel (device : Device) : String :=
   match device.kind with
@@ -118,6 +127,7 @@ private def deviceLabel (device : Device) : String :=
   | .CUDA i => s!"cuda:{i}"
   | .MPS => "mps"
 
+set_option synthInstance.maxSize 1024 in
 /-- Move all tensors of a model to `device`, optionally casting to bf16. -/
 private def moveModel {cfg : Config} {source : Device}
     (m : LagunaForCausalLM (device := source) cfg dtype) (device : Device) (bf16 : Bool) :
@@ -268,9 +278,10 @@ private def baseIds : Array Int64 :=
 selected set even when differently sized BF16 matmuls perturb the scores.
 Only selection is stabilized: the distinct expert weights and input-dependent
 routing weights still participate in every cache comparison. -/
-private def mapMoeM {m : Type → Type} [Monad m] {cfg : Config}
-    (f : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg → m (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg)) :
-    {b : Bool} → LagunaFfn (device := device) cfg dtype b → m (LagunaFfn (device := device) cfg dtype b)
+private def mapMoeM {m : Type → Type} [Monad m] {cfg : Config} {layer : Nat}
+    (f : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer →
+      m (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)) :
+    {b : Bool} → LagunaFfn (device := device) cfg dtype layer b → m (LagunaFfn (device := device) cfg dtype layer b)
   | true, .moe block => .moe <$> f block
   | false, .dense mlp => pure (.dense mlp)
 
@@ -282,23 +293,14 @@ private def withStableRoutes (cfg : Config) (m : LagunaForCausalLM (device := de
             #[cfg.num_experts]
           { moe with router := { moe.router with eScoreCorrectionBias := some (bias.packDType) } }) layer.ffn } } }
 
-/-- Materialize the original NVFP4 weights once, preserving their BF16
-rounding, then upcast the entire model. The oracle exercises the same MoE
-weights and routing, including the single-token expert dispatch path. -/
-private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) : IO (LagunaForCausalLM (device := device) cfg .Float32) := do
-  let m ← TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m
-  let layers ← m.model.layers.mapM fun _ layer => do
-    let ffn ← layer.ffn |> mapMoeM fun moe => do
-      let p := moe.experts
-      let gateProj ← NVFP4.dequantBank p.gatePacked.2 p.gateScale.2 p.gateGlobal.2
-        cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-      let upProj ← NVFP4.dequantBank p.upPacked.2 p.upScale.2 p.upGlobal.2
-        cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-      let downProj ← NVFP4.dequantBank p.downPacked.2 p.downScale.2 p.downGlobal.2
-        cfg.num_experts cfg.hidden_size cfg.moe_intermediate_size
-      pure { moe with denseExperts := some { gateProj := gateProj.toFloat32, upProj := upProj.toFloat32, downProj := downProj.toFloat32 } }
-    pure { layer with ffn }
-  pure { m with model := { m.model with layers } }
+set_option synthInstance.maxSize 1024 in
+/-- The model in Float32. Its packed expert banks stay packed, so the eager MoE
+path dequantizes them to BF16 and widens that, the same weights the BF16 model
+uses; the oracle exercises the same MoE weights and routing, including the
+single-token expert dispatch path. -/
+private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) :
+    IO (LagunaForCausalLM (device := device) cfg .Float32) :=
+  TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m
 
 private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
     (cfg : Config) (device : Device) (lbl : String)
@@ -309,13 +311,13 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let ids : Tensor { shape := #[1, seq], dtype := .Int64, device := device } := mkIds baseIds device
 
   -- Single full-sequence forward (uncached path).
-  let logitsAll ← model.forward cfg (← IO.ofExcept (Indices.ofTensor? ids _))
+  let logitsAll := model.forward cfg (← IO.ofExcept (Indices.ofTensor? ids _))
 
-  let tables ← precomputeRotaryTables cfg seq device
+  let tables := precomputeRotaryTables cfg seq device
 
   -- Cached prefill over the SAME 20 tokens: all positions must match.
   let caches0 ← LagunaModel.allocCacheIO (dtype := dtype) cfg 1 seq device (by decide)
-  let (hiddenPre, _) ← model.model.forwardCached cfg (model.embedTokens (← IO.ofExcept (Indices.ofTensor? ids _))) tables caches0 (by decide)
+  let (hiddenPre, _) := model.model.forwardCached cfg (model.embedTokens (← IO.ofExcept (Indices.ofTensor? ids _))) tables caches0 (by decide)
   let logitsPre : Tensor { shape := #[1, seq, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenPre model.lmHead
   let dPrefill ← maxAbsDiff (logitsPre) (logitsAll)
 
@@ -323,18 +325,18 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
   let prefillLen : Nat := 12
   let idsPre ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 prefillLen) _)
   let cachesP0 ← LagunaModel.allocCacheIO (dtype := dtype) cfg 1 seq device (by decide)
-  let (hiddenP, cachesP1) ← model.model.forwardCached cfg (model.embedTokens idsPre) tables cachesP0 (by decide)
+  let (hiddenP, cachesP1) := model.model.forwardCached cfg (model.embedTokens idsPre) tables cachesP0 (by decide)
   let logitsP : Tensor { shape := #[1, prefillLen, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenP model.lmHead
   let logitsPRef : Tensor { shape := #[1, prefillLen, cfg.vocab_size], device := device, dtype := dtype } := Tensor.slice logitsAll 1 0 prefillLen
   let dPrefillPart ← maxAbsDiff (logitsP) (logitsPRef)
   -- This isolates cache writes from batch-size-dependent arithmetic: both
   -- forwards consume exactly the same prefix with the same operation shapes.
-  let logitsUncachedPrefix ← model.forward cfg idsPre
+  let logitsUncachedPrefix := model.forward cfg idsPre
   let dSamePrefix ← maxAbsDiff (logitsP) (logitsUncachedPrefix)
   check (dSamePrefix == 0.0) s!"(a) [{lbl}] same-prefix prefill is exactly equal to uncached forward"
 
   let idsBlock ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 prefillLen 3) _)
-  let (hiddenB, cachesP2) ← model.model.forwardCached cfg (model.embedTokens idsBlock) tables cachesP1 (by decide)
+  let (hiddenB, cachesP2) := model.model.forwardCached cfg (model.embedTokens idsBlock) tables cachesP1 (by decide)
   let logitsB : Tensor { shape := #[1, 3, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenB model.lmHead
   let dBlock ← maxAbsDiff logitsB (Tensor.slice logitsAll 1 prefillLen 3 : Tensor { shape := #[1, 3, cfg.vocab_size], device := device, dtype := dtype })
 
@@ -342,7 +344,7 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
       (worst : Float) : IO Float := do
     if h : pos < 20 then
       let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
-      let (hiddenStep, next) ← model.model.forwardCached cfg (model.embedTokens tok) tables caches h
+      let (hiddenStep, next) := model.model.forwardCached cfg (model.embedTokens tok) tables caches h
       let logitsStep : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.linear3d hiddenStep model.lmHead
       let logitsRef : Tensor { shape := #[1, 1, cfg.vocab_size], device := device, dtype := dtype } := Tensor.slice logitsAll 1 pos 1
       let d ← maxAbsDiff (logitsStep) (logitsRef)
@@ -422,7 +424,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
   let support ← DType.BFloat16.acquireConstantSupport device
   let _ := support.down
   let ids ← IO.ofExcept (Indices.ofTensor? (mkIds baseIds device) _)
-  let tables ← precomputeRotaryTables cfg 20 device
+  let tables := precomputeRotaryTables cfg 20 device
   let inputs0 : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := model.embedTokens ids
   have hw := cfg.slidingWindowPos
   let (_, violations, undetected) ← model.model.layers.foldlM (fun (inputs, violations, undetected) layerIdx layer => do
@@ -442,7 +444,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
         runBf16AttentionCacheParity (rotaryHalf := cfg.half_rotary_dim_sliding) cfg
           s!"{lbl} layer {layerIdx} sliding" attention cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le normalized cos sin (some cfg.sliding_window)
           (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim (min 20 cfg.sliding_window) device .BFloat16 (by omega))
-    pure (← layer.forward cfg inputs tables, violations + count, undetected + missed)) (inputs0, 0, 0)
+    pure (layer.forward cfg inputs tables, violations + count, undetected + missed)) (inputs0, 0, 0)
   check (undetected == 0) s!"(a) [{lbl}] every attention layer's output depends on its cached history"
   check (violations == 0) s!"(a) [{lbl}] every attention cache output satisfies the BF16 mixed bound ({violations} violations)"
 
@@ -475,9 +477,9 @@ private def runSlidingWindowCheck (device : Device) : IO Unit := do
   let idsB' : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds idsB device
   let idsC' : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds idsC device
 
-  let logitsA ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
-  let logitsB ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
-  let logitsC ← mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsC' _))
+  let logitsA := mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
+  let logitsB := mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
+  let logitsC := mSlide.forward cfgSlidingOnly (← IO.ofExcept (Indices.ofTensor? idsC' _))
 
   -- Window edge: position 7 attends to token 0 (7-0 < 8); position 8 does not.
   let dAt7 ← maxAbsDiff ((Tensor.slice logitsA 1 7 1)) ((Tensor.slice logitsB 1 7 1))
@@ -491,8 +493,8 @@ private def runSlidingWindowCheck (device : Device) : IO Unit := do
   check (dInside > 1e-3) s!"(b) [{lbl}] token 15 affects position 19 (inside window, Δ={dInside})"
 
   -- Full-attention control: token 0 DOES change position 19.
-  let logitsFA ← mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
-  let logitsFB ← mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
+  let logitsFA := mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsA' _))
+  let logitsFB := mFull.forward cfgFullOnly (← IO.ofExcept (Indices.ofTensor? idsB' _))
   let dFull ← maxAbsDiff ((Tensor.slice logitsFA 1 19 1)) ((Tensor.slice logitsFB 1 19 1))
   IO.println s!"  [{lbl}] full 1L: Δ@19(tok0)={dFull}"
   check (dFull > 1e-3) s!"(b) [{lbl}] full-attention layer: token 0 affects position 19 (Δ={dFull})"
@@ -546,11 +548,11 @@ private def runEarlierCacheCheck (device : Device) (bf16 : Bool := false) : IO U
   Tyr.manualSeed 987
   let model := withStableRoutes cfg (← moveModel (← LagunaForCausalLM.init cfg) device bf16)
   let ids : Tensor { shape := #[1, 20], dtype := .Int64, device := device } := mkIds baseIds device
-  let tables ← precomputeRotaryTables cfg 20 device
+  let tables := precomputeRotaryTables cfg 20 device
   for hp : promptLen in #[5, 12] do
     let caches ← LagunaModel.allocCacheIO (dtype := if bf16 then .BFloat16 else .Float32) cfg 1 20 device (by decide)
     let promptIds ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 0 promptLen (_bounds := by simp at hp ⊢; omega)) _)
-    let (_, caches) ← model.prefill cfg tables (model.embedTokens promptIds) caches
+    let (_, caches) := model.prefill cfg tables (model.embedTokens promptIds) caches
       (by simp at hp; omega) (by simp at hp; omega)
     let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 promptLen 1 (_bounds := by simp at hp ⊢; omega)) _)
     let earlier := caches
@@ -560,13 +562,13 @@ private def runEarlierCacheCheck (device : Device) (bf16 : Bool := false) : IO U
         IO (Option (Tensor { shape := #[1, cfg.vocab_size], device := device, dtype := (if bf16 then .BFloat16 else .Float32) })) := do
       if h : pos < 20 then
         let tok ← IO.ofExcept (Indices.ofTensor? (Tensor.slice ids 1 pos 1) _)
-        let (logits, next) ← model.decodeStep cfg tables (model.embedTokens tok) caches h
+        let (logits, next) := model.decodeStep cfg tables (model.embedTokens tok) caches h
         decodeFrom (pos + 1) next (if pos == promptLen then some logits else first)
       else
         pure first
     termination_by 20 - pos
     let some first ← decodeFrom promptLen caches none | throw <| IO.userError "missing first decode output"
-    let (again, _) ← model.decodeStep cfg tables (model.embedTokens tok) earlier (by simp at hp; omega)
+    let (again, _) := model.decodeStep cfg tables (model.embedTokens tok) earlier (by simp at hp; omega)
     check ((← maxAbsDiff again first) == 0.0)
       s!"(d) [{lbl}] an earlier cache value keeps its positions after ring wrap (prompt {promptLen})"
 
