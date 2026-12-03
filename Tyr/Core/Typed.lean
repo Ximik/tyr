@@ -4,6 +4,7 @@ import Tyr.Core.Typed.Device
 import Tyr.Core.Typed.Tensor
 import Tyr.Core.Typed.Ops
 import Tyr.Core.Typed.Indices
+import Tyr.Core.Typed.Experts
 
 /-!
 # Tyr.Core.Typed

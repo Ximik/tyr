@@ -1,7 +1,19 @@
 import Tyr.Core.FFI.RawTensor
 
 /-! Native neural-network operations. Only typed adapters consume these handles. -/
-namespace Tyr.RawTensor
+namespace Tyr
+
+/-- The activation `act` of a gated feed-forward layer `down (act (gate x) * up x)`. -/
+inductive GatedActivation where
+  | silu
+  /-- GELU with the tanh approximation. -/
+  | geluTanh
+  deriving Repr, DecidableEq
+
+namespace RawTensor
+
+@[extern "lean_torch_gated_experts"] opaque gatedExperts!
+    (x gate up down ids weights : @& RawTensor) (activation : GatedActivation) : RawTensor
 
 @[extern "lean_torch_copy_"] opaque copyInto
     (dst : RawTensor) (src : @& RawTensor) : IO RawTensor
@@ -117,7 +129,8 @@ namespace Tyr.RawTensor
     (maxPeriod timeFactor : Float) : RawTensor
 @[extern "lean_torch_save_ppm"] opaque savePPM (image : @& RawTensor) (path : @& String) : IO Unit
 
-end Tyr.RawTensor
+end RawTensor
+end Tyr
 
 namespace Tyr.RawTensor
 @[extern "lean_torch_cat_dyn_try"] opaque catMany? (tensors : @& Array RawTensor) (dim : @& Nat) : Except String RawTensor

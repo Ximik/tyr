@@ -6,8 +6,8 @@ Write the C prototypes of every `@[extern]` declared in the given modules, as
 Lean's compiler sees them. `libTyrC` includes the result, so a native
 definition whose signature disagrees with its Lean declaration fails to compile.
 
-It also writes `tyr::lean::DType`, `tyr::lean::DeviceKind` and
-`tyr::lean::ReduceOp`, C++ enums of those inductives' constructor tags, so
+It also writes `tyr::lean::DType`, `tyr::lean::DeviceKind`,
+`tyr::lean::ReduceOp` and `tyr::lean::GatedActivation`, C++ enums of those inductives' constructor tags, so
 native code never hard-codes them.
 
 With `--results`, it instead writes one line per C symbol: what its declaration
@@ -133,7 +133,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok kinds => writeIfChanged out ("\n".intercalate kinds.toList ++ "\n"); return 0
   let generated := do
     let protos ← prototypes env moduleSet
-    let enums ← #[`Tyr.DType, `Tyr.DeviceKind, `Tyr.Distributed.ReduceOp].mapM (tagEnum env)
+    let enums ← #[`Tyr.DType, `Tyr.DeviceKind, `Tyr.Distributed.ReduceOp, `Tyr.GatedActivation].mapM (tagEnum env)
     return (protos, enums)
   match generated with
   | .error message => IO.eprintln s!"GenerateFfiHeader: {message}"; return 1

@@ -189,6 +189,7 @@ TESTS: dict[str, Callable[[Context], None]] = {
     "exception_runtime": simple("test_native_exception_runtime.cpp"),
     "attention": simple("test_attention.cpp", "cpu", tyr=False),
     "attention_effects": simple("test_attention_effects.cpp"),
+    "experts": simple("test_experts.cpp", "{device}", tyr=False),
     "tensor_metadata": simple("test_tensor_metadata.cpp", "{work}"),
     "dtype_promotion": dtype_promotion,
     "tensor_ownership": simple("test_tensor_ownership.cpp"),

@@ -16,6 +16,7 @@ import Tyr.Core.TensorStruct.Indexed
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Attention
+import Tyr.Lib.Experts
 import Tyr.Model.Qwen35.Config
 import Tyr.Lib.Module.Init
 import Tyr.Lib.Inference.Generation
@@ -203,47 +204,7 @@ def forward2d {tokens : Nat}
     (topVals : Tensor { device := device, shape := #[tokens, cfg.num_experts_per_tok], dtype := .Float32 })
     (topIdx : Indices #[tokens, cfg.num_experts_per_tok] cfg.num_experts device)
     : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } :=
-  Id.run do
-    let mut acc : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := .Float32 } :=
-      Tensor.zeros #[tokens, cfg.hidden_size] (device := device)
-
-    for hSlot : slot in [:cfg.num_experts_per_tok] do
-      -- Gather ONLY the routed expert's weights per token (an embedding row
-      -- lookup) instead of a one-hot contraction over all `num_experts`. This is
-      -- numerically identical to the one-hot selection but ~num_experts x cheaper.
-      let idx2d : Indices #[tokens, 1] cfg.num_experts device := topIdx.slice 1 slot 1 (_bounds := by have := hSlot.upper; simp at this ⊢; omega)
-      let idxRow : Indices #[1, tokens] cfg.num_experts device := idx2d.reshape #[1, tokens]
-      let gateUp2d : Tensor { device := device, shape := #[cfg.num_experts, 2 * cfg.moe_intermediate_size * cfg.hidden_size], dtype := dtype } :=
-        Tensor.reshape m.gate_up_proj #[cfg.num_experts, 2 * cfg.moe_intermediate_size * cfg.hidden_size]
-      let tokGateUpE : Tensor { device := device, shape := #[1, tokens, 2 * cfg.moe_intermediate_size * cfg.hidden_size], dtype := dtype } :=
-        Tensor.embedding idxRow gateUp2d
-      let tokGateUp : Tensor { device := device, shape := #[tokens, 2 * cfg.moe_intermediate_size, cfg.hidden_size], dtype := dtype } :=
-        Tensor.reshape tokGateUpE #[tokens, 2 * cfg.moe_intermediate_size, cfg.hidden_size]
-
-      let gu : Tensor { device := device, shape := #[tokens, 2 * cfg.moe_intermediate_size], dtype := dtype } :=
-        Tensor.reshape (Tensor.bmm tokGateUp (Tensor.reshape hidden #[tokens, cfg.hidden_size, 1])) #[tokens, 2 * cfg.moe_intermediate_size]
-
-      let gate : Tensor { device := device, shape := #[tokens, cfg.moe_intermediate_size], dtype := dtype } := Tensor.slice gu 1 0 cfg.moe_intermediate_size
-      let up : Tensor { device := device, shape := #[tokens, cfg.moe_intermediate_size], dtype := dtype } :=
-        Tensor.slice gu 1 cfg.moe_intermediate_size cfg.moe_intermediate_size
-      let inter : Tensor { device := device, shape := #[tokens, cfg.moe_intermediate_size], dtype := dtype } := Tensor.mul (Tensor.silu gate) up
-
-      let down2d : Tensor { device := device, shape := #[cfg.num_experts, cfg.hidden_size * cfg.moe_intermediate_size], dtype := dtype } :=
-        Tensor.reshape m.down_proj #[cfg.num_experts, cfg.hidden_size * cfg.moe_intermediate_size]
-      let tokDownE : Tensor { device := device, shape := #[1, tokens, cfg.hidden_size * cfg.moe_intermediate_size], dtype := dtype } :=
-        Tensor.embedding idxRow down2d
-      let tokDown : Tensor { device := device, shape := #[tokens, cfg.hidden_size, cfg.moe_intermediate_size], dtype := dtype } :=
-        Tensor.reshape tokDownE #[tokens, cfg.hidden_size, cfg.moe_intermediate_size]
-
-      let out : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } :=
-        Tensor.reshape (Tensor.bmm tokDown (Tensor.reshape inter #[tokens, cfg.moe_intermediate_size, 1])) #[tokens, cfg.hidden_size]
-
-      let w2d : Tensor { device := device, shape := #[tokens, 1], dtype := .Float32 } := Tensor.slice topVals 1 slot 1 (_bounds := by have := hSlot.upper; simp at this ⊢; omega)
-      let w : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := .Float32 } := Tensor.broadcastTo w2d #[tokens, cfg.hidden_size]
-      acc := Tensor.add acc (Tensor.mul (Tensor.toFloat32 out) w)
-
-    -- Restore the model dtype so downstream layers see consistent dtypes.
-    return Tensor.castLike hidden acc
+  (Experts.GatedExperts.ofFused m.gate_up_proj m.down_proj).forward .silu hidden topIdx topVals
 
 end Qwen35MoeExperts
 

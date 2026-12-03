@@ -56,6 +56,7 @@ import Tyr.Lib.Train.GRPO
 -- Building blocks shared by models
 import Tyr.Core.Typed.GatedDelta
 import Tyr.Lib.Attention
+import Tyr.Lib.Experts
 import Tyr.Lib.RoPE
 import Tyr.Lib.Inference.StreamingConsensus
 
