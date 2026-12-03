@@ -9,7 +9,7 @@ namespace Tests.LagunaDTypes
 example {device : Device} {cfg : Config} {batch seq : Nat}
     (model : LagunaForCausalLM (device := device) cfg .BFloat16)
     (ids : Indices #[batch, seq] cfg.vocab_size device) :
-    IO (Tensor ⟨#[batch, seq, cfg.vocab_size], .BFloat16, device⟩) :=
+    Tensor ⟨#[batch, seq, cfg.vocab_size], .BFloat16, device⟩ :=
   model.forward cfg ids
 
 private def cfg : Config := { LagunaConfig.laguna_s_2_1 with
@@ -17,10 +17,11 @@ private def cfg : Config := { LagunaConfig.laguna_s_2_1 with
   num_hidden_layers := 0, num_attention_heads := 1, num_attention_heads_sliding := 1
   num_key_value_heads := 1, head_dim := 4, num_experts := 0
   half_rotary_dim_full := 1, half_rotary_dim_sliding := 2, layer_types := #[], mlp_only_layers := #[]
+  routed_experts_packed := #v[]
   eos_token_ids := #[2]
   kvHeadsDivideFull := by decide, kvHeadsDivideSliding := by decide, headsPos := by decide
   rotaryValid := by decide, layerTypesSize := by decide, mlpOnlyLayersValid := by decide
-  expertsValid := by decide, eosInVocab := by native_decide }
+  expertsValid := by decide, packedDims := by intro h; simp at h, eosInVocab := by native_decide }
 
 /-- One checkpoint per case: native checkpoint metadata is cached by path. -/
 private def writeFixture (directory : System.FilePath) (mode : Nat)
@@ -59,7 +60,7 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         LeanTest.assertEqual (model.model.norm.2.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
         LeanTest.assertEqual model.tieWordEmbeddings (mode == 3)
         let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
-        let logits ← model.forward cfg ids
+        let logits := model.forward cfg ids
         LeanTest.assertEqual logits.actualSpec.dtype .BFloat16
         LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 

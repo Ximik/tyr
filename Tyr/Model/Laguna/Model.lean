@@ -126,15 +126,14 @@ def forward {batch seq : Nat}
 
 end LagunaMLP
 
-/-- 3D convenience wrapper around the wave-1 `LagunaSparseMoeBlock.forward2d`. -/
-def LagunaSparseMoeBlock.forward3d {batch seq : Nat}
+/-- `LagunaSparseMoeBlock.forward2d` over `[batch, seq, hidden]`. -/
+def LagunaSparseMoeBlock.forward3d {batch seq layer : Nat}
     (cfg : Config) (hMoE : cfg.isMoE)
-    (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg)
+    (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) := do
+    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
   let flat : Tensor { dtype := dtype, device := device, shape := #[batch * seq, cfg.hidden_size] } := Tensor.reshape x #[batch * seq, cfg.hidden_size]
-  let out ← m.forward2d cfg hMoE flat
-  pure (Tensor.reshape out #[batch, seq, cfg.hidden_size])
+  Tensor.reshape (m.forward2d cfg hMoE flat) #[batch, seq, cfg.hidden_size]
 
 /-! ## Attention -/
 
@@ -291,9 +290,9 @@ abbrev LagunaCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float
 
 /-- A layer's feed-forward block: the sparse MoE block on MoE layers
     (`Config.isMoELayer`), the dense MLP otherwise. -/
-abbrev LagunaFfn (cfg : Config) (dtype : DType := .Float32) :=
+abbrev LagunaFfn (cfg : Config) (dtype : DType) (layer : Nat) :=
   Select (LagunaMLP (device := device) (dtype := dtype) cfg)
-    (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg)
+    (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
 
 /-- A layer's attention: full attention on full-attention layers
     (`Config.isFullAttentionLayer`), sliding-window attention otherwise. -/
@@ -301,12 +300,13 @@ abbrev LagunaMixer (cfg : Config) (dtype : DType := .Float32) :=
   Select (LagunaAttention (device := device) (dtype := dtype) cfg cfg.num_attention_heads_sliding)
     (LagunaAttention (device := device) (dtype := dtype) cfg cfg.num_attention_heads)
 
-@[match_pattern] abbrev LagunaFfn.dense {device : Device} {cfg : Config} {dtype : DType}
-    (mlp : LagunaMLP (device := device) (dtype := dtype) cfg) : LagunaFfn (device := device) cfg dtype false :=
+@[match_pattern] abbrev LagunaFfn.dense {device : Device} {cfg : Config} {dtype : DType} {layer : Nat}
+    (mlp : LagunaMLP (device := device) (dtype := dtype) cfg) : LagunaFfn (device := device) cfg dtype layer false :=
   .ofFalse mlp
 
-@[match_pattern] abbrev LagunaFfn.moe {device : Device} {cfg : Config} {dtype : DType}
-    (moe : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg) : LagunaFfn (device := device) cfg dtype true :=
+@[match_pattern] abbrev LagunaFfn.moe {device : Device} {cfg : Config} {dtype : DType} {layer : Nat}
+    (moe : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) :
+    LagunaFfn (device := device) cfg dtype layer true :=
   .ofTrue moe
 
 @[match_pattern] abbrev LagunaMixer.sliding {device : Device} {cfg : Config} {dtype : DType}
@@ -321,11 +321,11 @@ abbrev LagunaMixer (cfg : Config) (dtype : DType := .Float32) :=
 
 def LagunaFfn.forward {batch seq : Nat}
     (cfg : Config) (layerIdx : Nat)
-    (ffn : LagunaFfn (device := device) cfg dtype (cfg.isMoELayer layerIdx))
+    (ffn : LagunaFfn (device := device) cfg dtype layerIdx (cfg.isMoELayer layerIdx))
     (h : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) :=
+    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
   match hMoE : cfg.isMoELayer layerIdx, ffn with
-  | false, .dense mlp => pure (mlp.forward h)
+  | false, .dense mlp => mlp.forward h
   | true, .moe block => block.forward3d cfg ((Bool.and_eq_true _ _).mp hMoE).1 h
 
 /-- Laguna decoder layer `layerIdx`: RMSNorm → attention → residual → RMSNorm →
@@ -334,55 +334,49 @@ structure LagunaLayer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Nat
   input_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
   attn : LagunaMixer (device := device) cfg dtype (cfg.isFullAttentionLayer layerIdx)
   post_attention_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
-  ffn : LagunaFfn (device := device) cfg dtype (cfg.isMoELayer layerIdx)
+  ffn : LagunaFfn (device := device) cfg dtype layerIdx (cfg.isMoELayer layerIdx)
   deriving TensorStruct
 
 
 namespace LagunaLayer
 
-/-- Random-init NVFP4 expert bank stand-in for fresh (non-checkpoint) models.
-    `packed` banks are random U8 byte pairs and `scale` banks are F32
-    (dequant's `toFloat32` is a no-op). Checkpoint loading replaces these
-    with real U8 / F8_E4M3 tensors of the same runtime shapes. -/
-private def initPackedExperts (cfg : Config) (device : Device := .CPU) : IO (LagunaPackedExperts (device := device) cfg) := do
+/-- A random NVFP4 bank: random packed bytes, scales `0.05 · U(0, 1)` and
+    global scales 1. -/
+private def initPackedBank (experts outFeatures inFeatures : Nat) (device : Device) :
+    IO (NVFP4.Bank (device := device) experts outFeatures inFeatures) := do
+  pure {
+    packed := (← Tensor.randint 0 256 #[experts, outFeatures, inFeatures / 2] (device := device)).castDType .UInt8
+    scale := (Tensor.mulScalar (← Tensor.rand (device := device) #[experts, outFeatures, inFeatures / 16]) 0.05).castDType
+      .Float8E4M3FN
+    global := Tensor.ones #[experts] (device := device)
+  }
+
+/-- Random-init sparse MoE block of layer `layer` (random router, routed experts
+    stored as the configuration says, and a random shared expert). For fresh
+    models and tests; checkpoint loading reads the stored tensors. -/
+def initSparseMoeBlock (cfg : Config) (layer : Nat) (device : Device := .CPU) (dtype : DType := .Float32) :
+    IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) := do
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
   let h := cfg.hidden_size
-  let scaleVal := 0.05
-  let gatePacked := (← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)).castDType .UInt8
-  let upPacked := (← Tensor.randint 0 256 #[e, mi, h / 2] (device := device)).castDType .UInt8
-  let downPacked := (← Tensor.randint 0 256 #[e, h, mi / 2] (device := device)).castDType .UInt8
-  let gateScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, mi, h / 16]) scaleVal
-  let upScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, mi, h / 16]) scaleVal
-  let downScale := Tensor.mulScalar (← Tensor.rand (device := device) #[e, h, mi / 16]) scaleVal
-  pure {
-    gatePacked := gatePacked.packDType
-    gateScale := gateScale.packDType
-    gateGlobal := (Tensor.ones #[e] (device := device)).packDType
-    upPacked := upPacked.packDType
-    upScale := upScale.packDType
-    upGlobal := (Tensor.ones #[e] (device := device)).packDType
-    downPacked := downPacked.packDType
-    downScale := downScale.packDType
-    downGlobal := (Tensor.ones #[e] (device := device)).packDType
-  }
-
-/-- Random-init sparse MoE block (random router + packed-expert stand-ins +
-    random shared expert). For fresh models/tests; checkpoint loading
-    constructs `LagunaSparseMoeBlock` directly from real tensors. -/
-def initSparseMoeBlock (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg) := do
-  let routerW ← Module.initWeight (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
-  let experts ← initPackedExperts (device := device) cfg
-  let sharedGate ← Module.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let sharedUp ← Module.initWeight (device := device) (dtype := dtype) #[cfg.shared_expert_intermediate_size, cfg.hidden_size] cfg.hidden_size
-  let sharedDown ← Module.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.shared_expert_intermediate_size]
-    cfg.shared_expert_intermediate_size
+  let si := cfg.shared_expert_intermediate_size
+  let routerW ← Module.initWeight (device := device) #[e, h] h
+  let experts ← Select.build (cfg.routedPacked layer)
+    (do pure {
+      gateProj := ← Module.initWeight (device := device) (dtype := dtype) #[e, mi, h] h
+      upProj := ← Module.initWeight (device := device) (dtype := dtype) #[e, mi, h] h
+      downProj := ← Module.initWeight (device := device) (dtype := dtype) #[e, h, mi] mi })
+    (do pure {
+      gate := ← initPackedBank e mi h device
+      up := ← initPackedBank e mi h device
+      down := ← initPackedBank e h mi device })
   pure {
     router := { weight := routerW.packDType, eScoreCorrectionBias := none }
     experts := experts
-    sharedGateProj := sharedGate
-    sharedUpProj := sharedUp
-    sharedDownProj := sharedDown
+    shared := {
+      gateProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
+      upProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
+      downProj := ← Module.initWeight (device := device) (dtype := dtype) #[h, si] si }
   }
 
 def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
@@ -393,7 +387,7 @@ def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DTyp
     (LagunaAttention.init (device := device) (dtype := dtype) cfg cfg.num_attention_heads)
   let ffn ← Select.build (cfg.isMoELayer layerIdx)
     (LagunaMLP.init (device := device) (dtype := dtype) cfg)
-    (initSparseMoeBlock (device := device) (dtype := dtype) cfg)
+    (initSparseMoeBlock (device := device) (dtype := dtype) cfg layerIdx)
   pure {
     input_layernorm := inputNorm.packDType
     attn := attn
@@ -407,7 +401,7 @@ def forward {batch seq layerIdx : Nat}
     (layer : LagunaLayer (device := device) cfg dtype layerIdx)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     (tables : LagunaRotaryTables (device := device) cfg seq)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) := do
+    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
   let h1 := rmsNormWeighted3d layer.input_layernorm x cfg.rms_norm_eps
   let mixed :=
     match cfg.isFullAttentionLayer layerIdx, layer.attn with
@@ -421,8 +415,7 @@ def forward {batch seq layerIdx : Nat}
       a.forward (rotaryHalf := cfg.half_rotary_dim_sliding) cfg cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le h1 cos sin (some cfg.sliding_window)
   let h2 := Tensor.add x mixed
   let h3 := rmsNormWeighted3d layer.post_attention_layernorm h2 cfg.rms_norm_eps
-  let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
-  pure (Tensor.add h2 ffn)
+  Tensor.add h2 (LagunaFfn.forward cfg layerIdx layer.ffn h3)
 
 /-- The layer on a block of `n` positions after the `len` in `kv`, which the
 block extends; `tables` hold the rotary rows of every position up to `cap`. -/
@@ -433,8 +426,8 @@ def forwardCached {batch n cap len layerIdx : Nat}
     (tables : LagunaRotaryTables (device := device) cfg cap)
     (kv : LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer layerIdx))
     (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
-      LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx)) := do
+    : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
+      LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
   let h1 := rmsNormWeighted3d layer.input_layernorm x cfg.rms_norm_eps
   let (mixed, kv) : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
       LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
@@ -451,8 +444,7 @@ def forwardCached {batch n cap len layerIdx : Nat}
       (out, .ofFalse kv)
   let h2 := Tensor.add x mixed
   let h3 := rmsNormWeighted3d layer.post_attention_layernorm h2 cfg.rms_norm_eps
-  let ffn ← LagunaFfn.forward cfg layerIdx layer.ffn h3
-  pure (Tensor.add h2 ffn, kv)
+  (Tensor.add h2 (LagunaFfn.forward cfg layerIdx layer.ffn h3), kv)
 
 
 end LagunaLayer
@@ -496,18 +488,11 @@ def forward {batch seq : Nat}
     (cfg : Config)
     (m : LagunaModel (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] }) := do
+    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
   let x0 : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } := Tensor.embedding inputIds m.embed_tokens
-  let tables ← precomputeRotaryTables cfg seq x0.device
-  let h ← m.layers.foldlM (fun h _ layer => layer.forward cfg h tables) x0
-  pure (rmsNormWeighted3d m.norm h cfg.rms_norm_eps)
-
-private def tmpZip {m : Type → Type} [Monad m] {α β γ : Nat → Type} (f : (i : Nat) → α i → β i → m (γ i))
-    {start count : Nat} : IndexedList α start count → IndexedList β start count → m (IndexedList γ start count)
-  | .nil, .nil => pure .nil
-  | .cons x xs, .cons y ys => do
-    let head ← f _ x y
-    pure (.cons head (← tmpZip f xs ys))
+  let tables := precomputeRotaryTables cfg seq device
+  let h := m.layers.foldl (fun h _ layer => layer.forward cfg h tables) x0
+  rmsNormWeighted3d m.norm h cfg.rms_norm_eps
 
 /-- The final normalized hidden states of a block of `n` positions after the
 `len` in `caches`, which the block extends; `tables` hold the rotary rows of
@@ -519,17 +504,10 @@ def forwardCached {batch n cap len : Nat}
     (tables : LagunaRotaryTables (device := device) cfg cap)
     (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap len)
     (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
-      LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + n)) := do
-  let step (i : Nat) (layer : LagunaLayer (device := device) cfg dtype i)
-      (kv : LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i)) :
-      StateT (Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] }) IO
-        (LayerKV (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer i)) := do
-    let (h, kv) ← layer.forwardCached cfg (← get) tables kv fits pad
-    set h
-    pure kv
-  let (caches, h) ← (tmpZip step m.layers caches).run x
-  return (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, caches)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] } ×
+      LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + n) :=
+  let (h, caches) := m.layers.zipWithAccum (fun _ h layer kv => layer.forwardCached cfg h tables kv fits pad) x caches
+  (rmsNormWeighted3d m.norm h cfg.rms_norm_eps, caches)
 
 end LagunaModel
 
@@ -565,9 +543,8 @@ def forward {batch seq : Nat}
     (cfg : Config)
     (m : LagunaForCausalLM (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.vocab_size] }) := do
-  let hidden ← m.model.forward cfg inputIds
-  pure (Tensor.linear3d hidden m.lmHead)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.vocab_size] } :=
+  Tensor.linear3d (m.model.forward cfg inputIds) m.lmHead
 
 /-- The logits at the last of a block's `n` positions. -/
 private def lastLogits {batch n : Nat}
@@ -585,9 +562,9 @@ def prefill {batch seq cap : Nat}
     (inputsEmbeds : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap 0)
     (fits : seq ≤ cap) (hseq : 0 < seq) (pad : Option (KVCache.Padding batch) := none)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap seq) := do
-  let (hidden, caches) ← m.model.forwardCached cfg inputsEmbeds tables caches (by omega) pad
-  return (lastLogits m hidden hseq, Nat.zero_add seq ▸ caches)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap seq :=
+  let (hidden, caches) := m.model.forwardCached cfg inputsEmbeds tables caches (by omega) pad
+  (lastLogits m hidden hseq, Nat.zero_add seq ▸ caches)
 
 /-- The logits after one more token, whose keys and values extend `caches`. -/
 def decodeStep {batch cap len : Nat}
@@ -597,9 +574,9 @@ def decodeStep {batch cap len : Nat}
     (tokenEmbed : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.hidden_size] })
     (caches : LagunaCache (device := device) (dtype := dtype) cfg batch cap len) (fits : len < cap)
     (pad : Option (KVCache.Padding batch) := none)
-    : IO (Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + 1)) := do
-  let (hidden, caches) ← m.model.forwardCached cfg tokenEmbed tables caches fits pad
-  return (Tensor.reshape (Tensor.linear3d hidden m.lmHead) #[batch, cfg.vocab_size], caches)
+    : Tensor { dtype := dtype, device := device, shape := #[batch, cfg.vocab_size] } × LagunaCache (device := device) (dtype := dtype) cfg batch cap (len + 1) :=
+  let (hidden, caches) := m.model.forwardCached cfg tokenEmbed tables caches fits pad
+  (Tensor.reshape (Tensor.linear3d hidden m.lmHead) #[batch, cfg.vocab_size], caches)
 
 private def decodeLoopCached {batch : Nat}
     (cfg : Config)
@@ -650,7 +627,7 @@ private def decodeLoopCached {batch : Nat}
     have hMore : 1 < remaining := by
       have h1 : remaining ≠ 1 := fun h => hStop (by simp [h])
       omega
-    let (nextLogits, caches) ← decodeStep cfg m tables (m.embedTokens nextCol) caches (by omega) pad
+    let (nextLogits, caches) := decodeStep cfg m tables (m.embedTokens nextCol) caches (by omega) pad
     decodeLoopCached cfg m tables strategy eosTokenIds pad finished' (remaining - 1) caches
       nextLogits onStep (generatedSoFar + 1) appended (by omega)
 termination_by remaining
@@ -678,9 +655,9 @@ private def generateCore {batch seq : Nat}
   if maxNewTokens > (0xffffffffffffffff : Nat) - seq then
     throw <| IO.userError "Laguna generation length overflow"
   let maxLen := seq + maxNewTokens
-  let tables ← precomputeRotaryTables cfg maxLen device
+  let tables := precomputeRotaryTables cfg maxLen device
   let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
-  let (logits, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
+  let (logits, caches) := prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   decodeLoopCached cfg m tables strategy eosTokenIds pad finished0 maxNewTokens
     caches logits onStep 0 inputIds (Nat.le_refl _)
@@ -704,14 +681,14 @@ def forcedLogits {batch seq steps : Nat}
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires at least one forced token"
   let maxLen := seq + steps
-  let tables ← precomputeRotaryTables cfg maxLen device
+  let tables := precomputeRotaryTables cfg maxLen device
   let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
-  let (logits, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
+  let (logits, caches) := prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
   let first : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.vocab_size] } := logits.reshape #[batch, 1, cfg.vocab_size]
   if h1 : steps = 1 then
     return first.reshape #[batch, steps, cfg.vocab_size] (by simp [h1])
   let fed : Indices #[batch, steps - 1] cfg.vocab_size device := forced.slice 1 0 (steps - 1)
-  let (hidden, _) ← m.model.forwardCached cfg (m.embedTokens fed) tables caches (by omega) pad
+  let (hidden, _) := m.model.forwardCached cfg (m.embedTokens fed) tables caches (by omega) pad
   let rest := Tensor.linear3d hidden m.lmHead
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
@@ -734,13 +711,13 @@ def forcedLogitsByStep {batch seq steps : Nat}
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
     throw <| IO.userError "forcedLogitsByStep requires at least one forced token"
   let maxLen := seq + steps
-  let tables ← precomputeRotaryTables cfg maxLen device
+  let tables := precomputeRotaryTables cfg maxLen device
   let caches ← LagunaModel.allocCacheIO cfg batch maxLen device (by omega)
-  let (first, caches) ← prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
+  let (first, caches) := prefill cfg m tables (m.embedTokens inputIds) caches (by omega) hSeq pad
   let step {len : Nat} (tok : Indices #[batch, 1] cfg.vocab_size device)
       (caches : LagunaCache (device := device) (dtype := dtype) cfg batch maxLen len) (h : len < maxLen) :=
     decodeStep cfg m tables (m.embedTokens tok) caches h pad
-  Inference.forcedByStep step forced hSteps caches first
+  return Id.run (Inference.forcedByStep step forced hSteps caches first)
 
 /-- Greedy/sampled generation from token ids. Terminates when every row is
     finished (`eosTokenIds`, default `cfg.eos_token_ids`) or the

@@ -3,7 +3,7 @@
 
   Validates the fused NVFP4 MoE expert kernel (Tyr/Model/Laguna/Fused.lean,
   cc/src/tyr_laguna_moe.cu) against the eager packed-bank decode path
-  (gather + NVFP4.dequantBank + bmm) in Tyr/Model/Laguna/MoE.lean, and
+  (`NVFP4.Bank.select` + `dequant` + bmm) in Tyr/Model/Laguna/MoE.lean, and
   micro-benchmarks both on production-sized banks.
 
   Part 1 (correctness): builds the small fixture MoE block
@@ -38,10 +38,6 @@ open Tyr
 
 variable {device : Device}
 
-private def requireBF16 {shape : Shape} (x : SomeDTypeTensor shape device) :
-    IO (Tensor ⟨shape, .BFloat16, device⟩) :=
-  IO.ofExcept (x.atDType? .BFloat16)
-
 private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
     (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
 open Tyr.Laguna
@@ -62,7 +58,9 @@ private def testCfg : Config := { LagunaConfig.laguna_s_2_1 with
   norm_topk_prob := true
   moe_routed_scaling_factor := 2.5
   moe_router_logit_softcapping := 0.0
-  expertsValid := by decide }
+  routed_experts_packed := Vector.replicate _ true
+  expertsValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Small tensor-core-compatible config for the native SM12x prefill path. -/
 private def nativeCfg : Config := { LagunaConfig.laguna_s_2_1 with
@@ -74,10 +72,17 @@ private def nativeCfg : Config := { LagunaConfig.laguna_s_2_1 with
   norm_topk_prob := true
   moe_routed_scaling_factor := 1.0
   moe_router_logit_softcapping := 0.0
-  expertsValid := by decide }
+  routed_experts_packed := Vector.replicate _ true
+  expertsValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Production-sized config (Laguna-S-2.1 defaults). -/
-private def bigCfg : Config := LagunaConfig.laguna_s_2_1
+private def bigCfg : Config := { LagunaConfig.laguna_s_2_1 with
+  routed_experts_packed := Vector.replicate _ true
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
+
+/-- The MoE layer the tests build. -/
+private abbrev moeLayer : Nat := 1
 
 private def findFixture : IO String := do
   let candidates := #[
@@ -89,42 +94,34 @@ private def findFixture : IO String := do
       return p
   throw (IO.userError "moe.safetensors fixture not found (run from repo root)")
 
+/-- The fixture bank `{name}_packed`, `{name}_scales`, `{name}_global` on `device`. -/
+private def loadBank (src : Tyr.SafeTensors.Source) (name : String) (experts outFeatures inFeatures : Nat)
+    (device : Device) : IO (NVFP4.Bank (device := device) experts outFeatures inFeatures) := do
+  pure {
+    packed := (← src.loadAs s!"{name}_packed" ⟨#[experts, outFeatures, inFeatures / 2], .UInt8⟩).to device
+    scale := (← src.loadAs s!"{name}_scales" ⟨#[experts, outFeatures, inFeatures / 16], .Float8E4M3FN⟩).to device
+    global := (← src.loadAs s!"{name}_global" ⟨#[experts], .Float32⟩).to device }
+
 /-- Build the small fixture MoE block on `device` (same as RunLagunaMoe). -/
-private def loadBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16) := do
+private def loadBlock (path : String) (device : Device) :
+    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 moeLayer) := do
   let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
     weight := moveStored routerW device
     eScoreCorrectionBias := some (moveStored routerB device) }
-  let gatePacked ← src.load "gate_packed" #[8, 32, 32]
-  let gateScale ← src.load "gate_scales" #[8, 32, 4]
-  let gateGlobal ← src.load "gate_global" #[8]
-  let upPacked ← src.load "up_packed" #[8, 32, 32]
-  let upScale ← src.load "up_scales" #[8, 32, 4]
-  let upGlobal ← src.load "up_global" #[8]
-  let downPacked ← src.load "down_packed" #[8, 64, 16]
-  let downScale ← src.load "down_scales" #[8, 64, 2]
-  let downGlobal ← src.load "down_global" #[8]
   let experts : LagunaPackedExperts (device := device) testCfg := {
-    gatePacked := moveStored gatePacked device
-    gateScale := moveStored gateScale device
-    gateGlobal := moveStored gateGlobal device
-    upPacked := moveStored upPacked device
-    upScale := moveStored upScale device
-    upGlobal := moveStored upGlobal device
-    downPacked := moveStored downPacked device
-    downScale := moveStored downScale device
-    downGlobal := moveStored downGlobal device }
-  let sharedGate ← src.load "shared_gate" #[32, 64]
-  let sharedUp ← src.load "shared_up" #[32, 64]
-  let sharedDown ← src.load "shared_down" #[64, 32]
+    gate := ← loadBank src "gate" 8 32 64 device
+    up := ← loadBank src "up" 8 32 64 device
+    down := ← loadBank src "down" 8 64 32 device }
   pure {
     router := router
-    experts := experts
-    sharedGateProj := (← requireBF16 sharedGate).to device
-    sharedUpProj := (← requireBF16 sharedUp).to device
-    sharedDownProj := (← requireBF16 sharedDown).to device }
+    experts := .ofTrue experts
+    shared := {
+      gateProj := (← src.loadAs "shared_gate" ⟨#[32, 64], .BFloat16⟩).to device
+      upProj := (← src.loadAs "shared_up" ⟨#[32, 64], .BFloat16⟩).to device
+      downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }
 
 /-- Max abs / max rel (denominator clamped by 1e-3) error in FP32. -/
 private def maxErrors {s : Shape} {d e : DType}
@@ -140,110 +137,78 @@ private def maxErrors {s : Shape} {d e : DType}
     element count by repeated doubling + a final slice, and reshape.
     Used to synthesize benchmark-sized banks from the fixture bank bytes;
     the values don't need to be meaningful, only the shapes/dtypes do. -/
-private def tileToShape {s : Shape} {source : Device} (src : SomeDTypeTensor s source) (shape : Shape) (device : Device) : IO (SomeDTypeTensor shape device) := do
+private def tileToShape {s : Shape} {d : DType} {source : Device} (src : Tensor ⟨s, d, source⟩) (shape : Shape)
+    (device : Device) : IO (Tensor ⟨shape, d, device⟩) := do
   let numel := Shape.numel shape
-  let srcD := src.2.to device
+  let srcD := src.to device
   let n0 := Shape.numel s
   let ⟨hn0⟩ ← if h : 0 < n0 then pure (PLift.up h) else throw <| IO.userError "tileToShape: empty source tensor"
   let reps := numel / n0 + 1
-  let flat : Tensor { shape := #[1, n0], dtype := src.1, device := device } := srcD.reshape #[1, n0] (by simp [n0])
-  let tiled : Tensor { shape := #[reps * n0], dtype := src.1, device := device } :=
+  let flat : Tensor { shape := #[1, n0], dtype := d, device := device } := srcD.reshape #[1, n0] (by simp [n0])
+  let tiled : Tensor { shape := #[reps * n0], dtype := d, device := device } :=
     (Tensor.broadcastTo flat #[reps, n0]).reshape #[reps * n0]
   let clipped := tiled.slice 0 0 numel (_bounds := by
     have := Nat.lt_mul_div_succ numel hn0
     simp only [reps]; simp [Nat.mul_comm] at this ⊢; omega)
-  pure ⟨src.1, clipped.reshape shape⟩
+  pure (clipped.reshape shape)
+
+/-- A fixture bank tiled out to `experts` matrices `[outFeatures, inFeatures]`. -/
+private def tileBank {e o i : Nat} (bank : NVFP4.Bank (device := .CPU) e o i) (experts outFeatures inFeatures : Nat)
+    (device : Device) : IO (NVFP4.Bank (device := device) experts outFeatures inFeatures) := do
+  pure {
+    packed := ← tileToShape bank.packed #[experts, outFeatures, inFeatures / 2] device
+    scale := ← tileToShape bank.scale #[experts, outFeatures, inFeatures / 16] device
+    global := ← tileToShape bank.global #[experts] device }
 
 private def bfloatDynamic {σ : StaticSpec} (t : Tensor σ) : Tensor {σ with dtype := .BFloat16} :=
   t.toBFloat16
+
+/-- The fixture's packed experts tiled out to `cfg`'s sizes on `device`. -/
+private def tiledExperts (path : String) (cfg : Config) (device : Device) :
+    IO (LagunaPackedExperts (device := device) cfg) := do
+  let src ← Tyr.SafeTensors.Source.open path
+  let E := cfg.num_experts
+  let h := cfg.hidden_size
+  let mi := cfg.moe_intermediate_size
+  pure {
+    gate := ← tileBank (← loadBank src "gate" 8 32 64 .CPU) E mi h device
+    up := ← tileBank (← loadBank src "up" 8 32 64 .CPU) E mi h device
+    down := ← tileBank (← loadBank src "down" 8 64 32 .CPU) E h mi device }
 
 /-- Build a compact packed MoE whose dimensions activate the native Blackwell
     W4A4 path. Shared-expert weights are zero so the block output isolates the
     routed experts when compared with the eager W4A16 reference. -/
 private def synthNativeBlock
-    (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16) := do
-  let src ← Tyr.SafeTensors.Source.open path
-  let E := nativeCfg.num_experts
-  let h := nativeCfg.hidden_size
-  let mi := nativeCfg.moe_intermediate_size
-  let routerW ← Tensor.randn #[E, h] false device
-  let router : LagunaTopKRouter (device := device) nativeCfg := {
-    weight := (bfloatDynamic routerW).packDType
-    eScoreCorrectionBias := none }
-  let gatePacked ← src.load "gate_packed" #[8, 32, 32]
-  let gateScale ← src.load "gate_scales" #[8, 32, 4]
-  let gateGlobal ← src.load "gate_global" #[8]
-  let upPacked ← src.load "up_packed" #[8, 32, 32]
-  let upScale ← src.load "up_scales" #[8, 32, 4]
-  let upGlobal ← src.load "up_global" #[8]
-  let downPacked ← src.load "down_packed" #[8, 64, 16]
-  let downScale ← src.load "down_scales" #[8, 64, 2]
-  let downGlobal ← src.load "down_global" #[8]
-  let experts : LagunaPackedExperts (device := device) nativeCfg := {
-    gatePacked := (← tileToShape gatePacked #[E, mi, h / 2] device)
-    gateScale := (← tileToShape gateScale #[E, mi, h / 16] device)
-    gateGlobal := (← tileToShape gateGlobal #[E] device)
-    upPacked := (← tileToShape upPacked #[E, mi, h / 2] device)
-    upScale := (← tileToShape upScale #[E, mi, h / 16] device)
-    upGlobal := (← tileToShape upGlobal #[E] device)
-    downPacked := (← tileToShape downPacked #[E, h, mi / 2] device)
-    downScale := (← tileToShape downScale #[E, h, mi / 16] device)
-    downGlobal := (← tileToShape downGlobal #[E] device) }
-  let sharedGate : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
-    bfloatDynamic (Tensor.zeros #[128, 128] false device)
-  let sharedUp : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
-    bfloatDynamic (Tensor.zeros #[128, 128] false device)
-  let sharedDown : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
+    (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 moeLayer) := do
+  let routerW ← Tensor.randn #[nativeCfg.num_experts, nativeCfg.hidden_size] false device
+  let zeros : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (Tensor.zeros #[128, 128] false device)
   pure {
-    router := router
-    experts := experts
-    sharedGateProj := sharedGate
-    sharedUpProj := sharedUp
-    sharedDownProj := sharedDown }
+    router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
+    experts := .ofTrue (← tiledExperts path nativeCfg device)
+    shared := { gateProj := zeros, upProj := zeros, downProj := zeros } }
 
 /-- Build a production-sized MoE block with synthesized packed banks.
     Bank bytes are tiled from the fixture (content is random-looking, which
     is all the benchmark needs); router/shared weights are random BF16. -/
-private def synthBigBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) bigCfg .BFloat16) := do
-  let src ← Tyr.SafeTensors.Source.open path
+private def synthBigBlock (path : String) (device : Device) :
+    IO (LagunaPackedExperts (device := device) bigCfg × LagunaSparseMoeBlock (device := device) bigCfg .BFloat16 moeLayer) := do
   let E := bigCfg.num_experts
   let h := bigCfg.hidden_size
-  let mi := bigCfg.moe_intermediate_size
-  let routerW ← Tensor.randn #[E, h] false device
-  let router : LagunaTopKRouter (device := device) bigCfg := {
-    weight := (bfloatDynamic routerW).packDType
-    eScoreCorrectionBias := none }
-  let gatePacked ← src.load "gate_packed" #[8, 32, 32]
-  let gateScale ← src.load "gate_scales" #[8, 32, 4]
-  let gateGlobal ← src.load "gate_global" #[8]
-  let upPacked ← src.load "up_packed" #[8, 32, 32]
-  let upScale ← src.load "up_scales" #[8, 32, 4]
-  let upGlobal ← src.load "up_global" #[8]
-  let downPacked ← src.load "down_packed" #[8, 64, 16]
-  let downScale ← src.load "down_scales" #[8, 64, 2]
-  let downGlobal ← src.load "down_global" #[8]
-  IO.println "  tiling packed banks to production size..."
-  let experts : LagunaPackedExperts (device := device) bigCfg := {
-    gatePacked := (← tileToShape gatePacked #[E, mi, h / 2] device)
-    gateScale := (← tileToShape gateScale #[E, mi, h / 16] device)
-    gateGlobal := (← tileToShape gateGlobal #[E] device)
-    upPacked := (← tileToShape upPacked #[E, mi, h / 2] device)
-    upScale := (← tileToShape upScale #[E, mi, h / 16] device)
-    upGlobal := (← tileToShape upGlobal #[E] device)
-    downPacked := (← tileToShape downPacked #[E, h, mi / 2] device)
-    downScale := (← tileToShape downScale #[E, h, mi / 16] device)
-    downGlobal := (← tileToShape downGlobal #[E] device) }
   let si := bigCfg.shared_expert_intermediate_size
+  let routerW ← Tensor.randn #[E, h] false device
+  IO.println "  tiling packed banks to production size..."
+  let experts ← tiledExperts path bigCfg device
   let sharedGate ← Tensor.randn #[si, h] false device
   let sharedUp ← Tensor.randn #[si, h] false device
   let sharedDown ← Tensor.randn #[h, si] false device
-  pure {
-    router := router
-    experts := experts
-    sharedGateProj := bfloatDynamic sharedGate
-    sharedUpProj := bfloatDynamic sharedUp
-    sharedDownProj := bfloatDynamic sharedDown }
+  pure (experts, {
+    router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
+    experts := .ofTrue experts
+    shared := {
+      gateProj := bfloatDynamic sharedGate
+      upProj := bfloatDynamic sharedUp
+      downProj := bfloatDynamic sharedDown } })
 
 /-- Time `f` over `iters` iterations after `warmup` unmeasured iterations.
     Returns (CUDA-event ms/iter, wall-clock ms/iter). -/
@@ -292,16 +257,16 @@ private def runCorrectness (path : String) (device : Device) : IO Unit := do
   let src ← Tyr.SafeTensors.Source.open path
   IO.println "-- correctness: fused vs eager decode (fixture block, CUDA)"
   let block ← loadBlock path device
-  let x ← src.load "x" #[5, 64]
-  let xD : Tensor { shape := #[5, 64], device := device, dtype := .BFloat16 } := (← requireBF16 x).to device
-  let yExp ← src.load "y_expected" #[5, 64]
-  let yExpD : Tensor { shape := #[5, 64], device := device, dtype := .BFloat16 } := (← requireBF16 yExp).to device
+  let xD : Tensor { shape := #[5, 64], device := device, dtype := .BFloat16 } :=
+    (← src.loadAs "x" ⟨#[5, 64], .BFloat16⟩).to device
+  let yExpD : Tensor { shape := #[5, 64], device := device, dtype := .BFloat16 } :=
+    ((← src.loadAs "y_expected" ⟨#[5, 64], .Float32⟩).to device).toBFloat16
   let mut worst := 0.0
   for hi : i in [:5] do
     let x1 : Tensor { shape := #[1, 64], device := device, dtype := .BFloat16 } :=
       Tensor.reshape (Tensor.slice xD 0 i 1 (_bounds := by have := hi.upper; simp at this ⊢; omega)) #[1, 64]
-    let yFused ← block.forward2d testCfg (by decide) x1
-    let yEager ← block.forward2d testCfg (by decide) x1 false
+    let yFused := block.forward2d testCfg (by decide) x1
+    let yEager := block.forward2d testCfg (by decide) x1 false
     let (maxAbs, maxRel) ← maxErrors yFused yEager
     let yExpRow : Tensor { shape := #[1, 64], device := device, dtype := .BFloat16 } := Tensor.reshape (Tensor.slice yExpD 0 i 1 (_bounds := by have := hi.upper; simp at this ⊢; omega)) #[1, 64]
     let (refAbs, _) ← maxErrors yFused yExpRow
@@ -334,8 +299,8 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
   IO.println "-- correctness: native SM12x W4A4 prefill vs eager W4A16"
   let block ← synthNativeBlock path device
   let x : Tensor { shape := #[16, 128], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[16, 128] false device)
-  let yNative ← block.forward2d nativeCfg (by decide) x
-  let yEager ← block.forward2d nativeCfg (by decide) x false
+  let yNative := block.forward2d nativeCfg (by decide) x
+  let yEager := block.forward2d nativeCfg (by decide) x false
   let (maxAbs, maxRel) ← maxErrors yNative yEager
   let (rmse, refRms, nrmse) ← normalizedRmse yNative yEager
   IO.println s!"  balanced: maxAbs={maxAbs} maxRel={maxRel} rmse={rmse} refRms={refRms} nrmse={nrmse}"
@@ -346,14 +311,14 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
   -- maximally skewed routing bound and a non-multiple-of-four occupancy.
   let zeroRouterW : Tensor { shape := #[8, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (Tensor.zeros #[8, 128] false device)
-  let skewed : LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 := {
+  let skewed : LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 moeLayer := {
     block with router := {
       weight := zeroRouterW.packDType
       eScoreCorrectionBias := none } }
   let xSkew : Tensor { shape := #[17, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (← Tensor.randn #[17, 128] false device)
-  let ySkewNative ← skewed.forward2d nativeCfg (by decide) xSkew
-  let ySkewEager ← skewed.forward2d nativeCfg (by decide) xSkew false
+  let ySkewNative := skewed.forward2d nativeCfg (by decide) xSkew
+  let ySkewEager := skewed.forward2d nativeCfg (by decide) xSkew false
   let (skewAbs, skewRel) ← maxErrors ySkewNative ySkewEager
   let (skewRmse, skewRefRms, skewNrmse) ←
     normalizedRmse ySkewNative ySkewEager
@@ -363,9 +328,11 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
 /-- Part 3: micro-benchmark on production-sized banks. -/
 private def runBenchmark (path : String) (device : Device) : IO Unit := do
   IO.println "-- micro-benchmark: production-sized banks (hidden=3072, E=256, k=10, moeInt=1024)"
-  let block ← synthBigBlock path device
+  let (experts, block) ← synthBigBlock path device
+  let ⟨hCuda⟩ ← if h : onCuda device = true then pure (PLift.up h) else
+    throw <| IO.userError "the fused kernel needs a CUDA device"
   let x1 : Tensor { shape := #[1, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[1, 3072] false device)
-  let (topIdx, topW) ← block.router.route bigCfg (by decide) x1
+  let (topIdx, topW) := block.router.route bigCfg (by decide) x1
   let k := bigCfg.num_experts_per_tok
   let h := bigCfg.hidden_size
   let mi := bigCfg.moe_intermediate_size
@@ -374,14 +341,17 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   let bytesPerTok : Nat :=
     k * (2 * (mi * h / 2 + mi * h / 16) + (h * mi / 2 + h * mi / 16))
   IO.println s!"  FP4 bytes read per token: {bytesPerTok} ({bytesPerTok.toFloat / 1.0e6} MB)"
+  -- Each timed action takes its input through a value read in `IO`, so the compiler cannot
+  -- compute the pure result once ahead of the loop, and reads the result's shape, so the
+  -- computation is not dropped.
+  let force {s : Shape} {d : DType} (t : Tensor ⟨s, d, device⟩) : IO Unit :=
+    unless t.runtimeShape.size == s.size do throw <| IO.userError "unexpected rank"
+  let fresh {s : Shape} (t : Tensor ⟨s, .BFloat16, device⟩) : IO (Tensor ⟨s, .BFloat16, device⟩) := do
+    pure (if (← IO.monoNanosNow) == 0 then t.mulScalar 2.0 else t)
 
   -- a) fused op alone.
-  let (evOp, wallOp) ← timeCuda 20 200 (do
-    _ ← lagunaMoeFp4Forward x1 topIdx.toTensor topW
-      block.experts.gatePacked.2 block.experts.gateScale.2 block.experts.gateGlobal.2
-      block.experts.upPacked.2 block.experts.upScale.2 block.experts.upGlobal.2
-      block.experts.downPacked.2 block.experts.downScale.2 block.experts.downGlobal.2
-      bigCfg.num_experts mi h)
+  let (evOp, wallOp) ← timeCuda 20 200 (do force (lagunaMoeFp4Forward (← fresh x1) topIdx topW
+      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
   let gbs := bytesPerTok.toFloat / (evOp * 1.0e6)
   IO.println s!"  fused op:       {evOp} ms/event {wallOp} ms/wall  ->  {gbs} GB/s effective FP4 read"
   check (gbs >= 150.0) s!"fused op effective bandwidth {gbs} GB/s ≥ 150 GB/s roofline bar"
@@ -391,21 +361,15 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   -- without paying the full model's checkpoint-load cost on every kernel
   -- tuning iteration.
   let x56 : Tensor { shape := #[56, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[56, 3072] false device)
-  let (topIdx56, topW56) ← block.router.route bigCfg (by decide) x56
-  let (evP, wallP) ← timeCuda 3 20 (do
-    _ ← lagunaMoeFp4Forward x56 topIdx56.toTensor topW56
-      block.experts.gatePacked.2 block.experts.gateScale.2 block.experts.gateGlobal.2
-      block.experts.upPacked.2 block.experts.upScale.2 block.experts.upGlobal.2
-      block.experts.downPacked.2 block.experts.downScale.2 block.experts.downGlobal.2
-      bigCfg.num_experts mi h)
+  let (topIdx56, topW56) := block.router.route bigCfg (by decide) x56
+  let (evP, wallP) ← timeCuda 3 20 (do force (lagunaMoeFp4Forward (← fresh x56) topIdx56 topW56
+      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
   IO.println s!"  fused prefill56: {evP} ms/event {wallP} ms/wall per layer"
 
   -- b) full MoE block decode, fused vs eager.
-  let (evF, wallF) ← timeCuda 10 100 (do
-    _ ← block.forward2d bigCfg (by decide) x1)
+  let (evF, wallF) ← timeCuda 10 100 (do force (block.forward2d bigCfg (by decide) (← fresh x1)))
   IO.println s!"  block fused:    {evF} ms/event {wallF} ms/wall per token"
-  let (evE, wallE) ← timeCuda 3 20 (do
-    _ ← block.forward2d bigCfg (by decide) x1 false)
+  let (evE, wallE) ← timeCuda 3 20 (do force (block.forward2d bigCfg (by decide) (← fresh x1) false))
   IO.println s!"  block eager:    {evE} ms/event {wallE} ms/wall per token"
   IO.println s!"  speedup (wall): {wallE / wallF}x"
 

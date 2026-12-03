@@ -19,10 +19,6 @@ open Tyr
 
 variable {device : Device}
 
-private def requireBF16 {shape : Shape} (x : SomeDTypeTensor shape device) :
-    IO (Tensor ⟨shape, .BFloat16, device⟩) :=
-  IO.ofExcept (x.atDType? .BFloat16)
-
 private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
     (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
 open Tyr.Laguna
@@ -43,7 +39,12 @@ private def testCfg : Config := { LagunaConfig.laguna_s_2_1 with
   norm_topk_prob := true
   moe_routed_scaling_factor := 2.5
   moe_router_logit_softcapping := 0.0
-  expertsValid := by decide }
+  routed_experts_packed := Vector.replicate _ true
+  expertsValid := by decide
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
+
+/-- The MoE layer the tests build. -/
+private abbrev moeLayer : Nat := 1
 
 private def findFixture : IO String := do
   let candidates := #[
@@ -55,42 +56,34 @@ private def findFixture : IO String := do
       return p
   throw (IO.userError "moe.safetensors fixture not found (run from repo root)")
 
+/-- The fixture bank `{name}_packed`, `{name}_scales`, `{name}_global` on `device`. -/
+private def loadBank (src : Tyr.SafeTensors.Source) (name : String) (experts outFeatures inFeatures : Nat)
+    (device : Device) : IO (NVFP4.Bank (device := device) experts outFeatures inFeatures) := do
+  pure {
+    packed := (← src.loadAs s!"{name}_packed" ⟨#[experts, outFeatures, inFeatures / 2], .UInt8⟩).to device
+    scale := (← src.loadAs s!"{name}_scales" ⟨#[experts, outFeatures, inFeatures / 16], .Float8E4M3FN⟩).to device
+    global := (← src.loadAs s!"{name}_global" ⟨#[experts], .Float32⟩).to device }
+
 /-- Build the MoE block from the fixture, moving all tensors to `device`. -/
-private def loadBlock (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16) := do
+private def loadBlock (path : String) (device : Device) :
+    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 moeLayer) := do
   let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
     weight := moveStored routerW device
     eScoreCorrectionBias := some (moveStored routerB device) }
-  let gatePacked ← src.load "gate_packed" #[8, 32, 32]
-  let gateScale ← src.load "gate_scales" #[8, 32, 4]
-  let gateGlobal ← src.load "gate_global" #[8]
-  let upPacked ← src.load "up_packed" #[8, 32, 32]
-  let upScale ← src.load "up_scales" #[8, 32, 4]
-  let upGlobal ← src.load "up_global" #[8]
-  let downPacked ← src.load "down_packed" #[8, 64, 16]
-  let downScale ← src.load "down_scales" #[8, 64, 2]
-  let downGlobal ← src.load "down_global" #[8]
   let experts : LagunaPackedExperts (device := device) testCfg := {
-    gatePacked := moveStored gatePacked device
-    gateScale := moveStored gateScale device
-    gateGlobal := moveStored gateGlobal device
-    upPacked := moveStored upPacked device
-    upScale := moveStored upScale device
-    upGlobal := moveStored upGlobal device
-    downPacked := moveStored downPacked device
-    downScale := moveStored downScale device
-    downGlobal := moveStored downGlobal device }
-  let sharedGate ← src.load "shared_gate" #[32, 64]
-  let sharedUp ← src.load "shared_up" #[32, 64]
-  let sharedDown ← src.load "shared_down" #[64, 32]
+    gate := ← loadBank src "gate" 8 32 64 device
+    up := ← loadBank src "up" 8 32 64 device
+    down := ← loadBank src "down" 8 64 32 device }
   pure {
     router := router
-    experts := experts
-    sharedGateProj := (← requireBF16 sharedGate).to device
-    sharedUpProj := (← requireBF16 sharedUp).to device
-    sharedDownProj := (← requireBF16 sharedDown).to device }
+    experts := .ofTrue experts
+    shared := {
+      gateProj := (← src.loadAs "shared_gate" ⟨#[32, 64], .BFloat16⟩).to device
+      upProj := (← src.loadAs "shared_up" ⟨#[32, 64], .BFloat16⟩).to device
+      downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }
 
 /-- Max abs / max rel (denominator clamped by 1e-3) error in FP32. -/
 private def maxErrors {s : Shape} {d e : DType}
@@ -127,15 +120,16 @@ private def runCase (path : String) (device : Device) : IO Unit := do
   let src ← Tyr.SafeTensors.Source.open path
   let lbl := deviceLabel device
   let block ← loadBlock path device
-  let x ← src.load "x" #[5, 64]
-  let xD : Tensor { shape := #[5, 64], dtype := .BFloat16, device := device } := (← requireBF16 x).to device
-  let yExp ← src.load "y_expected" #[5, 64]
+  let xD : Tensor { shape := #[5, 64], dtype := .BFloat16, device := device } :=
+    (← src.loadAs "x" ⟨#[5, 64], .BFloat16⟩).to device
+  let yExpD : Tensor { shape := #[5, 64], dtype := .Float32, device := device } :=
+    (← src.loadAs "y_expected" ⟨#[5, 64], .Float32⟩).to device
   let idxExp ← src.load "top_idx_expected" #[5, 2]
   let wExp ← src.load "weights_expected" #[5, 2]
 
   -- Router unit check: selected expert SETS match (order-insensitive via
   -- descending sort), routing-weight multisets match within tolerance.
-  let (idx, w) ← block.router.route testCfg (by decide) xD
+  let (idx, w) := block.router.route testCfg (by decide) xD
   let (sortedGot, _) := Tensor.topKLast2d idx.toTensor 2
   have := (← IO.ofExcept (DType.ordered? idxExp.1)).down
   let (sortedExp, _) := Tensor.topKLast2d (idxExp.2.to device) 2
@@ -151,18 +145,18 @@ private def runCase (path : String) (device : Device) : IO Unit := do
   check (wAbs <= 0.02) s!"router [{lbl}] weights maxAbs={wAbs} <= 0.02"
 
   -- Full MoE block forward: eager path (strict vs fixture, same op order),
-  let y ← block.forward2d testCfg (by decide) xD false
-  let (maxAbs, maxRel) ← maxErrors y (yExp.2.to device)
-  let viol ← countViolations y (yExp.2.to device) 0.02 0.05
+  let y := block.forward2d testCfg (by decide) xD false
+  let (maxAbs, maxRel) ← maxErrors y yExpD
+  let viol ← countViolations y yExpD 0.02 0.05
   IO.println s!"  forward2d(eager) [{lbl}]: maxAbs={maxAbs} maxRel={maxRel} violations={viol}"
   check (viol == 0.0) s!"forward2d(eager) [{lbl}] within rtol=2% atol=0.05 (violations={viol})"
   -- ... and the fused kernel path (exact-FP4-in-FP32 vs the BF16 reference
   -- rounding; kernel-validated tolerance, see Tests/RunLagunaFused.lean).
   let onCuda := match device.kind with | .CUDA _ => true | _ => false
   if onCuda then do
-    let yF ← block.forward2d testCfg (by decide) xD
-    let (fAbs, _) ← maxErrors yF (yExp.2.to device)
-    let violF ← countViolations yF (yExp.2.to device) 0.02 0.5
+    let yF := block.forward2d testCfg (by decide) xD
+    let (fAbs, _) ← maxErrors yF yExpD
+    let violF ← countViolations yF yExpD 0.02 0.5
     IO.println s!"  forward2d(fused) [{lbl}]: maxAbs={fAbs} violations={violF}"
     check (violF == 0.0) s!"forward2d(fused) [{lbl}] within rtol=2% atol=0.5 (violations={violF})"
 

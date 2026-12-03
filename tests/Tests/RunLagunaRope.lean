@@ -93,7 +93,7 @@ def main : IO Unit := do
   check (dInv < 1e-6) s!"YaRN inv_freq matches python reference (max|Δ| = {dInv})"
 
   -- 2. CPU tables vs python reference.
-  let cpuTables ← precomputeRotaryTables cfg maxLen Device.CPU
+  let cpuTables := precomputeRotaryTables cfg maxLen Device.CPU
   check (cpuTables.slidingCos.runtimeShape == #[1024, 64])
     s!"slidingCos shape = {cpuTables.slidingCos.runtimeShape}"
   check (cpuTables.slidingSin.runtimeShape == #[1024, 64])
@@ -155,7 +155,7 @@ def main : IO Unit := do
   -- 5. CUDA tables and apply.
   if ← cuda_is_available then
     let device ← Device.cuda 0
-    let gpuTables ← precomputeRotaryTables cfg maxLen device
+    let gpuTables := precomputeRotaryTables cfg maxLen device
     check (gpuTables.slidingCos.device == device) "slidingCos is on CUDA"
     check (gpuTables.fullCos.device == device) "fullCos is on CUDA"
     check (gpuTables.slidingCos.runtimeShape == #[1024, 64])

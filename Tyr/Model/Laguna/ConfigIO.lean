@@ -4,6 +4,7 @@
   HuggingFace `config.json` loader for poolside Laguna causal-LM.
 -/
 import Tyr.Model.Laguna.Config
+import Tyr.IO.SafeTensors.Source
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
 open Tyr.Tokenizer
@@ -199,8 +200,21 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
 def Config.loadFromFile (path : String) (defaults : Config := Config.laguna_s_2_1) : IO Config := do
   IO.ofExcept (Config.parseJson (← parseFile path) defaults)
 
-/-- Load a Laguna config from a pretrained model directory. -/
-def Config.loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.laguna_s_2_1) : IO Config :=
-  Config.loadFromFile (modelDir ++ "/config.json") defaults
+/-- `cfg` with the layers whose routed experts are NVFP4-packed. -/
+def Config.withPackedLayers (cfg : Config) (routed : Vector Bool cfg.num_hidden_layers) :
+    Except String Config :=
+  if h : routed.any id = true → 32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size then
+    .ok { cfg with routed_experts_packed := routed, packedDims := h }
+  else
+    .error s!"Invalid Laguna config: NVFP4-packed experts need hidden_size={cfg.hidden_size} and moe_intermediate_size={cfg.moe_intermediate_size} to be multiples of 32"
+
+/-- Load a Laguna config from a pretrained model directory. Which layers store
+their routed experts NVFP4-packed is read from the checkpoint's tensor names
+(`weight_packed`). -/
+def Config.loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.laguna_s_2_1) : IO Config := do
+  let cfg ← Config.loadFromFile (modelDir ++ "/config.json") defaults
+  let src ← SafeTensors.Source.open modelDir
+  IO.ofExcept <| cfg.withPackedLayers <| Vector.ofFn fun i =>
+    src.contains s!"model.layers.{i.val}.mlp.experts.0.gate_proj.weight_packed"
 
 end Tyr.Laguna
