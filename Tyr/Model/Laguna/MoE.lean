@@ -25,13 +25,11 @@
   (cast first, then matmul). The difference is below BF16 output rounding and
   is covered by the test tolerance.
 
-  Token-dispatch strategy: per-unique-expert gather (HF `LagunaExperts`
-  style). For each expert hit by the batch we gather its token rows, dequantize
-  that expert's three NVFP4 matrices ONCE per forward (regardless of token
-  count), run the SwiGLU in BF16, weight the outputs, and scatter-add them into
-  the accumulator. Iteration is in ascending expert index order, matching the
-  HF `expert_hit` enumeration, so BF16 accumulation order (and thus rounding)
-  matches the reference as closely as the op set allows.
+  Dense routed banks go through `Experts.GatedExperts`. Packed banks outside the
+  fused kernel take a per-unique-expert gather: for each expert hit by the batch
+  its token rows are gathered, its three NVFP4 matrices dequantized once per
+  forward, the SwiGLU run in the model dtype, and the weighted outputs
+  scatter-added into the accumulator in ascending expert order.
 
   Routed-expert storage is per layer and comes from the configuration
   (`Config.routedPacked`): dense banks in the model dtype or NVFP4-packed banks
@@ -47,6 +45,7 @@ import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.NvFp4
 import Tyr.Model.Laguna.Fused
 import Tyr.Core.Typed.Indices
+import Tyr.Lib.Experts
 
 namespace Tyr.Laguna
 
@@ -135,51 +134,31 @@ private def swiglu {tokens inter : Nat}
     : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] } :=
   Tensor.linear (Tensor.mul (Tensor.silu (Tensor.linear x gate)) (Tensor.linear x up)) down
 
-/-- Expert `e`'s three SwiGLU matrices in the model dtype. -/
-private def expertWeights {layer : Nat}
-    (cfg : Config) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer)) (e : Fin cfg.num_experts)
+/-- Expert `e`'s three SwiGLU matrices, dequantized to the model dtype. -/
+private def expertWeights (cfg : Config) (pe : LagunaPackedExperts (device := device) cfg)
+    (hH : 16 ∣ cfg.hidden_size) (hM : 16 ∣ cfg.moe_intermediate_size) (e : Fin cfg.num_experts)
     : Tensor { dtype := dtype, device := device, shape := #[cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[cfg.hidden_size, cfg.moe_intermediate_size] } :=
-  match hPacked : cfg.routedPacked layer, experts with
-  | false, .ofFalse de =>
-    (Tensor.reshape (Tensor.slice de.gateProj 0 e 1) #[cfg.moe_intermediate_size, cfg.hidden_size],
-     Tensor.reshape (Tensor.slice de.upProj 0 e 1) #[cfg.moe_intermediate_size, cfg.hidden_size],
-     Tensor.reshape (Tensor.slice de.downProj 0 e 1) #[cfg.hidden_size, cfg.moe_intermediate_size])
-  | true, .ofTrue pe =>
-    have dims := Config.packedDims_of_routed hPacked
-    have hH : 16 ∣ cfg.hidden_size := Nat.dvd_trans (by decide) dims.1
-    have hM : 16 ∣ cfg.moe_intermediate_size := Nat.dvd_trans (by decide) dims.2
-    ((pe.gate.dequantAt hH e).castDType dtype, (pe.up.dequantAt hH e).castDType dtype,
-     (pe.down.dequantAt hM e).castDType dtype)
+  ((pe.gate.dequantAt hH e).castDType dtype, (pe.up.dequantAt hH e).castDType dtype,
+   (pe.down.dequantAt hM e).castDType dtype)
 
-/-- The `k` experts `ids`' three SwiGLU matrices in the model dtype, as banks. -/
-private def selectedWeights {layer k : Nat}
-    (cfg : Config) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer))
+/-- The `k` experts `ids`' three SwiGLU matrices, dequantized to the model dtype, as banks. -/
+private def selectedWeights {k : Nat} (cfg : Config) (pe : LagunaPackedExperts (device := device) cfg)
+    (hH : 16 ∣ cfg.hidden_size) (hM : 16 ∣ cfg.moe_intermediate_size)
     (ids : Indices #[k] cfg.num_experts device)
     : Tensor { dtype := dtype, device := device, shape := #[k, cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[k, cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[k, cfg.hidden_size, cfg.moe_intermediate_size] } :=
-  let E := cfg.num_experts
-  let mi := cfg.moe_intermediate_size
-  let h := cfg.hidden_size
-  match hPacked : cfg.routedPacked layer, experts with
-  | false, .ofFalse de =>
-    (Tensor.reshape (Tensor.embedding1d ids (Tensor.reshape de.gateProj #[E, mi * h])) #[k, mi, h],
-     Tensor.reshape (Tensor.embedding1d ids (Tensor.reshape de.upProj #[E, mi * h])) #[k, mi, h],
-     Tensor.reshape (Tensor.embedding1d ids (Tensor.reshape de.downProj #[E, h * mi])) #[k, h, mi])
-  | true, .ofTrue pe =>
-    have dims := Config.packedDims_of_routed hPacked
-    have hH : 16 ∣ h := Nat.dvd_trans (by decide) dims.1
-    have hM : 16 ∣ mi := Nat.dvd_trans (by decide) dims.2
-    (((pe.gate.select ids).dequant hH).castDType dtype, ((pe.up.select ids).dequant hH).castDType dtype,
-     ((pe.down.select ids).dequant hM).castDType dtype)
+  (((pe.gate.select ids).dequant hH).castDType dtype, ((pe.up.select ids).dequant hH).castDType dtype,
+   ((pe.down.select ids).dequant hM).castDType dtype)
 
-/-- The routed sum `Σ_k w_k · expert_{idx_k}(x)` by tyr operations: one batched
-    SwiGLU over the `k` selected experts for a single token, otherwise one
-    SwiGLU per hit expert in ascending expert order (the HF `expert_hit` order). -/
-private def routedEager {tokens layer : Nat}
-    (cfg : Config) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer))
+/-- The routed sum `Σ_k w_k · expert_{idx_k}(x)` over packed banks by tyr operations:
+    one batched SwiGLU over the `k` selected experts for a single token, otherwise one
+    SwiGLU per hit expert in ascending expert order. -/
+private def routedPacked {tokens : Nat}
+    (cfg : Config) (pe : LagunaPackedExperts (device := device) cfg)
+    (hH : 16 ∣ cfg.hidden_size) (hM : 16 ∣ cfg.moe_intermediate_size)
     (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
     (topIdx : Indices #[tokens, cfg.num_experts_per_tok] cfg.num_experts device)
     (weights : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.num_experts_per_tok] })
@@ -191,7 +170,7 @@ private def routedEager {tokens layer : Nat}
   if hOne : tokens = 1 then
     -- The k experts of one token are distinct: gather their matrices as banks
     -- and run the SwiGLU as batched GEMVs.
-    let (gateW, upW, downW) := selectedWeights cfg experts
+    let (gateW, upW, downW) := selectedWeights cfg pe hH hM
       (flatIdx.reshape #[cfg.num_experts_per_tok] (by simp [hOne]))
     let x3 : Tensor { dtype := dtype, device := device, shape := #[cfg.num_experts_per_tok, 1, cfg.hidden_size] } :=
       Tensor.broadcastTo (Tensor.reshape x #[1, 1, cfg.hidden_size] (by simp [hOne])) #[cfg.num_experts_per_tok, 1, cfg.hidden_size]
@@ -221,7 +200,7 @@ private def routedEager {tokens layer : Nat}
       let ⟨nE, pairsE⟩ := pairIds.maskedSelect (flatIdx.eq e)
       let tokE := Indices.indexSelect tokIdsFlat pairsE
       let wE := Tensor.indexSelect flatW pairsE
-      let (gateW, upW, downW) := expertWeights cfg experts e
+      let (gateW, upW, downW) := expertWeights cfg pe hH hM e
       let xE : Tensor { dtype := dtype, device := device, shape := #[nE, cfg.hidden_size] } := Tensor.embedding1d tokE x
       let outE := swiglu cfg xE gateW upW downW
       -- Routing weights multiply the expert output (moe_apply_router_weight_on_input=false).
@@ -253,8 +232,11 @@ private def routed {tokens layer : Nat}
       have hE : 0 < cfg.num_experts := of_decide_eq_true hMoE
       (lagunaMoeFp4Forward (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
         hCuda ⟨dims.1, dims.2⟩ hE hPairs).castDType dtype
-    else routedEager cfg experts x topIdx weights
-  | false, .ofFalse _ => routedEager cfg experts x topIdx weights
+    else
+      have dims := Config.packedDims_of_routed hPacked
+      routedPacked cfg pe (Nat.dvd_trans (by decide) dims.1) (Nat.dvd_trans (by decide) dims.2) x topIdx weights
+  | false, .ofFalse de =>
+    Experts.GatedExperts.forward ⟨de.gateProj, de.upProj, de.downProj⟩ .silu x topIdx weights
 
 /-- MoE forward over a 2D `[tokens, hidden]` batch: `moe_routed_scaling_factor ·
     Σ_k w_k · expert_k(x) + sharedExpert(x)` in `x`'s dtype. Packed routed banks use

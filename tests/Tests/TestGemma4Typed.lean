@@ -185,10 +185,9 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
     scale := weight #[8] 0.5
     per_expert_scale := Tensor.ones #[3] }
   let x := (weight #[2, 8] 0.7).toBFloat16
-  let (probs, weights, indices) := router.forward c x
+  let (probs, weights, _) := router.forward c x
   LeanTest.assertEqual probs.actualSpec.dtype .Float32
   LeanTest.assertEqual weights.actualSpec.dtype .Float32
-  LeanTest.assertEqual indices.actualSpec.dtype .Int64
   for v in (weights.toFloatArray) do LeanTest.assertTrue v.isFinite
   let rows := probs.toFloatArray
   for row in [:2] do
@@ -199,11 +198,11 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
   let x := weight #[2, 4] 0.4
   let gate := weight #[3, 12, 4] 0.6
   let down := weight #[3, 4, 6] 0.8
-  let indices := (Tensor.fromInt64Array #[2, 0, 1, 2]).reshape #[2, 2]
+  let indices ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[2, 0, 1, 2]).reshape #[2, 2]) 3)
   let weights := (Tensor.fromFloatArray #[0.7, 0.3, 0.2, 0.8]).reshape #[2, 2]
-  let actual := routedTextExpertsForward x gate down weights indices
+  let actual := (Experts.GatedExperts.ofFused gate down).forward .geluTanh x indices weights
   let mut expected := Tensor.zeros #[2, 4]
-  let expertIds := indices.toUInt64Array
+  let expertIds := indices.toTensor.toUInt64Array
   let scales := weights.toFloatArray
   for ht : token in [:2] do
     let row := x.slice 0 token 1 (_bounds := by have := ht.upper; simp at this ⊢; omega)
@@ -216,7 +215,7 @@ private def roundTrip {α : Type} [TensorStruct α] (params : α) (dir : String)
       let u := Tensor.linear row (gu.slice 0 6 6)
       let dw := (down.slice 0 e 1 (_bounds := by simp; omega)).reshape #[4, 6]
       sum := Tensor.add sum (Tensor.mulScalar
-        (Tensor.linear (Tensor.mul (Tensor.gelu g) u) dw) scales[token * 2 + slot]!)
+        (Tensor.linear (Tensor.mul (Tensor.geluTanh g) u) dw) scales[token * 2 + slot]!)
     expected := Tensor.sliceScatter expected 0 token sum
       (_bound := by have := ht.upper; simp at this ⊢; omega)
   close actual expected 1e-6

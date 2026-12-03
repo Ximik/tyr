@@ -13,6 +13,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Attention
+import Tyr.Lib.Experts
 import Tyr.Core.TensorStruct.Indexed
 import Tyr.Model.Gemma4.Config
 import Tyr.Lib.Inference.Generation
@@ -139,7 +140,7 @@ def forward {tokens : Nat}
     (hidden : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype })
     : Tensor { device := device, shape := #[tokens, cfg.num_experts], dtype := .Float32 }
       × Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Float32 }
-      × Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Int64 } :=
+      × Indices #[tokens, cfg.top_k_experts] cfg.num_experts device :=
   let normed : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } := rmsNormNoScale2d hidden cfg.rms_norm_eps
   let scaleRoot := 1.0 / Float.sqrt cfg.hidden_size.toFloat
   let scale : Tensor ⟨#[tokens, cfg.hidden_size], dtype, device⟩ :=
@@ -155,7 +156,7 @@ def forward {tokens : Nat}
   let scalesFlat : Tensor { device := device, shape := #[tokens * cfg.top_k_experts], dtype := .Float32 } :=
     Tensor.indexSelect m.per_expert_scale (topIdx.reshape #[tokens * cfg.top_k_experts])
   let scales : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Float32 } := Tensor.reshape scalesFlat #[tokens, cfg.top_k_experts]
-  (probs, Tensor.mul topVals scales, topIdx.toTensor)
+  (probs, Tensor.mul topVals scales, topIdx)
 
 end Gemma4TextRouter
 
@@ -166,14 +167,14 @@ structure Gemma4TextExperts (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Gemma4TextExperts
 
-def forward2d {tokens : Nat} {routingDType : DType}
+def forward2d {tokens : Nat} {routingDType : DType} [DType.RealFloating routingDType]
     (cfg : Config)
     (m : Gemma4TextExperts (dtype := dtype) (device := device) cfg)
     (hidden : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype })
     (topVals : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := routingDType })
-    (topIdx : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := .Int64 })
+    (topIdx : Indices #[tokens, cfg.top_k_experts] cfg.num_experts device)
     : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } :=
-  routedTextExpertsForward hidden m.gate_up_proj m.down_proj topVals topIdx
+  (Experts.GatedExperts.ofFused m.gate_up_proj m.down_proj).forward .geluTanh hidden topIdx topVals
 
 end Gemma4TextExperts
 
