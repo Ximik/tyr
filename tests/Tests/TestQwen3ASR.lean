@@ -1137,6 +1137,10 @@ def testQwen3ASRVarLenAudioEncoderChunkedPath : IO Unit := do
   LeanTest.assertTrue (Float.isFinite s) "varlen chunked audio encoder output should be finite"
   let after ← Data.valueUpdateCopies
   LeanTest.assertEqual (after.count - before.count) 0 "the windowed encoder writes its buffers in place"
+  let audioIO ← model.thinker.encodeAudioVarLenIO mel featureLens false
+  LeanTest.assertTrue (Float.isFinite (Tensor.item (Tensor.sumAll audioIO))) "the IO encoder output should be finite"
+  let afterIO ← Data.valueUpdateCopies
+  LeanTest.assertEqual (afterIO.count - after.count) 0 "the windowed IO encoder writes its buffers in place"
 
 @[test]
 def testQwen3ASRForwardVariableFeatureMaskChunkedBatch : IO Unit := do

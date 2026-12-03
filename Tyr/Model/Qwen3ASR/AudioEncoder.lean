@@ -361,8 +361,8 @@ private inductive WindowOutputs (cfg : AudioEncoderConfig) (device : Device) (dt
       WindowOutputs cfg device dtype lens → WindowOutputs cfg device dtype (len :: lens)
 
 /-- Run the layers on consecutive windows of `window` frames, each window attending
-    only within itself. The windows are computed first and written into `hidden`
-    afterwards, so no pending action holds the buffer being written (record 5.6). -/
+    only within itself. The windows are computed first and written afterwards into
+    a fresh buffer, which no pending action holds (record 5.6). -/
 private def runLayersChunkLocalWith {M : Type → Type} [Monad M] {seq : Nat}
     (layerForward : LayerForward M cfg device dtype)
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
@@ -371,7 +371,7 @@ private def runLayersChunkLocalWith {M : Type → Type} [Monad M] {seq : Nat}
     : M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) := do
   let lens := windowLengths seq window
   let outs ← run hidden 0 lens (by simp [lens, windowLengths_sum])
-  pure (write 0 lens (by simp [lens, windowLengths_sum]) outs hidden)
+  pure (write 0 lens (by simp [lens, windowLengths_sum]) outs (Tensor.zerosLike hidden))
 where
   run (hidden : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] })
       (start : Nat) (lens : List Nat) (h : start + lens.sum = seq) :
