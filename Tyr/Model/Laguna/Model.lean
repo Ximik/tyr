@@ -351,8 +351,8 @@ private def initPackedBank (experts outFeatures inFeatures : Nat) (device : Devi
     global := Tensor.ones #[experts] (device := device)
   }
 
-/-- Random-init sparse MoE block of layer `layer` (random router, experts and
-    shared expert, each stored as the configuration says). For fresh
+/-- Random-init sparse MoE block of layer `layer` (random router, routed experts
+    stored as the configuration says, and a random shared expert). For fresh
     models and tests; checkpoint loading reads the stored tensors. -/
 def initSparseMoeBlock (cfg : Config) (layer : Nat) (device : Device := .CPU) (dtype : DType := .Float32) :
     IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) := do
@@ -370,19 +370,13 @@ def initSparseMoeBlock (cfg : Config) (layer : Nat) (device : Device := .CPU) (d
       gate := ← initPackedBank e mi h device
       up := ← initPackedBank e mi h device
       down := ← initPackedBank e h mi device })
-  let shared ← Select.build (cfg.sharedPacked layer)
-    (do pure {
-      gateProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
-      upProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
-      downProj := ← Module.initWeight (device := device) (dtype := dtype) #[h, si] si })
-    (do pure {
-      gate := ← initPackedBank 1 si h device
-      up := ← initPackedBank 1 si h device
-      down := ← initPackedBank 1 h si device })
   pure {
     router := { weight := routerW.packDType, eScoreCorrectionBias := none }
     experts := experts
-    shared := shared
+    shared := {
+      gateProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
+      upProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
+      downProj := ← Module.initWeight (device := device) (dtype := dtype) #[h, si] si }
   }
 
 def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do

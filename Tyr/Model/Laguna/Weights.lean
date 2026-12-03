@@ -4,9 +4,9 @@
   Pretrained weight loading for poolside Laguna text causal-LM
   (Laguna-S-2.1) from HuggingFace SafeTensors (single-file and sharded).
 
-  Each MoE layer's routed experts and shared expert are read in the storage
-  the configuration gives (`Config.routedPacked`, `Config.sharedPacked`, set
-  from the checkpoint's tensor names by `Config.loadFromPretrainedDir`).
+  Each MoE layer's routed experts are read in the storage the configuration
+  gives (`Config.routedPacked`, set from the checkpoint's tensor names by
+  `Config.loadFromPretrainedDir`).
   Routed experts come in three serializations:
 
   A. BF16 exports:
@@ -34,8 +34,7 @@
      banks of layout A and moved to the target device once per layer.
 
   The shared expert is `mlp.shared_expert.{gate,up,down}_proj.weight` in the
-  model dtype, or NVFP4-packed with the three tensors of layout B per
-  projection (`poolside/Laguna-XS-2.1-NVFP4`), loaded as one-matrix banks.
+  model dtype.
 
   Ignored checkpoint tensors: `self_attn.{k,v}_scale` (BF16 scalars used by
   vLLM KV quantization) and `*.input_global_scale` (activation quantization
@@ -196,8 +195,8 @@ private def loadDenseExperts (src : Source) (p : String) (cfg : Config)
     }
   | none => loadPerExpertDenseBanks src p cfg device dtype
 
-/-- Load the sparse MoE block of layer `layerIdx`, its routed experts and shared
-    expert stored as the configuration says. -/
+/-- Load the sparse MoE block of layer `layerIdx`, its routed experts stored as
+    the configuration says. -/
 private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
     (device : Device) (dtype : DType) : IO (LagunaSparseMoeBlock (device := device) cfg dtype layerIdx) := do
   let p := s!"model.layers.{layerIdx}.mlp"
@@ -219,18 +218,13 @@ private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
       gate := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.gate_proj") mi h device
       up := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.up_proj") mi h device
       down := ← loadPackedBank src e (fun i => s!"{p}.experts.{i}.down_proj") h mi device })
-  let shared ← Select.build (cfg.sharedPacked layerIdx)
-    (do pure {
-      gateProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.gate_proj.weight"))
-        ⟨#[si, h], dtype⟩ device)
-      upProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.up_proj.weight"))
-        ⟨#[si, h], dtype⟩ device)
-      downProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.down_proj.weight"))
-        ⟨#[h, si], dtype⟩ device) })
-    (do pure {
-      gate := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.gate_proj") si h device
-      up := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.up_proj") si h device
-      down := ← loadPackedBank src 1 (fun _ => s!"{p}.shared_expert.down_proj") h si device })
+  let shared : LagunaDenseSharedExpert (device := device) cfg dtype := {
+    gateProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.gate_proj.weight"))
+      ⟨#[si, h], dtype⟩ device)
+    upProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.up_proj.weight"))
+      ⟨#[si, h], dtype⟩ device)
+    downProj := Tensor.detach (← src.loadAs (← src.resolve (nameCandidates s!"{p}.shared_expert.down_proj.weight"))
+      ⟨#[h, si], dtype⟩ device) }
 
   pure {
     router := { weight := freezeStored routerW, eScoreCorrectionBias := biasOpt.map freezeStored }

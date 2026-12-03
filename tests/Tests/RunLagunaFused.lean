@@ -60,7 +60,7 @@ private def testCfg : Config := { LagunaConfig.laguna_s_2_1 with
   moe_router_logit_softcapping := 0.0
   routed_experts_packed := Vector.replicate _ true
   expertsValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Small tensor-core-compatible config for the native SM12x prefill path. -/
 private def nativeCfg : Config := { LagunaConfig.laguna_s_2_1 with
@@ -74,12 +74,12 @@ private def nativeCfg : Config := { LagunaConfig.laguna_s_2_1 with
   moe_router_logit_softcapping := 0.0
   routed_experts_packed := Vector.replicate _ true
   expertsValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Production-sized config (Laguna-S-2.1 defaults). -/
 private def bigCfg : Config := { LagunaConfig.laguna_s_2_1 with
   routed_experts_packed := Vector.replicate _ true
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- The MoE layer the tests build. -/
 private abbrev moeLayer : Nat := 1
@@ -118,7 +118,7 @@ private def loadBlock (path : String) (device : Device) :
   pure {
     router := router
     experts := .ofTrue experts
-    shared := .ofFalse {
+    shared := {
       gateProj := (← src.loadAs "shared_gate" ⟨#[32, 64], .BFloat16⟩).to device
       upProj := (← src.loadAs "shared_up" ⟨#[32, 64], .BFloat16⟩).to device
       downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }
@@ -186,7 +186,7 @@ private def synthNativeBlock
   pure {
     router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
     experts := .ofTrue (← tiledExperts path nativeCfg device)
-    shared := .ofFalse { gateProj := zeros, upProj := zeros, downProj := zeros } }
+    shared := { gateProj := zeros, upProj := zeros, downProj := zeros } }
 
 /-- Build a production-sized MoE block with synthesized packed banks.
     Bank bytes are tiled from the fixture (content is random-looking, which
@@ -205,7 +205,7 @@ private def synthBigBlock (path : String) (device : Device) :
   pure (experts, {
     router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
     experts := .ofTrue experts
-    shared := .ofFalse {
+    shared := {
       gateProj := bfloatDynamic sharedGate
       upProj := bfloatDynamic sharedUp
       downProj := bfloatDynamic sharedDown } })

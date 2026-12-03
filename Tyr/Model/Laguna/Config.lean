@@ -94,8 +94,6 @@ structure LagunaConfig where
   layer_types : Array LayerType := defaultLayerTypes num_hidden_layers
   /-- Layers whose routed experts are stored NVFP4-packed; the others store them in `dtype`. -/
   routed_experts_packed : Vector Bool num_hidden_layers := Vector.replicate num_hidden_layers false
-  /-- Layers whose shared expert is stored NVFP4-packed. -/
-  shared_expert_packed : Vector Bool num_hidden_layers := Vector.replicate num_hidden_layers false
 
   eos_token_ids : Array UInt32 := #[2, 24]
 
@@ -116,9 +114,8 @@ structure LagunaConfig where
   expertsValid : 0 < num_experts → 0 < num_experts_per_tok ∧ num_experts_per_tok ≤ num_experts := by decide
   /-- The fused NVFP4 kernel works in blocks of 32 along both projection dimensions, and
       dequantization in groups of 16; checked when the config is built. -/
-  packedDims : (routed_experts_packed.any id || shared_expert_packed.any id) = true →
-    32 ∣ hidden_size ∧ 32 ∣ moe_intermediate_size ∧ 32 ∣ shared_expert_intermediate_size := by
-    first | exact fun _ => ⟨by decide, by decide, by decide⟩ | (intro h; simp at h)
+  packedDims : routed_experts_packed.any id = true → 32 ∣ hidden_size ∧ 32 ∣ moe_intermediate_size := by
+    first | exact fun _ => ⟨by decide, by decide⟩ | (intro h; simp at h)
   /-- YaRN rescales from a nonzero original context; checked when the config is built. -/
   yarnContextPos : 0 < yarn_original_max_position_embeddings := by decide
   /-- RoPE frequencies, YaRN and RMSNorm divide by or take logs of these; checked when the
@@ -189,26 +186,13 @@ def isMoELayer (cfg : Config) (i : Nat) : Bool :=
 def routedPacked (cfg : Config) (i : Nat) : Bool :=
   if h : i < cfg.num_hidden_layers then cfg.routed_experts_packed[i] else false
 
-/-- Whether layer `i`'s shared expert is NVFP4-packed. -/
-def sharedPacked (cfg : Config) (i : Nat) : Bool :=
-  if h : i < cfg.num_hidden_layers then cfg.shared_expert_packed[i] else false
-
 theorem packedDims_of_routed {cfg : Config} {i : Nat} (h : cfg.routedPacked i = true) :
-    32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size ∧ 32 ∣ cfg.shared_expert_intermediate_size := by
+    32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size := by
   apply cfg.packedDims
   unfold routedPacked at h
   split at h
-  · simp only [Bool.or_eq_true, Vector.any_eq_true]
-    exact .inl ⟨_, by assumption, by simpa using h⟩
-  · contradiction
-
-theorem packedDims_of_shared {cfg : Config} {i : Nat} (h : cfg.sharedPacked i = true) :
-    32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size ∧ 32 ∣ cfg.shared_expert_intermediate_size := by
-  apply cfg.packedDims
-  unfold sharedPacked at h
-  split at h
-  · simp only [Bool.or_eq_true, Vector.any_eq_true]
-    exact .inr ⟨_, by assumption, by simpa using h⟩
+  · simp only [Vector.any_eq_true]
+    exact ⟨_, by assumption, by simpa using h⟩
   · contradiction
 
 end Config

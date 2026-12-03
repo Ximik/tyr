@@ -41,7 +41,7 @@ private def testCfg : Config := { LagunaConfig.laguna_s_2_1 with
   moe_router_logit_softcapping := 0.0
   routed_experts_packed := Vector.replicate _ true
   expertsValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- The MoE layer the tests build. -/
 private abbrev moeLayer : Nat := 1
@@ -80,7 +80,7 @@ private def loadBlock (path : String) (device : Device) :
   pure {
     router := router
     experts := .ofTrue experts
-    shared := .ofFalse {
+    shared := {
       gateProj := (← src.loadAs "shared_gate" ⟨#[32, 64], .BFloat16⟩).to device
       upProj := (← src.loadAs "shared_up" ⟨#[32, 64], .BFloat16⟩).to device
       downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }

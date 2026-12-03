@@ -33,10 +33,9 @@
   HF `expert_hit` enumeration, so BF16 accumulation order (and thus rounding)
   matches the reference as closely as the op set allows.
 
-  Expert storage is per layer and comes from the configuration
-  (`Config.routedPacked`, `Config.sharedPacked`): the routed experts and the
-  shared expert are each either dense banks in the model dtype or
-  NVFP4-packed banks (`NVFP4.Bank`). Packed banks go through the fused CUDA
+  Routed-expert storage is per layer and comes from the configuration
+  (`Config.routedPacked`): dense banks in the model dtype or NVFP4-packed banks
+  (`NVFP4.Bank`). The shared expert is dense. Packed banks go through the fused CUDA
   kernel (`Fused.lean`) for BF16 on CUDA, and are dequantized otherwise.
 -/
 import Tyr.Model.Laguna.TypedOps
@@ -113,26 +112,15 @@ structure LagunaDenseSharedExpert (cfg : Config) (dtype : DType := .Float32) whe
   downProj : Tensor { dtype := dtype, device := device, shape := #[cfg.hidden_size, cfg.shared_expert_intermediate_size] }
   deriving TensorStruct
 
-/-- The shared expert's SwiGLU projections as one-matrix NVFP4 banks. -/
-structure LagunaPackedSharedExpert (cfg : Config) where
-  gate : NVFP4.Bank (device := device) 1 cfg.shared_expert_intermediate_size cfg.hidden_size
-  up : NVFP4.Bank (device := device) 1 cfg.shared_expert_intermediate_size cfg.hidden_size
-  down : NVFP4.Bank (device := device) 1 cfg.hidden_size cfg.shared_expert_intermediate_size
-  deriving TensorStruct
-
 /-- Routed experts: NVFP4-packed when `packed`, dense otherwise. -/
 abbrev LagunaRoutedExperts (cfg : Config) (dtype : DType) (packed : Bool) :=
   Select (LagunaDenseExperts (device := device) cfg dtype) (LagunaPackedExperts (device := device) cfg) packed
-
-/-- The shared expert: NVFP4-packed when `packed`, dense otherwise. -/
-abbrev LagunaSharedExpert (cfg : Config) (dtype : DType) (packed : Bool) :=
-  Select (LagunaDenseSharedExpert (device := device) cfg dtype) (LagunaPackedSharedExpert (device := device) cfg) packed
 
 /-- Sparse MoE block of layer `layer`: sigmoid-routed experts and a shared expert. -/
 structure LagunaSparseMoeBlock (cfg : Config) (dtype : DType := .Float32) (layer : Nat) where
   router : LagunaTopKRouter (device := device) cfg
   experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer)
-  shared : LagunaSharedExpert (device := device) cfg dtype (cfg.sharedPacked layer)
+  shared : LagunaDenseSharedExpert (device := device) cfg dtype
   deriving TensorStruct
 
 
@@ -161,7 +149,7 @@ private def expertWeights {layer : Nat}
   | true, .ofTrue pe =>
     have dims := Config.packedDims_of_routed hPacked
     have hH : 16 ∣ cfg.hidden_size := Nat.dvd_trans (by decide) dims.1
-    have hM : 16 ∣ cfg.moe_intermediate_size := Nat.dvd_trans (by decide) dims.2.1
+    have hM : 16 ∣ cfg.moe_intermediate_size := Nat.dvd_trans (by decide) dims.2
     ((pe.gate.dequantAt hH e).castDType dtype, (pe.up.dequantAt hH e).castDType dtype,
      (pe.down.dequantAt hM e).castDType dtype)
 
@@ -183,7 +171,7 @@ private def selectedWeights {layer k : Nat}
   | true, .ofTrue pe =>
     have dims := Config.packedDims_of_routed hPacked
     have hH : 16 ∣ h := Nat.dvd_trans (by decide) dims.1
-    have hM : 16 ∣ mi := Nat.dvd_trans (by decide) dims.2.1
+    have hM : 16 ∣ mi := Nat.dvd_trans (by decide) dims.2
     (((pe.gate.select ids).dequant hH).castDType dtype, ((pe.up.select ids).dequant hH).castDType dtype,
      ((pe.down.select ids).dequant hM).castDType dtype)
 
@@ -264,39 +252,13 @@ private def routed {tokens layer : Nat}
       have dims := Config.packedDims_of_routed hPacked
       have hE : 0 < cfg.num_experts := of_decide_eq_true hMoE
       (lagunaMoeFp4Forward (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
-        hCuda ⟨dims.1, dims.2.1⟩ hE hPairs).castDType dtype
+        hCuda ⟨dims.1, dims.2⟩ hE hPairs).castDType dtype
     else routedEager cfg experts x topIdx weights
   | false, .ofFalse _ => routedEager cfg experts x topIdx weights
 
-/-- The shared expert on `x`. -/
-private def sharedOut {tokens layer : Nat}
-    (cfg : Config) (shared : LagunaSharedExpert (device := device) cfg dtype (cfg.sharedPacked layer))
-    (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
-    (useFused : Bool)
-    : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] } :=
-  match hPacked : cfg.sharedPacked layer, shared with
-  | false, .ofFalse ds => swiglu cfg x ds.gateProj ds.upProj ds.downProj
-  | true, .ofTrue ps =>
-    have dims := Config.packedDims_of_shared hPacked
-    if hFits : fusedFits (device := device) (dtype := dtype) useFused (tokens * 1) = true then
-      have hCuda : onCuda device = true := by simp [fusedFits] at hFits; simp [hFits]
-      have hPairs : 0 < tokens * 1 ∧ tokens * 1 ≤ 65535 := by
-        simp [fusedFits] at hFits; omega
-      let only : Indices #[tokens, 1] 1 device := Indices.full #[tokens, 1] ⟨0, by decide⟩ device
-      let one : Tensor { dtype := .BFloat16, device := device, shape := #[tokens, 1] } :=
-        (Tensor.ones #[tokens, 1] (device := device)).castDType .BFloat16
-      (lagunaMoeFp4Forward (x.castDType .BFloat16) only one ps.gate ps.up ps.down
-        hCuda ⟨dims.1, dims.2.2⟩ (by decide) hPairs).castDType dtype
-    else
-      have hH : 16 ∣ cfg.hidden_size := Nat.dvd_trans (by decide) dims.1
-      have hS : 16 ∣ cfg.shared_expert_intermediate_size := Nat.dvd_trans (by decide) dims.2.2
-      let first : Fin 1 := ⟨0, by decide⟩
-      swiglu cfg x ((ps.gate.dequantAt hH first).castDType dtype) ((ps.up.dequantAt hH first).castDType dtype)
-        ((ps.down.dequantAt hS first).castDType dtype)
-
 /-- MoE forward over a 2D `[tokens, hidden]` batch: `moe_routed_scaling_factor ·
-    Σ_k w_k · expert_k(x) + sharedExpert(x)` in `x`'s dtype. Packed banks use the
-    fused kernel for BF16 on CUDA unless `useFused` is false. -/
+    Σ_k w_k · expert_k(x) + sharedExpert(x)` in `x`'s dtype. Packed routed banks use
+    the fused kernel for BF16 on CUDA unless `useFused` is false. -/
 def forward2d {tokens layer : Nat}
     (cfg : Config) (hMoE : cfg.isMoE)
     (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
@@ -306,7 +268,8 @@ def forward2d {tokens layer : Nat}
   let (topIdx, weights) := m.router.route cfg hMoE x
   let routedSum := routed cfg hMoE m.experts x topIdx weights useFused
   -- HF multiplies the routed output by the scaling factor, then adds the shared expert.
-  Tensor.add (Tensor.mulScalar routedSum cfg.moe_routed_scaling_factor) (sharedOut cfg m.shared x useFused)
+  Tensor.add (Tensor.mulScalar routedSum cfg.moe_routed_scaling_factor)
+    (swiglu cfg x m.shared.gateProj m.shared.upProj m.shared.downProj)
 
 end LagunaSparseMoeBlock
 

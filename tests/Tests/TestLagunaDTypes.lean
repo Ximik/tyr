@@ -17,7 +17,7 @@ private def cfg : Config := { LagunaConfig.laguna_s_2_1 with
   num_hidden_layers := 0, num_attention_heads := 1, num_attention_heads_sliding := 1
   num_key_value_heads := 1, head_dim := 4, num_experts := 0
   half_rotary_dim_full := 1, half_rotary_dim_sliding := 2, layer_types := #[], mlp_only_layers := #[]
-  routed_experts_packed := #v[], shared_expert_packed := #v[]
+  routed_experts_packed := #v[]
   eos_token_ids := #[2]
   kvHeadsDivideFull := by decide, kvHeadsDivideSliding := by decide, headsPos := by decide
   rotaryValid := by decide, layerTypesSize := by decide, mlpOnlyLayersValid := by decide

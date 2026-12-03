@@ -88,9 +88,8 @@ private def lagunaTiny : Config := { LagunaConfig.laguna_s_2_1 with
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
   routed_experts_packed := Vector.replicate _ true
-  shared_expert_packed := Vector.replicate _ false
   expertsValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩
+  packedDims := fun _ => ⟨by decide, by decide⟩
   eosInVocab := by native_decide }
 
 /-- Same shape as `lagunaTiny` but all-dense FFN (num_experts = 0) — the
@@ -105,10 +104,9 @@ private def cfgSlidingOnly : Config := { lagunaTiny with
   layer_types := #[.slidingAttention]
   mlp_only_layers := #[0]
   routed_experts_packed := Vector.replicate _ false
-  shared_expert_packed := Vector.replicate _ false
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Single full-attention layer, dense MLP. -/
 private def cfgFullOnly : Config := { lagunaTiny with
@@ -116,10 +114,9 @@ private def cfgFullOnly : Config := { lagunaTiny with
   layer_types := #[.fullAttention]
   mlp_only_layers := #[0]
   routed_experts_packed := Vector.replicate _ false
-  shared_expert_packed := Vector.replicate _ false
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
-  packedDims := fun _ => ⟨by decide, by decide, by decide⟩ }
+  packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 private def deviceLabel (device : Device) : String :=
   match device.kind with
