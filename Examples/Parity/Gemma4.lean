@@ -20,8 +20,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let ⟨dtype, model⟩ ← Gemma4ForCausalLM.load weights cfg {} device (some dtype)
   have : DType.RealFloating dtype.val := inferInstance
-  let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy
-  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced)
+  let ⟨_, generated⟩ ← model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy (pad := inputs.pad)
+  LM.output inputs.seq generated (← model.forcedLogits cfg inputs.prompts inputs.forced inputs.pad)
 
 end Examples.Parity.Gemma4
 

@@ -83,10 +83,10 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_
     (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
       KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype :=
-  let (attnOut, cache) := layer.self_attn.forwardCached hkv (layer.input_layernorm.forward3d x) cos sin cache fits
+  let (attnOut, cache) := layer.self_attn.forwardCached hkv (layer.input_layernorm.forward3d x) cos sin cache fits pad
   let h := Tensor.add x attnOut
   (Tensor.add h (layer.mlp.forward (layer.post_attention_layernorm.forward3d h)), cache)
 
@@ -99,14 +99,14 @@ def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half inte
     (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (caches : IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype) 0 count)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
       IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) 0 count :=
   let step (i : Nat) (hi : 0 ≤ i ∧ i < 0 + count)
       (cache : KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype) :
       StateM (Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
         (KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) := do
-    let (hidden, cache) := layers[i].forwardCached hkv (← get) cos sin cache fits
+    let (hidden, cache) := layers[i].forwardCached hkv (← get) cos sin cache fits pad
     set hidden
     pure cache
   let (caches, hidden) := (caches.mapMIn step).run x

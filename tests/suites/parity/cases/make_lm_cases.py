@@ -5,8 +5,8 @@ of the `qwen3` cases:
     python tests/suites/parity/cases/make_lm_cases.py <tokenizer dir> <case dir name>
 
 `long` is the longest prefix, in words, of the qwen3 `long` message that stays
-within 1500 tokens. `batch` pairs the `short` dialogue with the longest prefix
-of `QUESTION` that gives exactly as many tokens."""
+within 1500 tokens. `batch` pairs the `short` dialogue with `QUESTION`, prompts
+of different lengths."""
 
 import json
 import sys
@@ -44,7 +44,7 @@ def main() -> int:
               for name in ("short", "long")}
     dialogue = source["short"][0]
     long = longest_prefix(source["long"][0][0]["content"].split(" "), lambda n: n <= LONG_TOKENS)
-    second = longest_prefix(QUESTION.split(" "), lambda n: n == len(ids(dialogue)))
+    second = [{"role": "user", "content": QUESTION}]
     out.mkdir(exist_ok=True)
     for name, conversations in {"short": [dialogue], "long": [long], "batch": [dialogue, second]}.items():
         prompts = [ids(c) for c in conversations]

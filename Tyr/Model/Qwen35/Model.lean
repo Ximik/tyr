@@ -423,7 +423,7 @@ def forwardCached {batch n cap len : Nat}
     (cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (cache : KVCache (dtype := dtype) (device := device) cfg batch cap len)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (Tyr.KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } × KVCache (dtype := dtype) (device := device) cfg batch cap (len + n) :=
   let qg : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads * cfg.head_dim * 2], dtype := dtype } := Tensor.linear3d x m.q_proj
   let qLen : Nat := cfg.num_attention_heads * cfg.head_dim
@@ -445,7 +445,7 @@ def forwardCached {batch n cap len : Nat}
 
   let (attn, cache) := cache.attend cfg.kvHeadsDivide
     (Tensor.splitHeads q : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype })
-    (Tensor.splitHeads k) (Tensor.splitHeads v) fits
+    (Tensor.splitHeads k) (Tensor.splitHeads v) fits pad
 
   let attn : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.joinHeads attn
   let attnFlat : Tensor { device := device, shape := #[batch, n, qLen], dtype := dtype } := Tensor.reshape attn #[batch, n, qLen]
@@ -778,7 +778,8 @@ def forwardCached {batch n cap len layerIdx : Nat}
     (cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (state : LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer layerIdx))
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (Tyr.KVCache.Padding batch) := none)
+    (tokens : Option (Tensor { device := device, shape := #[batch, n], dtype := .Int64 }) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
   let h1 := layer.input_layernorm.forward3d x
@@ -786,10 +787,10 @@ def forwardCached {batch n cap len layerIdx : Nat}
       LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer layerIdx) :=
     match cfg.isFullAttentionLayer layerIdx, layer.mixer, state with
     | true, .full a, .ofTrue kv =>
-      let (out, kv) := a.forwardCached cfg h1 cos sin kv fits
+      let (out, kv) := a.forwardCached cfg h1 cos sin kv fits pad
       (out, .ofTrue kv)
     | false, .linear l, .ofFalse st =>
-      let (out, st) := l.forward cfg h1 none (if len = 0 then none else some st)
+      let (out, st) := l.forward cfg h1 tokens (if len = 0 then none else some st)
       (out, .ofFalse st)
   let h2 := Tensor.add x mixed
   let h3 := layer.post_attention_layernorm.forward3d h2
@@ -848,15 +849,17 @@ def forwardCached {batch n cap len : Nat}
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cosAll sinAll : Tensor { device := device, shape := #[cap, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (caches : HybridCache (dtype := dtype) (device := device) cfg batch cap len)
-    (fits : len + n ≤ cap)
+    (fits : len + n ≤ cap) (pad : Option (Tyr.KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch cap (len + n) :=
   let cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice cosAll 0 len n
   let sin : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 } := Tensor.slice sinAll 0 len n
+  -- Positions after the first block hold tokens in every row.
+  let tokens := if len = 0 then pad.map (·.tokens n device) else none
   let step (i : Nat) (layer : Qwen35Layer (device := device) cfg dtype i)
       (state : LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i)) :
       StateM (Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
         (LayerState (device := device) cfg batch cap (len + n) dtype (cfg.isFullAttentionLayer i)) := do
-    let (h, state) := layer.forwardCached cfg (← get) cos sin state fits
+    let (h, state) := layer.forwardCached cfg (← get) cos sin state fits pad tokens
     set h
     pure state
   let (caches, h) := (m.layers.zipWithM step caches).run x
@@ -929,9 +932,9 @@ private def prefill {batch seq maxLen : Nat}
     (cosAll sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (caches : HybridCache (dtype := dtype) (device := device) cfg batch maxLen 0)
-    (fits : seq ≤ maxLen) (hseq : 0 < seq)
+    (fits : seq ≤ maxLen) (hseq : 0 < seq) (pad : Option (Tyr.KVCache.Padding batch))
     : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen seq :=
-  let (hidden, caches) := m.model.forwardCached cfg inputsEmbeds cosAll sinAll caches (by omega)
+  let (hidden, caches) := m.model.forwardCached cfg inputsEmbeds cosAll sinAll caches (by omega) pad
   (lastLogits m hidden hseq, Nat.zero_add seq ▸ caches)
 
 /-- The logits after one more token, whose state extends `caches`. -/
@@ -941,8 +944,9 @@ private def decodeStep {batch maxLen len : Nat}
     (cosAll sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (tokenEmbed : Tensor { device := device, shape := #[batch, 1, cfg.hidden_size], dtype := dtype })
     (caches : HybridCache (dtype := dtype) (device := device) cfg batch maxLen len) (fits : len < maxLen)
+    (pad : Option (Tyr.KVCache.Padding batch))
     : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } × HybridCache (dtype := dtype) (device := device) cfg batch maxLen (len + 1) :=
-  let (hidden, caches) := m.model.forwardCached cfg tokenEmbed cosAll sinAll caches fits
+  let (hidden, caches) := m.model.forwardCached cfg tokenEmbed cosAll sinAll caches fits pad
   (Tensor.reshape (Tensor.linear3d hidden m.lmHead) #[batch, cfg.vocab_size], caches)
 
 private def decodeLoopCached {batch maxLen : Nat}    (cfg : Config)
@@ -951,6 +955,7 @@ private def decodeLoopCached {batch maxLen : Nat}    (cfg : Config)
     (sinAll : Tensor { device := device, shape := #[maxLen, Config.rotaryHalfDim cfg], dtype := .Float32 })
     (strategy : SamplingStrategy)
     (eosTokenIds : Array (Fin cfg.vocab_size))
+    (pad : Option (Tyr.KVCache.Padding batch))
     (finished : Tensor { device := device, shape := #[batch], dtype := .Bool })
     (remaining : Nat)
     {curSeq : Nat}
@@ -993,8 +998,8 @@ private def decodeLoopCached {batch maxLen : Nat}    (cfg : Config)
     have hMore : 1 < remaining := by
       have h1 : remaining ≠ 1 := fun h => hStop (by simp [h])
       omega
-    let (nextLogits, cache) := decodeStep cfg m cosAll sinAll (m.embedTokens nextCol) cache (by omega)
-    decodeLoopCached cfg m cosAll sinAll strategy eosTokenIds finished' (remaining - 1) cache nextLogits onStep (generatedSoFar + 1) appended (by omega)
+    let (nextLogits, cache) := decodeStep cfg m cosAll sinAll (m.embedTokens nextCol) cache (by omega) pad
+    decodeLoopCached cfg m cosAll sinAll strategy eosTokenIds pad finished' (remaining - 1) cache nextLogits onStep (generatedSoFar + 1) appended (by omega)
 termination_by remaining
 
 private def decodeLoopUncached {batch : Nat}
@@ -1053,7 +1058,9 @@ private def generateFromEmbedsCore {batch seq : Nat}
     (eosTokenIds : Array UInt32 := #[])
     (onStep : Option (StreamCallback (device := device) batch cfg.vocab_size) := none)
     (rotary : Option (RotaryTables (device := device) cfg (seq + maxNewTokens)) := none)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
+  let pad := pad.map (·.map (·.val))
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
@@ -1066,11 +1073,11 @@ private def generateFromEmbedsCore {batch seq : Nat}
   let (cosAll, sinAll) := rotary.getD
     (Tensor.rotaryFreqs maxLen (Config.rotaryHalfDim cfg) cfg.rope_theta inputsEmbeds.device)
   let caches ← Qwen35Model.allocCacheIO cfg batch maxLen device (by omega)
-  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (Nat.le_add_right _ _) hSeq
+  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (Nat.le_add_right _ _) hSeq pad
   let finished0 : Tensor { device := device, shape := #[batch], dtype := .Bool } := Tensor.falseMask (n := batch) device
   let finalIds ← decodeLoopCached
     (maxLen := maxLen)
-    cfg m cosAll sinAll strategy eosTokenIds finished0 maxNewTokens
+    cfg m cosAll sinAll strategy eosTokenIds pad finished0 maxNewTokens
     caches logits onStep 0 inputIds (Nat.le_refl _)
 
   pure finalIds
@@ -1112,9 +1119,10 @@ def generate {batch seq : Nat}
     (maxNewTokens : Nat := 256)
     (strategy : SamplingStrategy := .greedy)
     (eosTokenIds : Array UInt32 := #[])
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let inputsEmbeds := m.embedTokens inputIds
-  generateFromEmbedsCore cfg m inputIds inputsEmbeds maxNewTokens strategy eosTokenIds none
+  generateFromEmbedsCore cfg m inputIds inputsEmbeds maxNewTokens strategy eosTokenIds none none pad
 
 /-- Exact generation with per-step token callback (streaming). -/
 def generateStream {batch seq : Nat}
@@ -1151,7 +1159,9 @@ def forcedLogitsFromEmbeds {batch seq steps : Nat}
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (forced : Indices #[batch, steps] cfg.vocab_size device)
     (rotary : Option (RotaryTables (device := device) cfg (seq + steps)) := none)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
+  let pad := pad.map (·.map (·.val))
   let support ← dtype.acquireConstantSupport device
   let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
@@ -1162,12 +1172,12 @@ def forcedLogitsFromEmbeds {batch seq steps : Nat}
   let (cosAll, sinAll) := rotary.getD
     (Tensor.rotaryFreqs maxLen (Config.rotaryHalfDim cfg) cfg.rope_theta inputsEmbeds.device)
   let caches ← Qwen35Model.allocCacheIO cfg batch maxLen device (by omega)
-  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (by omega) hSeq
+  let (logits, caches) := prefill cfg m cosAll sinAll inputsEmbeds caches (by omega) hSeq pad
   let first : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } := logits.reshape #[batch, 1, cfg.vocab_size]
   if h1 : steps = 1 then
     return first.reshape #[batch, steps, cfg.vocab_size] (by simp [h1])
   let fed : Indices #[batch, steps - 1] cfg.vocab_size device := forced.slice 1 0 (steps - 1)
-  let (hidden, _) := m.model.forwardCached cfg (m.embedTokens fed) cosAll sinAll caches (by omega)
+  let (hidden, _) := m.model.forwardCached cfg (m.embedTokens fed) cosAll sinAll caches (by omega) pad
   let rest := Tensor.linear3d hidden m.lmHead
   have hcount : 1 + (steps - 1) = steps := by omega
   return (Tensor.cat first rest 1).reshape #[batch, steps, cfg.vocab_size] (by simp [hcount])
@@ -1177,8 +1187,9 @@ def forcedLogits {batch seq steps : Nat}
     (m : Qwen35ForCausalLM (dtype := dtype) (device := device) cfg)
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (forced : Indices #[batch, steps] cfg.vocab_size device)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) :=
-  m.forcedLogitsFromEmbeds cfg (m.embedTokens inputIds) forced
+  m.forcedLogitsFromEmbeds cfg (m.embedTokens inputIds) forced none pad
 
 /-- Convenience wrapper for greedy generation. -/
 def generateGreedy {batch seq : Nat}
@@ -1187,8 +1198,9 @@ def generateGreedy {batch seq : Nat}
     (inputIds : Indices #[batch, seq] cfg.vocab_size device)
     (maxNewTokens : Nat := 256)
     (eosTokenIds : Array UInt32 := #[])
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) :=
-  generate cfg m inputIds maxNewTokens .greedy eosTokenIds
+  generate cfg m inputIds maxNewTokens .greedy eosTokenIds pad
 
 end Qwen35ForCausalLM
 

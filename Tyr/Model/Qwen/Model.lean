@@ -61,11 +61,12 @@ def forwardCached {cfg : QwenConfig} {batch maxLen len n : Nat}
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 })
     (embeds : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (caches : LayerKVCaches (device := device) cfg dtype batch maxLen len) (fits : len + n ≤ maxLen)
+    (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       LayerKVCaches (device := device) cfg dtype batch maxLen (len + n) :=
   let cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice cosAll 0 len n
   let sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice sinAll 0 len n
-  let (hidden, caches) := QwenLayer.forwardCachedAll model.layers cfg.headsValid.2.2 embeds cos sin caches fits
+  let (hidden, caches) := QwenLayer.forwardCachedAll model.layers cfg.headsValid.2.2 embeds cos sin caches fits pad
   (model.norm.forward3d hidden, caches)
 
 /-- Initialize a Qwen3 model with random weights -/
