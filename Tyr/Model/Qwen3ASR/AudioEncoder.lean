@@ -353,27 +353,44 @@ private abbrev LayerForward (M : Type → Type) (cfg : AudioEncoderConfig) (devi
     Option (Tensor { dtype := .Int64, device := device, shape := #[batch, seq] }) →
     M (Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.dModel] })
 
+/-- One tensor `[1, len, dModel]` per window length `len` in `lens`. -/
+private inductive WindowOutputs (cfg : AudioEncoderConfig) (device : Device) (dtype : DType) : List Nat → Type where
+  | nil : WindowOutputs cfg device dtype []
+  | cons {len : Nat} {lens : List Nat} :
+      Tensor { dtype := dtype, device := device, shape := #[1, len, cfg.dModel] } →
+      WindowOutputs cfg device dtype lens → WindowOutputs cfg device dtype (len :: lens)
+
 /-- Run the layers on consecutive windows of `window` frames, each window attending
-    only within itself. -/
+    only within itself. The windows are computed first and written into `hidden`
+    afterwards, so no pending action holds the buffer being written (record 5.6). -/
 private def runLayersChunkLocalWith {M : Type → Type} [Monad M] {seq : Nat}
     (layerForward : LayerForward M cfg device dtype)
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (hidden : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] })
     (window : Nat)
-    : M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :=
-  go 0 (windowLengths seq window) (by simp [windowLengths_sum]) hidden
+    : M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) := do
+  let lens := windowLengths seq window
+  let outs ← run hidden 0 lens (by simp [lens, windowLengths_sum])
+  pure (write 0 lens (by simp [lens, windowLengths_sum]) outs hidden)
 where
-  go (start : Nat) (lens : List Nat) (h : start + lens.sum = seq)
-      (out : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :
-      M (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :=
+  run (hidden : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] })
+      (start : Nat) (lens : List Nat) (h : start + lens.sum = seq) :
+      M (WindowOutputs cfg device dtype lens) :=
     match lens with
-    | [] => pure out
+    | [] => pure .nil
     | len :: rest => do
-      have hLen : start + len ≤ seq := by simp at h; omega
       let seg : Tensor { dtype := dtype, device := device, shape := #[1, len, cfg.dModel] } :=
-        Tensor.slice hidden 1 start len (_bounds := by simp; omega)
+        Tensor.slice hidden 1 start len (_bounds := by simp at h ⊢; omega)
       let segOut ← m.layers.foldlM (fun h layer => layerForward layer h none) seg
-      go (start + len) rest (by simp at h; omega) (Tensor.sliceScatter out 1 start segOut (_bound := by simp; omega))
+      pure (.cons segOut (← run hidden (start + len) rest (by simp at h; omega)))
+  write (start : Nat) (lens : List Nat) (h : start + lens.sum = seq) (outs : WindowOutputs cfg device dtype lens)
+      (out : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] }) :
+      Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.dModel] } :=
+    match lens, outs with
+    | [], .nil => out
+    | len :: rest, .cons segOut outs =>
+      write (start + len) rest (by simp at h; omega) outs
+        (Tensor.sliceScatter out 1 start segOut (_bound := by simp at h ⊢; omega))
 
 private def encodeOneSampleVarLenWith {M : Type → Type} [Monad M] {frames : Nat}
     (layerForward : LayerForward M cfg device dtype)
