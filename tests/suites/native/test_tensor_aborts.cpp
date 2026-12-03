@@ -56,8 +56,8 @@ void indexSelect(Object indices) {
   Object result(lean_torch_index_select(input.get(), Nat(0), indices.get()), lean_dec);
 }
 
-void attention(Object q) {
-  Object result(lean_torch_sdpa_gqa(q.get(), q.get(), q.get(), 0, 0), lean_dec);
+void attention(Object q, Object kv) {
+  Object result(lean_torch_sdpa_gqa(q.get(), kv.get(), kv.get(), 0), lean_dec);
 }
 
 void affineDType(bool weight) {
@@ -150,8 +150,11 @@ std::vector<AbortCase> cases() {
     auto input = cast(full({2, 2}, 1).get(), tyr::lean::DType::Complex32);
     Object r(lean_torch_svd_try(input.get()), lean_dec);
   });
-  add("attention-rank", "rank-4", [] { attention(full({2, 2}, 1)); });
-  add("attention-dtype", "Long", [] { attention(Object(lean_torch_full_int(shape({1, 1, 2, 2}), 1), lean_dec)); });
+  add("attention-rank", "rank-4", [] { attention(full({1, 1, 1, 2, 2}, 1), full({2, 2}, 1)); });
+  add("attention-dtype", "Long", [] {
+    attention(Object(lean_torch_full_int(shape({1, 1, 1, 2, 2}), 1), lean_dec),
+              Object(lean_torch_full_int(shape({1, 1, 2, 2}), 1), lean_dec));
+  });
   add("affine-weight-dtype", "must have the same dtype", [] { affineDType(true); });
   add("affine-bias-dtype", "must have the same dtype", [] { affineDType(false); });
   add("spectralNorm-integral", "floating point or complex", [] {
