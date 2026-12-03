@@ -103,8 +103,9 @@ def T.load (src : Source) (name : String) (device : Device := .CPU) : IO (T devi
 
 which loads the subtree under the dotted prefix `name` (`""` for the root).
 KittenTTS uses one (`Tyr/Model/KittenTTS/Checkpoint.lean`); its checkpoint is
-published only as a PyTorch file, so `scripts/kittentts_record.sh` downloads the
-pinned revision, converts it and regenerates the record.
+published only as a PyTorch file, so the record is generated from the
+`model.safetensors` that `scripts/kokoro_to_safetensors.py` writes:
+`lake exe GenerateSafeTensorsRecord <dir>/model.safetensors Tyr.KittenTTS.KokoroCheckpoint`.
 
 ### HuggingFace Hub resolution
 

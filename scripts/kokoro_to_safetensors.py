@@ -1,76 +1,67 @@
 #!/usr/bin/env python3
-"""Convert Kokoro PyTorch checkpoints and voicepacks into safetensors."""
+"""Download the pinned Kokoro-82M revision and write the directory
+`Tyr.KittenTTS.Model.loadFromPretrained` reads: `config.json`,
+`model.safetensors` and `voices/<name>.safetensors`.
+
+    python scripts/kokoro_to_safetensors.py <out dir>
+
+Needs torch and safetensors."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import urllib.request
 from pathlib import Path
 
 import torch
 from safetensors.torch import save_file
 
+REPO = "hexgrad/Kokoro-82M"
+REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+CHECKPOINT = "kokoro-v1_0.pth"
+CHECKPOINT_SHA256 = "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4"
 
-def normalize_state_key(key: str) -> str:
-    return key[7:] if key.startswith("module.") else key
+
+def download(name: str, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    urllib.request.urlretrieve(f"https://huggingface.co/{REPO}/resolve/{REVISION}/{name}", dst)
 
 
 def convert_checkpoint(src: Path, dst: Path) -> None:
-    payload = torch.load(src, map_location="cpu", weights_only=True)
-    if not isinstance(payload, dict):
-        raise TypeError(f"expected dict checkpoint, got {type(payload).__name__}")
-
-    tensors: dict[str, torch.Tensor] = {}
-    metadata = {"source_format": "pytorch", "source_path": str(src)}
-
-    for top_key, state_dict in payload.items():
-        if not isinstance(state_dict, dict):
-            continue
-        for name, tensor in state_dict.items():
-            if not isinstance(tensor, torch.Tensor):
-                continue
-            flat_name = f"{top_key}.{normalize_state_key(name)}"
-            tensors[flat_name] = tensor.detach().cpu().contiguous()
-
-    if not tensors:
-        raise RuntimeError(f"no tensors found in checkpoint {src}")
-
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    save_file(tensors, str(dst), metadata=metadata)
+    """Each tensor of each top-level state dict as `<part>.<name>`, without a
+    leading `module.` in the name."""
+    parts = torch.load(src, map_location="cpu", weights_only=True)
+    save_file({f"{part}.{name.removeprefix('module.')}": tensor.contiguous()
+               for part, state in parts.items() for name, tensor in state.items()}, str(dst))
 
 
 def convert_voice(src: Path, dst: Path) -> None:
-    tensor = torch.load(src, map_location="cpu", weights_only=True)
-    if not isinstance(tensor, torch.Tensor):
-        raise TypeError(f"expected tensor voicepack, got {type(tensor).__name__}")
-    metadata = {"source_format": "pytorch", "source_path": str(src)}
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    save_file({"voice": tensor.detach().cpu().contiguous()}, str(dst), metadata=metadata)
+    """The voicepack tensor as `voice`."""
+    save_file({"voice": torch.load(src, map_location="cpu", weights_only=True).contiguous()}, str(dst))
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", type=Path, help="PyTorch Kokoro checkpoint (.pth)")
-    parser.add_argument("--checkpoint-out", type=Path, help="Output model safetensors path")
-    parser.add_argument("--voice", type=Path, help="PyTorch voicepack (.pt)")
-    parser.add_argument("--voice-out", type=Path, help="Output voice safetensors path")
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("out", type=Path, help="directory to write")
+    out = parser.parse_args().out
+    raw = out / "raw"
 
-    did_work = False
+    download("config.json", out / "config.json")
+    download(CHECKPOINT, raw / CHECKPOINT)
+    digest = hashlib.sha256((raw / CHECKPOINT).read_bytes()).hexdigest()
+    if digest != CHECKPOINT_SHA256:
+        raise SystemExit(f"{CHECKPOINT}: sha256 {digest}, expected {CHECKPOINT_SHA256}")
+    convert_checkpoint(raw / CHECKPOINT, out / "model.safetensors")
 
-    if args.checkpoint or args.checkpoint_out:
-        if not args.checkpoint or not args.checkpoint_out:
-            parser.error("--checkpoint and --checkpoint-out must be provided together")
-        convert_checkpoint(args.checkpoint, args.checkpoint_out)
-        did_work = True
-
-    if args.voice or args.voice_out:
-        if not args.voice or not args.voice_out:
-            parser.error("--voice and --voice-out must be provided together")
-        convert_voice(args.voice, args.voice_out)
-        did_work = True
-
-    if not did_work:
-        parser.error("nothing to convert")
+    with urllib.request.urlopen(f"https://huggingface.co/api/models/{REPO}/revision/{REVISION}") as response:
+        files = [entry["rfilename"] for entry in json.load(response)["siblings"]]
+    (out / "voices").mkdir(exist_ok=True)
+    for name in files:
+        if name.startswith("voices/") and name.endswith(".pt"):
+            download(name, raw / name)
+            convert_voice(raw / name, out / "voices" / (Path(name).stem + ".safetensors"))
 
 
 if __name__ == "__main__":
