@@ -1,5 +1,6 @@
 import LeanTest
 import Tyr.Core.TensorStruct.Derive
+import Tyr.Core.TensorStruct.Indexed
 import Tyr.Lib.Optim
 
 namespace Tests.TensorStructConstraints
@@ -13,7 +14,8 @@ structure Block (dtype : DType) {device : Device} where
   deriving TensorStruct
 
 structure Parameters (dtype : DType) {device : Device} where
-  blocks : Vector (Option (Block dtype (device := device))) 2
+  blocks : Vector (Block dtype (device := device)) 1
+  spare : When (Block dtype (device := device)) false
   step : Nat
   deriving TensorStruct
 
@@ -43,6 +45,14 @@ example : True := by
   fail_if_success
     have _ : FloatingTensorStructZip (Array (Tensor ⟨#[2], .Float32, .CPU⟩)) := inferInstance
   have _ : FloatingTensorStructZip (Vector (Tensor ⟨#[2], .Float32, .CPU⟩) 2) := inferInstance
+  trivial
+
+-- Whether an option holds a value is not in its type, so two options cannot be combined leaf by leaf.
+example : True := by
+  have _ : FloatingTensorStruct (Option (Tensor ⟨#[2], .Float32, .CPU⟩)) := inferInstance
+  fail_if_success
+    have _ : FloatingTensorStructZip (Option (Tensor ⟨#[2], .Float32, .CPU⟩)) := inferInstance
+  have _ : FloatingTensorStructZip (When (Tensor ⟨#[2], .Float32, .CPU⟩) true) := inferInstance
   trivial
 
 -- A structural traversal is insufficient to justify floating arithmetic.
@@ -87,11 +97,12 @@ example : FloatingTensorStruct CustomTraversal := inferInstance
 example : (inferInstance : TensorStruct CustomTraversal) = customTraversal := rfl
 
 private def parameters : Parameters .Float32 (device := .CPU) := {
-  blocks := #v[some {
+  blocks := #v[{
     weight := Tensor.fromFloatArray #[1, 2]
     frozen := ⟨Tensor.fromFloatArray #[3]⟩
     label := ⟨"retained metadata"⟩
-  }, none]
+  }]
+  spare := When.none
   step := 7
 }
 
@@ -106,8 +117,7 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
   assertEqual (← visits.get) #[#[2], #[1]]
     "Constrained traversal must visit ordinary and Frozen leaves in field order"
   assertEqual result.step 7
-  assertTrue result.blocks[1].isNone
-  let some block := result.blocks[0] | fail "Missing traversed block"
+  let block := result.blocks[0]
   assertEqual block.label.val "retained metadata"
   assertEqual (block.weight.toFloatArray) #[1, 2]
   assertEqual (block.frozen.tensor.toFloatArray) #[3]
@@ -119,7 +129,7 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
 @[test] def testFloatingTreeArithmeticUsesLeafCapabilities : IO Unit := do
   let scaled := TensorStruct.scale parameters 3
   let combined := TensorStruct.sub (TensorStruct.add scaled parameters) parameters
-  let some block := combined.blocks[0] | fail "Missing transformed block"
+  let block := combined.blocks[0]
   assertEqual (block.weight.toFloatArray) #[3, 6]
   assertEqual (block.frozen.tensor.toFloatArray) #[9]
   assertEqual block.label.val "retained metadata"

@@ -77,7 +77,7 @@ checkpoint under another naming scheme.
 | `ShapePackedTensor dtype device` | Existential shape with a fixed dtype and concrete device; no zip |
 | `Array α`, `List α` | Elementwise traversal; no zip |
 | `Vector α n` (core) | Length-indexed traversal and zip |
-| `Option α` | Traverses `some`; mismatched zip variants yield `none` |
+| `Option α` | Traverses `some`; no zip |
 | `Select α β b` | Holds `α` or `β` as `b` says; two values of one type zip without a mismatch case |
 | `When α b` | `Select Unit α b`: an `α` when `b` holds, nothing otherwise |
 | `IndexedList α start count` | Element `i` has type `α i`; traversal and zip by position |

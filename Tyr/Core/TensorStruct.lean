@@ -458,11 +458,6 @@ instance {P : StaticSpec → Prop} [TensorStructZip P α] [TensorStructZip P β]
 instance {P : StaticSpec → Prop} {n : Nat} [TensorStructZip P α] : TensorStructZip P (Vector α n) where
   zipWith f lhs rhs := Vector.zipWith (TensorStructZip.zipWith f) lhs rhs
 
-instance {P : StaticSpec → Prop} [TensorStructZip P α] : TensorStructZip P (Option α) where
-  zipWith f lhs rhs := match lhs, rhs with
-    | some lhs, some rhs => some (TensorStructZip.zipWith f lhs rhs)
-    | _, _ => none
-
 instance {P : StaticSpec → Prop} {σ : StaticSpec} [TensorStructFor.Fact (P σ)] :
     TensorStructZip P (Frozen σ) where
   zipWith f lhs rhs := ⟨TensorStructZip.zipWith f lhs.tensor rhs.tensor⟩

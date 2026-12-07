@@ -83,14 +83,14 @@ def loadResnetBlockSame [DType.RealFloating dtype] (path : String) (name : Strin
 
 /-- Load ResnetBlock with channel change (has conv_shortcut) from Diffusers format -/
 def loadResnetBlockChange [DType.RealFloating dtype] (path : String) (name : String) (in_ch out_ch : Nat)
-    (device : Device := .CPU) : IO (ResnetBlock (device := device) (dtype := dtype) in_ch out_ch) := do
+    (device : Device := .CPU) (hne : in_ch ≠ out_ch := by decide) : IO (ResnetBlock (device := device) (dtype := dtype) in_ch out_ch) := do
   let norm1 ← loadGroupNorm (dtype := dtype) (device := device) path s!"{name}.norm1" 32 in_ch
   let conv1 ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv1" in_ch out_ch 3 1
   let norm2 ← loadGroupNorm (dtype := dtype) (device := device) path s!"{name}.norm2" 32 out_ch
   let conv2 ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv2" out_ch out_ch 3 1
   -- Diffusers uses conv_shortcut instead of nin_shortcut
   let shortcut ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv_shortcut" in_ch out_ch 1 0
-  pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv shortcut }
+  pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv hne shortcut }
 
 /-- Load AttnBlock from Diffusers format: group_norm, and to_q, to_k, to_v,
     to_out.0 stored as linear layers -/

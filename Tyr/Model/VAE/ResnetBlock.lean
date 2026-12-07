@@ -81,39 +81,40 @@ end Conv2dParams
 /-- The skip path of a ResnetBlock: the input itself when channels match, else a 1×1 conv. -/
 inductive Shortcut (in_ch out_ch : Nat) (dtype : DType := .Float32) where
   | identity (h : in_ch = out_ch)
-  | conv (c : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)
+  | conv (h : in_ch ≠ out_ch) (c : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)
 
 instance {in_ch out_ch : Nat} {dtype : DType} :
     TensorStruct (Shortcut (device := device) in_ch out_ch dtype) where
   map f
     | .identity h => .identity h
-    | .conv c => .conv (TensorStruct.map f c)
+    | .conv h c => .conv h (TensorStruct.map f c)
   mapM f
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorStruct.mapM f c))
+    | .conv h c => do pure (.conv h (← TensorStruct.mapM f c))
   fold f init
     | .identity _ => init
-    | .conv c => TensorStruct.fold f init c
+    | .conv _ c => TensorStruct.fold f init c
 
 instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
     [TensorStructFor P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :
     TensorStructFor P (Shortcut (device := device) in_ch out_ch dtype) where
   map f
     | .identity h => .identity h
-    | .conv c => .conv (TensorStructFor.map f c)
+    | .conv h c => .conv h (TensorStructFor.map f c)
   mapM f
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorStructFor.mapM f c))
+    | .conv h c => do pure (.conv h (← TensorStructFor.mapM f c))
   fold f init
     | .identity _ => init
-    | .conv c => TensorStructFor.fold f init c
+    | .conv _ c => TensorStructFor.fold f init c
 
 instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
     [TensorStructZip P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :
     TensorStructZip P (Shortcut (device := device) in_ch out_ch dtype) where
   zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStructZip.zipWith f x y)
-    | lhs, _ => lhs
+    | .identity h, _ => .identity h
+    | .conv h x, .conv _ y => .conv h (TensorStructZip.zipWith f x y)
+    | .conv h _, .identity h' => absurd h' h
 
 instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     [TensorTreeCast (Conv2dParams (device := device₁) (dtype := d₁) in_ch out_ch 1 0)
@@ -121,7 +122,7 @@ instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     TensorTreeCast (Shortcut (device := device₁) in_ch out_ch d₁) (Shortcut (device := device₂) in_ch out_ch d₂) where
   castAt path
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorTreeCast.castAt path c))
+    | .conv h c => do pure (.conv h (← TensorTreeCast.castAt path c))
 
 /-- Swish activation: x * sigmoid(x) -/
 def swish {s : Shape} (x : Tensor { dtype := dtype, device := device, shape := s }) : Tensor { dtype := dtype, device := device, shape := s } :=
@@ -155,7 +156,7 @@ def init (in_ch out_ch : Nat) (device : Device := .CPU) (dtype : DType := .Float
     pure { norm1, conv1, norm2, conv2, nin_shortcut := .identity h }
   else
     let c ← Conv2dParams.init (dtype := dtype) (device := device) in_ch out_ch 1 0
-    pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv c }
+    pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv h c }
 
 /-- Forward pass for ResnetBlock.
     Input: [batch, in_ch, height, width]
@@ -179,7 +180,7 @@ def forward {batch in_ch out_ch height width : Nat} [NeZero in_ch] [NeZero out_c
 
   -- Skip connection
   let skip := match block.nin_shortcut with
-    | .conv conv => Tensor.reshape (Tensor.conv2dBias x conv.weight conv.bias (1, 1) (0, 0)) #[batch, out_ch, height, width]
+    | .conv _ conv => Tensor.reshape (Tensor.conv2dBias x conv.weight conv.bias (1, 1) (0, 0)) #[batch, out_ch, height, width]
         (by simp [Shape.convLength_same hh (by decide : 2 * 0 + 1 = 1), Shape.convLength_same hw (by decide : 2 * 0 + 1 = 1)])
     | .identity h => Tensor.reshape x #[batch, out_ch, height, width] (by simp [h])
 

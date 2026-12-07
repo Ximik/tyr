@@ -259,17 +259,6 @@ instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
     pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
   fold f init p := TensorStructFor.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
 
-instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
-    [TensorStructFor.Fact (P ⟨#[out_dim, in_dim], .Float32, device⟩)]
-    [TensorStructFor.Fact (P ⟨#[out_dim], .Float32, device⟩)] :
-    TensorStructZip P (ManifoldLinear (device := device) M in_dim out_dim) where
-  zipWith f a b := {
-    weight := MatrixManifoldCarrier.reAmbient (device := device) a.weight
-      (TensorStructZip.zipWith f (MatrixManifoldCarrier.toMatrix (device := device) a.weight)
-        (MatrixManifoldCarrier.toMatrix (device := device) b.weight))
-    bias := TensorStructZip.zipWith f a.bias b.bias
-  }
-
 instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
     [TensorStructFor.Fact
       (P ⟨#[VectorManifoldCarrier.ambientDim (device := device) (V := V) n], .Float32, device⟩)] :
