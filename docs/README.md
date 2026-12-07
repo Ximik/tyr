@@ -36,7 +36,7 @@ Two kinds of documentation exist:
   tensor type `Tensor σ`, pure specification arithmetic, and checked native
   adapter boundaries.
 - [TensorStruct](core/tensorstruct.md) — the pytree-style traversal typeclass
-  (`map`/`mapM`/`zipWith`/`fold`), `Vector`, `Static`, `Frozen`, and the
+  (`map`/`mapM`/`fold`, and `zipWith` through `TensorStructZip`), `Vector`, `Static`, `Frozen`, and the
   `deriving` handlers.
 - [Typed facade](core/typed.md) — `Tensor (σ : StaticSpec)`: phantom-typed
   tensors tracking shape, dtype, and concrete device.

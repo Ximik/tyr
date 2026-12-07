@@ -7,20 +7,30 @@ without erasing those indices.
 
 ## Traversal contract
 
-The four methods have the following signatures:
+The three methods have the following signatures:
 
 ```lean
 class TensorStruct (α : Type) where
   map : (∀ {σ}, Tensor σ → Tensor σ) → α → α
   mapM {m : Type → Type} [Monad m] : (∀ {σ}, Tensor σ → m (Tensor σ)) → α → m α
-  zipWith : (∀ {σ}, Tensor σ → Tensor σ → Tensor σ) → α → α → α
   fold {β : Type} : (∀ {σ}, Tensor σ → β → β) → β → α → β
 ```
+
+Combining two trees leaf by leaf is a separate class, with the leaf evidence of
+`TensorStructFor P`:
+
+```lean
+class TensorStructZip (P : StaticSpec → Prop) (α : Type) where
+  zipWith : (∀ {σ}, P σ → Tensor σ → Tensor σ → Tensor σ) → α → α → α
+```
+
+It exists only for types whose structure the type fixes, so two values always
+have matching leaves; `FloatingTensorStructZip` is its real floating form.
 
 The leaf function is polymorphic over the specification. A traversal can visit
 many different shapes and dtypes, but `map` cannot silently change a leaf's
 specification. `mapM` supports effectful operations such as checked loading.
-`zipWith` combines corresponding leaves, and `fold` summarizes them.
+`fold` summarizes the leaves.
 
 The indexed tensor instance is defined in `Tyr.Core.TensorStruct`. Import
 `Tyr.Core.TensorStruct.Derive` to use the deriving handler, or import the `Tyr` umbrella.
@@ -64,8 +74,8 @@ checkpoint under another naming scheme.
 | Container | Behavior |
 | --- | --- |
 | `Tensor σ` | One indexed leaf |
-| `ShapePackedTensor dtype device` | Existential shape with a fixed dtype and concrete device; zip checks shape equality |
-| `Array α`, `List α` | Elementwise traversal; zip panics on unequal lengths |
+| `ShapePackedTensor dtype device` | Existential shape with a fixed dtype and concrete device; no zip |
+| `Array α`, `List α` | Elementwise traversal; no zip |
 | `Vector α n` (core) | Length-indexed traversal and zip |
 | `Option α` | Traverses `some`; mismatched zip variants yield `none` |
 | `Select α β b` | Holds `α` or `β` as `b` says; two values of one type zip without a mismatch case |
