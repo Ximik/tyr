@@ -30,8 +30,7 @@ Two kinds of documentation exist:
 
 - [Getting started](getting-started.md) — dependencies, build, environment,
   tests, and running examples.
-- [Architecture](architecture.md) — rules for where code lives.
-- [Outcomes](outcomes.md) — what a call can end in: type error, error value, abort.
+- [Architecture](architecture.md) — rules for library code: where it lives, what an operation's type requires, how a call can end.
 - [Tensors and the torch FFI](core/tensors.md) — `Shape`, the shape-indexed
   tensor type `Tensor σ`, pure specification arithmetic, and checked native
   adapter boundaries.
