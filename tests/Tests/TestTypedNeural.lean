@@ -27,8 +27,12 @@ open Tyr
   let packed := Tensor.maskedSelect x mask
   LeanTest.assertEqual packed.1 3
   LeanTest.assertEqual (packed.2.toFloatArray) #[1, 3, 6]
-  let replaced := Tensor.maskedScatter x mask (Tensor.fromFloatArray #[10, 30, 60])
+  let replaced ← IO.ofExcept (Tensor.maskedScatter? x mask (Tensor.fromFloatArray #[10, 30, 60]))
   LeanTest.assertEqual (replaced.toFloatArray) #[10, 2, 30, 4, 5, 60]
+  LeanTest.assertTrue (Tensor.maskedScatter? x mask (Tensor.fromFloatArray #[10, 30])).toOption.isNone
+    "two source elements for three selected positions were accepted"
+  LeanTest.assertTrue (Tensor.maskedScatter? x mask (Tensor.fromFloatArray #[10, 30, 60, 70])).toOption.isNone
+    "four source elements for three selected positions were accepted"
   let empty := Tensor.maskedSelect x (Tensor.fullInt #[2, 3] 0 |>.eqScalar 1)
   LeanTest.assertEqual empty.1 0
   LeanTest.assertEqual empty.2.runtimeShape #[0]

@@ -1413,12 +1413,18 @@ lean_object* lean_torch_masked_select(b_lean_obj_arg input, b_lean_obj_arg mask)
   return giveTensor(result_);
 }
 
-lean_object* lean_torch_masked_scatter(b_lean_obj_arg input, b_lean_obj_arg mask, b_lean_obj_arg source) {
-  auto input_ = borrowTensor(input);
-  auto mask_ = borrowTensor(mask);
-  auto source_ = borrowTensor(source);
-  auto result_ = input_.masked_scatter(mask_, source_);
-  return giveTensor(result_);
+lean_object* lean_torch_masked_scatter_try(b_lean_obj_arg input, b_lean_obj_arg mask, b_lean_obj_arg source) {
+  return tyr::tryCall("maskedScatter", [&] {
+    auto input_ = borrowTensor(input);
+    auto mask_ = borrowTensor(mask);
+    auto source_ = borrowTensor(source);
+    TORCH_CHECK(mask_.sizes() == input_.sizes(), "maskedScatter: the mask must have the input's shape");
+    // libtorch rejects only a source with fewer elements than selected positions.
+    const auto selected = mask_.sum().item<int64_t>();
+    TYR_DATA_CHECK(selected == source_.numel(), selected,
+        " selected positions, ", source_.numel(), " source elements");
+    return giveTensor(input_.masked_scatter(mask_, source_));
+  });
 }
 
 lean_object* lean_torch_gated_experts(

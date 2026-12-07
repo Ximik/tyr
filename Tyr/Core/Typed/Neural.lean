@@ -53,13 +53,15 @@ def catVector {s : Shape} {d : DType} {dev : Device} {n : Nat}
     Tensor ⟨Shape.catVector s dim n, d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.catMany! (tensors.toArray.map (·.raw)) dim)
 
-/-- Concatenate tensors whose shapes are known only at runtime. An empty array,
-an axis out of range, or sizes that differ off the axis are returned as errors;
-the result is admitted at the requested `shape`. -/
+/-- Concatenate tensors whose shapes are known only at runtime into a tensor of
+`shape`. An empty array, an axis out of range, sizes that differ off the axis, and
+a concatenation whose shape is not `shape` are returned as errors. -/
 def catMany? {d : DType} {dev : Device}
     (tensors : Array (Sigma (fun shape => Tensor ⟨shape, d, dev⟩)))
     (dim : Nat) (shape : Shape) : Except String (Tensor ⟨shape, d, dev⟩) := do
-  pure (Tensor.ofRaw! (← RawTensor.catMany? (tensors.map fun t => t.2.raw) dim))
+  let raw ← RawTensor.catMany? (tensors.map fun t => t.2.raw) dim
+  TensorSpec.checkShape shape raw.runtimeShape
+  pure (Tensor.ofRaw! raw)
 
 def arange (stop : Nat) : Tensor { shape := #[stop], dtype := .Int64, device := .CPU } :=
   Tensor.ofRaw! (RawTensor.arange 0 stop 1)
@@ -205,10 +207,13 @@ def maskedSelect {s : Shape} {d : DType} {dev : Device}
   let result := Tensor.ofRaw! (σ := ⟨#[n], d, dev⟩) raw
   ⟨n, result⟩
 
-def maskedScatter {s sourceShape : Shape} {d : DType} {dev : Device}
+/-- `input` with the elements of `source`, in order, written where `mask` holds.
+How many positions `mask` selects depends on its values, so a source whose element
+count differs from it is returned as an error. -/
+def maskedScatter? {s sourceShape : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩)
-    (source : Tensor ⟨sourceShape, d, dev⟩) : Tensor ⟨s, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.maskedScatter input.raw mask.raw source.raw)
+    (source : Tensor ⟨sourceShape, d, dev⟩) : Except String (Tensor ⟨s, d, dev⟩) := do
+  pure (Tensor.ofRaw! (← RawTensor.maskedScatter? input.raw mask.raw source.raw))
 
 /-- Zero-dropout grouped-query attention with separate query and key/value lengths. -/
 def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]

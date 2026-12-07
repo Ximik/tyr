@@ -284,7 +284,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     LeanTest.assertEqual out.runtimeShape #[1, 7, 16]
     for value in (out.toFloatArray) do LeanTest.assertTrue value.isFinite
     let wrong := features.slice 0 0 3
-    Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "placeholder token count mismatch")
+    Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "do not match 3 feature rows")
     let generated ← m.generate vlCfg prompt 2 .greedy #[] (some ⟨4, features⟩)
     LeanTest.assertEqual generated.1 9
     LeanTest.assertEqual generated.2.toTensor.actualSpec.dtype .Int64

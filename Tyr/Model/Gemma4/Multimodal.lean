@@ -57,11 +57,6 @@ private def clampRange {s : Shape}
   | some hi => clampMax x1 hi
   | none => x1
 
-private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
-  let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (Tensor.toInt64 mask) 1 false) #[batch]
-  let counts := Tensor.toUInt64Array row
-  pure (counts.foldl (· + ·.toNat) 0)
-
 private def positionIds (patchRows patchCols : Nat) :
     Indices #[patchRows * patchCols] patchCols .CPU × Indices #[patchRows * patchCols] patchRows .CPU :=
   ( Indices.ofFn fun i => ⟨i.val % patchCols, Nat.mod_lt _ (Nat.pos_of_ne_zero fun h => by
@@ -391,15 +386,14 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens vocab : Nat}
     (features : Tensor { device := device, shape := #[featTokens, hidden], dtype := projectorDType })
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
   let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := inputIds.eq tokenId
-  let nTokens ← countMask2d tokenMask2d
-  if nTokens != featTokens then
-    throw <| IO.userError
-      s!"Gemma4 placeholder token count mismatch for token={tokenId}: ids={nTokens} features={featTokens}"
   let tokenMask : Tensor { device := device, shape := #[batch, seq, hidden], dtype := .Bool } :=
     Tensor.broadcastTo (Tensor.reshape tokenMask2d #[batch, seq, 1]) #[batch, seq, hidden]
   let flat := Tensor.reshape features #[featTokens * hidden]
   if h : projectorDType = dtype then
-    pure (Tensor.maskedScatter inputsEmbeds tokenMask (h ▸ flat))
+    match Tensor.maskedScatter? inputsEmbeds tokenMask (h ▸ flat) with
+    | .ok embeds => pure embeds
+    | .error message =>
+      throw (IO.userError s!"Gemma4 placeholder tokens {tokenId} do not match {featTokens} feature rows: {message}")
   else
     throw <| IO.userError s!"Gemma4 feature dtype {projectorDType} differs from text dtype {dtype}"
 

@@ -37,11 +37,6 @@ private def linear2d {tokens in_dim out_dim : Nat}
     : Tensor { device := device, shape := #[tokens, out_dim], dtype := dtype } :=
   addBias2d (Tensor.linear x w) b
 
-private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
-  let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (mask.toInt64) 1 false) #[batch]
-  let counts := Tensor.toUInt64Array row
-  pure (counts.foldl (· + ·.toNat) 0)
-
 /-- Row and column of each patch of an `h × w` grid, in `merge × merge` block order. -/
 private def blockOrderRowsCols (h w merge : Nat) : Array (Nat × Nat) :=
   let blocksW := w / merge
@@ -432,16 +427,15 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens featDim vocab 
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
 
   let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds.toTensor (Int64.ofNat tokenId.toNat)
-  let nTokens ← countMask2d tokenMask2d
-  if nTokens != featTokens then
-    throw <| IO.userError
-      s!"placeholder token count mismatch for token={tokenId}: ids={nTokens} features={featTokens}"
 
   let tokenMask : Tensor { device := device, shape := #[batch, seq, hidden], dtype := .Bool } :=
     Tensor.broadcastTo (Tensor.reshape tokenMask2d #[batch, seq, 1]) #[batch, seq, hidden]
   let flat := Tensor.reshape features #[featTokens * featDim]
   if h : featureDType = dtype then
-    pure (Tensor.maskedScatter inputsEmbeds tokenMask (h ▸ flat))
+    match Tensor.maskedScatter? inputsEmbeds tokenMask (h ▸ flat) with
+    | .ok embeds => pure embeds
+    | .error message =>
+      throw (IO.userError s!"placeholder tokens {tokenId} do not match {featTokens} feature rows: {message}")
   else
     throw <| IO.userError s!"Qwen35 feature dtype {featureDType} differs from text dtype {dtype}"
 

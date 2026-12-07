@@ -340,7 +340,7 @@ private def buildInputsEmbeds {batch seq frames : Nat}
           s!"audio placeholder mismatch at batch {i}: expected {expected}, got {got} (too many placeholders)"
 
     let placeholderMask := getPlaceholderMask cfg inputIds
-    pure (Tensor.maskedScatter inputsEmbeds0 placeholderMask source.2)
+    IO.ofExcept (Tensor.maskedScatter? inputsEmbeds0 placeholderMask source.2)
 
 /-- The per-row RoPE deltas of the reference `get_rope_index`, from attention masks. -/
 def ropeDeltas {batch seq : Nat}
