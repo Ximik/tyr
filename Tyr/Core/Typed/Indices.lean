@@ -17,7 +17,7 @@ structure Indices (s : Shape) (n : Nat) (dev : Device) where
 namespace Indices
 
 /-- The largest index the storage holds. -/
-private def storageMax : Nat := 9223372036854775807
+private def storageMax : Nat := Int64.maxValue.toInt.toNat
 
 /-- `0, 1, …, n - 1`. -/
 def arange (n : Nat) : Indices #[n] n .CPU :=
