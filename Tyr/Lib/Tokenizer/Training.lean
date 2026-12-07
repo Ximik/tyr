@@ -6,7 +6,7 @@
   occurrences, and each merge takes the adjacent pair with the most
   occurrences, the smallest pair on a tie. Pairs occurring once are merged
   too; training stops after the requested number of merges or when no pair is
-  left. Merge `i` creates token `256 + i`.
+  left. Merge `i` creates token `byteTokenCount + i`.
 -/
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -15,6 +15,9 @@ import Tyr.Lib.Tokenizer.Types
 import Tyr.Lib.Tokenizer.WordSplit
 
 namespace Tyr.Tokenizer
+
+/-- Token ids below `byteTokenCount` are the single bytes. -/
+def byteTokenCount : Nat := 256
 
 /-- Each distinct piece and its number of occurrences. -/
 abbrev PieceCounts := Std.HashMap String Nat
@@ -76,7 +79,7 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run 
   let mut merges : Array Pair := #[]
   while merges.size < numMerges do
     let some (_, top) := queue.min? | break
-    let newId : UInt32 := (256 + merges.size).toUInt32
+    let newId : UInt32 := (byteTokenCount + merges.size).toUInt32
     merges := merges.push top
     let mut changed : Std.HashMap Pair Int := {}
     for w in (wordsOf.getD top {}).toArray do
@@ -97,11 +100,11 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run 
       if now > 0 then queue := queue.insert (now, p)
   merges
 
-/-- The byte strings of the 256 single bytes and of each merge, with their
+/-- The byte strings of the single bytes and of each merge, with their
 ranks: rustbpe's `get_mergeable_ranks`. A merge may name only the single bytes
 and the merges before it; any other pair is returned as an error. -/
 def mergeableRanks? (merges : Array Pair) : Except String (Array (ByteArray × UInt32)) := do
-  let mut bytes : Array ByteArray := (Array.range 256).map fun b => ByteArray.mk #[b.toUInt8]
+  let mut bytes : Array ByteArray := (Array.range byteTokenCount).map fun b => ByteArray.mk #[b.toUInt8]
   for (l, r) in merges do
     let some left := bytes[l.toNat]? | throw s!"merge ({l}, {r}) names token {l}, not yet defined"
     let some right := bytes[r.toNat]? | throw s!"merge ({l}, {r}) names token {r}, not yet defined"
