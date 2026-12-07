@@ -123,16 +123,23 @@ def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String)
 
 /-! ## BOS Finder -/
 
+/-- A source document placed in a reordered stream of `n` tokens. -/
+structure OrderedDoc (n : Nat) where
+  start : Nat
+  length : Nat
+  inSource : start + length ≤ n
+  /-- Exclusive end of the document in the reordered stream. -/
+  streamEnd : Nat
+  deriving Repr
+
 /-- Document boundaries over a stream of `n` tokens. -/
 structure BOSFinder (n : Nat) where
   private mk ::
   bosToken : UInt64
   bosPositions : Array (Fin n)
   currentPos : Fin (n + 1)
-  /-- Source document spans (start, length) in stream order; empty means source order. -/
-  orderedDocs : Array { span : Nat × Nat // span.1 + span.2 ≤ n } := #[]
-  /-- Exclusive cumulative document ends in the reordered stream. -/
-  orderedEnds : Array Nat := #[]
+  /-- Documents in stream order; empty means source order. -/
+  orderedDocs : Array (OrderedDoc n) := #[]
   deriving Repr
 
 def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, device := device }) (bosToken : UInt64)
@@ -168,19 +175,19 @@ def BOSFinder.take {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := 
   let mut lo := 0
   -- The stream start of document `lo`.
   let mut loStart := 0
-  let mut hi := finder.orderedEnds.size
-  while h : lo < hi ∧ hi ≤ finder.orderedEnds.size do
+  let mut hi := finder.orderedDocs.size
+  while h : lo < hi ∧ hi ≤ finder.orderedDocs.size do
     let mid := (lo + hi) / 2
-    if finder.orderedEnds[mid] <= finder.currentPos.val then
+    if finder.orderedDocs[mid].streamEnd <= finder.currentPos.val then
       lo := mid + 1
-      loStart := finder.orderedEnds[mid]
+      loStart := finder.orderedDocs[mid].streamEnd
     else hi := mid
   let mut doc := lo
   let mut docStart := loStart
   let mut pos := finder.currentPos.val
   let mut chunks : Array (Sigma fun shape => Tensor { shape := shape, dtype := .Int64, device := device }) := #[]
   while pos < endPos.val do
-    let some ⟨(start, docLen), hSpan⟩ := finder.orderedDocs[doc]? | break
+    let some { start, length := docLen, .. } := finder.orderedDocs[doc]? | break
     let offset := min (pos - docStart) docLen
     let len := min (endPos.val - pos) (docLen - offset)
     chunks := chunks.push (Tensor.packShape (tokens.slice 0 (start + offset) len))
@@ -211,33 +218,31 @@ def BOSFinder.reset {n : Nat} (finder : BOSFinder n) : BOSFinder n :=
 private def lcgNext (state : UInt64) : UInt64 :=
   state * 6364136223846793005 + 1442695040888963407
 
-private def fisherYatesShuffle (arr : Array Nat) (seed : UInt64) : Array Nat := Id.run do
-  if arr.size <= 1 then return arr
-  let mut result : Vector Nat arr.size := ⟨arr, rfl⟩
+private def fisherYatesShuffle {α : Type} {k : Nat} (arr : Vector α k) (seed : UInt64) : Vector α k := Id.run do
+  let mut result := arr
   let mut state := seed
-  for h : i in [:(arr.size - 1)] do
+  for h : i in [:(k - 1)] do
     state := lcgNext state
-    have hi : i < arr.size - 1 := h.upper
-    have hj := Nat.mod_lt state.toNat (show arr.size - i > 0 by omega)
-    result := result.swap i (i + state.toNat % (arr.size - i)) (by omega) (by omega)
-  return result.toArray
+    have hi : i < k - 1 := h.upper
+    have hj := Nat.mod_lt state.toNat (show k - i > 0 by omega)
+    result := result.swap i (i + state.toNat % (k - i)) (by omega) (by omega)
+  return result
 
 def BOSFinder.shuffle {n : Nat} (finder : BOSFinder n) (seed : UInt64) : BOSFinder n :=
   Id.run do
-    let order := fisherYatesShuffle (Array.range finder.bosPositions.size) seed
-    let mut docs := #[]
-    let mut ends := #[]
+    let order := fisherYatesShuffle (Vector.ofFn (n := finder.bosPositions.size) id) seed
+    let mut docs : Array (OrderedDoc n) := #[]
     let mut total := 0
     for idx in order do
-      let some start := finder.bosPositions[idx]? | continue
-      let stop : Fin (n + 1) := match finder.bosPositions[idx + 1]? with
+      let start := finder.bosPositions[idx]
+      let stop : Fin (n + 1) := match finder.bosPositions[idx.val + 1]? with
         | some next => next.castSucc
         | none => Fin.last n
       let docLen := stop.val - start.val
-      docs := docs.push ⟨(start.val, docLen), by have := start.isLt; have := stop.isLt; omega⟩
       total := total + docLen
-      ends := ends.push total
-    return { finder with currentPos := 0, orderedDocs := docs, orderedEnds := ends }
+      docs := docs.push { start := start.val, length := docLen, streamEnd := total,
+                          inSource := by have := start.isLt; have := stop.isLt; omega }
+    return { finder with currentPos := 0, orderedDocs := docs }
 
 /-! ## Data Shard -/
 
