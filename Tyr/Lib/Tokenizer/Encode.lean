@@ -22,8 +22,9 @@ def bytePairEncode (tok : BPETokenizer) (piece : ByteArray) : Array UInt32 := Id
   let mut bounds : Array Nat := Array.range (piece.size + 1)
   repeat
     let mut best : Option (Nat × UInt32) := none
-    for k in [:bounds.size - 2] do
-      match rankOf tok piece bounds[k]! bounds[k + 2]! with
+    for h : k in [:bounds.size - 2] do
+      have := h.upper
+      match rankOf tok piece bounds[k] bounds[k + 2] with
       | some r =>
         match best with
         | some (_, b) => if r < b then best := some (k, r)
@@ -33,8 +34,9 @@ def bytePairEncode (tok : BPETokenizer) (piece : ByteArray) : Array UInt32 := Id
     | some (k, _) => bounds := bounds.eraseIdxIfInBounds (k + 1)
     | none => break
   let mut out := Array.mkEmpty (bounds.size - 1)
-  for k in [:bounds.size - 1] do
-    match rankOf tok piece bounds[k]! bounds[k + 1]! with
+  for h : k in [:bounds.size - 1] do
+    have := h.upper
+    match rankOf tok piece bounds[k] bounds[k + 1] with
     | some r => out := out.push r
     | none => pure ()
   out

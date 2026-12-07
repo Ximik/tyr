@@ -85,7 +85,7 @@ def catVector {s : Shape} {n k : Nat} {dev : Device} (parts : Vector (Indices s 
 def slice {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim start len : Nat)
     (_axis : dim < s.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ s[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Indices (s.set! dim len) n dev :=
+    Indices (s.setIfInBounds dim len) n dev :=
   ⟨Tensor.slice ix.storage dim start len _axis _bounds⟩
 
 def transpose {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim0 dim1 : Nat)

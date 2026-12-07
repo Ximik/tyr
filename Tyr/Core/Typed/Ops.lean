@@ -553,7 +553,7 @@ def reshape {σ : StaticSpec} (t : Tensor σ) (shape' : Shape)
 def slice {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (start len : Nat)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ σ.shape[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor (σ.withShape (σ.shape.set! dim len)) :=
+    Tensor (σ.withShape (σ.shape.setIfInBounds dim len)) :=
   Tensor.ofRaw! (RawTensor.slice t.raw dim start len)
 
 def permute {σ : StaticSpec} (t : Tensor σ) (permutation : Array Nat)

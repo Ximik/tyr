@@ -24,39 +24,28 @@ structure TextDelta where
   deriving Repr
 
 private def commonPrefixLenIds (a b : Array UInt32) : Nat :=
-  let n := Nat.min a.size b.size
   Id.run do
     let mut i := 0
-    while i < n && a[i]! == b[i]! do
-      i := i + 1
+    while h : i < a.size ∧ i < b.size do
+      if a[i]'h.1 == b[i]'h.2 then
+        i := i + 1
+      else
+        break
     i
 
 private def consensusPrefixLastK (hist : Array (Array UInt32)) (k : Nat) : Nat :=
-  if k == 0 || hist.size < k then
+  if h : k = 0 ∨ hist.size < k then
     0
   else
-    let start := hist.size - k
-    let window := hist.extract start hist.size
-    let first := window[0]!
-    let minLen := Id.run do
-      let mut m := first.size
-      for i in [1:window.size] do
-        let n := (window[i]!).size
-        if n < m then m := n
-      m
+    let first := hist[hist.size - k]'(by omega)
+    let rest := hist.extract (hist.size - k + 1) hist.size
     Id.run do
       let mut p := 0
-      let mut done := false
-      while p < minLen && !done do
-        let t := first[p]!
-        let mut allEq := true
-        for i in [1:window.size] do
-          if allEq && (window[i]!)[p]! != t then
-            allEq := false
-        if allEq then
+      while hp : p < first.size do
+        if rest.all (fun row => row[p]? == some first[p]) then
           p := p + 1
         else
-          done := true
+          break
       p
 
 /-- Update consensus state from a fresh token hypothesis.

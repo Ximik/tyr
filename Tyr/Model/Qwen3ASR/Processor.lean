@@ -40,19 +40,19 @@ private def replaceInSample
     (startIdx : Nat)
     : Except String (String × Nat) := do
   let parts := (sample.splitOn audioToken).toArray
-  if parts.size ≤ 1 then
+  if hParts : parts.size ≤ 1 then
     return (sample, startIdx)
-
-  let mut idx := startIdx
-  let mut out := parts[0]!
-  for i in [1:parts.size] do
-    if idx < audioLengths.size then
-      let aLen := audioLengths[idx]!
-      out := out ++ String.join (List.replicate aLen audioToken) ++ parts[i]!
-      idx := idx + 1
-    else
-      throw s!"Not enough audio lengths while replacing `{audioToken}` placeholders"
-  return (out, idx)
+  else
+    let mut idx := startIdx
+    let mut out := parts[0]'(by omega)
+    for h : i in [1:parts.size] do
+      if hIdx : idx < audioLengths.size then
+        let aLen := audioLengths[idx]
+        out := out ++ String.join (List.replicate aLen audioToken) ++ parts[i]'h.upper
+        idx := idx + 1
+      else
+        throw s!"Not enough audio lengths while replacing `{audioToken}` placeholders"
+    return (out, idx)
 
 /-- Port of `replace_multimodal_special_tokens` for audio placeholders.
     Each `audioToken` occurrence is replaced by repeating `audioToken`
@@ -85,20 +85,17 @@ def encodeWithExpandedAudioTokenIds
   if parts.size ≤ 1 then
     return Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok text
 
-  let needed := parts.size - 1
-  if audioLengths.size < needed then
+  if hLen : audioLengths.size < parts.size - 1 then
     throw s!"Not enough audio lengths while encoding `{p.audioToken}` placeholders"
-
-  let mut out : Array UInt32 := #[]
-  let mut idx : Nat := 0
-  for i in [:parts.size] do
-    out := out ++ Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok parts[i]!
-    if i + 1 < parts.size then
-      let aLen := audioLengths[idx]!
-      for _ in [:aLen] do
-        out := out.push audioTokenId
-      idx := idx + 1
-  return out
+  else
+    let mut out : Array UInt32 := #[]
+    for h : i in [:parts.size] do
+      out := out ++ Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok (parts[i]'h.upper)
+      if hNext : i + 1 < parts.size then
+        let aLen := audioLengths[i]'(by omega)
+        for _ in [:aLen] do
+          out := out.push audioTokenId
+    return out
 
 /-- Port of processor chunking helper.
     Splits monotonically increasing token indices into value-range chunks. -/
@@ -111,8 +108,8 @@ def getChunkedIndex (tokenIndices : Array Nat) (tokensPerChunk : Nat) : Array (N
       let mut i : Nat := 0
       let mut startIdx : Nat := 0
       let mut currentChunk : Nat := 1
-      while i < tokenIndices.size do
-        if tokenIndices[i]! >= currentChunk * tokensPerChunk then
+      while h : i < tokenIndices.size do
+        if tokenIndices[i] >= currentChunk * tokensPerChunk then
           out := out.push (startIdx, i)
           startIdx := i
           currentChunk := currentChunk + 1

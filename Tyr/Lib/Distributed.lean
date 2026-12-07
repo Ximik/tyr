@@ -81,8 +81,8 @@ def reduceScatter {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
     (op : ReduceOp := .sum)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
-    : IO (Tensor (σ.withShape (σ.shape.set! 0 (σ.shape.getD 0 0 / worldSize)))) := do
-  let output ← collectiveOutput (σ.shape.set! 0 (σ.shape.getD 0 0 / worldSize)) input
+    : IO (Tensor (σ.withShape (σ.shape.setIfInBounds 0 (σ.shape.getD 0 0 / worldSize)))) := do
+  let output ← collectiveOutput (σ.shape.setIfInBounds 0 (σ.shape.getD 0 0 / worldSize)) input
   let _ ← reduceScatterImpl output.raw input.raw op 0
   return output
 
@@ -101,8 +101,8 @@ def reduceScatterList {σ : StaticSpec} (output : Tensor σ) (inputs : Array (Te
 def allGather {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
-    : IO (Tensor (σ.withShape (σ.shape.set! 0 (σ.shape.getD 0 0 * worldSize)))) := do
-  let output ← collectiveOutput (σ.shape.set! 0 (σ.shape.getD 0 0 * worldSize)) input
+    : IO (Tensor (σ.withShape (σ.shape.setIfInBounds 0 (σ.shape.getD 0 0 * worldSize)))) := do
+  let output ← collectiveOutput (σ.shape.setIfInBounds 0 (σ.shape.getD 0 0 * worldSize)) input
   let _ ← allGatherImpl output.raw input.raw 0
   return output
 
@@ -283,16 +283,14 @@ private def lcgNext (state : UInt64) : UInt64 :=
 /-- Fisher-Yates shuffle -/
 private def shuffleArray (arr : Array Nat) (seed : UInt64) : Array Nat := Id.run do
   if arr.size <= 1 then return arr
-  let mut result := arr
+  let mut result : Vector Nat arr.size := ⟨arr, rfl⟩
   let mut state := seed
-  for i in [:(arr.size - 1)] do
+  for h : i in [:(arr.size - 1)] do
     state := lcgNext state
-    let range := arr.size - i
-    let j := i + (state % range.toUInt64).toNat
-    let tmp := result[i]!
-    result := result.set! i result[j]!
-    result := result.set! j tmp
-  return result
+    have hi : i < arr.size - 1 := h.upper
+    have hj := Nat.mod_lt state.toNat (show arr.size - i > 0 by omega)
+    result := result.swap i (i + state.toNat % (arr.size - i)) (by omega) (by omega)
+  return result.toArray
 
 /-- Create a distributed sampler that shards data across ranks.
 

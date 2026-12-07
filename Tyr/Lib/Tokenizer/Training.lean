@@ -37,38 +37,38 @@ the changes of pair counts, per occurrence of the word. -/
 private def mergeWord (ids : Array UInt32) (pair : Pair) (newId : UInt32) :
     Array UInt32 × Array (Pair × Int) := Id.run do
   let (a, b) := pair
-  let n := ids.size
   let mut out : Array UInt32 := #[]
   let mut deltas : Array (Pair × Int) := #[]
   let mut i := 0
-  while i < n do
-    if i + 1 < n && ids[i]! == a && ids[i + 1]! == b then
+  while h : i < ids.size do
+    if ids[i] == a && ids[i + 1]? == some b then
       if let some x := out.back? then
         deltas := deltas.push ((x, a), -1) |>.push ((x, newId), 1)
       deltas := deltas.push ((a, b), -1)
-      if i + 2 < n then
-        let y := ids[i + 2]!
+      if let some y := ids[i + 2]? then
         deltas := deltas.push ((b, y), -1) |>.push ((newId, y), 1)
       out := out.push newId
       i := i + 2
     else
-      out := out.push ids[i]!
+      out := out.push ids[i]
       i := i + 1
   (out, deltas)
 
 /-- Up to `numMerges` merges of the pieces in `counts`, in order. -/
 def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run do
   let entries := counts.toArray
-  let mut words : Array (Array UInt32) := entries.map fun (piece, _) =>
+  let mut words : Vector (Array UInt32) entries.size := entries.toVector.map fun (piece, _) =>
     piece.toUTF8.toList.toArray.map (·.toUInt32)
-  let weights : Array Int := entries.map fun (_, c) => (c : Int)
+  let weights : Vector Int entries.size := entries.toVector.map fun (_, c) => (c : Int)
   let mut pairCounts : Std.HashMap Pair Int := {}
-  let mut wordsOf : Std.HashMap Pair (Std.HashSet Nat) := {}
-  for w in [:words.size] do
-    let ids := words[w]!
-    for k in [:ids.size - 1] do
-      let p := (ids[k]!, ids[k + 1]!)
-      pairCounts := pairCounts.insert p (pairCounts.getD p 0 + weights[w]!)
+  let mut wordsOf : Std.HashMap Pair (Std.HashSet (Fin entries.size)) := {}
+  for h : w in [:entries.size] do
+    let w : Fin entries.size := ⟨w, h.upper⟩
+    let ids := words[w]
+    for h : k in [:ids.size - 1] do
+      have := h.upper
+      let p := (ids[k], ids[k + 1])
+      pairCounts := pairCounts.insert p (pairCounts.getD p 0 + weights[w])
       wordsOf := wordsOf.insert p ((wordsOf.getD p {}).insert w)
   let mut queue : Std.TreeSet (Int × Pair) cmpEntry := {}
   for (p, c) in pairCounts.toArray do
@@ -80,10 +80,10 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run 
     merges := merges.push top
     let mut changed : Std.HashMap Pair Int := {}
     for w in (wordsOf.getD top {}).toArray do
-      let (ids, deltas) := mergeWord words[w]! top newId
-      words := words.set! w ids
+      let (ids, deltas) := mergeWord words[w] top newId
+      words := words.set w ids
       for (p, d) in deltas do
-        let total := d * weights[w]!
+        let total := d * weights[w]
         if total != 0 then
           let before := changed.getD p (pairCounts.getD p 0)
           let old := pairCounts.getD p 0

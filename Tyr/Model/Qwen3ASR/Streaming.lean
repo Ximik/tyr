@@ -130,19 +130,16 @@ private def mkStreamingPromptTokenCache
     (processor : Qwen3ASRProcessor)
     (basePrompt : String)
     : Option StreamingPromptTokenCache := do
-  let parts := (basePrompt.splitOn processor.audioToken).toArray
-  if parts.size != 2 then
-    none
-  else
-    let beforeAudioIds := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok parts[0]!
-    let afterAudioIds := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok parts[1]!
-    some {
-      basePrompt := basePrompt
-      basePromptLen := basePrompt.length
-      audioToken := processor.audioToken
-      beforeAudioIds := beforeAudioIds
-      afterAudioIds := afterAudioIds
-    }
+  let #[before, after] := (basePrompt.splitOn processor.audioToken).toArray | none
+  let beforeAudioIds := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok before
+  let afterAudioIds := Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok after
+  some {
+    basePrompt := basePrompt
+    basePromptLen := basePrompt.length
+    audioToken := processor.audioToken
+    beforeAudioIds := beforeAudioIds
+    afterAudioIds := afterAudioIds
+  }
 
 private def encodePromptIdsWithCache
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
@@ -439,14 +436,17 @@ def validateLanguage (supported : Array String) (language : String) : Except Str
   else
     throw s!"Unsupported language: {language}. Supported: {supported}"
 
-private def segmentEq (chars : Array Char) (a b len : Nat) : Bool := Id.run do
-  if a + len > chars.size || b + len > chars.size then
-    return false
-  let mut ok := true
-  for j in [:len] do
-    if ok && chars[a + j]! != chars[b + j]! then
-      ok := false
-  return ok
+private def segmentEq (chars : Array Char) (a b len : Nat) : Bool :=
+  if h : a + len ≤ chars.size ∧ b + len ≤ chars.size then
+    Id.run do
+      let mut ok := true
+      for hj : j in [:len] do
+        have : j < len := hj.upper
+        if ok && chars[a + j]'(by omega) != chars[b + j]'(by omega) then
+          ok := false
+      return ok
+  else
+    false
 
 private def segmentToString (chars : Array Char) (start len : Nat) : String :=
   String.ofList ((chars.extract start (start + len)).toList)
@@ -459,30 +459,33 @@ private def fixCharRepeats (s : String) (threshold : Nat) : String :=
       let chars := s.toList.toArray
       let mut out : Array Char := #[]
       let mut i : Nat := 0
-      while i < chars.size do
+      while h : i < chars.size do
+        let c := chars[i]
         let mut count : Nat := 1
-        while i + count < chars.size && chars[i + count]! == chars[i]! do
-          count := count + 1
+        while hc : i + count < chars.size do
+          if chars[i + count] == c then
+            count := count + 1
+          else
+            break
         if count > threshold then
-          out := out.push chars[i]!
+          out := out.push c
         else
-          for j in [:count] do
-            out := out.push chars[i + j]!
+          for _ in [:count] do
+            out := out.push c
         i := i + count
       String.ofList out.toList
 
 private partial def fixPatternRepeats (s : String) (threshold : Nat) (maxLen : Nat := 20) : String :=
   let chars := s.toList.toArray
   let n := chars.size
-  let minRepeatChars := threshold * 2
-  if threshold == 0 || n < minRepeatChars then
+  if hThreshold : threshold = 0 ∨ chars.size < threshold * 2 then
     s
   else
     Id.run do
       let mut i : Nat := 0
       let mut result := ""
       let mut found := false
-      while i + minRepeatChars <= n && !found do
+      while h : i + threshold * 2 ≤ chars.size ∧ found = false do
         let mut k : Nat := 1
         let mut matched := false
         while k <= maxLen && !matched do
@@ -503,13 +506,12 @@ private partial def fixPatternRepeats (s : String) (threshold : Nat) (maxLen : N
               result := result ++ segmentToString chars i k
               let tail := segmentToString chars endIndex (n - endIndex)
               result := result ++ fixPatternRepeats tail threshold maxLen
-              i := n
               found := true
               matched := true
             else
               k := k + 1
         if !found then
-          result := result.push chars[i]!
+          result := result.push (chars[i]'(by omega))
           i := i + 1
       if !found then
         result := result ++ segmentToString chars i (n - i)

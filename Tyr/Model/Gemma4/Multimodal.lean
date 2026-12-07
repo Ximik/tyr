@@ -431,28 +431,31 @@ private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
       Tensor.slice inputIds.toTensor 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
     let row1 : Tensor { device := device, shape := #[seq], dtype := .Int64 } := Tensor.reshape row2 #[seq]
     let ids := Tensor.toUInt64Array row1
-    let mut groupIds : Array Int64 := Array.replicate ids.size (-1)
+    let mut groupIds : Vector Int64 ids.size := Vector.replicate ids.size (-1)
     let mut nextGroup : Int64 := 0
 
-    for i in [:ids.size] do
-      let tok := ids[i]!
+    for h : i in [:ids.size] do
+      have hi : i < ids.size := h.upper
+      let tok := ids[i]
       if tok == cfg.image_token_id.toUInt64 then
         let prevIsImage :=
-          i > 0 && ids[i - 1]! == cfg.image_token_id.toUInt64
+          if hPrev : 0 < i then ids[i - 1] == cfg.image_token_id.toUInt64 else false
         if prevIsImage then
-          groupIds := groupIds.set! i (nextGroup - 1)
+          groupIds := groupIds.set i (nextGroup - 1)
         else
-          groupIds := groupIds.set! i nextGroup
+          groupIds := groupIds.set i nextGroup
           nextGroup := nextGroup + 1
 
-    for q in [:ids.size] do
-      let qTok := ids[q]!
+    for hq : q in [:ids.size] do
+      have hq : q < ids.size := hq.upper
+      let qTok := ids[q]
       let qValid := qTok != padId.toUInt64
-      let qGroup := groupIds[q]!
-      for k in [:ids.size] do
-        let kTok := ids[k]!
+      let qGroup := groupIds[q]
+      for hk : k in [:ids.size] do
+        have hk : k < ids.size := hk.upper
+        let kTok := ids[k]
         let kValid := kTok != padId.toUInt64
-        let sameVisionGroup := qGroup >= 0 && qGroup == groupIds[k]!
+        let sameVisionGroup := qGroup >= 0 && qGroup == groupIds[k]
         let causal := qValid && kValid && k <= q
         fullFlat := fullFlat.push (if causal then 1 else 0)
         let sliding := qValid && kValid && q < k + slidingWindow && (k <= q || sameVisionGroup)

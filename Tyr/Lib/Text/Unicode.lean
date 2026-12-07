@@ -12,9 +12,9 @@ namespace Tyr.Text.Unicode
 private def inRanges (ranges : Array (Nat × Nat)) (c : Nat) : Bool := Id.run do
   let mut lo := 0
   let mut hi := ranges.size
-  while lo < hi do
+  while h : lo < hi ∧ hi ≤ ranges.size do
     let mid := (lo + hi) / 2
-    let (s, e) := ranges[mid]!
+    let (s, e) := ranges[mid]
     if c < s then
       hi := mid
     else if c > e then
