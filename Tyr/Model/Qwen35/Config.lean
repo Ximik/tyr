@@ -61,7 +61,7 @@ structure Qwen35Config where
   /-- Rotary frequency pair `j` of an image token uses its height position when
       `j % 3 = 1` and `j < 3 * mrope_section[1]`, its width position when `j % 3 = 2`
       and `j < 3 * mrope_section[2]`, else its temporal position. -/
-  mrope_section : Array Nat := #[11, 11, 10]
+  mrope_section : Vector Nat 3 := #v[11, 11, 10]
   rms_norm_eps : Float := 1e-6
 
   linear_conv_kernel_dim : PosNat := 4
@@ -97,7 +97,6 @@ structure Qwen35Config where
   /-- Generation stops on and embeds the eos token; checked when the config is built. -/
   eosInVocab : eos_token_id.all (·.toNat < vocab_size) = true := by decide
   deriving Repr
-
 
 
 namespace Qwen35Config
