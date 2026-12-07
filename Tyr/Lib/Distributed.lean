@@ -108,12 +108,12 @@ def allGather {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
 
 /-- All-gather into independent copies of the output templates. Every returned
     entry has its own storage, including when templates share an input value. -/
-def allGatherList {σ : StaticSpec} (outputs : Array (Tensor σ)) (input : Tensor σ) :
-    IO (Array (Tensor σ)) := do
-  let requiresGrad := outputs.map Tensor.requiresGrad
+def allGatherList {σ : StaticSpec} {k : Nat} (outputs : Vector (Tensor σ) k) (input : Tensor σ) :
+    IO (Vector (Tensor σ) k) := do
   let results ← outputs.mapM Data.cloneInferenceIO
-  allGatherListImpl (results.map Tensor.toTensor) input.raw
-  results.mapIdxM fun i result => result.setRequiresGrad (requiresGrad[i]?.getD false)
+  allGatherListImpl (results.toArray.map Tensor.toTensor) input.raw
+  (Vector.zipWith (fun result output => (result, output.requiresGrad)) results outputs).mapM
+    fun (result, requiresGrad) => result.setRequiresGrad requiresGrad
 
 /-! ## Async Operation Handling -/
 
