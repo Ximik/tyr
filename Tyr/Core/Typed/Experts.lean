@@ -11,7 +11,7 @@ namespace Tyr.Tensor
 with `e = ids[t, j]`: each expert output in `d`, the weighted sum over `j` in
 Float32, the result in `d`. -/
 def gatedExperts {tokens k experts hidden inter : Nat} {d wd : DType} {dev : Device}
-    [DType.RealFloating d] [DType.RealFloating wd]
+    [DType.RealFloating d] [DType.RealFloating wd] [NeZero inter]
     (x : Tensor ⟨#[tokens, hidden], d, dev⟩)
     (gate up : Tensor ⟨#[experts, inter, hidden], d, dev⟩)
     (down : Tensor ⟨#[experts, hidden, inter], d, dev⟩)

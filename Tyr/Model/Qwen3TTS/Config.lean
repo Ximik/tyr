@@ -54,6 +54,9 @@ structure SpeakerEncoderConfig where
   mfaChannels : encChannels.getD 4 1536 =
       encChannels.getD 1 512 + encChannels.getD 2 512 + encChannels.getD 3 512 := by decide
   sampleRatePos : 0 < sampleRate := by decide
+  /-- Every convolution of the encoder has channels; checked when the config is built. -/
+  channelsPos : 0 < melDim ∧ 0 < encDim ∧ 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 ∧
+      0 < encAttentionChannels ∧ 0 < encSeChannels := by decide
   deriving Repr
 
 
@@ -77,6 +80,8 @@ structure TalkerCodePredictorConfig where
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
   deriving Repr
+
+instance (cfg : TalkerCodePredictorConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 /-- Channels per attention head. -/
 def TalkerCodePredictorConfig.headDim (cfg : TalkerCodePredictorConfig) : Nat := 2 * cfg.halfHeadDim
@@ -122,6 +127,8 @@ structure TalkerConfig where
     codecBosId.toNat < vocabSize := by decide
   languageIdsInVocab : ∀ e ∈ codecLanguageId, e.2.toNat < vocabSize := by decide
   deriving Repr
+
+instance (cfg : TalkerConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 /-- Channels per attention head. -/
 def TalkerConfig.headDim (cfg : TalkerConfig) : Nat := 2 * cfg.halfHeadDim

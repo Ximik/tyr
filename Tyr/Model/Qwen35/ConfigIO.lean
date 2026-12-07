@@ -99,6 +99,9 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
   let perTok ← fieldD? textCfg "num_experts_per_tok" d.num_experts_per_tok
   let ⟨hExperts⟩ ← if h : 0 < numExperts → 0 < perTok ∧ perTok ≤ numExperts then pure (PLift.up h) else
     throw s!"Invalid Qwen3.5 config: num_experts_per_tok={perTok} must be between 1 and num_experts={numExperts}"
+  let moeWidth ← fieldD? textCfg "moe_intermediate_size" d.moe_intermediate_size
+  let ⟨hMoeWidth⟩ ← if h : 0 < numExperts → 0 < moeWidth then pure (PLift.up h) else
+    throw "Invalid Qwen3.5 config: moe_intermediate_size must be positive when num_experts is"
   let eos := (← tokenIdField? textCfg "eos_token_id") <|> d.eos_token_id
   let ⟨hEos⟩ ← if h : eos.all (·.toNat < vocab) = true then pure (PLift.up h) else
     throw s!"Invalid Qwen3.5 config: eos_token_id must be below vocab_size={vocab}"
@@ -123,7 +126,7 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
     linear_num_key_heads := linearKeyHeads
     linear_num_value_heads := linearValueHeads
     layer_types := layerTypes
-    moe_intermediate_size := ← fieldD? textCfg "moe_intermediate_size" d.moe_intermediate_size
+    moe_intermediate_size := moeWidth
     shared_expert_intermediate_size :=
       ← fieldD? textCfg "shared_expert_intermediate_size" d.shared_expert_intermediate_size
     num_experts_per_tok := perTok
@@ -138,6 +141,7 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
     convKernelPos := hConv
     linearKeyHeadDimPos := hKeyHeadDim
     expertsValid := hExperts
+    moeWidthPos := hMoeWidth
     ropeThetaPos := hTheta
     rmsNormEpsPos := hEps
     eosInVocab := hEos

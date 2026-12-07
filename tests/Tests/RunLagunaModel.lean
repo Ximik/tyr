@@ -88,7 +88,7 @@ private def lagunaTiny : Config := { LagunaConfig.laguna_s_2_1 with
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
   routed_experts_packed := Vector.replicate _ true
-  expertsValid := by decide
+  expertsValid := by decide, moeWidthPos := by decide
   packedDims := fun _ => ⟨by decide, by decide⟩
   eosInVocab := by native_decide }
 
@@ -96,7 +96,7 @@ private def lagunaTiny : Config := { LagunaConfig.laguna_s_2_1 with
     fp32-friendly variant for tight-tolerance parity checks. -/
 private def denseTiny : Config := { lagunaTiny with
   num_experts := 0
-  expertsValid := by decide }
+  expertsValid := by decide, moeWidthPos := by decide }
 
 /-- Single sliding-window layer, dense MLP (no MoE → fully deterministic). -/
 private def cfgSlidingOnly : Config := { lagunaTiny with
@@ -363,7 +363,7 @@ private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
 normalization and RoPE rows are shared between all three operation shapes.
 Return numeric violations and undetected other-history controls separately;
 the caller reports every layer before asserting their aggregate counts. -/
-private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat}
+private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat} [NeZero numHeads]
     (cfg : Config) (lbl : String) (attention : LagunaAttention (device := device) cfg numHeads .BFloat16)
     (hkv : cfg.num_key_value_heads ∣ numHeads) (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
     (inputs : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 })

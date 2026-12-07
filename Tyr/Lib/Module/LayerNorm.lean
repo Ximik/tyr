@@ -37,14 +37,14 @@ def initNoAffine (dim : Nat) (eps : Float := 1e-5) (device : Device := .CPU) :
   { weight, bias, eps := ⟨eps⟩ }
 
 /-- Forward pass for 3D input [batch, seq, dim] -/
-def forward3d {dim batch seq : Nat} {d : DType} {dev : Device} (ln : LayerNorm dim d dev)
+def forward3d {dim batch seq : Nat} {d : DType} {dev : Device} [DType.RealFloating d] (ln : LayerNorm dim d dev)
     (x : Tensor ⟨#[batch, seq, dim], d, dev⟩) : Tensor ⟨#[batch, seq, dim], d, dev⟩ :=
   Tensor.layerNorm x ln.weight ln.bias ln.eps.val
 
 end LayerNorm
 
 /-- Module instance for 3D forward pass -/
-instance {dim batch seq : Nat} {d : DType} {dev : Device} :
+instance {dim batch seq : Nat} {d : DType} {dev : Device} [DType.RealFloating d] :
     Module (LayerNorm dim d dev) (Tensor ⟨#[batch, seq, dim], d, dev⟩)
       (Tensor ⟨#[batch, seq, dim], d, dev⟩) where
   forward := LayerNorm.forward3d

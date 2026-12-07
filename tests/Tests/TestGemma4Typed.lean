@@ -29,7 +29,8 @@ private def weight (s : Shape) (offset : Float := 0.0) (dtype : DType := .Float3
 private def norm (n : Nat) (dtype : DType := .Float32) : Gemma4RMSNorm (device := .CPU) n :=
   { weight := ⟨dtype, (Tensor.ones #[n]).castDType dtype⟩ }
 
-private def textModel (c : Config) (dtype : DType := .Float32) : Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
+private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.isMoE c = false := by decide) :
+    Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
   let layer (i : Nat) : Gemma4Layer c dtype := {
     layerIdx := i, layerType := Config.layerTypeAt c i
     self_attn := {
@@ -45,6 +46,7 @@ private def textModel (c : Config) (dtype : DType := .Float32) : Gemma4ForCausal
     input_layernorm := norm c.hidden_size dtype, post_attention_layernorm := norm c.hidden_size dtype
     pre_feedforward_layernorm := norm c.hidden_size dtype, post_feedforward_layernorm := norm c.hidden_size dtype
     layer_scalar := (Tensor.ones #[1]).castDType dtype
+    moe := by rw [dense]; exact .ofFalse ()
     per_layer_input := some {
       per_layer_input_gate := weight #[c.hidden_size_per_layer_input, c.hidden_size] 0.8 dtype
       per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype

@@ -24,6 +24,8 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
     throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads}) * head_dim ({head_dim}) must equal hidden_size ({hidden_size})"
   let ⟨hKV⟩ ← if h : num_key_value_heads * head_dim = hidden_size then pure (PLift.up h) else
     throw s!"Invalid Gemma4 vision config: num_key_value_heads ({num_key_value_heads}) * head_dim ({head_dim}) must equal hidden_size ({hidden_size})"
+  let ⟨hHeads⟩ ← if h : 0 < num_attention_heads then pure (PLift.up h) else
+    throw "Invalid Gemma4 vision config: num_attention_heads must be positive"
   let ⟨hDivide⟩ ← if h : num_key_value_heads ∣ num_attention_heads then pure (PLift.up h) else
     throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads}) must be divisible by num_key_value_heads ({num_key_value_heads})"
   let ⟨hHeadDim⟩ ← if h : 0 < head_dim ∧ 4 ∣ head_dim then pure (PLift.up h) else
@@ -58,6 +60,7 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
     headDimPos := by omega
     patchPoolPos := hPatch
     floatsPos := hFloats
+    headsPos := hHeads
   }
 
 /-- Image processor config. A zero patch or pooling size defers to the vision tower,

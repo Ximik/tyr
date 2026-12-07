@@ -39,7 +39,11 @@ structure FluxConfig where
   axesValid : half_axes_dims.size = 4 ∧ half_axes_dims.toList.sum = half_head_dim := by decide
   /-- RoPE frequencies take `log theta`; checked when the config is built. -/
   thetaPos : 0 < theta := by decide
+  /-- Attention has heads; checked when the config is built. -/
+  headsPos : 0 < num_heads := by decide
   deriving Repr
+
+instance (cfg : FluxConfig) : NeZero cfg.num_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 
 namespace FluxConfig

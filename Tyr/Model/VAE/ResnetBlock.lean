@@ -67,7 +67,7 @@ def init (in_ch out_ch kernel_size : Nat) (padding : Nat := 0) (device : Device 
   }
 
 /-- Apply convolution -/
-def forward {batch in_ch out_ch kernel_size padding height width : Nat}
+def forward {batch in_ch out_ch kernel_size padding height width : Nat} [NeZero in_ch] [NeZero out_ch]
     (conv : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch kernel_size padding)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, in_ch, height, width] })
     (_height : Tensor.ConvValid height kernel_size 1 padding 1 := by conv_valid)
@@ -159,7 +159,7 @@ def init (in_ch out_ch : Nat) (device : Device := .CPU) (dtype : DType := .Float
 /-- Forward pass for ResnetBlock.
     Input: [batch, in_ch, height, width]
     Output: [batch, out_ch, height, width] -/
-def forward {batch in_ch out_ch height width : Nat}
+def forward {batch in_ch out_ch height width : Nat} [NeZero in_ch] [NeZero out_ch]
     (block : ResnetBlock (device := device) (dtype := dtype) in_ch out_ch)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, in_ch, height, width] })
     (hh : 0 < height) (hw : 0 < width)

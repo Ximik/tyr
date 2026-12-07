@@ -264,6 +264,8 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
     : IO (Tensor ⟨#[m, n], d, dev⟩) := do
   let ⟨hNonempty⟩ ← if h : m ≠ 0 ∧ n ≠ 0 then pure (PLift.up h) else
     throw <| IO.userError s!"a manifold step requires a nonempty matrix, got {m}x{n}"
+  have : NeZero m := ⟨hNonempty.1⟩
+  have : NeZero n := ⟨hNonempty.2⟩
   match family with
   | .stiefel =>
     if h : n ≤ m then

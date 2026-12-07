@@ -198,7 +198,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   pure { gate_up_proj := gu, down_proj := down }
 
 def forward2d {tokens : Nat}
-    (cfg : Config)
+    (cfg : Config) [NeZero cfg.moe_intermediate_size]
     (m : Qwen35MoeExperts (dtype := dtype) (device := device) cfg)
     (hidden : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype })
     (topVals : Tensor { device := device, shape := #[tokens, cfg.num_experts_per_tok], dtype := .Float32 })
@@ -239,6 +239,8 @@ def forward {batch seq : Nat}
   let hidden2d : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } := Tensor.reshape hidden #[tokens, cfg.hidden_size]
 
   let (_routerProbs, topVals, topIdx) := m.router.forward cfg hMoE hidden2d
+  have : NeZero cfg.moe_intermediate_size :=
+    ⟨Nat.pos_iff_ne_zero.mp (cfg.moeWidthPos (by simpa [Config.isMoE, Qwen35Config.isMoE] using hMoE))⟩
   let expertOut : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } :=
     m.experts.forward2d cfg hidden2d (Tensor.toFloat32 topVals) topIdx
 
@@ -597,7 +599,7 @@ def forward {batch seq : Nat}
       -- `j + kernel - 1`: the block's position `i` is window `i + 1`.
       let raw : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq + 1], dtype := dtype } :=
         (Tensor.conv1dGroups convIn m.conv1d_weight m.conv1d_bias 1 0 1 (Config.linearConvDim cfg)
-          ⟨by decide, by decide, hK, by omega⟩
+          ⟨by omega, by decide, by decide, hK, by omega⟩
           ⟨Qwen35Config.linearConvDim_pos cfg, (Nat.one_mul _).symm, Nat.dvd_refl _⟩).reshape
           #[batch, Config.linearConvDim cfg, seq + 1] (by rw [hExtent])
       let y : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype } := Tensor.slice raw 2 1 seq

@@ -194,7 +194,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weight, bias }
 
-def forward {batch frames inC outC kernel stride padding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : Conv1dParams (device := device) inC outC kernel stride padding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvValid frames kernel stride padding dilation := by conv_valid)
@@ -256,7 +256,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weightV, weightG, bias }
 
-def forward {batch frames inC outC kernel stride padding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : WNConv1dParams (device := device) inC outC kernel stride padding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvValid frames kernel stride padding dilation := by conv_valid)
@@ -293,7 +293,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weightV, weightG, bias }
 
-def forward {batch frames inC outC kernel stride padding outputPadding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding outputPadding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : WNConvTranspose1dParams (device := device) inC outC kernel stride padding outputPadding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvTransposeValid frames kernel stride padding outputPadding dilation :=
@@ -806,7 +806,7 @@ def init (inC outC : Nat) (device : Device := .CPU) : IO (Shortcut (device := de
   if h : inC = outC then pure (.identity h)
   else return .conv (← WNConv1dParams.init (device := device) inC outC 1 1 0 1)
 
-def forward {frames inC outC : Nat}
+def forward {frames inC outC : Nat} [NeZero inC] [NeZero outC]
     (m : Shortcut (device := device) inC outC)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (hf : 0 < frames)
@@ -835,7 +835,7 @@ def init (inC outC styleDim : Nat) (device : Device := .CPU) : IO (AdainResBlk1d
   let shortcut ← Shortcut.init (device := device) inC outC
   pure { conv1, conv2, norm1, norm2, shortcut }
 
-def forward {frames inC outC styleDim : Nat}
+def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
     (m : AdainResBlk1dSame (device := device) inC outC styleDim)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -874,7 +874,7 @@ def init (inC outC styleDim : Nat) (device : Device := .CPU) : IO (AdainResBlk1d
   let shortcut ← Shortcut.init (device := device) inC outC
   pure { pool, conv1, conv2, norm1, norm2, shortcut }
 
-def forward {frames inC outC styleDim : Nat}
+def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
     (m : AdainResBlk1dUp (device := device) inC outC styleDim)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1111,7 +1111,7 @@ def init (styleDim channels kernel dilation : Nat) (device : Device := .CPU) :
     alpha2 := Tensor.ones #[1, channels, 1] (device := device)
   }
 
-def forward {frames styleDim channels kernel dilation : Nat}
+def forward {frames styleDim channels kernel dilation : Nat} [NeZero channels]
     (m : GenResUnit (device := device) styleDim channels kernel dilation)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1147,7 +1147,7 @@ def init (styleDim channels kernel d0 d1 d2 : Nat) (device : Device := .CPU) :
     u2 := ← GenResUnit.init (device := device) styleDim channels kernel d2
   }
 
-def forward {frames styleDim channels kernel d0 d1 d2 : Nat}
+def forward {frames styleDim channels kernel d0 d1 d2 : Nat} [NeZero channels]
     (m : GeneratorAdaINResBlock (device := device) styleDim channels kernel d0 d1 d2)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1213,7 +1213,7 @@ def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CP
       pure (.last hj blk)
 termination_by j => g.resblockKernelSizes.size - j
 
-private def accumulate {frames : Nat}
+private def accumulate {frames : Nat} [NeZero channels]
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
     (hf : 0 < frames)
@@ -1225,7 +1225,7 @@ private def accumulate {frames : Nat}
     accumulate x style hf (acc + b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj)) (count + 1) r
 
 /-- Mean of the block outputs, summed left to right. -/
-def forwardMean {frames j : Nat}
+def forwardMean {frames j : Nat} [NeZero channels]
     (blocks : StageResBlocks (device := device) g styleDim channels j)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1372,6 +1372,10 @@ def forward {i baseFrames : Nat}
     (style : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device })
     : Tensor { shape := #[1, GeneratorConfig.stageOutChannels cfg.generator i, GeneratorConfig.stageOutFrames cfg.generator baseFrames i], dtype := .Float32, device := device } ×
       GeneratorStageDebugOutput (device := device) :=
+  have : NeZero (GeneratorConfig.stageOutChannels cfg.generator i) :=
+    ⟨Nat.pos_iff_ne_zero.mp (cfg.generator.stageOutChannels_pos hi)⟩
+  have : NeZero (GeneratorConfig.stageInChannels cfg.generator i) :=
+    ⟨Nat.pos_iff_ne_zero.mp (cfg.generator.stageInChannels_pos (Nat.le_of_lt hi))⟩
   let outC := GeneratorConfig.stageOutChannels cfg.generator i
   let outFrames := GeneratorConfig.stageOutFrames cfg.generator baseFrames i
   have hOut : 0 < outFrames := cfg.generator.stageOutFrames_pos hb i

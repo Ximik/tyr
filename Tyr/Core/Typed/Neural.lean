@@ -37,7 +37,8 @@ def rmsNorm {σ : StaticSpec} (x : Tensor σ) (eps : Float := 1e-6)
 /-- RMS normalization with Float32 accumulation and explicit restoration of the input dtype. -/
 def rmsNormPreserving {σ : StaticSpec} {w : Shape}
     (x : Tensor σ) (weight : Tensor (σ.withShape w)) (eps : Float := 1e-6)
-    (rank : 0 < σ.shape.size := by simp) : Tensor σ :=
+    (rank : 0 < σ.shape.size := by simp)
+    (_weight : Shape.BroadcastToCompatible w σ.shape := by broadcast_shape) : Tensor σ :=
   -- HF checkpoints round the normalized activation before multiplying weights.
   let restored := Tensor.castLike x (rmsNorm x eps rank)
   Tensor.ofRaw! (RawTensor.mul! restored.raw weight.raw)
@@ -86,7 +87,7 @@ def meanDim {σ : StaticSpec} [DType.Mean σ.dtype] (t : Tensor σ) (dim : Nat) 
 
 /-- Biased two-dimensional convolution; parameters are (height, width) pairs. -/
 def conv2dBias {batch cin cout height width kh kw : Nat} {d : DType} {dev : Device}
-    [DType.FloatingOrComplex d]
+    [DType.FloatingOrComplex d] [NeZero cin] [NeZero cout]
     (input : Tensor ⟨#[batch, cin, height, width], d, dev⟩)
     (weight : Tensor ⟨#[cout, cin, kh, kw], d, dev⟩)
     (bias : Tensor ⟨#[cout], d, dev⟩)
@@ -146,13 +147,13 @@ private def ungroupHeads {batch heads kvHeads seq dim : Nat} {d : DType} {dev : 
     (numel_groups hkv).symm
 
 /-- Zero-dropout attention. -/
-def attention {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+def attention {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (causal : Bool := true) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.attention! q.raw k.raw v.raw causal)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device}
+def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
     (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (dropout : Float) (training : Bool) (causal : Bool := true) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective ← attentionCheckIO "attentionIO" (attentionDropout? dropout training)
@@ -161,7 +162,7 @@ def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device}
   pure (Tensor.ofRaw! raw)
 
 /-- Zero-dropout grouped-query attention. -/
-def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -169,7 +170,7 @@ def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} 
   ungroupHeads (RawTensor.attentionGQA! (groupHeads q hkv).raw k.raw v.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
+def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (dropout : Float) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -179,7 +180,7 @@ def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device
   pure (ungroupHeads raw hkv)
 
 /-- Zero-dropout grouped-query attention with a key padding mask. -/
-def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
+def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
@@ -188,7 +189,7 @@ def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : D
   ungroupHeads (RawTensor.attentionGQAMask! (groupHeads q hkv).raw k.raw v.raw mask.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device}
+def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
@@ -216,7 +217,7 @@ def maskedScatter? {s sourceShape : Shape} {d : DType} {dev : Device}
   pure (Tensor.ofRaw! (← RawTensor.maskedScatter? input.raw mask.raw source.raw))
 
 /-- Zero-dropout grouped-query attention with separate query and key/value lengths. -/
-def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
     (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -225,7 +226,7 @@ def attentionGQAQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev 
 
 /-- Zero-dropout grouped-query attention with separate query and key/value
 lengths in which query `i` attends key `j` exactly when `mask[b, i, j]` is nonzero. -/
-def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType} {dev : Device}
+def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType} {dev : Device} [NeZero heads]
     [DType.RealFloating d]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
@@ -234,7 +235,7 @@ def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType
   ungroupHeads (RawTensor.attentionGQAMaskQKV! (groupHeads q hkv).raw k.raw v.raw mask.raw) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device}
+def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
     (dropout : Float) (training : Bool) (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -305,9 +306,9 @@ def lt {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor �
 def ge {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.ge! a.raw b.raw)
-def ltScalar {s : Shape} {d : DType} {dev : Device} (input : Tensor ⟨s, d, dev⟩) (value : Float) :
+def ltScalar {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (input : Tensor ⟨s, d, dev⟩) (value : Float) :
     Tensor ⟨s, .Bool, dev⟩ := Tensor.ofRaw! (RawTensor.ltScalar input.raw value)
-def maskedFill {s : Shape} {d : DType} {dev : Device}
+def maskedFill {s : Shape} {d : DType} {dev : Device} [DType.RealFloating d]
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩) (value : Float) : Tensor ⟨s, d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.maskedFill input.raw mask.raw value)
 
@@ -325,7 +326,7 @@ macro "conv_groups" : tactic => `(tactic| first
 
 /-- Grouped biased one-dimensional convolution. -/
 def conv1dGroups {batch cin cout cinPerGroup length kernel : Nat} {d : DType} {dev : Device}
-    [DType.FloatingOrComplex d]
+    [DType.FloatingOrComplex d] [NeZero cinPerGroup] [NeZero cout]
     (input : Tensor ⟨#[batch, cin, length], d, dev⟩)
     (weight : Tensor ⟨#[cout, cinPerGroup, kernel], d, dev⟩) (bias : Tensor ⟨#[cout], d, dev⟩)
     (stride : Nat := 1) (padding : Nat := 0) (dilation : Nat := 1) (groups : Nat := 1)
@@ -348,7 +349,7 @@ instance (length kernel stride padding outputPadding dilation : Nat) :
 
 /-- Biased one-dimensional transposed convolution. -/
 def convTranspose1d {batch cin cout length kernel : Nat} {d : DType} {dev : Device}
-    [DType.FloatingOrComplex d]
+    [DType.FloatingOrComplex d] [NeZero cin] [NeZero cout]
     (input : Tensor ⟨#[batch, cin, length], d, dev⟩)
     (weight : Tensor ⟨#[cin, cout, kernel], d, dev⟩) (bias : Tensor ⟨#[cout], d, dev⟩)
     (stride : Nat := 1) (padding : Nat := 0) (outputPadding : Nat := 0) (dilation : Nat := 1)
@@ -360,7 +361,7 @@ def convTranspose1d {batch cin cout length kernel : Nat} {d : DType} {dev : Devi
     stride padding outputPadding dilation)
 
 /-- Zero-dropout causal attention in which each query attends the `window` latest keys up to its own position. -/
-def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -368,7 +369,7 @@ def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Devic
   ungroupHeads (RawTensor.attentionWindow! (groupHeads q hkv).raw k.raw v.raw window) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device}
+def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (dropout : Float) (training : Bool) (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
@@ -430,7 +431,8 @@ def rangeLength (start stop step : Nat) : Nat :=
   (stop - start + step - 1) / step
 
 def arangeFrom (start stop : Nat) (step : Nat := 1)
-    (_step : 0 < step := by first | exact of_decide_eq_true rfl | omega) :
+    (_step : 0 < step := by first | exact of_decide_eq_true rfl | omega)
+    (_range : start ≤ stop := by first | exact of_decide_eq_true rfl | omega) :
     Tensor { shape := #[rangeLength start stop step], dtype := .Int64, device := .CPU } :=
   (Tensor.ofRaw! (RawTensor.arange start stop step))
 

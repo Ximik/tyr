@@ -33,6 +33,8 @@ structure Qwen35VisionConfig where
   positionGridSquare : position_grid_side * position_grid_side = num_position_embeddings := by decide
   deriving Repr
 
+instance (cfg : Qwen35VisionConfig) : NeZero cfg.num_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
+
 
 namespace Qwen35VisionConfig
 

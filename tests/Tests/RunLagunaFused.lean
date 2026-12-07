@@ -59,7 +59,7 @@ private def testCfg : Config := { LagunaConfig.laguna_s_2_1 with
   moe_routed_scaling_factor := 2.5
   moe_router_logit_softcapping := 0.0
   routed_experts_packed := Vector.replicate _ true
-  expertsValid := by decide
+  expertsValid := by decide, moeWidthPos := by decide
   packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Small tensor-core-compatible config for the native SM12x prefill path. -/
@@ -73,7 +73,7 @@ private def nativeCfg : Config := { LagunaConfig.laguna_s_2_1 with
   moe_routed_scaling_factor := 1.0
   moe_router_logit_softcapping := 0.0
   routed_experts_packed := Vector.replicate _ true
-  expertsValid := by decide
+  expertsValid := by decide, moeWidthPos := by decide
   packedDims := fun _ => ⟨by decide, by decide⟩ }
 
 /-- Production-sized config (Laguna-S-2.1 defaults). -/

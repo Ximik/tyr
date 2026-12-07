@@ -112,6 +112,8 @@ structure LagunaConfig where
   mlpOnlyLayersValid : ∀ i ∈ mlp_only_layers, i < num_hidden_layers := by decide
   /-- MoE routes each token to between one and `num_experts` experts; checked when the config is built. -/
   expertsValid : 0 < num_experts → 0 < num_experts_per_tok ∧ num_experts_per_tok ≤ num_experts := by decide
+  /-- Routed experts have a hidden layer; checked when the config is built. -/
+  moeWidthPos : 0 < num_experts → 0 < moe_intermediate_size := by decide
   /-- The fused NVFP4 kernel works in blocks of 32 along both projection dimensions, and
       dequantization in groups of 16; checked when the config is built. -/
   packedDims : routed_experts_packed.any id = true → 32 ∣ hidden_size ∧ 32 ∣ moe_intermediate_size := by
@@ -124,6 +126,9 @@ structure LagunaConfig where
   /-- Generation pads finished rows with, and embeds, eos ids; checked when the config is built. -/
   eosInVocab : eos_token_ids.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
+
+instance (cfg : LagunaConfig) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
+instance (cfg : LagunaConfig) : NeZero cfg.num_attention_heads_sliding := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.2.1⟩
 
 namespace LagunaConfig
 

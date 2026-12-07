@@ -290,7 +290,7 @@ def alignFromOutputIds {batch seq : Nat}
     out := out.push (Qwen3ForceAlignProcessor.parseTimestamp words ts)
   pure out
 
-def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype]
+def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype] [DType.NonBool dtype]
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (logits : Tensor { device := device, shape := #[batch, seq, vocab], dtype := dtype })
     (hVocab : 0 < vocab)

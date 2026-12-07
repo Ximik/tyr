@@ -27,7 +27,10 @@ structure Config where
   n_head : Nat      -- number of attention heads
   n_layer : Nat     -- number of transformer blocks
   dropout : Float := 0.0
+  headsPos : 0 < n_head := by decide
   deriving Repr
+
+instance (cfg : Config) : NeZero cfg.n_head := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 /-- Tiny config for quick testing on Shakespeare (65 char vocab) -/
 def Config.tiny_shakespeare : Config :=
@@ -115,7 +118,7 @@ def GPTParams.init (cfg : Config) (device : Device := Tyr.Device.CPU) : IO (GPTP
   }
 
 /-- Forward pass through a single transformer block with multi-head attention and dropout -/
-def blockForward {n_embd n_head batch seq : Nat}
+def blockForward {n_embd n_head batch seq : Nat} [NeZero n_head]
     (params : BlockParams (device := device) n_embd)
     (x : Activation (device := device) #[batch, seq, n_embd])
     (dropout_p : Float := 0.0)

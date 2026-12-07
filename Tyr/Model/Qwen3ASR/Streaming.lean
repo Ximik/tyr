@@ -774,6 +774,7 @@ def finishStreamingTranscribe
     }
     pure st
 
+set_option maxHeartbeats 400000 in
 /-- Lean decode helper that runs one model generation from `(prompt, audio)` pair
     and returns updated full decode-cache state for the next hop. -/
 def decodeStreamingChunkWithModelStateCached

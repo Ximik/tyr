@@ -46,7 +46,7 @@ def init (channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) 
     Output: [batch, channels, height, width]
 
     Applies single-head spatial self-attention. -/
-def forward {batch channels height width : Nat}
+def forward {batch channels height width : Nat} [NeZero channels]
     (attn : AttnBlock (device := device) (dtype := dtype) channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
     (hh : 0 < height) (hw : 0 < width)

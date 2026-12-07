@@ -33,6 +33,8 @@ structure AlbertConfig where
   layerNormEpsPos : 0 < layerNormEps := by native_decide
   deriving Repr
 
+instance (cfg : AlbertConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsDivide.1⟩
+
 namespace AlbertConfig
 
 def headDim (cfg : AlbertConfig) : Nat :=
@@ -121,6 +123,8 @@ def freqBins (cfg : GeneratorConfig) : Nat :=
 @[simp] def stftFeatureChannels (cfg : GeneratorConfig) : Nat :=
   2 * freqBins cfg
 
+instance (cfg : GeneratorConfig) : NeZero cfg.stftFeatureChannels := ⟨by simp [freqBins]⟩
+
 def finalChannels (cfg : GeneratorConfig) : Nat :=
   cfg.upsampleInitialChannel / 2 ^ cfg.upsampleRates.size
 
@@ -181,6 +185,19 @@ def stageInChannels (cfg : GeneratorConfig) (idx : Nat) : Nat :=
 
 def stageOutChannels (cfg : GeneratorConfig) (idx : Nat) : Nat :=
   cfg.upsampleInitialChannel / 2 ^ (idx + 1)
+
+theorem stageInChannels_pos (cfg : GeneratorConfig) {i : Nat} (hi : i ≤ cfg.upsampleRates.size) :
+    0 < cfg.stageInChannels i := by
+  unfold stageInChannels
+  exact Nat.div_pos (Nat.le_trans (Nat.pow_le_pow_right (by decide) hi) cfg.channelsValid) (Nat.two_pow_pos _)
+
+theorem stageOutChannels_pos (cfg : GeneratorConfig) {i : Nat} (hi : i < cfg.upsampleRates.size) :
+    0 < cfg.stageOutChannels i := by
+  unfold stageOutChannels
+  exact Nat.div_pos (Nat.le_trans (Nat.pow_le_pow_right (by decide) hi) cfg.channelsValid) (Nat.two_pow_pos _)
+
+instance (cfg : GeneratorConfig) : NeZero cfg.finalChannels :=
+  ⟨Nat.pos_iff_ne_zero.mp (Nat.div_pos cfg.channelsValid (Nat.two_pow_pos _))⟩
 
 theorem stageInChannels_zero (cfg : GeneratorConfig) :
     cfg.stageInChannels 0 = cfg.upsampleInitialChannel := by
@@ -247,6 +264,12 @@ structure KittenTTSConfig where
   generator : GeneratorConfig := {}
   /-- The bidirectional LSTMs emit `2 * (hiddenDim / 2)` channels; checked when the config is built. -/
   hiddenDimEven : 2 ∣ hiddenDim := by decide
+  /-- Every layer over the hidden size has channels; checked when the config is built. -/
+  hiddenDimPos : 0 < hiddenDim := by decide
+  /-- The decoder's residual convolutions have channels; checked when the config is built. -/
+  asrResDimPos : 0 < asrResDim := by decide
+  /-- The decoder's convolutions have channels; checked when the config is built. -/
+  maxConvDimPos : 0 < maxConvDim := by decide
   /-- Text-encoder convolutions pad by half an odd kernel to keep the token count; checked when
       the config is built. -/
   textKernelOdd : textEncoderKernelSize % 2 = 1 := by decide
@@ -260,6 +283,12 @@ structure KittenTTSConfig where
       generator.upsampleInitialChannel := by decide
   deriving Repr
 
+instance (cfg : KittenTTSConfig) : NeZero cfg.hiddenDim := ⟨Nat.pos_iff_ne_zero.mp cfg.hiddenDimPos⟩
+instance (cfg : KittenTTSConfig) : NeZero cfg.asrResDim := ⟨Nat.pos_iff_ne_zero.mp cfg.asrResDimPos⟩
+instance (cfg : KittenTTSConfig) : NeZero cfg.maxConvDim := ⟨Nat.pos_iff_ne_zero.mp cfg.maxConvDimPos⟩
+instance (cfg : KittenTTSConfig) : NeZero (cfg.hiddenDim / 2) :=
+  ⟨by have := cfg.hiddenDimPos; have := cfg.hiddenDimEven; omega⟩
+
 
 namespace KittenTTSConfig
 
@@ -268,6 +297,10 @@ def fullStyleDim (cfg : KittenTTSConfig) : Nat :=
 
 def decoderChannels (cfg : KittenTTSConfig) : Nat :=
   if cfg.decoderOutDim == 0 then cfg.generator.upsampleInitialChannel else cfg.decoderOutDim
+
+instance (cfg : KittenTTSConfig) : NeZero cfg.decoderChannels := ⟨by
+  have := Nat.le_trans (Nat.one_le_two_pow) cfg.generator.channelsValid
+  unfold decoderChannels; split <;> simp_all <;> omega⟩
 
 end KittenTTSConfig
 

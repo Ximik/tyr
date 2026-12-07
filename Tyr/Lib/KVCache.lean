@@ -128,7 +128,7 @@ abbrev Attend (batch heads headDim n : Nat) (dtype : DType) :=
 /-- The attention of a block at positions `[len, len + n)` over the cached
 positions and the block itself, each query attending the positions up to its
 own; the block's keys and values are written into the cache at `[len, len + n)`. -/
-def attendWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+def attendWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
     (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
@@ -152,7 +152,7 @@ def attendWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating
   (attend, ⟨kStore, vStore, capPos⟩)
 
 /-- `attendWith` applied to the block's queries `q`. -/
-def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
     (q : Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype })
@@ -165,7 +165,7 @@ def attend {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dty
 
 /-- `attendWith` for a first block whose query `i` attends key `j` exactly when
 `mask[b, i, j]` is nonzero. -/
-def attendMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype]
+def attendMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap 0 dtype)
     (hkv : kvHeads ∣ heads)
     (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
@@ -227,7 +227,7 @@ private def windowMask (batch cap len n : Nat) (device : Device) (pad : Option (
 /-- The attention of a block at positions `[len, len + n)` over a ring of `cap`
 slots and the block itself, query `q` attending the positions in `(q - cap, q]`;
 the block's keys and values are then written into the ring. -/
-def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
     (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
@@ -257,7 +257,7 @@ def attendWindowWith {batch heads kvHeads headDim cap len n : Nat} [DType.RealFl
     (fun q => Tensor.attentionGQAMaskQKV q keys values mask (hkv := hkv), writeRing cache k v)
 
 /-- `attendWindowWith` applied to the block's queries `q`. -/
-def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype]
+def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap len dtype)
     (hkv : kvHeads ∣ heads)
     (q : Tensor { device := device, shape := #[batch, heads, n, headDim], dtype := dtype })
@@ -270,7 +270,7 @@ def attendWindow {batch heads kvHeads headDim cap len n : Nat} [DType.RealFloati
 
 /-- `attendWindowWith` for a first block whose query `i` attends key `j` exactly
 when `mask[b, i, j]` is nonzero. -/
-def attendWindowMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype]
+def attendWindowMaskedWith {batch heads kvHeads headDim cap n : Nat} {dm : DType} [DType.RealFloating dtype] [NeZero heads]
     (cache : KVCache (device := device) batch kvHeads headDim cap 0 dtype)
     (hkv : kvHeads ∣ heads)
     (k v : Tensor { device := device, shape := #[batch, kvHeads, n, headDim], dtype := dtype })
