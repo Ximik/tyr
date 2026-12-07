@@ -11,63 +11,15 @@ import Tyr.Lib.Text.NfcData
 
 namespace Tyr.Text.NFC
 
-private def hex (s : String) : Nat :=
-  s.foldl (fun n c =>
-    let d := if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'A'.toNat + 10
-    16 * n + d) 0
+private def classTable : Std.HashMap Nat Nat :=
+  combiningClasses.foldl (init := {}) fun table run =>
+    (List.range' run.first (run.last + 1 - run.first)).foldl (fun table cp => table.insert cp run.combiningClass) table
 
-private def entries (table : String) : Array String :=
-  (table.splitOn ";").toArray
+private def decompositionTable : Std.HashMap Nat (Array Nat) :=
+  decompositions.foldl (init := {}) fun table d => table.insert d.codePoint d.full
 
-private def words (entry : String) : List String :=
-  (entry.splitOn " ").filter (!·.isEmpty)
-
-private def fields (entry : String) : Array Nat :=
-  (words entry).toArray.map hex
-
-private structure ClassRun where
-  start : Nat
-  stop : Nat
-  combiningClass : Nat
-
-private def ClassRun.parse? (entry : String) : Option ClassRun :=
-  match words entry with
-  | [start, stop, cls] => some { start := hex start, stop := hex stop, combiningClass := hex cls }
-  | _ => none
-
-private structure Composition where
-  first : Nat
-  second : Nat
-  composite : Nat
-
-private def Composition.parse? (entry : String) : Option Composition :=
-  match words entry with
-  | [first, second, composite] =>
-    some { first := hex first, second := hex second, composite := hex composite }
-  | _ => none
-
-private def classTable : Std.HashMap Nat Nat := Id.run do
-  let mut out : Std.HashMap Nat Nat := {}
-  for entry in entries combiningClasses do
-    if let some run := ClassRun.parse? entry then
-      for cp in [run.start:run.stop + 1] do
-        out := out.insert cp run.combiningClass
-  out
-
-private def decompositionTable : Std.HashMap Nat (Array Nat) := Id.run do
-  let mut out : Std.HashMap Nat (Array Nat) := {}
-  for entry in entries decompositions do
-    match entry.splitOn ":" with
-    | [cp, full] => out := out.insert (hex cp) (fields full)
-    | _ => pure ()
-  out
-
-private def compositionTable : Std.HashMap (Nat × Nat) Nat := Id.run do
-  let mut out : Std.HashMap (Nat × Nat) Nat := {}
-  for entry in entries compositions do
-    if let some c := Composition.parse? entry then
-      out := out.insert (c.first, c.second) c.composite
-  out
+private def compositionTable : Std.HashMap (Nat × Nat) Nat :=
+  compositions.foldl (init := {}) fun table c => table.insert (c.first, c.second) c.composite
 
 private def sBase : Nat := 0xAC00
 private def lBase : Nat := 0x1100
