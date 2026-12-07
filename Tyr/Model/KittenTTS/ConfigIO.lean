@@ -53,43 +53,47 @@ end AlbertConfig
 namespace GeneratorConfig
 
 def loadFromJson (root : Json) (defaults : GeneratorConfig := {}) : Except String GeneratorConfig := do
-  let resblockKernelSizes ← fieldD? root "resblock_kernel_sizes" defaults.resblockKernelSizes
-  let upsampleRates ← fieldD? root "upsample_rates" defaults.upsampleRates
-  let upsampleKernelSizes ← fieldD? root "upsample_kernel_sizes" defaults.upsampleKernelSizes
+  let resblockKernelSizes ← fieldD? root "resblock_kernel_sizes" (defaults.resblocks.map (·.kernel))
+  let resblockDilationSizes ← fieldD? root "resblock_dilation_sizes" (defaults.resblocks.map (·.dilations.toArray))
+  let upsampleRates ← fieldD? root "upsample_rates" (defaults.stages.map (·.rate))
+  let upsampleKernelSizes ← fieldD? root "upsample_kernel_sizes" (defaults.stages.map (·.kernel))
   let upsampleInitialChannel ← fieldD? root "upsample_initial_channel" defaults.upsampleInitialChannel
-  let resblockDilationSizes ← fieldD? root "resblock_dilation_sizes" defaults.resblockDilationSizes
   let genIstftNFft ← fieldD? root "gen_istft_n_fft" defaults.genIstftNFft
   let genIstftHopSize ← fieldD? root "gen_istft_hop_size" defaults.genIstftHopSize
-  let ⟨hStages⟩ ← if h : 0 < upsampleRates.size ∧ ∀ i, i < upsampleRates.size →
-      1 < upsampleRates.getD i 1 ∧ upsampleRates.getD i 1 ≤ upsampleKernelSizes.getD i 0 ∧
-      2 ∣ upsampleKernelSizes.getD i 0 - upsampleRates.getD i 1 then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS generator config: upsample_rates={upsampleRates} must be nonempty, each above 1, with upsample_kernel_sizes={upsampleKernelSizes} at least the rate and differing from it by an even amount"
-  let ⟨hKernels⟩ ← if h : upsampleKernelSizes.size = upsampleRates.size then pure (PLift.up h) else
+  unless upsampleKernelSizes.size = upsampleRates.size do
     throw s!"Invalid KittenTTS generator config: upsample_kernel_sizes={upsampleKernelSizes} must have one entry per upsample rate {upsampleRates}"
-  let ⟨hRes⟩ ← if h : 0 < resblockKernelSizes.size ∧
-      ∀ j, j < resblockKernelSizes.size → resblockKernelSizes.getD j 0 % 2 = 1 then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS generator config: resblock_kernel_sizes={resblockKernelSizes} must be nonempty and odd"
-  let ⟨hDilations⟩ ← if h : resblockDilationSizes.size = resblockKernelSizes.size ∧
-      ∀ j, j < resblockDilationSizes.size → (resblockDilationSizes.getD j #[]).size = 3 ∧
-        ∀ m, m < 3 → 0 < (resblockDilationSizes.getD j #[]).getD m 0 then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS generator config: resblock_dilation_sizes={resblockDilationSizes} must hold three positive dilations per resblock kernel {resblockKernelSizes}"
-  let ⟨hChannels⟩ ← if h : 2 ^ upsampleRates.size ≤ upsampleInitialChannel then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS generator config: upsample_initial_channel={upsampleInitialChannel} must keep a channel after halving once per upsample stage ({upsampleRates.size})"
+  let stages ← (upsampleRates.zip upsampleKernelSizes).mapM fun (rate, kernel) =>
+    if h : 1 < rate ∧ rate ≤ kernel ∧ 2 ∣ kernel - rate then
+      pure ({ rate, kernel, valid := h } : UpsampleStageConfig)
+    else
+      throw s!"Invalid KittenTTS generator config: upsample_rates={upsampleRates} must each be above 1, with upsample_kernel_sizes={upsampleKernelSizes} at least the rate and differing from it by an even amount"
+  let ⟨hStages⟩ ← if h : 0 < stages.size then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS generator config: upsample_rates={upsampleRates} must be nonempty"
+  unless resblockDilationSizes.size = resblockKernelSizes.size do
+    throw s!"Invalid KittenTTS generator config: resblock_dilation_sizes={resblockDilationSizes} must have one entry per resblock kernel {resblockKernelSizes}"
+  let resblocks ← (resblockKernelSizes.zip resblockDilationSizes).mapM fun (kernel, sizes) => do
+    let ⟨hSize⟩ ← if h : sizes.size = 3 then pure (PLift.up h) else
+      throw s!"Invalid KittenTTS generator config: resblock_dilation_sizes={resblockDilationSizes} must hold three dilations per resblock"
+    let dilations : Vector Nat 3 := ⟨sizes, hSize⟩
+    if h : kernel % 2 = 1 ∧ ∀ m : Fin 3, 0 < dilations[m.val] then
+      pure ({ kernel, dilations, kernelOdd := h.1, dilationsPos := h.2 } : ResBlockConfig)
+    else
+      throw s!"Invalid KittenTTS generator config: resblock_kernel_sizes={resblockKernelSizes} must be odd and resblock_dilation_sizes={resblockDilationSizes} positive"
+  let ⟨hRes⟩ ← if h : 0 < resblocks.size then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS generator config: resblock_kernel_sizes={resblockKernelSizes} must be nonempty"
+  let ⟨hChannels⟩ ← if h : 2 ^ stages.size ≤ upsampleInitialChannel then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS generator config: upsample_initial_channel={upsampleInitialChannel} must keep a channel after halving once per upsample stage ({stages.size})"
   let ⟨hIstft⟩ ← if h : 2 ∣ genIstftNFft.val then pure (PLift.up h) else
     throw s!"Invalid KittenTTS generator config: gen_istft_n_fft={genIstftNFft.val} must be even"
   pure {
-    resblockKernelSizes
-    upsampleRates
+    resblocks
+    stages
     upsampleInitialChannel
-    resblockDilationSizes
-    upsampleKernelSizes
     genIstftNFft
     genIstftHopSize
     harmonicCount := ← fieldD? root "harmonic_num" defaults.harmonicCount
-    stagesValid := hStages
-    resblocksValid := hRes
-    kernelsMatchRates := hKernels
-    dilationsValid := hDilations
+    stagesNonempty := hStages
+    resblocksNonempty := hRes
     channelsValid := hChannels
     istftEven := hIstft
   }

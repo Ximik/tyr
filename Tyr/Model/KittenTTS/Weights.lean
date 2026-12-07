@@ -397,25 +397,28 @@ private def loadGeneratorFromCheckpoint
   let source : SourceModuleHnNSF (device := device) kokoro := {
     linear := linearFromTensors (← onDevice weights.m_source.l_linear.weight) (← onDevice weights.m_source.l_linear.bias)
   }
-  have hStages : kokoro.generator.upsampleRates.size = 2 := rfl
-  have hBlocks : kokoro.generator.resblockKernelSizes.size = 3 := rfl
-  let stage0 : GeneratorStage (device := device) kokoro 0 := {
+  have hStages : kokoro.generator.stages.size = 2 := rfl
+  have hBlocks : kokoro.generator.resblocks.size = 3 := rfl
+  have hBlock0 : 0 < kokoro.generator.resblocks.size := by omega
+  have hBlock1 : 1 < kokoro.generator.resblocks.size := by omega
+  have hBlock2 : 2 < kokoro.generator.resblocks.size := by omega
+  let stage0 : GeneratorStage (device := device) kokoro 0 (by omega) := {
     up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i0.weight_v) (← onDevice weights.ups.i0.weight_g) (← onDevice weights.ups.i0.bias)
     noiseConv := wnConv1dFromPlain (← onDevice weights.noise_convs.i0.weight) (← onDevice weights.noise_convs.i0.bias)
     noiseRes := ← loadGenResBlock% weights.noise_res.i0, "decoder.generator.noise_res.0"
     resBlocks :=
-      .cons (by omega) (← loadGenResBlock% weights.resblocks.i0, "decoder.generator.resblocks.0")
-        (.cons (by omega) (← loadGenResBlock% weights.resblocks.i1, "decoder.generator.resblocks.1")
-          (.last (by omega) (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")))
+      .cons hBlock0 (← loadGenResBlock% weights.resblocks.i0, "decoder.generator.resblocks.0")
+        (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i1, "decoder.generator.resblocks.1")
+          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")))
   }
-  let stage1 : GeneratorStage (device := device) kokoro 1 := {
+  let stage1 : GeneratorStage (device := device) kokoro 1 (by omega) := {
     up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i1.weight_v) (← onDevice weights.ups.i1.weight_g) (← onDevice weights.ups.i1.bias)
     noiseConv := wnConv1dFromPlain (← onDevice weights.noise_convs.i1.weight) (← onDevice weights.noise_convs.i1.bias)
     noiseRes := ← loadGenResBlock% weights.noise_res.i1, "decoder.generator.noise_res.1"
     resBlocks :=
-      .cons (by omega) (← loadGenResBlock% weights.resblocks.i3, "decoder.generator.resblocks.3")
-        (.cons (by omega) (← loadGenResBlock% weights.resblocks.i4, "decoder.generator.resblocks.4")
-          (.last (by omega) (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")))
+      .cons hBlock0 (← loadGenResBlock% weights.resblocks.i3, "decoder.generator.resblocks.3")
+        (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i4, "decoder.generator.resblocks.4")
+          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")))
   }
   let convPost := wnConv1dFromWeightNorm (← onDevice weights.conv_post.weight_v) (← onDevice weights.conv_post.weight_g) (← onDevice weights.conv_post.bias)
   pure {
@@ -512,14 +515,16 @@ private def checkKokoroV1 (cfg : KittenTTSConfig) (log : Handlers := {}) : IO Un
     unless configured == expected do
       throw <| IO.userError s!"KittenTTS {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
   for (field, configured, expected) in [
-      ("upsample_rates", cfg.generator.upsampleRates, model.generator.upsampleRates),
-      ("upsample_kernel_sizes", cfg.generator.upsampleKernelSizes, model.generator.upsampleKernelSizes),
-      ("resblock_kernel_sizes", cfg.generator.resblockKernelSizes, model.generator.resblockKernelSizes)] do
+      ("upsample_rates", cfg.generator.stages.map (·.rate), model.generator.stages.map (·.rate)),
+      ("upsample_kernel_sizes", cfg.generator.stages.map (·.kernel), model.generator.stages.map (·.kernel)),
+      ("resblock_kernel_sizes", cfg.generator.resblocks.map (·.kernel), model.generator.resblocks.map (·.kernel))] do
     unless configured == expected do
       throw <| IO.userError s!"KittenTTS istftnet {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
-  unless cfg.generator.resblockDilationSizes == model.generator.resblockDilationSizes do
+  let configuredDilations := cfg.generator.resblocks.map (·.dilations.toArray)
+  let expectedDilations := model.generator.resblocks.map (·.dilations.toArray)
+  unless configuredDilations == expectedDilations do
     throw <| IO.userError
-      s!"KittenTTS istftnet resblock_dilation_sizes={cfg.generator.resblockDilationSizes} does not match the Kokoro v1 checkpoint ({model.generator.resblockDilationSizes})"
+      s!"KittenTTS istftnet resblock_dilation_sizes={configuredDilations} does not match the Kokoro v1 checkpoint ({expectedDilations})"
   unless cfg.plbert.layerNormEps == model.plbert.layerNormEps do
     throw <| IO.userError
       s!"KittenTTS plbert.layer_norm_eps={cfg.plbert.layerNormEps} does not match the Kokoro v1 checkpoint ({model.plbert.layerNormEps})"

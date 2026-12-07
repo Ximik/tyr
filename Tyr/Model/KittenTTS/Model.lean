@@ -1019,7 +1019,7 @@ theorem stageOutFrames_pos (g : GeneratorConfig) {b : Nat} (hb : 0 < b) (i : Nat
 theorem noise_frames (g : GeneratorConfig) {b : Nat} (hb : 0 < b) (i : Nat) :
     Shape.convLength (g.harFrames b) (g.noiseKernel i) (g.noiseStride i) (g.noisePadding i) 1 =
       g.stageOutFrames b i := by
-  by_cases h : i + 1 < g.upsampleRates.size
+  by_cases h : i + 1 < g.stages.size
   · simp only [noiseKernel, noiseStride, noisePadding, stageOutFrames, stageUpsampledFrames,
       harFrames, if_pos h]
     rw [← g.prefix_mul_suffix (i + 1),
@@ -1033,7 +1033,7 @@ theorem noise_frames (g : GeneratorConfig) {b : Nat} (hb : 0 < b) (i : Nat) :
 theorem noise_valid (g : GeneratorConfig) {b : Nat} (hb : 0 < b) (i : Nat) :
     Tensor.ConvValid (g.harFrames b) (g.noiseKernel i) (g.noiseStride i) (g.noisePadding i) 1 := by
   unfold Tensor.ConvValid
-  by_cases h : i + 1 < g.upsampleRates.size
+  by_cases h : i + 1 < g.stages.size
   · have hs := g.suffix_pos (i + 1)
     have hle : g.suffixUpsample (i + 1) ≤ g.totalUpsample * b := by
       rw [← g.prefix_mul_suffix (i + 1)]
@@ -1043,16 +1043,15 @@ theorem noise_valid (g : GeneratorConfig) {b : Nat} (hb : 0 < b) (i : Nat) :
   · simp only [noiseKernel, noiseStride, noisePadding, harFrames, if_neg h]
     omega
 
-theorem resDilations_pos (g : GeneratorConfig) {j : Nat} (hj : j < g.resblockKernelSizes.size) :
-    0 < g.resDilation j 0 ∧ 0 < g.resDilation j 1 ∧ 0 < g.resDilation j 2 := by
-  have hv := (g.dilationsValid.2 j (by rw [g.dilationsValid.1]; exact hj)).2
-  exact ⟨hv 0 (by decide), hv 1 (by decide), hv 2 (by decide)⟩
+theorem resDilations_pos (g : GeneratorConfig) {j : Nat} (hj : j < g.resblocks.size) :
+    0 < g.resDilation j hj 0 ∧ 0 < g.resDilation j hj 1 ∧ 0 < g.resDilation j hj 2 :=
+  ⟨g.resblocks[j].dilationsPos 0, g.resblocks[j].dilationsPos 1, g.resblocks[j].dilationsPos 2⟩
 
 theorem up_valid (g : GeneratorConfig) {b : Nat} (hb : 0 < b) {i : Nat}
-    (hi : i < g.upsampleRates.size) :
-    Tensor.ConvTransposeValid (g.stageInFrames b i) (g.upKernel i) (g.rate i)
-      ((g.upKernel i - g.rate i) / 2) 0 1 := by
-  have hv := g.stagesValid.2 i hi
+    (hi : i < g.stages.size) :
+    Tensor.ConvTransposeValid (g.stageInFrames b i) (g.upKernel i hi) (g.rate i hi)
+      ((g.upKernel i hi - g.rate i hi) / 2) 0 1 := by
+  have hv := g.stages[i].valid
   have hf := g.stageInFrames_pos hb i
   unfold upKernel rate
   unfold Tensor.ConvTransposeValid
@@ -1060,21 +1059,21 @@ theorem up_valid (g : GeneratorConfig) {b : Nat} (hb : 0 < b) {i : Nat}
 
 /-- The upsampling transposed convolution multiplies the frame count by the stage rate. -/
 theorem up_frames (g : GeneratorConfig) {b : Nat} (hb : 0 < b) {i : Nat}
-    (hi : i < g.upsampleRates.size) :
-    Shape.convTransposeLength (g.stageInFrames b i) (g.upKernel i) (g.rate i)
-      ((g.upKernel i - g.rate i) / 2) 0 1 = g.stageUpsampledFrames b i := by
-  have hv := g.stagesValid.2 i hi
+    (hi : i < g.stages.size) :
+    Shape.convTransposeLength (g.stageInFrames b i) (g.upKernel i hi) (g.rate i hi)
+      ((g.upKernel i hi - g.rate i hi) / 2) 0 1 = g.stageUpsampledFrames b i := by
+  have hv := g.stages[i].valid
   unfold upKernel rate
   rw [convTransposeLength_upsample (g.stageInFrames_pos hb i) (Nat.zero_lt_of_lt hv.1) hv.2.1 hv.2.2]
   simp only [stageInFrames, stageUpsampledFrames, g.prefix_succ hi, rate, Nat.mul_assoc]
 
-theorem mid_frames (g : GeneratorConfig) (b : Nat) {i : Nat} (h : i + 1 < g.upsampleRates.size) :
+theorem mid_frames (g : GeneratorConfig) (b : Nat) {i : Nat} (h : i + 1 < g.stages.size) :
     g.stageOutFrames b i = g.stageInFrames b (i + 1) := by
   simp only [stageOutFrames, stageUpsampledFrames, stageInFrames, if_pos h]
 
-theorem last_frames (g : GeneratorConfig) (b : Nat) {i : Nat} (h : i + 1 = g.upsampleRates.size) :
+theorem last_frames (g : GeneratorConfig) (b : Nat) {i : Nat} (h : i + 1 = g.stages.size) :
     g.stageUpsampledFrames b i + 1 = g.stageOutFrames b i := by
-  simp only [stageOutFrames, if_neg (show ¬ i + 1 < g.upsampleRates.size by omega),
+  simp only [stageOutFrames, if_neg (show ¬ i + 1 < g.stages.size by omega),
     stageUpsampledFrames, harFrames]
   rw [h, g.prefix_size, Nat.mul_comm]
 
@@ -1151,16 +1150,16 @@ def forward {frames styleDim channels kernel d0 d1 d2 : Nat} [NeZero channels]
 end GeneratorAdaINResBlock
 
 /-- Residual block of a generator stage, as configured by `resblock_kernel_sizes[j]`. -/
-abbrev GeneratorResBlock (g : GeneratorConfig) (styleDim channels j : Nat) :=
-  GeneratorAdaINResBlock (device := device) styleDim channels (g.resKernel j)
-    (g.resDilation j 0) (g.resDilation j 1) (g.resDilation j 2)
+abbrev GeneratorResBlock (g : GeneratorConfig) (styleDim channels j : Nat) (hj : j < g.resblocks.size) :=
+  GeneratorAdaINResBlock (device := device) styleDim channels (g.resKernel j hj)
+    (g.resDilation j hj 0) (g.resDilation j hj 1) (g.resDilation j hj 2)
 
 /-- The residual blocks `j, j+1, …` of a generator stage; never empty. -/
 inductive StageResBlocks (g : GeneratorConfig) (styleDim channels : Nat) : Nat → Type where
-  | last {j : Nat} (hj : j < g.resblockKernelSizes.size)
-      (blk : GeneratorResBlock (device := device) g styleDim channels j) : StageResBlocks g styleDim channels j
-  | cons {j : Nat} (hj : j < g.resblockKernelSizes.size)
-      (blk : GeneratorResBlock (device := device) g styleDim channels j)
+  | last {j : Nat} (hj : j < g.resblocks.size)
+      (blk : GeneratorResBlock (device := device) g styleDim channels j hj) : StageResBlocks g styleDim channels j
+  | cons {j : Nat} (hj : j < g.resblocks.size)
+      (blk : GeneratorResBlock (device := device) g styleDim channels j hj)
       (rest : StageResBlocks g styleDim channels (j + 1)) : StageResBlocks g styleDim channels j
 
 namespace StageResBlocks
@@ -1188,15 +1187,15 @@ instance {j : Nat} : TensorStruct (StageResBlocks (device := device) g styleDim 
   fold f init x := fold f init x
 
 def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CPU) :
-    (j : Nat) → j < g.resblockKernelSizes.size → IO (StageResBlocks (device := device) g styleDim channels j)
+    (j : Nat) → j < g.resblocks.size → IO (StageResBlocks (device := device) g styleDim channels j)
   | j, hj => do
-    let blk ← GeneratorAdaINResBlock.init (device := device) styleDim channels (g.resKernel j)
-      (g.resDilation j 0) (g.resDilation j 1) (g.resDilation j 2)
-    if hNext : j + 1 < g.resblockKernelSizes.size then
+    let blk ← GeneratorAdaINResBlock.init (device := device) styleDim channels (g.resKernel j hj)
+      (g.resDilation j hj 0) (g.resDilation j hj 1) (g.resDilation j hj 2)
+    if hNext : j + 1 < g.resblocks.size then
       pure (.cons hj blk (← init g styleDim channels device (j + 1) hNext))
     else
       pure (.last hj blk)
-termination_by j => g.resblockKernelSizes.size - j
+termination_by j => g.resblocks.size - j
 
 private def accumulate {frames : Nat} [NeZero channels]
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
@@ -1205,9 +1204,9 @@ private def accumulate {frames : Nat} [NeZero channels]
     (acc : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device }) (count : Nat) :
     {j : Nat} → StageResBlocks (device := device) g styleDim channels j →
       Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device } × Nat
-  | _, .last hj b => (acc + b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj), count + 1)
+  | _, .last hj b => (acc + b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj), count + 1)
   | _, .cons hj b r =>
-    accumulate x style hf (acc + b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj)) (count + 1) r
+    accumulate x style hf (acc + b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj)) (count + 1) r
 
 /-- Mean of the block outputs, summed left to right. -/
 def forwardMean {frames j : Nat} [NeZero channels]
@@ -1218,9 +1217,9 @@ def forwardMean {frames j : Nat} [NeZero channels]
     : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device } :=
   let (sum, count) :=
     match blocks with
-    | .last hj b => (b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj), 1)
+    | .last hj b => (b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj), 1)
     | .cons hj b r =>
-      accumulate x style hf (b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj)) 1 r
+      accumulate x style hf (b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj)) 1 r
   sum / count.toFloat
 
 end StageResBlocks
@@ -1293,7 +1292,7 @@ namespace GeneratorConfig
 
 /-- Kernel of a stage's noise residual block. -/
 def noiseResKernel (g : GeneratorConfig) (i : Nat) : Nat :=
-  if i + 1 < g.upsampleRates.size then 7 else 11
+  if i + 1 < g.stages.size then 7 else 11
 
 theorem noiseResKernel_odd (g : GeneratorConfig) (i : Nat) : g.noiseResKernel i % 2 = 1 := by
   unfold noiseResKernel; split <;> decide
@@ -1301,11 +1300,11 @@ theorem noiseResKernel_odd (g : GeneratorConfig) (i : Nat) : g.noiseResKernel i 
 end GeneratorConfig
 
 /-- Upsample stage `i` of the generator, typed by the channel counts and kernels the config gives it. -/
-structure GeneratorStage (cfg : KittenTTSConfig) (i : Nat) where
+structure GeneratorStage (cfg : KittenTTSConfig) (i : Nat) (hi : i < cfg.generator.stages.size) where
   up : WNConvTranspose1dParams (device := device)
     (GeneratorConfig.stageInChannels cfg.generator i) (GeneratorConfig.stageOutChannels cfg.generator i)
-    (GeneratorConfig.upKernel cfg.generator i) (GeneratorConfig.rate cfg.generator i)
-    ((GeneratorConfig.upKernel cfg.generator i - GeneratorConfig.rate cfg.generator i) / 2) 0 1
+    (GeneratorConfig.upKernel cfg.generator i hi) (GeneratorConfig.rate cfg.generator i hi)
+    ((GeneratorConfig.upKernel cfg.generator i hi - GeneratorConfig.rate cfg.generator i hi) / 2) 0 1
   noiseConv : WNConv1dParams (device := device)
     (GeneratorConfig.stftFeatureChannels cfg.generator) (GeneratorConfig.stageOutChannels cfg.generator i)
     (GeneratorConfig.noiseKernel cfg.generator i) (GeneratorConfig.noiseStride cfg.generator i)
@@ -1335,23 +1334,23 @@ structure GeneratorDebugOutput where
 
 namespace GeneratorStage
 
-def init (cfg : KittenTTSConfig) (i : Nat) (device : Device := .CPU) : IO (GeneratorStage (device := device) cfg i) := do
+def init (cfg : KittenTTSConfig) (i : Nat) (hi : i < cfg.generator.stages.size) (device : Device := .CPU) :
+    IO (GeneratorStage (device := device) cfg i hi) := do
   let g := cfg.generator
   let inC := GeneratorConfig.stageInChannels g i
   let outC := GeneratorConfig.stageOutChannels g i
-  let kernel := GeneratorConfig.upKernel g i
-  let stride := GeneratorConfig.rate g i
+  let kernel := GeneratorConfig.upKernel g i hi
+  let stride := GeneratorConfig.rate g i hi
   pure {
     up := ← WNConvTranspose1dParams.init (device := device) inC outC kernel stride ((kernel - stride) / 2) 0 1
     noiseConv := ← WNConv1dParams.init (device := device) (GeneratorConfig.stftFeatureChannels g) outC
       (GeneratorConfig.noiseKernel g i) (GeneratorConfig.noiseStride g i) (GeneratorConfig.noisePadding g i) 1
     noiseRes := ← GeneratorAdaINResBlock.init (device := device) cfg.styleDim outC (GeneratorConfig.noiseResKernel g i) 1 3 5
-    resBlocks := ← StageResBlocks.init (device := device) g cfg.styleDim outC 0 g.resblocksValid.1
+    resBlocks := ← StageResBlocks.init (device := device) g cfg.styleDim outC 0 g.resblocksNonempty
   }
 
-def forward {i baseFrames : Nat}
-    (st : GeneratorStage (device := device) cfg i)
-    (hi : i < cfg.generator.upsampleRates.size) (hb : 0 < baseFrames)
+def forward {i baseFrames : Nat} {hi : i < cfg.generator.stages.size}
+    (st : GeneratorStage (device := device) cfg i hi) (hb : 0 < baseFrames)
     (x : Tensor { shape := #[1, GeneratorConfig.stageInChannels cfg.generator i, GeneratorConfig.stageInFrames cfg.generator baseFrames i], dtype := .Float32, device := device })
     (har : Tensor { shape := #[1, GeneratorConfig.stftFeatureChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device })
@@ -1372,7 +1371,7 @@ def forward {i baseFrames : Nat}
     ⟨by decide, by decide, by decide⟩
   let xUp0 := st.up.forward xAct (cfg.generator.up_valid hb hi)
   let xUp : Tensor { shape := #[1, outC, outFrames], dtype := .Float32, device := device } :=
-    if hMid : i + 1 < cfg.generator.upsampleRates.size then
+    if hMid : i + 1 < cfg.generator.stages.size then
       xUp0.reshape #[1, outC, outFrames]
         (by rw [cfg.generator.up_frames hb hi]; simp only [outC, outFrames, GeneratorConfig.stageOutFrames, if_pos hMid])
     else
@@ -1392,10 +1391,10 @@ end GeneratorStage
 
 /-- Generator stages `i, i+1, …` through the last configured stage. -/
 inductive GeneratorStages (cfg : KittenTTSConfig) : Nat → Type where
-  | last {i : Nat} (h : i + 1 = cfg.generator.upsampleRates.size)
-      (stage : GeneratorStage (device := device) cfg i) : GeneratorStages cfg i
-  | cons {i : Nat} (h : i + 1 < cfg.generator.upsampleRates.size)
-      (stage : GeneratorStage (device := device) cfg i) (rest : GeneratorStages cfg (i + 1)) : GeneratorStages cfg i
+  | last {i : Nat} (h : i + 1 = cfg.generator.stages.size)
+      (stage : GeneratorStage (device := device) cfg i (by omega)) : GeneratorStages cfg i
+  | cons {i : Nat} (h : i + 1 < cfg.generator.stages.size)
+      (stage : GeneratorStage (device := device) cfg i (by omega)) (rest : GeneratorStages cfg (i + 1)) : GeneratorStages cfg i
 
 namespace GeneratorStages
 
@@ -1420,14 +1419,14 @@ instance {i : Nat} : TensorStruct (GeneratorStages (device := device) cfg i) whe
   fold f init x := fold f init x
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) :
-    (i : Nat) → i < cfg.generator.upsampleRates.size → IO (GeneratorStages (device := device) cfg i)
+    (i : Nat) → i < cfg.generator.stages.size → IO (GeneratorStages (device := device) cfg i)
   | i, hi => do
-    let stage ← GeneratorStage.init (device := device) cfg i
-    if hNext : i + 1 < cfg.generator.upsampleRates.size then
+    let stage ← GeneratorStage.init (device := device) cfg i hi
+    if hNext : i + 1 < cfg.generator.stages.size then
       pure (.cons hNext stage (← init cfg device (i + 1) hNext))
     else
       pure (.last (by omega) stage)
-termination_by i => cfg.generator.upsampleRates.size - i
+termination_by i => cfg.generator.stages.size - i
 
 /-- Run stages `i, …`, returning the last stage's output and every stage's debug capture. -/
 def run {baseFrames : Nat} (hb : 0 < baseFrames)
@@ -1438,12 +1437,12 @@ def run {baseFrames : Nat} (hb : 0 < baseFrames)
       Tensor { shape := #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } ×
         Array (GeneratorStageDebugOutput (device := device))
   | i, .last h st, x =>
-    let (y, d) := st.forward (by omega) hb x har style
+    let (y, d) := st.forward hb x har style
     (y.reshape #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames]
       (by rw [cfg.generator.finalChannels_last h]
-          simp only [GeneratorConfig.stageOutFrames, if_neg (show ¬ (i + 1 < cfg.generator.upsampleRates.size) by omega)]), #[d])
+          simp only [GeneratorConfig.stageOutFrames, if_neg (show ¬ (i + 1 < cfg.generator.stages.size) by omega)]), #[d])
   | _, .cons h st rest, x =>
-    let (y, d) := st.forward (by omega) hb x har style
+    let (y, d) := st.forward hb x har style
     let (out, ds) := run hb har style rest
       (y.reshape _ (by rw [cfg.generator.mid_frames baseFrames h]; rfl))
     (out, #[d] ++ ds)
@@ -1505,7 +1504,7 @@ private def buildHarFeatures {baseFrames : Nat}
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) : IO (Generator (device := device) cfg) := do
   let source ← SourceModuleHnNSF.init (device := device) cfg
-  let stages ← GeneratorStages.init (device := device) cfg 0 cfg.generator.stagesValid.1
+  let stages ← GeneratorStages.init (device := device) cfg 0 cfg.generator.stagesNonempty
   let convPost ← WNConv1dParams.init (device := device) (GeneratorConfig.finalChannels cfg.generator) (cfg.generator.genIstftNFft + 2) 7 1 3 1
   let window := (Tensor.hannWindow cfg.generator.genIstftNFft).to device
   pure { source, stages, convPost, window }
