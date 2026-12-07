@@ -658,9 +658,9 @@ def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩)
     Tensor ⟨s, .Bool, dev⟩ :=
   Tensor.ofRaw! (RawTensor.eqScalar t.raw scalar)
 
-/-- Extract an Int64 scalar. -/
+/-- The value of a scalar whose dtype holds only `Int64` values. -/
 def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩)
-    (_integral : (d.isIntegral || d.isBool) = true := by first | rfl | decide) : Int64 :=
+    (_fits : d.fitsInt64 = true := by first | rfl | decide) : Int64 :=
   RawTensor.itemInt t.raw
 
 def whereSelect {s : Shape} {l r result : DType} {dev : Device}
