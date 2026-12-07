@@ -133,7 +133,6 @@ structure Gemma4Config where
     eos_token_id.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
 
-
 namespace Gemma4Config
 
 /-- Default Gemma 4 E4B-style config. -/
