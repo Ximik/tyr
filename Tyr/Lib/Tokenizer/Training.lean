@@ -16,9 +16,6 @@ import Tyr.Lib.Tokenizer.WordSplit
 
 namespace Tyr.Tokenizer
 
-/-- Token ids below `byteTokenCount` are the single bytes. -/
-def byteTokenCount : Nat := UInt8.size
-
 /-- Each distinct piece and its number of occurrences. -/
 abbrev PieceCounts := Std.HashMap String Nat
 
@@ -110,13 +107,6 @@ private def State.merge {pieces n : Nat} (weights : Vector Int pieces) (s : Stat
     if now > 0 then queue := queue.insert (now, p)
   { words, pairCounts, wordsOf, queue }
 
-/-- Merges in order, each a pair of token ids; merge `i` names only the single
-bytes and the merges before it, and creates token `byteTokenCount + i`. -/
-structure Merges where
-  pairs : Array (Nat × Nat)
-  valid : ∀ i (h : i < pairs.size),
-    pairs[i].1 < byteTokenCount + i ∧ pairs[i].2 < byteTokenCount + i
-
 private def Merges.push (m : Merges) {n : Nat} (p : TokenPair n)
     (h : byteTokenCount + m.pairs.size = n) : Merges where
   pairs := m.pairs.push (p.1.val, p.2.val)
@@ -162,21 +152,5 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Merges := Id.run do
     if c > 0 then queue := queue.insert (c, p)
   train weights numMerges byteTokenCount { words, pairCounts, wordsOf, queue }
     { pairs := #[], valid := fun _ h => absurd h (Nat.not_lt_zero _) } rfl
-
-/-- The byte strings of the single bytes and of each merge, with their
-ranks: rustbpe's `get_mergeable_ranks`. -/
-def mergeableRanks (merges : Merges) : Array (ByteArray × UInt32) :=
-  let singleBytes : Array ByteArray :=
-    (Array.range byteTokenCount).map fun b => ByteArray.mk #[b.toUInt8]
-  (go 0 singleBytes (by simp [singleBytes])).mapIdx fun i b => (b, i.toUInt32)
-where
-  go (i : Nat) (bytes : Array ByteArray) (hs : bytes.size = byteTokenCount + i) : Array ByteArray :=
-    if hi : i < merges.pairs.size then
-      have hv := merges.valid i hi
-      let left := bytes[merges.pairs[i].1]'(by omega)
-      let right := bytes[merges.pairs[i].2]'(by omega)
-      go (i + 1) (bytes.push (left ++ right)) (by simp [hs]; omega)
-    else bytes
-  termination_by merges.pairs.size - i
 
 end Tyr.Tokenizer

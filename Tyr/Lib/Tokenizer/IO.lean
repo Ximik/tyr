@@ -34,6 +34,6 @@ def saveTiktoken (tok : BPETokenizer) (path : System.FilePath) : IO Unit :=
 def loadTiktoken (path : System.FilePath) (specials : Array String) (maxDigits : PosNat) :
     IO BPETokenizer := do
   let ranks ← IO.ofExcept (ranksOfTiktoken? (← IO.FS.readFile path))
-  pure (BPETokenizer.ofRanks ranks specials maxDigits)
+  IO.ofExcept (BPETokenizer.ofRanks? ranks specials maxDigits)
 
 end Tyr.Tokenizer
