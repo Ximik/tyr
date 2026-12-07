@@ -85,6 +85,8 @@ def loadFromJson (root : Json) (defaults : GeneratorConfig := {}) : Except Strin
     throw s!"Invalid KittenTTS generator config: upsample_initial_channel={upsampleInitialChannel} must keep a channel after halving once per upsample stage ({stages.size})"
   let ⟨hIstft⟩ ← if h : 2 ∣ genIstftNFft.val then pure (PLift.up h) else
     throw s!"Invalid KittenTTS generator config: gen_istft_n_fft={genIstftNFft.val} must be even"
+  let ⟨hOverlap⟩ ← if h : genIstftHopSize.val < genIstftNFft.val then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS generator config: gen_istft_hop_size={genIstftHopSize.val} must be below gen_istft_n_fft={genIstftNFft.val}"
   pure {
     resblocks
     stages
@@ -96,6 +98,7 @@ def loadFromJson (root : Json) (defaults : GeneratorConfig := {}) : Except Strin
     resblocksNonempty := hRes
     channelsValid := hChannels
     istftEven := hIstft
+    istftOverlap := hOverlap
   }
 
 end GeneratorConfig

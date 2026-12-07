@@ -1559,7 +1559,7 @@ def debugForward {baseFrames : Nat}
     Tensor.reshape
       (istftTensor cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
         packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
-        ⟨cfg.generator.genIstftHopSize.property, cfg.generator.genIstftNFft.property, Nat.le_refl _⟩)
+        ⟨cfg.generator.genIstftHopSize.property, Nat.le_of_lt cfg.generator.istftOverlap, Nat.le_refl _⟩)
       #[GeneratorConfig.waveSamples cfg.generator baseFrames]
   pure {
     harSource := Tensor.packShape harSource

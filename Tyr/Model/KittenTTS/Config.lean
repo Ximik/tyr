@@ -98,6 +98,9 @@ structure GeneratorConfig where
   /-- The iSTFT has an even FFT size, so its `nFft + 2` channels split into two `nFft / 2 + 1`
       halves; checked when the config is built. -/
   istftEven : 2 ∣ genIstftNFft.val := by decide
+  /-- The iSTFT overlap-adds Hann windows of `genIstftNFft`, whose first sample is zero, so
+      consecutive frames must overlap; checked when the config is built. -/
+  istftOverlap : genIstftHopSize.val < genIstftNFft.val := by decide
   deriving Repr
 
 namespace GeneratorConfig

@@ -46,11 +46,14 @@ def resizeTensor {batch channels frames : Nat} (x : Tensor { shape := #[batch, c
     (_nonempty : outFrames = 0 ∨ 0 < frames := by omega) : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
   Tensor.ofRaw! (RawTensor.interpolate x.raw #[outFrames] mode.name false)
 
-/-- Inverse of a one-sided STFT whose real and imaginary parts are packed in the last axis. -/
+/-- Inverse of a one-sided STFT whose real and imaginary parts are packed in
+the last axis. Frames `hopLength` apart overlap-add under windows of
+`winLength`, so the hop is at most the window; native code rejects a window
+whose overlapped squares sum to zero at a sample, and a rejection aborts. -/
 def istftTensor (nFft hopLength winLength : Nat) {frames : Nat}
     (input : Tensor { shape := #[nFft / 2 + 1, frames, 2], dtype := .Float32, device := device })
     (window : Tensor { shape := #[winLength], dtype := .Float32, device := device }) (center normalized : Bool) (length : Nat)
-    (_valid : 0 < hopLength ∧ 0 < winLength ∧ winLength ≤ nFft := by
+    (_valid : 0 < hopLength ∧ hopLength ≤ winLength ∧ winLength ≤ nFft := by
       first | exact of_decide_eq_true rfl | (refine ⟨?_, ?_, ?_⟩ <;> omega)) :
     Tensor { shape := #[length], dtype := .Float32, device := device } :=
   Tensor.ofRaw! (RawTensor.istft input.raw nFft hopLength winLength window.raw center normalized length)
