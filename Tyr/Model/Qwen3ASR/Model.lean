@@ -363,9 +363,10 @@ private def decodeStep {batch maxLen len : Nat}
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
     (tokenEmbed : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.textConfig.hiddenSize] })
     (caches : LayerKVCaches (device := device) cfg dtype batch maxLen len) (hlen : len < maxLen)
+    (pad : Option (KVCache.Padding batch) := none)
     : Tensor { dtype := dtype, device := device, shape := #[batch, ThinkerLmVocabSize cfg] } ×
       LayerKVCaches (device := device) cfg dtype batch maxLen (len + 1) :=
-  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll tokenEmbed caches hlen
+  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll tokenEmbed caches hlen pad
   (logitsAt m hidden 0 (by omega), caches)
 
 private def greedyLoopCached {batch maxLen : Nat}
@@ -375,6 +376,7 @@ private def greedyLoopCached {batch maxLen : Nat}
     (sinAll : Tensor { device := device, shape := #[maxLen, cfg.textConfig.halfHeadDim], dtype := .Float32 })
     (eosTokenIds : Array (Fin cfg.textConfig.vocabSize))
     (eosVector : Option (Indices #[batch] cfg.textConfig.vocabSize device))
+    (pad : Option (KVCache.Padding batch))
     (remaining : Nat)
     {curSeq : Nat}
     (caches : LayerKVCaches (device := device) cfg dtype batch maxLen curSeq)
@@ -399,8 +401,8 @@ private def greedyLoopCached {batch maxLen : Nat}
   match eosVector with
   | none =>
     let nextEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.textConfig.hiddenSize] } := m.embedText nextCol
-    let (nextLogits, caches') := decodeStep m cosAll sinAll nextEmb caches (by omega)
-    greedyLoopCached m hHead cosAll sinAll eosTokenIds none (remaining - 1) caches' nextLogits none appended (by omega)
+    let (nextLogits, caches') := decodeStep m cosAll sinAll nextEmb caches (by omega) pad
+    greedyLoopCached m hHead cosAll sinAll eosTokenIds none pad (remaining - 1) caches' nextLogits none appended (by omega)
   | some _ =>
     let reachedEos : Tensor { device := device, shape := #[batch], dtype := .Bool } := Inference.tokenInSet nextTok eosTokenIds
     let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
@@ -412,8 +414,8 @@ private def greedyLoopCached {batch maxLen : Nat}
       ⟨curSeq + 1, appended⟩
     else
       let nextEmb : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.textConfig.hiddenSize] } := m.embedText nextCol
-      let (nextLogits, caches') := decodeStep m cosAll sinAll nextEmb caches (by omega)
-      greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector (remaining - 1) caches' nextLogits (some finished') appended (by omega)
+      let (nextLogits, caches') := decodeStep m cosAll sinAll nextEmb caches (by omega) pad
+      greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector pad (remaining - 1) caches' nextLogits (some finished') appended (by omega)
 termination_by remaining
 
 /-- Reusable streaming prompt prefill state for batch=1 greedy decode.
@@ -649,8 +651,8 @@ def generateGreedyUncached {batch seq frames : Nat}
     none
     inputIds
 
-/-- Greedy generation utility (Lean-only, no vLLM dependency).
-    Returns generated full sequence `[prompt || new_tokens]` with dynamic output length. -/
+/-- Greedy generation: the prompt followed by the new tokens. Row `b` of
+`inputIds` starts at `pad[b]` when given (left padding). -/
 def generateGreedy {batch seq frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
@@ -658,6 +660,7 @@ def generateGreedy {batch seq frames : Nat}
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.textConfig.vocabSize device)) := do
   let ⟨hHead⟩ ← textHead cfg
   let eosTokenIds ← IO.ofExcept (Inference.eosIndices? eosTokenIds cfg.textConfig.vocabSize)
@@ -674,10 +677,11 @@ def generateGreedy {batch seq frames : Nat}
   let support ← dtype.acquireConstantSupport cacheDevice
   let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
-  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega)
+  let pad := pad.map (·.map (·.val))
+  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
   let caches : LayerKVCaches (device := device) cfg dtype batch cacheMaxLen seq := Nat.zero_add seq ▸ caches
   let lastLogits := logitsAt m hidden (seq - 1) (by omega)
-  pure (greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector maxNewTokens caches lastLogits none inputIds (Nat.le_refl _))
+  pure (greedyLoopCached m hHead cosAll sinAll eosTokenIds eosVector pad maxNewTokens caches lastLogits none inputIds (Nat.le_refl _))
 
 /-- Logits after the prompt (`inputIds` with the audio features in its
 placeholders, as in `generateGreedy`) and after each token of `forced` but the
@@ -689,6 +693,7 @@ def forcedLogits {batch seq frames steps : Nat}
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }))
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }))
     (forced : Indices #[batch, steps] cfg.textConfig.vocabSize device)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, ThinkerLmVocabSize cfg] }) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
@@ -701,11 +706,12 @@ def forcedLogits {batch seq frames steps : Nat}
   let support ← dtype.acquireConstantSupport cacheDevice
   let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
-  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega)
+  let pad := pad.map (·.map (·.val))
+  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
   let first : Tensor { dtype := dtype, device := device, shape := #[batch, 1, ThinkerLmVocabSize cfg] } :=
     (logitsAt m hidden (seq - 1) (by omega)).reshape #[batch, 1, ThinkerLmVocabSize cfg]
   let fed : Indices #[batch, steps - 1] cfg.textConfig.vocabSize device := forced.slice 1 0 (steps - 1)
-  let (fedHidden, _) := m.textModel.forwardCached cosAll sinAll (embedText m fed) caches (by omega)
+  let (fedHidden, _) := m.textModel.forwardCached cosAll sinAll (embedText m fed) caches (by omega) pad
   let rest := Tensor.linear3d fedHidden m.lmHead
   have hcount : 1 + (steps - 1) = steps := by omega
   pure ((Tensor.cat first rest 1).reshape #[batch, steps, ThinkerLmVocabSize cfg] (by simp [hcount]))
@@ -718,6 +724,7 @@ def forcedLogitsByStep {batch seq frames steps : Nat}
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] }))
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }))
     (forced : Indices #[batch, steps] cfg.textConfig.vocabSize device)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, ThinkerLmVocabSize cfg] }) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
@@ -730,12 +737,13 @@ def forcedLogitsByStep {batch seq frames steps : Nat}
   let support ← dtype.acquireConstantSupport cacheDevice
   let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
-  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega)
+  let pad := pad.map (·.map (·.val))
+  let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
   let caches : LayerKVCaches (device := device) cfg dtype batch cacheMaxLen seq := Nat.zero_add seq ▸ caches
   let first := logitsAt m hidden (seq - 1) (by omega)
   let step {len : Nat} (tok : Indices #[batch, 1] cfg.textConfig.vocabSize device)
       (caches : LayerKVCaches (device := device) cfg dtype batch cacheMaxLen len) (h : len < cacheMaxLen) :=
-    decodeStep m cosAll sinAll (m.embedText tok) caches h
+    decodeStep m cosAll sinAll (m.embedText tok) caches h pad
   pure (Id.run (Inference.forcedByStep step forced hSteps caches first))
 
 /-- Greedy generation with reusable batch=1 prompt-prefix cache.
@@ -769,6 +777,7 @@ def generateGreedyFromInputsEmbedsWithPromptCache {seq : Nat}
         cache.sinAll
         eosTokenIds
         (eosVectorOnDevice (batch := 1) eosTokenIds device)
+        none
         maxNewTokens
         cache.kvCaches
         cache.lastLogits
@@ -896,8 +905,9 @@ def generateGreedy {batch seq frames : Nat}
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (maxNewTokens : Nat := 512)
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
+    (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) :=
-  m.thinker.generateGreedy inputIds inputFeatures featureAttentionMask maxNewTokens eosTokenIds
+  m.thinker.generateGreedy inputIds inputFeatures featureAttentionMask maxNewTokens eosTokenIds pad
 
 abbrev StreamingPromptCache (cfg : Qwen3ASRConfig) (dtype : DType := .Float32) :=
   Qwen3ASRThinkerForConditionalGeneration.StreamingPromptCache (device := device) (dtype := dtype) cfg.thinkerConfig
