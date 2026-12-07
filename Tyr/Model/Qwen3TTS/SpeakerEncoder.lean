@@ -25,23 +25,23 @@ private def initWeight (shape : Shape) (fanIn : Nat) : IO (Tensor { shape := sha
 private def initBias (shape : Shape) : IO (Tensor { shape := shape, dtype := dtype.val, device := device }) :=
   Module.initBias (device := device) shape dtype.val
 
-private def c0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 0 512
-private def c1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 1 512
-private def c2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 2 512
-private def c3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 3 512
-private def c4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels.getD 4 1536
+private def c0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels[0]
+private def c1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels[1]
+private def c2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels[2]
+private def c3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels[3]
+private def c4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encChannels[4]
 
-private def k0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes.getD 0 5
-private def k1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes.getD 1 3
-private def k2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes.getD 2 3
-private def k3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes.getD 3 3
-private def k4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes.getD 4 1
+private def k0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes[0]
+private def k1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes[1]
+private def k2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes[2]
+private def k3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes[3]
+private def k4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encKernelSizes[4]
 
-private def d0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 0 1
-private def d1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 1 2
-private def d2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 2 3
-private def d3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 3 4
-private def d4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 4 1
+private def d0 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations[0]
+private def d1 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations[1]
+private def d2 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations[2]
+private def d3 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations[3]
+private def d4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations[4]
 
 private def mfaInChannels (cfg : SpeakerEncoderConfig) : Nat := c1 cfg + c2 cfg + c3 cfg
 

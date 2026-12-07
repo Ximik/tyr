@@ -668,11 +668,11 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
 
       let firstCode := frameOut.firstCode
       historyCols := historyCols.push firstCode
-      let firstCodes := (firstCode.reshape #[batch]).toFinArray
+      let firstCodes : Vector (Fin cfg.vocabSize) batch :=
+        ((firstCode.reshape #[batch]).toFinVector (fun _ => by have := cfg.codecIdsInVocab.1; omega)).cast (by simp)
       for h : i in [:batch] do
         have hi : i < batch := h.upper
-        let tok := (firstCodes[i]?.map (·.val)).getD cfg.codecEosTokenId.toNat
-        if !done[i] && allowEos && tok == cfg.codecEosTokenId.toNat then
+        if !done[i] && allowEos && firstCodes[i].val == cfg.codecEosTokenId.toNat then
           done := done.set i true
           lengths := lengths.set i step
 
