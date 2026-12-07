@@ -234,14 +234,12 @@ private def decodeGeneratedTextsBatch
       let rowIds := (idsU64.extract start (start + newSeq)).map (fun x => x.toUInt32)
       Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok rowIds
 
-private def extractAudioLenFromFeatureMask {cfg : Qwen3ASRConfig} {frames : Nat}
+private def extractAudioLenFromFeatureMask {frames : Nat}
     (featureAttentionMask : Tensor { device := device, shape := #[1, frames], dtype := .Int64 })
     : IO Nat := do
   let validFramesTensor := Tensor.sumAll featureAttentionMask
   let validFrames := validFramesTensor.itemInt.toInt.toNat
-  let audioLenRaw := AudioEncoderConfig.featExtractOutputLength validFrames
-  let audioLenCap := AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames
-  pure (min audioLenRaw audioLenCap)
+  pure (AudioEncoderConfig.featExtractOutputLength validFrames)
 
 private def alignSingleWithModel
     {alignCfg : Qwen3ASRConfig}
@@ -295,7 +293,7 @@ private def alignSingleWithForcedAligner
     (minSeconds := minAsrInputSeconds)
     (maxSeconds := some maxForceAlignInputSeconds)
     (device := dev)
-  let audioLen ← extractAudioLenFromFeatureMask (cfg := aligner.cfg) (frames := frames) frontendOut.featureAttentionMask
+  let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
   alignSingleWithModel aligner.model aligner.tok text language frontendOut aligner.melBinsMatch audioLen
 
 private def maybeAlignTimestamps
@@ -351,7 +349,7 @@ private def transcribeWithFrontend
   let model := TensorStruct.detach model
   let forceLanguage ← validateForcedLanguage model.supportLanguages language
   let prompt := buildTextPrompt context forceLanguage
-  let audioLen ← extractAudioLenFromFeatureMask (cfg := cfg) frontendOut.featureAttentionMask
+  let audioLen ← extractAudioLenFromFeatureMask frontendOut.featureAttentionMask
 
   let promptPack ← preparePromptInputIds (cfg := cfg) tok prompt audioLen
   let dev := modelDevice model
@@ -533,7 +531,7 @@ private def tryTranscribeWaveformsBatchedChunk
         (device := dev)
     let frames := frontendPack.1
     let frontendOut := frontendPack.2
-    let audioLen ← extractAudioLenFromFeatureMask (cfg := cfg) (frames := frames) frontendOut.featureAttentionMask
+    let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
     let promptPack ← preparePromptInputIds (cfg := cfg) tok prompt audioLen
     let seq := promptPack.1
     let inputIdsRowDyn := promptPack.2.to device
@@ -870,7 +868,7 @@ def alignWaveform
       (minSeconds := minAsrInputSeconds)
       (maxSeconds := some maxForceAlignInputSeconds)
       (device := dev)
-    let audioLen ← extractAudioLenFromFeatureMask (cfg := aligner.cfg) (frames := frames) frontendOut.featureAttentionMask
+    let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
     match (← alignSingleWithModel aligner.model aligner.tok trimmed ln frontendOut aligner.melBinsMatch audioLen) with
     | some r => pure r
     | none => pure { items := #[] }
