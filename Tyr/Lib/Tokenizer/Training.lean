@@ -17,7 +17,7 @@ import Tyr.Lib.Tokenizer.WordSplit
 namespace Tyr.Tokenizer
 
 /-- Token ids below `byteTokenCount` are the single bytes. -/
-def byteTokenCount : Nat := 256
+def byteTokenCount : Nat := UInt8.size
 
 /-- Each distinct piece and its number of occurrences. -/
 abbrev PieceCounts := Std.HashMap String Nat
