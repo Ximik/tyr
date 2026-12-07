@@ -1109,7 +1109,29 @@ lean_object* lean_torch_avg_pool2d(
     options.stride(stride_);
   }
   options.padding(padding_);
-  
+
+  // libtorch rejects a pooling whose output is empty ("Output size is too
+  // small") and an input with an empty non-batch axis; the empty result is
+  // returned here.
+  if (input_.dim() >= 3 && kernel_size_.size() == 2 && padding_.size() == 2 &&
+      (stride_.empty() || stride_.size() == 2)) {
+    auto sizes = input_.sizes().vec();
+    const auto& step = stride_.empty() ? kernel_size_ : stride_;
+    bool valid = true;
+    for (size_t i = 0; i < 2; ++i) {
+      valid = valid && kernel_size_[i] > 0 && step[i] > 0 && padding_[i] >= 0 &&
+        padding_[i] <= kernel_size_[i] / 2;
+    }
+    for (size_t i = 0; valid && i < 2; ++i) {
+      auto& extent = sizes[sizes.size() - 2 + i];
+      int64_t span = extent + 2 * padding_[i];
+      extent = span < kernel_size_[i] ? 0 : (span - kernel_size_[i]) / step[i] + 1;
+    }
+    if (valid && c10::multiply_integers(sizes) == 0) {
+      return giveTensor(torch::empty(sizes, input_.options()));
+    }
+  }
+
   auto output_ = torch::nn::functional::avg_pool2d(input_, options);
   return giveTensor(output_);
 }
@@ -3120,6 +3142,16 @@ lean_object* lean_torch_interpolate(b_lean_obj_arg input,
 
   if (mode_str != "nearest" && mode_str != "area") {
     options.align_corners(align_corners != 0);
+  }
+
+  // libtorch rejects an empty input or output size ("Input and output sizes
+  // should be greater than 0"); an empty output is returned here.
+  if (input_.dim() >= 2 && input_.dim() - 2 == static_cast<int64_t>(size_.size())) {
+    std::vector<int64_t> sizes{input_.size(0), input_.size(1)};
+    sizes.insert(sizes.end(), size_.begin(), size_.end());
+    if (c10::multiply_integers(sizes) == 0) {
+      return giveTensor(torch::empty(sizes, input_.options()));
+    }
   }
 
   auto result_ = torch::nn::functional::interpolate(input_, options);

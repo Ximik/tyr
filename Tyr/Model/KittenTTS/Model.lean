@@ -78,12 +78,13 @@ private def repeatNearest1d {batch channels frames scale : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
     : Tensor { shape := #[batch, channels, frames * scale], dtype := .Float32, device := device } :=
   resizeTensor x (frames * scale) .nearest
+    (by rcases Nat.eq_zero_or_pos frames with h | h <;> simp [h])
 
 private def resize1d {batch channels inFrames outFrames : Nat}
     (x : Tensor { shape := #[batch, channels, inFrames], dtype := .Float32, device := device })
-    (mode : ResizeMode := .linear)
+    (mode : ResizeMode := .linear) (nonempty : outFrames = 0 ∨ 0 < inFrames)
     : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
-  resizeTensor x outFrames mode
+  resizeTensor x outFrames mode nonempty
 
 private def layerNormCF {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
@@ -1270,12 +1271,12 @@ def forward {baseFrames : Nat}
   let radInit : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := radBase + phaseNoise
 
   let radCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := seqToCF radInit
-  let radDownCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } := resize1d (outFrames := baseFrames) radCF .linear
+  let radDownCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } := resize1d (outFrames := baseFrames) radCF .linear (.inr _hWave)
   let radDown : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := cfToSeq radDownCF
   let phaseBase : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := Tensor.mulScalar (cumsumTensor radDown 1) 6.283185307179586
   let phaseScaledCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } :=
     seqToCF phaseBase * (GeneratorConfig.sourceUpsample cfg.generator).toFloat
-  let phaseUpCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := resize1d (outFrames := waveFrames) phaseScaledCF .linear
+  let phaseUpCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := resize1d (outFrames := waveFrames) phaseScaledCF .linear (.inr hb)
   let sines : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := Tensor.sin (cfToSeq phaseUpCF)
   let sineWaves : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := sines * sineAmp
 
