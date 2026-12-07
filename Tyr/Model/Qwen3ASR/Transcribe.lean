@@ -223,22 +223,16 @@ private def decodeGeneratedTextsBatch
     {batch seq vocab : Nat}
     (outSeq : Nat)
     (outIds : Indices #[batch, outSeq] vocab device)
-    : IO (Array String) := do
-  if batch == 0 then
-    pure #[]
-  else if hOut : outSeq ≤ seq then
-    pure (Array.replicate batch "")
+    : IO (Vector String batch) := do
+  if hOut : outSeq ≤ seq then
+    pure (Vector.replicate batch "")
   else
     let newSeq := outSeq - seq
     let idsU64 := (((outIds.slice 1 seq newSeq).reshape #[batch * newSeq]).toFinArray).map (·.val.toUInt64)
-    let rowWidth := newSeq
-    let mut out : Array String := Array.mkEmpty batch
-    for b in [:batch] do
-      let start := b * rowWidth
-      let stop := start + rowWidth
-      let rowIds := (idsU64.extract start stop).map (fun x => x.toUInt32)
-      out := out.push (Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok rowIds)
-    pure out
+    pure <| Vector.ofFn fun b =>
+      let start := b.val * newSeq
+      let rowIds := (idsU64.extract start (start + newSeq)).map (fun x => x.toUInt32)
+      Tyr.Tokenizer.ByteLevelBPETokenizer.decodeText tok rowIds
 
 private def extractAudioLenFromFeatureMask {cfg : Qwen3ASRConfig} {frames : Nat}
     (featureAttentionMask : Tensor { device := device, shape := #[1, frames], dtype := .Int64 })
@@ -480,13 +474,17 @@ private def addRowToBuckets {n vocab melBins : Nat}
     (frames seq : Nat)
     (row : BatchedDecodeRow (device := device) n vocab seq frames melBins)
     : Array (BatchedDecodeBucket (device := device) n vocab melBins) :=
-  match buckets.findIdx? (fun b => b.frames == frames && b.seq == seq) with
-  | some i => buckets.modify i fun b =>
+  go 0
+where
+  go (i : Nat) : Array (BatchedDecodeBucket (device := device) n vocab melBins) :=
+    if hi : i < buckets.size then
+      let b := buckets[i]
       if h : b.seq = seq ∧ b.frames = frames then
-        { b with rows := b.rows.push (h.1 ▸ h.2 ▸ row) }
-      else b
-  | none =>
+        buckets.set i { b with rows := b.rows.push (h.1 ▸ h.2 ▸ row) }
+      else go (i + 1)
+    else
       buckets.push { frames := frames, seq := seq, rows := #[row] }
+  termination_by buckets.size - i
 
 /-- Try native batched decode for one chunk of waveforms.
     Returns `none` when inputs are not batch-collatable (e.g. multi-chunk split). -/
@@ -577,11 +575,9 @@ private def tryTranscribeWaveformsBatchedChunk
       let outSeq := generated.1
       let outIds := generated.2
       let raws ← decodeGeneratedTextsBatch tok (batch := batch) (seq := seq) outSeq outIds
-      if raws.size != bucket.rows.size then
-        throw <| IO.userError
-          s!"Internal batch decode mismatch: rows={bucket.rows.size}, decoded={raws.size}"
-      for row in bucket.rows, raw in raws do
-        let (lang, txt) := parseAsrOutput raw row.forceLanguage
+      for hj : j in [:batch] do
+        let row := bucket.rows[j]'hj.upper
+        let (lang, txt) := parseAsrOutput (raws[j]'hj.upper) row.forceLanguage
         outByIdx := outByIdx.set row.idx (some {
           language := lang
           text := txt
