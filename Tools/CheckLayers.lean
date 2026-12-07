@@ -130,12 +130,16 @@ private def panics (env : Environment) (modules : Array Name) (name : Name) : Bo
         (env.getModuleIdxFor? name).any fun idx => !modules.contains env.header.moduleNames[idx.toNat]!
     | _ => false
 
-/-- Whether `type` runs only while elaborating: a value in one of Lean's
-elaboration monads. -/
-private def elaborationOnly (type : Expr) : Bool :=
+private def elaborationMonads : NameSet := NameSet.empty.insertMany #[
+  ``Lean.Elab.Command.CommandElabM, ``Lean.Elab.Term.TermElabM, ``Lean.Meta.MetaM, ``Lean.CoreM, ``Lean.MacroM]
+
+/-- Whether `type` runs only while elaborating: it names one of Lean's
+elaboration monads, directly or through abbreviations. -/
+private partial def elaborationOnly (env : Environment) (type : Expr) : Bool :=
   type.getUsedConstants.any fun name =>
-    name == ``Lean.Elab.Command.CommandElabM || name == ``Lean.Elab.Term.TermElabM ||
-      name == ``Lean.Meta.MetaM || name == ``Lean.CoreM || name == ``Lean.MacroM
+    elaborationMonads.contains name ||
+      (getReducibilityStatusCore env name == .reducible &&
+        (env.find? name).any fun info => (info.value?).any (elaborationOnly env))
 
 /-- The declaration that `name` belongs to: `name` without the components Lean
 adds for auxiliary definitions, matches and proofs. -/
@@ -170,7 +174,7 @@ def panickingUses (env : Environment) (modules : Array Name) : Array (Name × Na
     if used.isEmpty then continue
     let owner := ownerOf name.eraseMacroScopes
     if derivedJson owner then continue
-    if (env.find? owner).any (elaborationOnly ·.type) then continue
+    if (env.find? owner).any (elaborationOnly env ·.type) then continue
     out := out.push ((privateToUserName? name).getD name, module, used)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 
