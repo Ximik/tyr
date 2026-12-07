@@ -132,7 +132,8 @@ def buildCosSinTables (invFreq : Array Float) (maxLen : Nat) (scale : Float := 1
     Tensor { device := device, shape := #[maxLen, invFreq.size], dtype := .Float32 } :=
   let half := invFreq.size
   let angle (i : Fin (maxLen * half)) : Float :=
-    (i.val / half).toFloat * invFreq.getD (i.val % half) 0.0
+    have hHalf : 0 < half := Nat.pos_of_ne_zero fun h => by have := i.isLt; simp [h] at this
+    (i.val / half).toFloat * invFreq[i.val % half]'(Nat.mod_lt _ hHalf)
   let cosArr : Array Float := Array.ofFn fun i => Float.cos (angle i) * scale
   let sinArr : Array Float := Array.ofFn fun i => Float.sin (angle i) * scale
   ((Tensor.fromFloatArrayShaped cosArr #[maxLen, half] (by simp [cosArr])).to device,
