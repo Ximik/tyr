@@ -1181,9 +1181,8 @@ def testQwen3ASRForcedAlignFromOutputIds : IO Unit := do
   let outputVals : Array Int64 := #[0, 10, 20, 0, 30, 40]
   let inputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array inputVals) #[batch, seq]
   let outputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array outputVals) #[batch, seq]
-  let wordLists : Array (Array String) := #[#["a", "b"]]
-  let results ← alignFromOutputIds inputIds outputIds wordLists timestampTokenId 10.0
-  let r := results.getD 0 { items := #[] }
+  let results := alignFromOutputIds inputIds outputIds #v[#["a", "b"]] timestampTokenId 10.0
+  let r := results[0]
   LeanTest.assertEqual r.items.size 2 "forced aligner should return one span per word"
   let i0 ← Tests.get r.items 0
   let i1 ← Tests.get r.items 1

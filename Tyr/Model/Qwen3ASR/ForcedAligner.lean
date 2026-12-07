@@ -250,46 +250,42 @@ private def extractTimestampRows {batch seq : Nat}
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (timestampTokenId : UInt32)
     (timestampSegmentTime : Float)
-    : IO (Array (Array UInt64)) := do
+    : Vector (Array UInt64) batch :=
   let inFlat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 inputIds) #[batch * seq]
   let outFlat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 outputIds) #[batch * seq]
-  let inVals := Tensor.toUInt64Array inFlat
-  let outVals := Tensor.toUInt64Array outFlat
-  let mut rows : Array (Array UInt64) := Array.mkEmpty batch
-  for b in [:batch] do
+  let inVals : Vector UInt64 (batch * seq) := (Tensor.toUInt64Vector inFlat).cast (by simp)
+  let outVals : Vector UInt64 (batch * seq) := (Tensor.toUInt64Vector outFlat).cast (by simp)
+  Vector.ofFn fun b => Id.run do
     let mut ts : Array UInt64 := #[]
-    for t in [:seq] do
-      let k := b * seq + t
-      if inVals.getD k 0 == timestampTokenId.toUInt64 then
-        let bin := outVals.getD k 0
-        let ms := (bin.toFloat * timestampSegmentTime).toUInt64
-        ts := ts.push ms
-    rows := rows.push ts
-  pure rows
+    for h : t in [:seq] do
+      have : b.val * seq + t < batch * seq := by
+        have := b.isLt; have ht : t < seq := h.upper
+        calc b.val * seq + t < b.val * seq + seq := by omega
+          _ = (b.val + 1) * seq := by rw [Nat.succ_mul]
+          _ ≤ batch * seq := Nat.mul_le_mul_right _ (by omega)
+      let k := b.val * seq + t
+      if inVals[k] == timestampTokenId.toUInt64 then
+        ts := ts.push (outVals[k].toFloat * timestampSegmentTime).toUInt64
+    ts
 
 def alignFromOutputIds {batch seq : Nat}
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (wordLists : Array (Array String))
+    (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32)
     (timestampSegmentTime : Float := 1.0)
-    : IO (Array ForcedAlignResult) := do
-  let rows ← extractTimestampRows inputIds outputIds timestampTokenId timestampSegmentTime
-  let mut out : Array ForcedAlignResult := Array.mkEmpty batch
-  for b in [:batch] do
-    let words := wordLists.getD b #[]
-    let ts := rows.getD b #[]
-    out := out.push (Qwen3ForceAlignProcessor.parseTimestamp words ts)
-  pure out
+    : Vector ForcedAlignResult batch :=
+  wordLists.zipWith Qwen3ForceAlignProcessor.parseTimestamp
+    (extractTimestampRows inputIds outputIds timestampTokenId timestampSegmentTime)
 
 def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype] [DType.NonBool dtype]
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (logits : Tensor { device := device, shape := #[batch, seq, vocab], dtype := dtype })
     (hVocab : 0 < vocab)
-    (wordLists : Array (Array String))
+    (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32)
     (timestampSegmentTime : Float := 1.0)
-    : IO (Array ForcedAlignResult) := do
+    : Vector ForcedAlignResult batch :=
   let indices := Tensor.argmax logits 2 (_nonempty := by simpa using hVocab)
   alignFromOutputIds inputIds (indices.toTensor.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
 

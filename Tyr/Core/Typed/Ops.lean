@@ -834,6 +834,21 @@ def any {s : Shape} {dev : Device} (t : Tensor ⟨s, .Bool, dev⟩) : Bool :=
 def toUInt64Array {s : Shape} {dev : Device}
     (t : Tensor ⟨s, .Int64, dev⟩) : Array UInt64 :=
   RawTensor.toUInt64Array t.raw
+/-- Integral tensor values as host values, one per element. The native
+conversion returns one value per element; another count aborts with a report. -/
+def toUInt64Vector {s : Shape} {dev : Device}
+    (t : Tensor ⟨s, .Int64, dev⟩) : Vector UInt64 (Shape.numel s) :=
+  let values := toUInt64Array t
+  if h : values.size = Shape.numel s then ⟨values, h⟩
+  else nativeInvariantFailure s!"{decl_name%}: {values.size} values for {Shape.numel s} elements"
+
+/-- Tensor values as host floats, one per element. The native conversion
+returns one value per element; another count aborts with a report. -/
+def toFloatVector {σ : StaticSpec} (t : Tensor σ) : Vector Float (Shape.numel σ.shape) :=
+  let values := toFloatArray t
+  if h : values.size = Shape.numel σ.shape then ⟨values, h⟩
+  else nativeInvariantFailure s!"{decl_name%}: {values.size} values for {Shape.numel σ.shape} elements"
+
 /-- Integral tensor values as host indices below `bound`; an error names the
 first value outside `[0, bound)`. -/
 def toFinArray? {s : Shape} {dev : Device} (bound : Nat)

@@ -44,52 +44,47 @@ private def textHead (cfg : ThinkerConfig) : IO (PLift (ThinkerLmVocabSize cfg �
   if h : ThinkerLmVocabSize cfg ≤ cfg.textConfig.vocabSize then pure (PLift.up h) else
     throw <| IO.userError "greedy text generation needs the text LM head, not the forced-aligner classifier"
 
-private def buildLengthMask {batch maxLen : Nat} (lengths : Array Nat) : Tensor { device := device, shape := #[batch, maxLen], dtype := .Int64 } :=
+private def buildLengthMask {batch maxLen : Nat} (lengths : Vector Nat batch) : Tensor { device := device, shape := #[batch, maxLen], dtype := .Int64 } :=
   let vals : Array Int64 := Array.ofFn (n := batch * maxLen) fun k =>
-    if k.val % maxLen < lengths.getD (k.val / maxLen) 0 then 1 else 0
+    have : k.val / maxLen < batch := Nat.div_lt_of_lt_mul (by have h := k.isLt; simp only [Nat.mul_comm batch] at h; exact h)
+    if k.val % maxLen < lengths[k.val / maxLen] then 1 else 0
   (Tensor.fromInt64ArrayShaped vals #[batch, maxLen] (by simp [vals])).to device
 
-private def maskRowCounts {batch seq : Nat} (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) : IO (Array Nat) := do
+/-- Whether each position of each row holds a token. -/
+private def maskRows {batch seq : Nat} (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) :
+    Vector (Fin seq → Bool) batch :=
   let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals := Tensor.toUInt64Array flat
-  let mut counts : Array Nat := Array.mkEmpty batch
-  for b in [:batch] do
-    let mut c : Nat := 0
-    for t in [:seq] do
-      if vals.getD (b * seq + t) 0 != 0 then
-        c := c + 1
-    counts := counts.push c
-  pure counts
+  let vals : Vector UInt64 (batch * seq) := (Tensor.toUInt64Vector flat).cast (by simp)
+  Vector.ofFn fun b t => vals[b.val * seq + t.val]'(by
+    have := b.isLt; have := t.isLt
+    calc b.val * seq + t.val < b.val * seq + seq := by omega
+      _ = (b.val + 1) * seq := by rw [Nat.succ_mul]
+      _ ≤ batch * seq := Nat.mul_le_mul_right _ (by omega)) != 0
 
-/-- Derive per-batch position rows used by reference `get_rope_index`.
-    Padded tokens map to position `1`; valid tokens are `0,1,2,...`. -/
-private def positionRowsFromMask {batch seq : Nat}
-    (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    : IO (Array (Array Nat)) := do
-  let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals := Tensor.toUInt64Array flat
-  let mut rows : Array (Array Nat) := Array.mkEmpty batch
-  for b in [:batch] do
-    let mut row : Array Nat := Array.mkEmpty seq
-    let mut running : Nat := 0
-    for t in [:seq] do
-      let v := vals.getD (b * seq + t) 0
-      if v == 0 then
-        row := row.push 1
-      else
-        row := row.push running
-        running := running + 1
-    rows := rows.push row
-  pure rows
+private def maskRowCounts {batch seq : Nat} (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) :
+    Vector Nat batch :=
+  (maskRows attentionMask).map fun valid => (List.finRange seq).countP valid
 
-/-- Gather `[seq, half]` rotary table rows using explicit per-token positions. -/
-private def gatherRowsByPositions {seq half : Nat}
-    (table : Tensor { device := device, shape := #[seq, half], dtype := .Float32 })
-    (positions : Array Nat)
+/-- Positions of a row as in the reference `get_rope_index`: a padded token
+has position 1, the tokens count from 0. -/
+private def positionRow {seq : Nat} (valid : Fin seq → Bool) : Vector (Fin (max seq 2)) seq :=
+  go 0 0 (Nat.le_refl 0) #v[] (Nat.zero_le _)
+where
+  go (t running : Nat) (hr : running ≤ t) (acc : Vector (Fin (max seq 2)) t) (ht : t ≤ seq) :
+      Vector (Fin (max seq 2)) seq :=
+    if h : t < seq then
+      if valid ⟨t, h⟩ then go (t + 1) (running + 1) (by omega) (acc.push ⟨running, by omega⟩) h
+      else go (t + 1) running (by omega) (acc.push ⟨1, by omega⟩) h
+    else acc.cast (by omega)
+  termination_by seq - t
+
+/-- The rows of a rotary table at per-token positions. -/
+private def gatherRowsByPositions {seq rows half : Nat}
+    (table : Tensor { device := device, shape := #[rows, half], dtype := .Float32 })
+    (positions : Vector (Fin rows) seq)
     : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } :=
-  let idx : Indices #[seq] seq device :=
-    (Indices.ofFn fun (i : Fin seq) => (⟨min (positions.getD i.val 0) (seq - 1), by have := i.isLt; omega⟩ : Fin seq)).to device
-  let idx2d : Indices #[seq, half] seq device := (idx.reshape #[seq, 1]).broadcastTo #[seq, half]
+  let idx : Indices #[seq] rows device := (Indices.ofFn fun i => positions[i]).to device
+  let idx2d : Indices #[seq, half] rows device := (idx.reshape #[seq, 1]).broadcastTo #[seq, half]
   Tensor.gather table 0 idx2d
 
 /-- Output container mirroring `...CausalLMOutputWithPast` fields that are
@@ -181,13 +176,14 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
     (attnMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, seq, ThinkerLmVocabSize cfg] }) := do
   let half := cfg.textConfig.halfHeadDim
+  -- A padded token has position 1, so the table covers it when `seq` is 1.
   let (baseCos, baseSin) :=
     Tensor.rotaryFreqs
-      seq
+      (max seq 2)
       cfg.textConfig.halfHeadDim
       cfg.textConfig.ropeTheta
       inputsEmbeds.device
-  let rows ← positionRowsFromMask attnMask
+  let rows := (maskRows attnMask).map positionRow
 
   if hb0 : batch = 0 then
     let support ← dtype.acquireConstantSupport device
@@ -196,7 +192,7 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
   else
     let perBatchHidden : Vector (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] }) batch :=
       Vector.ofFn fun ⟨b, hb⟩ =>
-        let row := rows.getD b (Array.replicate seq 0)
+        let row := rows[b]
         let cosB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseCos row
         let sinB : Tensor { device := device, shape := #[seq, half], dtype := .Float32 } := gatherRowsByPositions baseSin row
         let embB : Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] } := Tensor.slice inputsEmbeds 0 b 1 (_bounds := by simp; omega)
@@ -261,11 +257,11 @@ def encodeAudioVarLenIO {batch frames : Nat}
 
 private def featureLengthsFromFeatureMask (cfg : ThinkerConfig) {batch featureSeq : Nat}
     (featureAttentionMask : Tensor { device := device, shape := #[batch, featureSeq], dtype := .Int64 })
-    : IO (Array Nat) := do
+    : IO (Vector Nat batch) := do
   let _ := cfg
   let featureLensTensor : Tensor { device := device, shape := #[batch], dtype := .Int64 } := (Tensor.sumDim (Tensor.toInt64 featureAttentionMask) 1 false).reshape #[batch]
-  let featureLensRaw := (Tensor.toUInt64Array featureLensTensor).map (·.toNat)
-  pure <| featureLensRaw.map (min · featureSeq)
+  let featureLensRaw : Vector UInt64 batch := (Tensor.toUInt64Vector featureLensTensor).cast (by simp)
+  pure <| featureLensRaw.map fun v => min v.toNat featureSeq
 
 private def getPlaceholderMask2d (cfg : ThinkerConfig) {batch seq : Nat}
     (inputIds : Indices #[batch, seq] cfg.textConfig.vocabSize device)
@@ -282,7 +278,7 @@ private def audioValidMaskFromFeatureMask (cfg : ThinkerConfig) {batch featureSe
     (featureAttentionMask : Tensor { device := device, shape := #[batch, featureSeq], dtype := .Int64 })
     : IO (Tensor { device := device, shape := #[batch, audioSeq, cfg.textConfig.hiddenSize], dtype := .Bool }) := do
   let featureLens ← featureLengthsFromFeatureMask cfg featureAttentionMask
-  let audioLens := AudioEncoderConfig.featExtractOutputLengths featureLens
+  let audioLens := featureLens.map AudioEncoderConfig.featExtractOutputLength
   let valid2d : Tensor { device := device, shape := #[batch, audioSeq], dtype := .Int64 } := buildLengthMask audioLens
   let valid2dBool : Tensor { device := device, shape := #[batch, audioSeq], dtype := .Bool } := Tensor.eqScalar valid2d 1
   pure <| Tensor.broadcastTo (Tensor.reshape valid2dBool #[batch, audioSeq, 1]) #[batch, audioSeq, cfg.textConfig.hiddenSize]
@@ -300,35 +296,28 @@ private def buildInputsEmbeds {batch seq frames : Nat}
   | some feats =>
     let placeholderMask2d := getPlaceholderMask2d cfg inputIds
     let placeholderLensTensor : Tensor { device := device, shape := #[batch], dtype := .Int64 } := (Tensor.sumDim (Tensor.toInt64 placeholderMask2d) 1 false).reshape #[batch]
-    let placeholderLens := (Tensor.toUInt64Array placeholderLensTensor).map (·.toNat)
+    let placeholderLens : Vector Nat batch :=
+      ((Tensor.toUInt64Vector placeholderLensTensor).cast (by simp)).map (·.toNat)
     let (expectedAudioLens, source) ←
       match featureAttentionMask with
       | some fm =>
         let featureLens ← featureLengthsFromFeatureMask cfg fm
-        let audioFeatures := projectAudio m (← encodeAudioVarLenIO m feats featureLens training)
+        let audioFeatures := projectAudio m (← encodeAudioVarLenIO m feats featureLens.toArray training)
         let validMask ← audioValidMaskFromFeatureMask cfg (audioSeq := AudioEncoderConfig.featExtractOutputLength frames) fm
-        pure (AudioEncoderConfig.featExtractOutputLengths featureLens,
+        pure (featureLens.map AudioEncoderConfig.featExtractOutputLength,
           Tensor.maskedSelect audioFeatures (validMask.to audioFeatures.device))
       | none =>
         let audioSeq := AudioEncoderConfig.framesAfterConv3 cfg.audioConfig frames
         let ⟨hf⟩ ← if h : 0 < frames then pure (PLift.up h) else
           throw (IO.userError "Qwen3-ASR audio encoding needs at least one feature frame")
         let audioFeatures := projectAudio m (← encodeAudioIO m feats hf training none)
-        pure (Array.replicate batch audioSeq,
+        pure (Vector.replicate batch audioSeq,
           ⟨batch * audioSeq * cfg.textConfig.hiddenSize, Tensor.reshape audioFeatures #[batch * audioSeq * cfg.textConfig.hiddenSize]⟩)
 
-    let expectedRows := batch
-    if hExpected : expectedAudioLens.size ≠ expectedRows then
-      throw <| IO.userError
-        s!"audio expected-length row mismatch: expected {expectedRows}, got {expectedAudioLens.size}"
-    else if hPlaceholder : placeholderLens.size ≠ expectedRows then
-      throw <| IO.userError
-        s!"audio placeholder row mismatch: expected {expectedRows}, got {placeholderLens.size}"
-    else
-      for h : i in [:expectedRows] do
-        have : i < expectedRows := h.upper
-        let got := placeholderLens[i]'(by omega)
-        let expected := expectedAudioLens[i]'(by omega)
+    do
+      for h : i in [:batch] do
+        let got := placeholderLens[i]'h.upper
+        let expected := expectedAudioLens[i]'h.upper
         if got = expected then
           pure ()
         else if got = 0 && expected > 0 then
@@ -349,29 +338,9 @@ def ropeDeltas {batch seq : Nat}
     (_m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (attentionMask : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     : IO (Tensor { device := device, shape := #[batch, 1], dtype := .Int64 }) := do
-  let flat : Tensor { device := device, shape := #[batch * seq], dtype := .Int64 } := Tensor.reshape (Tensor.toInt64 attentionMask) #[batch * seq]
-  let vals := Tensor.toUInt64Array flat
-
-  let mut deltaVals : Array Int64 := Array.mkEmpty batch
-
-  for b in [:batch] do
-    let mut running : Nat := 0
-    let mut maxPos : Nat := 1
-    let mut validCount : Nat := 0
-
-    for t in [:seq] do
-      let v := vals.getD (b * seq + t) 0
-      if v != 0 then
-        let p := running
-        running := running + 1
-        validCount := validCount + 1
-        if p > maxPos then
-          maxPos := p
-
-    let delta := (maxPos + 1) - validCount
-    deltaVals := deltaVals.push (Int64.ofNat delta)
-
-  pure ((← IO.ofExcept (Tensor.fromInt64ArrayAs? deltaVals #[batch, 1])).to device)
+  let deltas : Vector Int64 batch := (maskRowCounts attentionMask).map fun valid =>
+    Int64.ofNat (max 1 (valid - 1) + 1 - valid)
+  pure ((Tensor.fromInt64ArrayShaped deltas.toArray #[batch, 1] (by simp)).to device)
 
 /-- The text model's key/value caches, one per layer. -/
 abbrev LayerKVCaches (cfg : ThinkerConfig) (dtype : DType) (batch cap len : Nat) :=
@@ -563,17 +532,12 @@ def forwardWithAux {batch seq frames : Nat}
     | none => pure none
     | some mask =>
       let ropeRaw ← m.ropeDeltas mask
-      let rawVals : Array Nat :=
-        (Tensor.toUInt64Array (Tensor.reshape (Tensor.toInt64 ropeRaw) #[batch])).map (·.toNat)
-      let validCounts ← maskRowCounts mask
-      let mut out : Array Int64 := Array.mkEmpty batch
-      for b in [:batch] do
-        let raw := rawVals.getD b 0
-        let valid := validCounts.getD b 0
-        let pad := seq - valid
-        let adj := raw - pad
-        out := out.push (Int64.ofNat adj)
-      let deltas : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } := (← IO.ofExcept (Tensor.fromInt64ArrayAs? out #[batch, 1])).to device
+      let rawVals : Vector Nat batch :=
+        ((Tensor.toUInt64Vector (Tensor.reshape (Tensor.toInt64 ropeRaw) #[batch])).cast (by simp)).map (·.toNat)
+      let validCounts := maskRowCounts mask
+      let out : Vector Int64 batch := Vector.zipWith (fun raw valid => Int64.ofNat (raw - (seq - valid))) rawVals validCounts
+      let deltas : Tensor { device := device, shape := #[batch, 1], dtype := .Int64 } :=
+        (Tensor.fromInt64ArrayShaped out.toArray #[batch, 1] (by simp)).to device
       pure (some deltas)
 
   pure { logits, ropeDeltas }
@@ -991,35 +955,35 @@ def alignFromOutputIds {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
-    (wordLists : Array (Array String))
+    (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
-    : IO (Array ForcedAlignResult) :=
+    : Vector ForcedAlignResult batch :=
   Tyr.Qwen3ASR.alignFromOutputIds inputIds.toTensor outputIds wordLists timestampTokenId timestampSegmentTime
 
 def alignFromLogits {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (logits : Tensor { dtype := dtype, device := device, shape := #[batch, seq, ThinkerLmVocabSize cfg.thinkerConfig] })
-    (wordLists : Array (Array String))
+    (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
-    : IO (Array ForcedAlignResult) :=
+    : Vector ForcedAlignResult batch :=
   Tyr.Qwen3ASR.alignFromLogits inputIds.toTensor logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
     timestampTokenId timestampSegmentTime
 
 def alignPrepared {batch seq frames : Nat}
     (m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
-    (wordLists : Array (Array String))
+    (wordLists : Vector (Array String) batch)
     (inputFeatures : Option (Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] }) := none)
     (featureAttentionMask : Option (Tensor { device := device, shape := #[batch, frames], dtype := .Int64 }) := none)
     (attentionMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
-    : IO (Array ForcedAlignResult) := do
+    : IO (Vector ForcedAlignResult batch) := do
   let logits ← m.forward inputIds inputFeatures featureAttentionMask attentionMask
-  m.alignFromLogits inputIds logits wordLists timestampTokenId timestampSegmentTime
+  pure <| m.alignFromLogits inputIds logits wordLists timestampTokenId timestampSegmentTime
 
 end Qwen3ASRForConditionalGeneration
 

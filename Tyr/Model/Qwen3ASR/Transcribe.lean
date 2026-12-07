@@ -273,13 +273,13 @@ private def alignSingleWithModel
       do
         alignModel.alignPrepared
           inputIdsAlign
-          #[wordList]
+          #v[wordList]
           (inputFeatures := some (Tensor.reshape inputFeaturesDev #[1, alignCfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])))
           (featureAttentionMask := some featureAttentionMaskDev)
           (attentionMask := (none : Option (Tensor { device := device, shape := #[1, seqAlign], dtype := .Int64 })))
           (timestampTokenId := alignCfg.timestampTokenId)
           (timestampSegmentTime := alignCfg.timestampSegmentTime)
-    pure (results[0]?)
+    pure (some results[0])
 
 private def alignSingleWithForcedAligner
     (aligner : Qwen3ForcedAligner)
