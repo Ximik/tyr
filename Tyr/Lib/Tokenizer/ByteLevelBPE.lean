@@ -7,6 +7,7 @@
 -/
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.Types
+import Tyr.Lib.Tokenizer.MergeTable
 import Tyr.Lib.Tokenizer.ByteLevel
 import Tyr.Lib.Tokenizer.WordSplit
 import Tyr.Lib.Text.Nfc
@@ -22,9 +23,7 @@ structure ByteLevelBPETokenizer where
   idToToken : Array String
   tokenToId : Std.HashMap String UInt32
   charToId : Std.HashMap Char UInt32
-  merges : Array MergeRule
-  mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32
-  mergePriority : Std.HashMap (UInt32 × UInt32) Nat
+  merges : MergeTable
   specialTokens : Std.HashMap String UInt32
   idToSpecial : Std.HashMap UInt32 String
   specialList : Array String
@@ -164,40 +163,7 @@ def load (dir : String) : IO ByteLevelBPETokenizer := do
         | none => 0
 
   -- Build merges
-  let mut merges : Array MergeRule := #[]
-  let mut mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32 := {}
-  let mut mergePriority : Std.HashMap (UInt32 × UInt32) Nat := {}
-  let mut idx : Nat := 0
-  for entry in mergesJson do
-    let (leftStr, rightStr) ←
-      match entry with
-      | .str mergeStr =>
-        match mergeStr.splitOn " " with
-        | l :: r :: _ => pure (l, r)
-        | _ => throw (IO.userError s!"Invalid merge entry: {mergeStr}")
-      | .arr arr =>
-        if h : arr.size >= 2 then
-          match arr[0].getStr?.toOption, arr[1].getStr?.toOption with
-          | some l, some r => pure (l, r)
-          | _, _ => throw (IO.userError "Invalid merge entry: non-string pair")
-        else
-          throw (IO.userError "Invalid merge entry: array too short")
-      | _ =>
-        throw (IO.userError "Invalid merge entry: unsupported JSON type")
-    match tokenToId.get? leftStr, tokenToId.get? rightStr with
-    | some leftId, some rightId =>
-      let resultStr := leftStr ++ rightStr
-      match tokenToId.get? resultStr with
-      | some resultId =>
-        let rule : MergeRule := { left := leftId, right := rightId, result := resultId }
-        merges := merges.push rule
-        mergeLookup := mergeLookup.insert (leftId, rightId) resultId
-        mergePriority := mergePriority.insert (leftId, rightId) idx
-        idx := idx + 1
-      | none =>
-        throw (IO.userError s!"Missing merge result token: {resultStr}")
-    | _, _ =>
-      throw (IO.userError s!"Missing merge pair tokens: {leftStr} {rightStr}")
+  let merges ← IO.ofExcept (MergeTable.ofJson tokenToId mergesJson)
 
   -- Without tokenizer.json, transformers' Qwen2 tokenizer normalizes to NFC.
   let nfc ← match tokJson? with
@@ -214,8 +180,6 @@ def load (dir : String) : IO ByteLevelBPETokenizer := do
     tokenToId
     charToId
     merges
-    mergeLookup
-    mergePriority
     specialTokens
     idToSpecial
     specialList
@@ -256,28 +220,6 @@ private def splitWithSpecials (text : String) (specials : Array String)
     out := out.push (false, String.ofList buf.toList)
   out
 
-/-- Find the best merge (lowest priority). -/
-private def findBestMerge (tok : ByteLevelBPETokenizer) (tokens : Array UInt32)
-    : Option (Nat × UInt32) := Id.run do
-  if tokens.size < 2 then return none
-  let mut best : Option (Nat × UInt32) := none
-  let mut bestRank : Nat := tok.merges.size
-  for h : i in [:tokens.size - 1] do
-    have : i < tokens.size - 1 := h.upper
-    let left := tokens[i]
-    let right := tokens[i + 1]
-    match tok.mergePriority.get? (left, right) with
-    | some rank =>
-      if rank < bestRank then
-        bestRank := rank
-        best := some (i, tok.mergeLookup.getD (left, right) left)
-    | none => pure ()
-  return best
-
-private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32) : Array UInt32 :=
-  if idx + 1 >= tokens.size then tokens
-  else (tokens.extract 0 idx).push mergeResult ++ tokens.extract (idx + 2) tokens.size
-
 /-- BPE encode a single pretokenized piece. -/
 private def encodePiece (tok : ByteLevelBPETokenizer) (piece : String) : Array UInt32 := Id.run do
   if piece.isEmpty then return #[]
@@ -296,18 +238,7 @@ private def encodePiece (tok : ByteLevelBPETokenizer) (piece : String) : Array U
 
   if tokens.isEmpty then return #[]
 
-  let mut changed := true
-  let mut iterations := 0
-  let maxIter := 10000
-  while changed && iterations < maxIter do
-    iterations := iterations + 1
-    match findBestMerge tok tokens with
-    | some (idx, result) =>
-      tokens := applyMerge tokens idx result
-      changed := true
-    | none =>
-      changed := false
-  tokens
+  MergeTable.apply tok.merges tokens
 
 /-- Raw text encoding: no template, no padding. -/
 def encodeText (tok : ByteLevelBPETokenizer) (text : String) : Array UInt32 := Id.run do

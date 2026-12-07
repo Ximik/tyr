@@ -10,13 +10,6 @@ import Tyr.Core.FFI.Basic.PosNat
 
 namespace Tyr.Tokenizer
 
-/-- A BPE merge rule: left + right → result -/
-structure MergeRule where
-  left : UInt32
-  right : UInt32
-  result : UInt32
-  deriving Repr, BEq
-
 structure BPETokenizer where
   /-- Mergeable byte string → rank (its token id). -/
   ranks : Std.HashMap ByteArray UInt32

@@ -156,9 +156,7 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
     idToToken
     tokenToId
     charToId
-    merges := #[]
-    mergeLookup := {}
-    mergePriority := {}
+    merges := {}
     specialTokens
     idToSpecial
     specialList := #[asrTag]

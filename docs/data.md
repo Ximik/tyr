@@ -53,8 +53,8 @@ byte count for bits-per-byte evaluation, with `BpbSums` accumulating it.
 ### Hugging Face tokenizer codecs
 
 Separate structures load HF tokenizers without round-tripping through
-`BPETokenizer`; they reuse only `MergeRule` and duplicate the merge
-loop internally:
+`BPETokenizer`; they share `MergeTable`, the merges read from
+`model.merges` with their ranks, and its merge loop `MergeTable.apply`:
 
 - `Tyr.Tokenizer.ByteLevelBPETokenizer` (`Tyr/Model/Qwen/Tokenizer.lean`) — byte-level
   BPE loaded from `tokenizer.json` or `vocab.json` + `merges.txt`
