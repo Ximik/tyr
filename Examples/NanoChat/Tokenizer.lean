@@ -48,7 +48,7 @@ def train (texts : Array String) (vocabSize : Nat) : Except String BPETokenizer 
     throw s!"vocab size {vocabSize} exceeds 32-bit token ids"
   let counts := texts.foldl (fun c t => c.add t maxDigits) {}
   let merges := trainMerges counts (vocabSize - specialTokens.size - byteTokenCount)
-  pure (BPETokenizer.ofRanks (← mergeableRanks? merges) specialTokens maxDigits)
+  pure (BPETokenizer.ofRanks (mergeableRanks merges) specialTokens maxDigits)
 
 def load (path : System.FilePath) : IO BPETokenizer :=
   loadTiktoken path specialTokens maxDigits
