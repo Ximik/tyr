@@ -7,7 +7,7 @@ variable {device : Device} {dtype : DType}
 def transposeAttention {b s h d : Nat} {dt : DType}
     (x : Tensor { device := device, shape := #[b, s, h, d], dtype := dt }) : Tensor { device := device, shape := #[b, h, s, d], dtype := dt } := x.transpose 1 2
 
-def softcap {σ : StaticSpec} (x : Tensor σ) (cap : Float) : Tensor σ :=
+def softcap {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (cap : Float) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.softcap x.raw cap)
 
 def onesFloatOn {s : Shape} (device : Device) : Tensor { device := device, shape := s, dtype := .Float32 } :=
@@ -16,7 +16,9 @@ def onesFloatOn {s : Shape} (device : Device) : Tensor { device := device, shape
 def zerosFloatOn {s : Shape} (device : Device) : Tensor { device := device, shape := s, dtype := .Float32 } :=
   Tensor.zeros s false device
 
-def avgPool2d {b c h w : Nat} (x : Tensor { device := device, shape := #[b, c, h, w], dtype := dtype }) (pool : Nat) :
+def avgPool2d {b c h w : Nat} [DType.RealFloating dtype]
+    (x : Tensor { device := device, shape := #[b, c, h, w], dtype := dtype }) (pool : Nat)
+    (_pool : 0 < pool := by first | exact of_decide_eq_true rfl | omega) :
     Tensor { device := device, shape := #[b, c, h / pool, w / pool], dtype := dtype } :=
   Tensor.ofRaw! (RawTensor.avgPool2d x.raw #[pool, pool] #[pool, pool] #[0, 0])
 

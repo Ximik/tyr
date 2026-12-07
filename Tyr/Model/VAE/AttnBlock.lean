@@ -49,9 +49,9 @@ def init (channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) 
 def forward {batch channels height width : Nat} [NeZero channels]
     (attn : AttnBlock (device := device) (dtype := dtype) channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
-    (hh : 0 < height) (hw : 0 < width)
+    (hh : 0 < height) (hw : 0 < width) (hGroups : 32 ∣ channels := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] } :=
-  let h := attn.norm.forward x
+  let h := attn.norm.forward x (groups := ⟨by decide, hGroups⟩)
 
   -- Project to Q, K, V
   let q := Tensor.conv2dBias h attn.q.weight attn.q.bias (1, 1) (0, 0)

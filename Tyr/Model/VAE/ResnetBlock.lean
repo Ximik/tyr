@@ -35,9 +35,9 @@ def init (num_groups channels : Nat) (device : Device := .CPU) (dtype : DType :=
 def forward {batch channels height width num_groups : Nat}
     (gn : GroupNormParams (device := device) (dtype := dtype) num_groups channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
-    (eps : Float := 1e-6)
+    (eps : Float := 1e-6) (groups : 0 < num_groups ∧ num_groups ∣ channels := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] } :=
-  groupNorm x num_groups gn.weight gn.bias eps
+  groupNorm x num_groups gn.weight gn.bias eps groups
 
 end GroupNormParams
 
@@ -163,14 +163,15 @@ def forward {batch in_ch out_ch height width : Nat} [NeZero in_ch] [NeZero out_c
     (block : ResnetBlock (device := device) (dtype := dtype) in_ch out_ch)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, in_ch, height, width] })
     (hh : 0 < height) (hw : 0 < width)
+    (hIn : 32 ∣ in_ch := by decide) (hOut : 32 ∣ out_ch := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, out_ch, height, width] } :=
   -- Main path
-  let h := block.norm1.forward x
+  let h := block.norm1.forward x (groups := ⟨by decide, hIn⟩)
   let h := swish h
   let h := Tensor.conv2dBias h block.conv1.weight block.conv1.bias (1, 1) (1, 1)
   let h := Tensor.reshape h #[batch, out_ch, height, width] (by simp [Shape.convLength_same hh (by decide : 2 * 1 + 1 = 3), Shape.convLength_same hw (by decide : 2 * 1 + 1 = 3)])
 
-  let h := block.norm2.forward h
+  let h := block.norm2.forward h (groups := ⟨by decide, hOut⟩)
   let h := swish h
   let h := Tensor.conv2dBias h block.conv2.weight block.conv2.bias (1, 1) (1, 1)
   let h := Tensor.reshape h #[batch, out_ch, height, width] (by simp [Shape.convLength_same hh (by decide : 2 * 1 + 1 = 3), Shape.convLength_same hw (by decide : 2 * 1 + 1 = 3)])

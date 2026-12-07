@@ -271,7 +271,7 @@ private def poolFeatures {patchRows patchCols : Nat}
     Tensor.reshape x #[1, patchRows, patchCols, cfg.vision_config.hidden_size]
   let xNchw : Tensor { device := device, shape := #[1, cfg.vision_config.hidden_size, patchRows, patchCols], dtype := .Float32 } := (Tensor.permute xGrid #[0, 3, 1, 2]).reshape #[1, cfg.vision_config.hidden_size, patchRows, patchCols]
   let pooled : Tensor { device := device, shape := #[1, cfg.vision_config.hidden_size, pooledRows, pooledCols], dtype := .Float32 } :=
-    avgPool2d xNchw pool
+    avgPool2d xNchw pool cfg.vision_config.patchPoolPos.2
   let pooledNhwc : Tensor { device := device, shape := #[1, pooledRows, pooledCols, cfg.vision_config.hidden_size], dtype := .Float32 } :=
     (Tensor.permute pooled #[0, 2, 3, 1]).reshape #[1, pooledRows, pooledCols, cfg.vision_config.hidden_size]
   Tensor.mulScalar

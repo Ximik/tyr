@@ -70,7 +70,7 @@ def forward4d {a b c dim : Nat}
 end Gemma4RMSNorm
 
 /-- Final logits, softcapped as `cap * tanh (logits / cap)` when the config sets a cap. -/
-private def capLogits {σ : StaticSpec} (cfg : Config) (logits : Tensor σ) : Tensor σ :=
+private def capLogits {σ : StaticSpec} [DType.RealFloating σ.dtype] (cfg : Config) (logits : Tensor σ) : Tensor σ :=
   match cfg.final_logit_softcapping with
   | some cap => softcap logits cap
   | none => logits
