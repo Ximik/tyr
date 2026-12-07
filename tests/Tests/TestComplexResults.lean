@@ -150,4 +150,21 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
   expectError (Tensor.matrixLog? (Tensor.zeros #[2, 2]))
   expectError (Tensor.matrixLog? (Tensor.full #[1, 1] (-1)))
 
+@[test] def testFactorizationsPropagateNonFiniteInput : IO Unit := do
+  let nan : Float := 0.0 / 0.0
+  let allNaN (xs : Array Float) := xs.size > 0 && xs.all (·.isNaN)
+  for v in #[nan, 1.0 / 0.0, -1.0 / 0.0] do
+    match Tensor.matrixLog? (Tensor.full #[2, 2] v) with
+    | .ok logarithm => LeanTest.assertTrue (allNaN logarithm.toFloatArray) s!"matrixLog? of {v} is not NaN"
+    | .error message => LeanTest.fail s!"matrixLog? of {v} failed: {message}"
+  let input : Tensor ⟨#[3, 2], .Float32, .CPU⟩ := Tensor.full #[3, 2] nan
+  LeanTest.assertTrue (allNaN (Tensor.svdvals (Tensor.full #[2, 2] nan)).toFloatArray)
+  LeanTest.assertTrue (Tensor.spectralNorm (Tensor.full #[2, 2] nan)).isNaN
+  LeanTest.assertTrue (Tensor.nuclearNorm (Tensor.full #[2, 2] nan)).isNaN
+  match Tensor.svdReduced? input with
+  | .ok (u, singular, vh) =>
+    for values in #[u.toFloatArray, singular.toFloatArray, vh.toFloatArray] do
+      LeanTest.assertTrue (allNaN values) "svdReduced? of NaN is not NaN"
+  | .error message => LeanTest.fail s!"svdReduced? of NaN failed: {message}"
+
 end Tests.ComplexResults

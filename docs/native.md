@@ -48,7 +48,7 @@ A dtype crosses as the `uint8_t` tag of its Lean constructor. `scalarTypeOfLeanD
 
 A device crosses as its Lean constructor: a tag, and for CUDA an ordinal, which is a `Nat` and is narrowed like any other. `getDevice` converts it.
 
-A floating-point scalar that accompanies a tensor (a fill value, a clamp bound, an exponent, a scalar operand) is a `double`. libtorch's own conversion to the tensor's dtype throws on a value outside the dtype's range, so the export converts the scalar itself before the call, once per call.
+A floating-point scalar that accompanies a tensor (a fill value, a clamp bound, an exponent) is a `double`. libtorch's own conversion to the tensor's dtype throws on a value outside the dtype's range, so the export converts the scalar itself before the call, once per call.
 
 An `Option` is a scalar for `none` and a constructor with the value in field 0 for `some`. The two are told apart with `lean_is_scalar`. Where libtorch wants a sentinel such as `-1` for "none", the export produces it from `none`; the sentinel never comes from Lean.
 

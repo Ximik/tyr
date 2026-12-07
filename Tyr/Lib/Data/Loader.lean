@@ -561,7 +561,7 @@ partial def DocumentStream.next (s : DocumentStream) :
     if start ≥ numRowGroups then
       s := { s with file := s.file + 1, rowGroup := none }
       continue
-    let docs := (← Data.Parquet.readRowGroup path start).documents
+    let docs := (← Data.Parquet.readRowGroup path start "text").documents
     let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
     let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
       (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)

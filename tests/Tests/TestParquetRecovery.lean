@@ -21,7 +21,7 @@ def testMalformedParquetIsRecoverable : IO Unit := IO.FS.withTempDir fun dir => 
   let path := dir / "malformed.parquet"
   IO.FS.writeFile path "not a parquet file"
   expectFailure (getParquetMetadata path.toString)
-  expectFailure (readRowGroup path.toString 0)
+  expectFailure (readRowGroup path.toString 0 "text")
   expectFailure (readParquetAsJson path.toString)
   expectFailure (readRowGroupAsJson path.toString 0)
 
@@ -56,11 +56,11 @@ def testParquetReadersRemainUsableAfterErrors : IO Unit := IO.FS.withTempDir fun
   let malformed := dir / "malformed.bin"
   IO.FS.writeFile malformed "not a parquet file"
   expectFailure (getParquetMetadata malformed.toString)
-  expectFailure (readRowGroup malformed.toString 0)
+  expectFailure (readRowGroup malformed.toString 0 "text")
   expectFailure (readParquetAsJson malformed.toString)
   expectFailure (readRowGroupAsJson malformed.toString 0)
   expectFailure (getParquetMetadata (dir / "missing.parquet").toString)
-  expectFailure (readRowGroup path.toString 1)
+  expectFailure (readRowGroup path.toString 1 "text")
   expectFailure (readRowGroup path.toString 0 "missing")
   expectFailure (readRowGroupAsJson path.toString 1)
   LeanTest.assertEqual (← listParquetFiles dir.toString) #[path.toString]
@@ -69,7 +69,7 @@ def testParquetReadersRemainUsableAfterErrors : IO Unit := IO.FS.withTempDir fun
   LeanTest.assertEqual metadata.numRows 2
   LeanTest.assertEqual metadata.numRowGroups 1
   LeanTest.assertEqual metadata.columns #["text"]
-  let rows ← readRowGroup path.toString 0
+  let rows ← readRowGroup path.toString 0 "text"
   LeanTest.assertEqual rows.numDocs 2
   LeanTest.assertEqual rows.documents #["hello", "world"]
   let json := #["{\"text\":\"hello\"}", "{\"text\":\"world\"}"]

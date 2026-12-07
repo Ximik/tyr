@@ -139,8 +139,8 @@ def matrixExp {n : Nat} {d : DType} {dev : Device}
   Tensor.ofRaw! (RawTensor.matrixExp t.raw)
 
 /-- Real matrix logarithm. Whether it exists depends on the values, so there is
-no plain variant: non-finite input, a matrix with no real logarithm, and a
-defective or ill-conditioned matrix are returned as errors. -/
+no plain variant: a matrix with no real logarithm and a defective or
+ill-conditioned matrix are returned as errors. A non-finite input gives NaN. -/
 def matrixLog? {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Except String (Tensor ⟨#[n, n], d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.matrixLog? t.raw))

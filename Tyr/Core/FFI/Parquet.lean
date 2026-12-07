@@ -36,7 +36,7 @@ opaque getParquetMetadata (filePath : @& String) : IO ParquetMetadata
 /-- Read a specific row group from a parquet file.
     Returns the text column as an array of strings. -/
 @[extern "lean_parquet_read_row_group"]
-opaque readRowGroup (filePath : @& String) (rowGroupIdx : @& Nat) (textColumn : @& String := "text")
+opaque readRowGroup (filePath : @& String) (rowGroupIdx : @& Nat) (textColumn : @& String)
     : IO RowGroupData
 
 /-- Check if a file exists -/
