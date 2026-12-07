@@ -72,11 +72,11 @@ def forwardEmbeds {batch seq : Nat}
     match attnMask with
     | some mask =>
       m.model.layers.foldl
-        (fun h layer => layer.forwardMasked cfg.headsValid.2.2 h cos sin mask true)
+        (fun h layer => layer.forwardMasked cfg.kvHeadsDivide h cos sin mask true)
         inputsEmbeds
     | none =>
       m.model.layers.foldl
-        (fun h layer => layer.forward cfg.headsValid.2.2 h cos sin true)
+        (fun h layer => layer.forward cfg.kvHeadsDivide h cos sin true)
         inputsEmbeds
   let hidden := m.model.norm.forward3d hidden
   Tensor.linear3d hidden m.lmHead
@@ -149,7 +149,7 @@ private def greedyLoopCached {batch maxLen : Nat}
     : Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device) :=
   if hr : remaining = 0 then ⟨curSeq, curIds⟩ else
 
-  let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using cfg.vocabPos)
+  let indices := Tensor.argmax lastLogits 1 (_nonempty := by simpa using cfg.vocab_size.property)
   let nextTokRaw : Indices #[batch] cfg.vocab_size device := indices.reshape #[batch]
   let nextTok : Indices #[batch] cfg.vocab_size device :=
     match eosVector, finished with
@@ -199,7 +199,7 @@ private partial def greedyLoopUncached {batch : Nat}
   let last3 : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := .Float32 } :=
     Tensor.reshape (Tensor.slice logits 1 lastPos 1) #[batch, 1, cfg.vocab_size]
   let last2 : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := .Float32 } := Tensor.reshape last3 #[batch, cfg.vocab_size]
-  let indices := Tensor.argmax last2 1 (_nonempty := by simpa using cfg.vocabPos)
+  let indices := Tensor.argmax last2 1 (_nonempty := by simpa using cfg.vocab_size.property)
   let nextTokRaw : Indices #[batch] cfg.vocab_size device := indices.reshape #[batch]
   let nextTok : Indices #[batch] cfg.vocab_size device :=
     match eosVector, finished with

@@ -40,10 +40,8 @@ structure WhisperBundle where
   melBinsMatch : preprocessor.featureSize = cfg.numMelBins
 
 structure WhisperDecodeOptions where
-  beamSize : Nat := 1
-  beamSizePos : 0 < beamSize := by decide
-  bestOf : Nat := 1
-  bestOfPos : 0 < bestOf := by decide
+  beamSize : PosNat := 1
+  bestOf : PosNat := 1
   temperature : Float := 0.0
   temperatureInc : Float := 0.2
   maxTemperature : Float := 1.0
@@ -56,8 +54,7 @@ structure WhisperDecodeOptions where
   /-- Carried context limit; `none` uses half the model's target positions. -/
   maxContextTokens : Option Nat := none
   /-- Generated tokens per chunk; `none`: up to the model's target positions. -/
-  maxNewTokens : Option Nat := some 128
-  maxNewTokensPos : ∀ n ∈ maxNewTokens, 0 < n := by decide
+  maxNewTokens : Option PosNat := some 128
   chunkOverlapSeconds : Float := 2.0
   resetContextOnFallback : Bool := true
   noFallback : Bool := true
@@ -315,7 +312,7 @@ private def whisperMaxChunkSeconds
     (cfg : WhisperConfig)
     (pre : Audio.LogMelConfig)
     : Float :=
-  let sr := pre.samplingRate
+  let sr := pre.samplingRate.val
   let hop := pre.hopLength
   let maxFrames := cfg.maxSourcePositions * 2
   (maxFrames * hop).toFloat / sr.toFloat
@@ -650,7 +647,7 @@ private def prefillPromptCaches
   let ids ← IO.ofExcept (Indices.ofArray? (promptIds.map (·.toNat)) cfg.vocabSize)
   let ids : Indices #[1, promptIds.size] cfg.vocabSize device := ((ids.reshape #[1, promptIds.size] (by simp)).to device)
   let caches0 ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype) 1
-    cfg.maxTargetPositions device cfg.maxTargetPositionsPos
+    cfg.maxTargetPositions device cfg.maxTargetPositions.property
   let (logits, caches) := model.decodeWithCache (encSeq := encSeq) ids crossCaches caches0 (by omega) (Nat.le_refl _)
   pure (logits, Nat.zero_add promptIds.size ▸ caches)
 
@@ -697,9 +694,9 @@ private partial def decodeLoopCached
     let stepRules := applyTimestampPairMask (cfg := cfg) stepRules state.generated eosTokenId
     let nextId ←
       if sample then
-        sampleTokenFromLogits distLogits cfg.vocabSizePos stepRules eosTokenId
+        sampleTokenFromLogits distLogits cfg.vocabSize.property stepRules eosTokenId
       else
-        argmaxTokenFromLogits lastLogits cfg.vocabSizePos eosTokenId stepRules
+        argmaxTokenFromLogits lastLogits cfg.vocabSize.property eosTokenId stepRules
     let tokLogprob ← tokenLogProbFromLogits distLogits nextId
     let generated' :=
       if nextId == eosTokenId then state.generated else state.generated.push nextId
@@ -982,7 +979,7 @@ private def decodeAtTemperature
     prefillPromptCaches (encSeq := encSeq) model crossCaches promptIds hPrompt
   if temperature <= 0.0 then
     let st ←
-      if opts.beamSize > 1 then
+      if opts.beamSize.val > 1 then
         decodeBeamCached
           model
           encoderHidden
@@ -1014,7 +1011,7 @@ private def decodeAtTemperature
           hfit
     pure (toDecodeCandidate tok st temperature)
   else
-    let runs := opts.bestOf
+    let runs := opts.bestOf.val
     let mut best? : Option WhisperDecodeCandidate := none
     for _ in [:runs] do
       let st ←
@@ -1151,7 +1148,7 @@ private def maybeAppendTailRescue
   if wav16k.isEmpty then
     pure currentText
   else
-    let targetSamples := (chunkSeconds * pre.samplingRate.toFloat).round.toUInt64.toNat
+    let targetSamples := (chunkSeconds * pre.samplingRate.val.toFloat).round.toUInt64.toNat
     let tailSpan := Nat.max 1 (Nat.min wav16k.size targetSamples)
     let tail := wav16k.extract (wav16k.size - tailSpan) wav16k.size
     let pack ←
@@ -1175,10 +1172,8 @@ private def maybeAppendTailRescue
       let maxNewNat := Nat.min requestedMaxNew maxNewCapPrompt
       let rescueOpts : WhisperDecodeOptions := {
         decodeOpts with
-          beamSize := max 5 decodeOpts.beamSize
-          beamSizePos := by omega
-          bestOf := max 5 decodeOpts.bestOf
-          bestOfPos := by omega
+          beamSize := ⟨max 5 decodeOpts.beamSize.val, by omega⟩
+          bestOf := ⟨max 5 decodeOpts.bestOf.val, by omega⟩
           noFallback := false
           conditionOnPreviousText := false
           maxContextTokens := none
@@ -1215,7 +1210,6 @@ def loadFromPretrainedDir (modelDir : String) (device : Device) : IO WhisperBund
   let preprocessor ←
     Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000) {
       featureSize := cfg.numMelBins
-      featureSizePos := cfg.numMelBinsPos
       hopLength := 160
       chunkLength := 30
       nFft := 400
@@ -1243,12 +1237,12 @@ private def transcribeWavCore
   let frontendDevice := model.model.decoderTokenEmbedding.device
   let basePrompt := buildPromptIds cfg tok language noTimestamps
   let rules := buildDecodeTokenRules tok cfg noTimestamps
-  let maxTarget := cfg.maxTargetPositions
+  let maxTarget := cfg.maxTargetPositions.val
   let ⟨hBaseFits⟩ ← if h : basePrompt.size + 1 < cfg.maxTargetPositions then pure (PLift.up h) else
     throw <| IO.userError
       s!"Whisper max_target_positions={cfg.maxTargetPositions} is too small for base prompt size={basePrompt.size}"
   have hBase : basePrompt.size ≤ cfg.maxTargetPositions := by omega
-  let requestedMaxNew := decodeOpts.maxNewTokens.getD maxTarget
+  let requestedMaxNew := (decodeOpts.maxNewTokens.map (·.val)).getD maxTarget
   let modelContextLimit := maxTarget / 2
   let contextLimit :=
     match decodeOpts.maxContextTokens with
@@ -1269,7 +1263,7 @@ private def transcribeWavCore
       cfgCapSec
     else
       if preChunkSec <= cfgCapSec then preChunkSec else cfgCapSec
-  let sr := if pre.samplingRate == 0 then sampleRate16k else pre.samplingRate
+  let sr := pre.samplingRate.val
   let chunkSamplesRaw := (chunkSeconds * sr.toFloat).round.toUInt64.toNat
   let chunkSamples := if chunkSamplesRaw == 0 then wav16k.size else chunkSamplesRaw
   let overlapSec :=

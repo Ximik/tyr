@@ -188,8 +188,8 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
   let txt := Tensor.linear3d txt model.txt_in  -- [batch, txt_seq, hidden_size]
 
   -- Compute RoPE embeddings
-  let img_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) img_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
-  let txt_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) txt_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
+  let img_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) img_ids cfg.half_axes_dims cfg.axesValid cfg.theta
+  let txt_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) txt_ids cfg.half_axes_dims cfg.axesValid cfg.theta
 
   -- Double-stream blocks (using fold to avoid Id.run bug)
   let (img, txt) := processDoubleBlocks model.double_blocks img txt img_pe txt_pe mod_img mod_txt
@@ -199,7 +199,7 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
 
   -- Compute combined RoPE for concatenated img+txt sequence
   let combined_ids : Tensor { device := device, shape := #[batch, txt_seq + img_seq, 4], dtype := .Int64 } := Tensor.cat txt_ids img_ids 1
-  let combined_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) combined_ids cfg.half_axes_dims cfg.axesValid cfg.theta cfg.thetaPos
+  let combined_pe := Flux.ropeEmbed (half_head_dim := cfg.half_head_dim) combined_ids cfg.half_axes_dims cfg.axesValid cfg.theta
 
   -- Single-stream blocks (using fold to avoid Id.run bug)
   let x := processSingleBlocks model.single_blocks x combined_pe mod_single

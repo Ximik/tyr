@@ -20,20 +20,16 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
   let num_attention_heads ← fieldD? j "num_attention_heads" d.num_attention_heads
   let num_key_value_heads ← fieldD? j "num_key_value_heads" d.num_key_value_heads
   let head_dim ← fieldD? j "head_dim" d.head_dim
-  let ⟨hQuery⟩ ← if h : num_attention_heads * head_dim = hidden_size then pure (PLift.up h) else
-    throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads}) * head_dim ({head_dim}) must equal hidden_size ({hidden_size})"
+  let ⟨hQuery⟩ ← if h : num_attention_heads.val * head_dim = hidden_size then pure (PLift.up h) else
+    throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads.val}) * head_dim ({head_dim}) must equal hidden_size ({hidden_size})"
   let ⟨hKV⟩ ← if h : num_key_value_heads * head_dim = hidden_size then pure (PLift.up h) else
     throw s!"Invalid Gemma4 vision config: num_key_value_heads ({num_key_value_heads}) * head_dim ({head_dim}) must equal hidden_size ({hidden_size})"
-  let ⟨hHeads⟩ ← if h : 0 < num_attention_heads then pure (PLift.up h) else
-    throw "Invalid Gemma4 vision config: num_attention_heads must be positive"
-  let ⟨hDivide⟩ ← if h : num_key_value_heads ∣ num_attention_heads then pure (PLift.up h) else
-    throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads}) must be divisible by num_key_value_heads ({num_key_value_heads})"
+  let ⟨hDivide⟩ ← if h : num_key_value_heads ∣ num_attention_heads.val then pure (PLift.up h) else
+    throw s!"Invalid Gemma4 vision config: num_attention_heads ({num_attention_heads.val}) must be divisible by num_key_value_heads ({num_key_value_heads})"
   let ⟨hHeadDim⟩ ← if h : 0 < head_dim ∧ 4 ∣ head_dim then pure (PLift.up h) else
     throw s!"Invalid Gemma4 vision config: head_dim={head_dim} must be a positive multiple of 4 for 2-D rotary embeddings"
   let patch_size ← fieldD? j "patch_size" d.patch_size
   let pooling_kernel_size ← fieldD? j "pooling_kernel_size" d.pooling_kernel_size
-  let ⟨hPatch⟩ ← if h : 0 < patch_size ∧ 0 < pooling_kernel_size then pure (PLift.up h) else
-    throw "Invalid Gemma4 vision config: patch_size and pooling_kernel_size must be positive"
   let rms_norm_eps ← fieldD? j "rms_norm_eps" d.rms_norm_eps
   let rope_theta ← match ← objectField? j "rope_parameters" with
     | some rope => fieldD? rope "rope_theta" d.rope_theta
@@ -46,7 +42,7 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
     num_hidden_layers := ← fieldD? j "num_hidden_layers" d.num_hidden_layers
     num_attention_heads
     num_key_value_heads
-    quarter_head_dim := head_dim / 4
+    quarter_head_dim := ⟨head_dim / 4, by omega⟩
     patch_size
     pooling_kernel_size
     position_embedding_size := ← fieldD? j "position_embedding_size" d.position_embedding_size
@@ -57,10 +53,7 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
     queryHeadsSplit := by rw [Nat.mul_div_cancel' hHeadDim.2]; exact hQuery
     keyValueHeadsSplit := by rw [Nat.mul_div_cancel' hHeadDim.2]; exact hKV
     kvHeadsDivide := hDivide
-    headDimPos := by omega
-    patchPoolPos := hPatch
     floatsPos := hFloats
-    headsPos := hHeads
   }
 
 /-- Image processor config. A zero patch or pooling size defers to the vision tower,

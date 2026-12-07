@@ -11,38 +11,28 @@ namespace Tyr.Qwen3ASR
 
 /-- Qwen3-ASR audio encoder config. Mirrors `Qwen3ASRAudioEncoderConfig`. -/
 structure AudioEncoderConfig where
-  numMelBins : Nat := 128
+  numMelBins : PosNat := 128
   encoderLayers : Nat := 32
-  encoderAttentionHeads : Nat := 20
+  encoderAttentionHeads : PosNat := 20
   encoderFfnDim : Nat := 5120
   dModel : Nat := 1280
   attentionDropout : Float := 0.0
   /-- `"gelu"`, `"relu"` or `"silu"`; checked when the config is built. -/
   activationFunction : String := "gelu"
-  nWindow : Nat := 100
+  nWindow : PosNat := 100
   outputDim : Nat := 4096
-  nWindowInfer : Nat := 400
-  downsampleHiddenSize : Nat := 480
-  /-- The strided convolutions downsample the mel axis; checked when the config is built. -/
-  numMelBinsPos : 0 < numMelBins := by decide
-  /-- Attention splits `dModel` into a nonzero number of equal heads; checked when the config is built. -/
-  headsDivide : 0 < encoderAttentionHeads ∧ encoderAttentionHeads ∣ dModel := by decide
+  nWindowInfer : PosNat := 400
+  downsampleHiddenSize : PosNat := 480
+  /-- Attention splits `dModel` into equal heads; checked when the config is built. -/
+  headsDivide : encoderAttentionHeads.val ∣ dModel := by decide
   /-- Sinusoidal positions pair `dModel / 2` sines with cosines; checked when the config is built. -/
   dModelEven : 2 ∣ dModel := by decide
   /-- Features are chunked by `2 * nWindow`, and inference attends over a whole number of
       chunks; checked when the config is built. -/
-  windowValid : 0 < nWindow ∧ 0 < nWindowInfer ∧ 2 * nWindow ∣ nWindowInfer := by decide
+  windowValid : 2 * nWindow.val ∣ nWindowInfer.val := by decide
   activationSupported :
     activationFunction = "gelu" ∨ activationFunction = "relu" ∨ activationFunction = "silu" := by decide
-  /-- The downsampling convolutions have channels; checked when the config is built. -/
-  downsampleHiddenSizePos : 0 < downsampleHiddenSize := by decide
   deriving Repr
-
-instance (cfg : AudioEncoderConfig) : NeZero cfg.numMelBins := ⟨Nat.pos_iff_ne_zero.mp cfg.numMelBinsPos⟩
-instance (cfg : AudioEncoderConfig) : NeZero cfg.encoderAttentionHeads :=
-  ⟨Nat.pos_iff_ne_zero.mp cfg.headsDivide.1⟩
-instance (cfg : AudioEncoderConfig) : NeZero cfg.downsampleHiddenSize :=
-  ⟨Nat.pos_iff_ne_zero.mp cfg.downsampleHiddenSizePos⟩
 
 namespace AudioEncoderConfig
 
@@ -92,32 +82,26 @@ end AudioEncoderConfig
 
 /-- Qwen3-ASR text decoder config. Mirrors `Qwen3ASRTextConfig`. -/
 structure TextConfig where
-  vocabSize : Nat := 151936
+  vocabSize : PosNat := 151936
   hiddenSize : Nat := 4096
   intermediateSize : Nat := 22016
   numHiddenLayers : Nat := 32
-  numAttentionHeads : Nat := 32
-  numKeyValueHeads : Nat := 32
+  numAttentionHeads : PosNat := 32
+  numKeyValueHeads : PosNat := 32
   /-- Half the head dimension; each head has `2 * halfHeadDim` channels. -/
-  halfHeadDim : Nat := 64
+  halfHeadDim : PosNat := 64
   rmsNormEps : Float := 1e-6
   ropeTheta : Float := 5000000.0
   /-- The output head is the token embedding matrix; a stored `lm_head` is not read. -/
   tieWordEmbeddings : Bool := false
   /-- Declared multimodal RoPE layout; see `Qwen.QwenConfig.mrope`. -/
   mrope : Option Qwen.MRopeLayout := none
-  /-- Query heads form whole groups over a nonzero number of K/V heads; checked when the config is built. -/
-  headsValid : 0 < numAttentionHeads ∧ 0 < numKeyValueHeads ∧ numKeyValueHeads ∣ numAttentionHeads := by decide
-  /-- Heads are nonempty; checked when the config is built. -/
-  halfHeadDimPos : 0 < halfHeadDim := by decide
-  /-- Greedy decoding picks among `vocabSize` logits; checked when the config is built. -/
-  vocabPos : 0 < vocabSize := by decide
+  /-- Query heads form whole groups over the K/V heads; checked when the config is built. -/
+  kvHeadsDivide : numKeyValueHeads.val ∣ numAttentionHeads.val := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
   deriving Repr
-
-instance (cfg : TextConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 namespace TextConfig
 
@@ -135,9 +119,7 @@ def toQwenConfig (cfg : TextConfig) : Qwen.QwenConfig := {
   rope_theta := cfg.ropeTheta
   rms_norm_eps := cfg.rmsNormEps
   mrope := cfg.mrope
-  headsValid := cfg.headsValid
-  halfHeadDimPos := cfg.halfHeadDimPos
-  vocabPos := cfg.vocabPos
+  kvHeadsDivide := cfg.kvHeadsDivide
   ropeThetaPos := cfg.ropeThetaPos
   rmsNormEpsPos := cfg.rmsNormEpsPos
 }
@@ -158,7 +140,7 @@ structure ThinkerConfig where
   /-- Audio features replace text embeddings one-for-one; checked when the config is built. -/
   audioMatchesText : audioConfig.outputDim = textConfig.hiddenSize := by decide
   /-- The audio placeholder is embedded as a text token; checked when the config is built. -/
-  audioTokenInVocab : audioTokenId.toNat < textConfig.vocabSize := by decide
+  audioTokenInVocab : audioTokenId.toNat < textConfig.vocabSize.val := by decide
   /-- A forced aligner classifies into `classifyNum` timestamp bins; checked when the config is built. -/
   alignerClasses : isForcedAlignerType modelType = true → 0 < classifyNum := by native_decide
   deriving Repr
@@ -172,13 +154,13 @@ def isForcedAligner (cfg : ThinkerConfig) : Bool :=
     - normal ASR thinker: text vocab size
     - forced aligner thinker: `classify_num` from config -/
 def lmHeadOutDim (cfg : ThinkerConfig) : Nat :=
-  if isForcedAligner cfg then cfg.classifyNum else cfg.textConfig.vocabSize
+  if isForcedAligner cfg then cfg.classifyNum else cfg.textConfig.vocabSize.val
 
 theorem lmHeadOutDim_pos (cfg : ThinkerConfig) : 0 < lmHeadOutDim cfg := by
   unfold lmHeadOutDim isForcedAligner
   split
   · exact cfg.alignerClasses ‹_›
-  · exact cfg.textConfig.vocabPos
+  · exact cfg.textConfig.vocabSize.property
 
 end ThinkerConfig
 

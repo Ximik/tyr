@@ -69,7 +69,7 @@ def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device) [DType.
   let steps ← forcedLogits model rope request.prompt request.forced
   let some first := steps[0]? | throw <| IO.userError "no logits"
   let logits := (steps.extract 1 steps.size).foldl (fun acc t => RawTensor.cat! acc (t.to .CPU).raw 1) (first.to .CPU).raw
-  have hVocab := cfg.vocabPos
+  have hVocab := cfg.vocabSize.property
   let freq ← frequencies (first.reshape #[1, cfg.vocabSize]) request.temperature
     (if h : 0 < request.top_k then some ⟨request.top_k, h⟩ else none) request.draws hVocab
   let calculator := request.calculator.map fun e => (Calculator.use e).getD "None"

@@ -39,16 +39,16 @@ private theorem axesSum {half_head_dim : Nat} (axes : Array Nat) (hSize : axes.s
 def ropeEmbed {batch seq half_head_dim : Nat}
     (ids : Tensor { device := device, shape := #[batch, seq, 4], dtype := .Int64 }) (half_axes_dims : Array Nat)
     (hAxes : half_axes_dims.size = 4 ∧ half_axes_dims.toList.sum = half_head_dim)
-    (theta : Nat := 2000) (_hTheta : 0 < theta := by decide)
+    (theta : PosNat := 2000)
     : Tensor { device := device, shape := #[batch, 1, seq, half_head_dim, 2, 2], dtype := .Float32 } :=
   let d0 := half_axes_dims[0]'(by omega)
   let d1 := half_axes_dims[1]'(by omega)
   let d2 := half_axes_dims[2]'(by omega)
   let d3 := half_axes_dims[3]'(by omega)
-  let r0 := ropeAxis (axisIds ids 0) d0 theta
-  let r1 := ropeAxis (axisIds ids 1) d1 theta
-  let r2 := ropeAxis (axisIds ids 2) d2 theta
-  let r3 := ropeAxis (axisIds ids 3) d3 theta
+  let r0 := ropeAxis (axisIds ids 0) d0 theta.val
+  let r1 := ropeAxis (axisIds ids 1) d1 theta.val
+  let r2 := ropeAxis (axisIds ids 2) d2 theta.val
+  let r3 := ropeAxis (axisIds ids 3) d3 theta.val
   have hSum := axesSum half_axes_dims hAxes.1 hAxes.2
   (Tensor.cat (Tensor.cat (Tensor.cat r0 r1 2) r2 2) r3 2).reshape #[batch, 1, seq, half_head_dim, 2, 2]
     (by simp only [d0, d1, d2, d3] at *; simp [← hSum, Nat.mul_assoc])

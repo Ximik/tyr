@@ -45,10 +45,6 @@ private def d4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 4 1
 
 private def mfaInChannels (cfg : SpeakerEncoderConfig) : Nat := c1 cfg + c2 cfg + c3 cfg
 
-private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.melDim := ⟨by have := cfg.channelsPos; omega⟩
-private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encDim := ⟨by have := cfg.channelsPos; omega⟩
-private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encAttentionChannels := ⟨by have := cfg.channelsPos; omega⟩
-private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encSeChannels := ⟨by have := cfg.channelsPos; omega⟩
 private instance (cfg : SpeakerEncoderConfig) : NeZero (c0 cfg) := ⟨by have := cfg.channelsPos; unfold c0; omega⟩
 private instance (cfg : SpeakerEncoderConfig) : NeZero (c1 cfg) := ⟨by have := cfg.channelsPos; unfold c1; omega⟩
 private instance (cfg : SpeakerEncoderConfig) : NeZero (c2 cfg) :=

@@ -294,7 +294,7 @@ private def alignSingleWithForcedAligner
     (maxSeconds := some maxForceAlignInputSeconds)
     (device := dev)
   let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
-  alignSingleWithModel aligner.model aligner.tok text language frontendOut aligner.melBinsMatch audioLen
+  alignSingleWithModel aligner.model aligner.tok text language frontendOut (congrArg Subtype.val aligner.melBinsMatch) audioLen
 
 private def maybeAlignTimestamps
     {cfg : Qwen3ASRConfig}
@@ -410,7 +410,7 @@ def transcribeWaveform
     let _frames := frontendPack.1
     let frontendOut := frontendPack.2
     let r ← transcribeWithFrontend
-      model tok preprocessor hMel forcedAligner chunkWav frontendOut context language returnTimeStamps maxNewTokens eosTokenIds
+      model tok preprocessor (congrArg Subtype.val hMel) forcedAligner chunkWav frontendOut context language returnTimeStamps maxNewTokens eosTokenIds
     langs := langs.push r.language
     texts := texts.push r.text
     if returnTimeStamps then
@@ -483,7 +483,7 @@ def prepareBatchRow
     (preprocessor : Audio.LogMelConfig)
     (item : BatchItem)
     : IO (Option (BatchRow (device := device) cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize)) := do
-  let vocab := cfg.thinkerConfig.textConfig.vocabSize
+  let vocab := cfg.thinkerConfig.textConfig.vocabSize.val
   let #[(chunkWav, _)] := splitAudioIntoChunks item.audio sampleRate16k maxAsrInputSeconds (searchExpandSec := 1.0)
     | return none
   let forceLanguage ← validateForcedLanguage model.supportLanguages item.language
@@ -864,7 +864,7 @@ def alignWaveform
       (maxSeconds := some maxForceAlignInputSeconds)
       (device := dev)
     let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
-    match (← alignSingleWithModel aligner.model aligner.tok trimmed ln frontendOut aligner.melBinsMatch audioLen) with
+    match (← alignSingleWithModel aligner.model aligner.tok trimmed ln frontendOut (congrArg Subtype.val aligner.melBinsMatch) audioLen) with
     | some r => pure r
     | none => pure { items := #[] }
 

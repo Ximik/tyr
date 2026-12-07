@@ -10,10 +10,10 @@ structure Args where
   modelDir : String := "weights/whisper-base.en"
   wavPath : String := "MLKDream.wav"
   language : String := "en"
-  maxNewTokens : Option Nat := none
+  maxNewTokens : Option PosNat := none
   noTimestamps : Bool := true
-  beamSize : Nat := 1
-  bestOf : Nat := 1
+  beamSize : PosNat := 1
+  bestOf : PosNat := 1
   temperature : Float := 0.0
   temperatureInc : Float := 0.2
   noFallback : Bool := true
@@ -48,21 +48,15 @@ private def parseFloatArg (name : String) (v : String) : IO Float := do
   | some x => pure x
   | none => throw <| IO.userError s!"Invalid {name}: {v}"
 
-private def requirePositive (flag : String) (n : Nat) : IO (PLift (0 < n)) :=
-  if h : 0 < n then pure ⟨h⟩ else throw <| IO.userError s!"{flag} must be positive"
+private def parsePosNatArg (name : String) (v : String) : IO PosNat := do
+  match v.toNat? with
+  | some (n + 1) => pure ⟨n + 1, Nat.succ_pos n⟩
+  | _ => throw <| IO.userError s!"Invalid {name}: {v}; expected a positive count"
 
-private def requirePositive? (flag : String) (o : Option Nat) : IO (PLift (∀ n ∈ o, 0 < n)) :=
-  if h : ∀ n ∈ o, 0 < n then pure ⟨h⟩ else throw <| IO.userError s!"{flag} must be positive"
-
-private def toDecodeOptions (args : Args) : IO WhisperDecodeOptions := do
-  let ⟨hBeam⟩ ← requirePositive "--beam-size" args.beamSize
-  let ⟨hBestOf⟩ ← requirePositive "--best-of" args.bestOf
-  let ⟨hMaxNew⟩ ← requirePositive? "--max-new-tokens" args.maxNewTokens
-  pure {
+private def toDecodeOptions (args : Args) : WhisperDecodeOptions :=
+  {
     beamSize := args.beamSize
-    beamSizePos := hBeam
     bestOf := args.bestOf
-    bestOfPos := hBestOf
     temperature := args.temperature
     temperatureInc := args.temperatureInc
     topK := args.topK
@@ -73,7 +67,6 @@ private def toDecodeOptions (args : Args) : IO WhisperDecodeOptions := do
     conditionOnPreviousText := !args.noContext
     maxContextTokens := args.maxContextTokens
     maxNewTokens := args.maxNewTokens
-    maxNewTokensPos := hMaxNew
     chunkOverlapSeconds := args.chunkOverlapSec
     noFallback := args.noFallback
   }
@@ -91,11 +84,11 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--language" :: v :: rest =>
       parseArgsLoop rest { acc with language := v }
   | "--max-new-tokens" :: v :: rest =>
-      parseArgsLoop rest { acc with maxNewTokens := some (← parseNatArg "--max-new-tokens" v) }
+      parseArgsLoop rest { acc with maxNewTokens := some (← parsePosNatArg "--max-new-tokens" v) }
   | "--beam-size" :: v :: rest =>
-      parseArgsLoop rest { acc with beamSize := (← parseNatArg "--beam-size" v) }
+      parseArgsLoop rest { acc with beamSize := (← parsePosNatArg "--beam-size" v) }
   | "--best-of" :: v :: rest =>
-      parseArgsLoop rest { acc with bestOf := (← parseNatArg "--best-of" v) }
+      parseArgsLoop rest { acc with bestOf := (← parsePosNatArg "--best-of" v) }
   | "--temperature" :: v :: rest =>
       parseArgsLoop rest { acc with temperature := (← parseFloatArg "--temperature" v) }
   | "--temperature-inc" :: v :: rest =>
@@ -160,7 +153,7 @@ private def parseArgs (xs : List String) : IO Args :=
 def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
   if argv.contains "--help" then return 0
-  let decodeOpts ← toDecodeOptions args
+  let decodeOpts := toDecodeOptions args
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let device ← Tyr.Device.acquireNamed deviceName
   let bundle ← loadFromPretrainedDir args.modelDir device

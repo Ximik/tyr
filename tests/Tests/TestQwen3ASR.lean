@@ -89,10 +89,8 @@ private def tinyChunkedCfg : Qwen3ASRConfig :=
     supportLanguages := #["English"]
   }
 
-private def tinyPreprocessorCfg (melBins frames : Nat)
-    (hMel : 0 < melBins := by first | decide | exact AudioEncoderConfig.numMelBinsPos _) : Audio.LogMelConfig := {
+private def tinyPreprocessorCfg (melBins : PosNat) (frames : Nat) : Audio.LogMelConfig := {
   featureSize := melBins
-  featureSizePos := hMel
   hopLength := 160
   chunkLength := 1
   nFft := 400
@@ -685,7 +683,7 @@ def testQwen3ASRForwardFromMel : IO Unit := do
   let outSeq : Nat := AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq
 
   let mel ← Tensor.randn #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames]
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.toInt64 #[batch, textSeq]
+  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq]
   let logits := model.forwardFromMel mel (by simp +zetaDelta) (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let s := Tensor.item (Tensor.sumAll logits)
@@ -759,7 +757,7 @@ def testQwen3ASRForwardFromOutputWav : IO Unit := do
     AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frontendCfg.expectedFrames + textSeq
   let frontendOut ← Audio.wavLogMelFeatures frontendCfg wavPath
   let mel := frontendOut.inputFeatures
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.toInt64 #[batch, textSeq]
+  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq]
   let logits := model.forwardFromMel mel frontendOut.framesPos (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let s := Tensor.item (Tensor.sumAll logits)
@@ -845,7 +843,7 @@ def testQwen3ASRForwardForcedAlignerHead : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init cfg
   let batch : Nat := 2
   let seq : Nat := 5
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.toInt64 #[batch, seq]
+  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq]
   let logits := model.forwardText (← IO.ofExcept (Indices.ofTensor? textIds _))
   let s := Tensor.item (Tensor.sumAll logits)
   LeanTest.assertTrue (Float.isFinite s) "forced-aligner logits should be finite"
@@ -862,7 +860,7 @@ def testQwen3ASRForwardWithAuxRopeDeltas : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init cfg
   let batch : Nat := 1
   let seq : Nat := 6
-  let ids ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.toInt64 #[batch, seq]
+  let ids ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq]
   let attnVals : Array Int64 := #[0, 0, 1, 1, 1, 1]
   let attnMask : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array attnVals) #[batch, seq]
   let out ← model.forwardWithAux
@@ -1030,7 +1028,7 @@ def testQwen3ASRMaskedPositionsMatchTrimmedLeftPad : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init cfg
   let batch : Nat := 1
   let seq : Nat := 6
-  let vocab := cfg.thinkerConfig.textConfig.vocabSize.toInt64
+  let vocab := cfg.thinkerConfig.textConfig.vocabSize.val.toInt64
   let ids ← Tensor.randint 0 vocab #[batch, seq]
   let maskVals : Array Int64 := #[0, 0, 1, 1, 1, 1]
   let attnMask : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array maskVals) #[batch, seq]

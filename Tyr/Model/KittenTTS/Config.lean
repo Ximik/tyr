@@ -14,26 +14,23 @@ namespace Tyr.KittenTTS
 
 structure AlbertConfig where
   numHiddenLayers : Nat := 12
-  numAttentionHeads : Nat := 12
+  numAttentionHeads : PosNat := 12
   hiddenSize : Nat := 768
   intermediateSize : Nat := 3072
   maxPositionEmbeddings : Nat := 512
   embeddingSize : Nat := 128
   innerGroupNum : Nat := 1
-  numHiddenGroups : Nat := 1
-  typeVocabSize : Nat := 2
+  numHiddenGroups : PosNat := 1
+  typeVocabSize : PosNat := 2
   layerNormEps : Float := 1e-12
-  /-- Layers split evenly across a nonzero number of groups; checked when the config is built. -/
-  hiddenGroupsValid : 0 < numHiddenGroups ∧ numHiddenGroups ∣ numHiddenLayers := by decide
-  /-- The hidden size splits evenly across a nonzero number of heads; checked when the config is built. -/
-  headsDivide : 0 < numAttentionHeads ∧ numAttentionHeads ∣ hiddenSize := by decide
-  /-- Token type 0 has an embedding row; checked when the config is built. -/
-  typeVocabPos : 0 < typeVocabSize := by decide
+  /-- Layers split evenly across the groups; checked when the config is built. -/
+  hiddenGroupsValid : numHiddenGroups.val ∣ numHiddenLayers := by decide
+  /-- The hidden size splits evenly across the heads; checked when the config is built. -/
+  headsDivide : numAttentionHeads.val ∣ hiddenSize := by decide
   /-- Layer norms divide by `sqrt (var + eps)`; checked when the config is built. -/
   layerNormEpsPos : 0 < layerNormEps := by native_decide
   deriving Repr
 
-instance (cfg : AlbertConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsDivide.1⟩
 
 namespace AlbertConfig
 
@@ -71,8 +68,8 @@ structure GeneratorConfig where
   upsampleInitialChannel : Nat := 512
   resblockDilationSizes : Array (Array Nat) := #[#[1, 3, 5], #[1, 3, 5], #[1, 3, 5]]
   upsampleKernelSizes : Array Nat := #[20, 12]
-  genIstftNFft : Nat := 20
-  genIstftHopSize : Nat := 5
+  genIstftNFft : PosNat := 20
+  genIstftHopSize : PosNat := 5
   harmonicCount : Nat := 8
   /-- Each upsample stage maps `L` frames to `L * rate` (kernel at least the rate, with an even
       difference split as padding) and every rate exceeds one; checked when the config is built. -/
@@ -91,9 +88,9 @@ structure GeneratorConfig where
         ∀ m, m < 3 → 0 < (resblockDilationSizes.getD j #[]).getD m 0 := by decide
   /-- Every upsample stage halves the channels and keeps at least one; checked when the config is built. -/
   channelsValid : 2 ^ upsampleRates.size ≤ upsampleInitialChannel := by decide
-  /-- The iSTFT has a positive hop and a positive even FFT size, so its `nFft + 2` channels split
-      into two `nFft / 2 + 1` halves; checked when the config is built. -/
-  istftValid : 0 < genIstftHopSize ∧ 0 < genIstftNFft ∧ 2 ∣ genIstftNFft := by decide
+  /-- The iSTFT has an even FFT size, so its `nFft + 2` channels split into two `nFft / 2 + 1`
+      halves; checked when the config is built. -/
+  istftEven : 2 ∣ genIstftNFft.val := by decide
   deriving Repr
 
 
@@ -227,7 +224,7 @@ def waveSamples (cfg : GeneratorConfig) (baseFrames : Nat) : Nat :=
 
 theorem waveSamples_pos (cfg : GeneratorConfig) {baseFrames : Nat} (hb : 0 < baseFrames) :
     0 < cfg.waveSamples baseFrames :=
-  Nat.mul_pos hb (Nat.mul_pos (cfg.prefix_size ▸ cfg.prefix_pos _) cfg.istftValid.1)
+  Nat.mul_pos hb (Nat.mul_pos (cfg.prefix_size ▸ cfg.prefix_pos _) cfg.genIstftHopSize.property)
 
 def noiseStride (cfg : GeneratorConfig) (idx : Nat) : Nat :=
   if idx + 1 < cfg.upsampleRates.size then
@@ -250,44 +247,31 @@ def noisePadding (cfg : GeneratorConfig) (idx : Nat) : Nat :=
 end GeneratorConfig
 
 structure KittenTTSConfig where
-  hiddenDim : Nat := 512
-  maxConvDim : Nat := 512
-  maxDur : Nat := 50
+  hiddenDim : PosNat := 512
+  maxConvDim : PosNat := 512
+  maxDur : PosNat := 50
   nLayer : Nat := 3
   nToken : Nat := 178
   styleDim : Nat := 128
   textEncoderKernelSize : Nat := 5
-  asrResDim : Nat := 64
+  asrResDim : PosNat := 64
   decoderOutDim : Nat := 0
-  sampleRate : Nat := 24000
+  sampleRate : PosNat := 24000
   plbert : AlbertConfig := {}
   generator : GeneratorConfig := {}
   /-- The bidirectional LSTMs emit `2 * (hiddenDim / 2)` channels; checked when the config is built. -/
-  hiddenDimEven : 2 ∣ hiddenDim := by decide
-  /-- Every layer over the hidden size has channels; checked when the config is built. -/
-  hiddenDimPos : 0 < hiddenDim := by decide
-  /-- The decoder's residual convolutions have channels; checked when the config is built. -/
-  asrResDimPos : 0 < asrResDim := by decide
-  /-- The decoder's convolutions have channels; checked when the config is built. -/
-  maxConvDimPos : 0 < maxConvDim := by decide
+  hiddenDimEven : 2 ∣ hiddenDim.val := by decide
   /-- Text-encoder convolutions pad by half an odd kernel to keep the token count; checked when
       the config is built. -/
   textKernelOdd : textEncoderKernelSize % 2 = 1 := by decide
-  /-- Waveform phases divide by the sample rate; checked when the config is built. -/
-  sampleRatePos : 0 < sampleRate := by decide
-  /-- Durations are predicted over `maxDur` bins; checked when the config is built. -/
-  maxDurPos : 0 < maxDur := by decide
   /-- The decoder feeds the generator's first stage; checked when the config is built. -/
   decoderMatchesGenerator :
     (if decoderOutDim == 0 then generator.upsampleInitialChannel else decoderOutDim) =
       generator.upsampleInitialChannel := by decide
   deriving Repr
 
-instance (cfg : KittenTTSConfig) : NeZero cfg.hiddenDim := ⟨Nat.pos_iff_ne_zero.mp cfg.hiddenDimPos⟩
-instance (cfg : KittenTTSConfig) : NeZero cfg.asrResDim := ⟨Nat.pos_iff_ne_zero.mp cfg.asrResDimPos⟩
-instance (cfg : KittenTTSConfig) : NeZero cfg.maxConvDim := ⟨Nat.pos_iff_ne_zero.mp cfg.maxConvDimPos⟩
-instance (cfg : KittenTTSConfig) : NeZero (cfg.hiddenDim / 2) :=
-  ⟨by have := cfg.hiddenDimPos; have := cfg.hiddenDimEven; omega⟩
+instance (cfg : KittenTTSConfig) : NeZero (cfg.hiddenDim.val / 2) :=
+  ⟨by have := cfg.hiddenDim.property; have := cfg.hiddenDimEven; omega⟩
 
 
 namespace KittenTTSConfig

@@ -41,17 +41,15 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
   let kvHeads ← fieldD? textCfg "num_key_value_heads" d.num_key_value_heads
   let linearKeyHeads ← fieldD? textCfg "linear_num_key_heads" d.linear_num_key_heads
   let linearValueHeads ← fieldD? textCfg "linear_num_value_heads" d.linear_num_value_heads
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ 0 < kvHeads ∧ 0 < linearKeyHeads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3.5 config: num_attention_heads={heads}, num_key_value_heads={kvHeads} and linear_num_key_heads={linearKeyHeads} must be positive"
-  let ⟨hKV⟩ ← if h : kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3.5 config: num_attention_heads ({heads}) must be divisible by num_key_value_heads ({kvHeads})"
-  let ⟨hLinear⟩ ← if h : linearKeyHeads ∣ linearValueHeads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3.5 config: linear_num_value_heads ({linearValueHeads}) must be divisible by linear_num_key_heads ({linearKeyHeads})"
+  let ⟨hKV⟩ ← if h : kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3.5 config: num_attention_heads ({heads.val}) must be divisible by num_key_value_heads ({kvHeads.val})"
+  let ⟨hLinear⟩ ← if h : linearKeyHeads.val ∣ linearValueHeads then pure (PLift.up h) else
+    throw s!"Invalid Qwen3.5 config: linear_num_value_heads ({linearValueHeads}) must be divisible by linear_num_key_heads ({linearKeyHeads.val})"
   let headDim ← match ← field? textCfg "head_dim" with
     | some headDim => pure headDim
     | none =>
-      if heads ∣ hidden then pure (hidden / heads)
-      else throw s!"Invalid Qwen3.5 config: without head_dim, num_attention_heads={heads} must divide hidden_size={hidden}"
+      if heads.val ∣ hidden then pure (hidden / heads.val)
+      else throw s!"Invalid Qwen3.5 config: without head_dim, num_attention_heads={heads.val} must divide hidden_size={hidden}"
 
   let factor : Float := (← ropeField? textCfg "partial_rotary_factor").getD
     (d.rotaryDim.toFloat / d.head_dim.toFloat)
@@ -90,11 +88,7 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
   let ⟨hLayers⟩ ← if h : layerTypes.size = numLayers then pure (PLift.up h) else
     throw s!"Invalid Qwen3.5 config: layer_types has {layerTypes.size} entries for num_hidden_layers={numLayers}"
   let convKernel ← fieldD? textCfg "linear_conv_kernel_dim" d.linear_conv_kernel_dim
-  let ⟨hConv⟩ ← if h : 0 < convKernel then pure (PLift.up h) else
-    throw "Invalid Qwen3.5 config: linear_conv_kernel_dim must be positive"
   let keyHeadDim ← fieldD? textCfg "linear_key_head_dim" d.linear_key_head_dim
-  let ⟨hKeyHeadDim⟩ ← if h : 0 < keyHeadDim then pure (PLift.up h) else
-    throw "Invalid Qwen3.5 config: linear_key_head_dim must be positive"
   let numExperts ← fieldD? textCfg "num_experts" d.num_experts
   let perTok ← fieldD? textCfg "num_experts_per_tok" d.num_experts_per_tok
   let ⟨hExperts⟩ ← if h : 0 < numExperts → 0 < perTok ∧ perTok ≤ numExperts then pure (PLift.up h) else
@@ -117,7 +111,7 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
     num_key_value_heads := kvHeads
     head_dim := headDim
     rope_theta := ropeTheta
-    half_rotary_dim := rotaryDim / 2
+    half_rotary_dim := ⟨rotaryDim / 2, by omega⟩
     mrope_section := mropeSection
     rms_norm_eps := eps
     linear_conv_kernel_dim := convKernel
@@ -135,11 +129,8 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
     eos_token_id := eos
     linearKeyHeadsDivide := hLinear
     kvHeadsDivide := hKV
-    headsPos := hHeads
-    rotaryValid := by obtain ⟨_, _, _⟩ := hRotary; omega
+    rotaryValid := by obtain ⟨_, _, _⟩ := hRotary; show 2 * (rotaryDim / 2) ≤ headDim; omega
     layerTypesSize := hLayers
-    convKernelPos := hConv
-    linearKeyHeadDimPos := hKeyHeadDim
     expertsValid := hExperts
     moeWidthPos := hMoeWidth
     ropeThetaPos := hTheta

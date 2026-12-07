@@ -65,7 +65,6 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let cfg ← WhisperConfig.loadFromPretrainedDir weights {}
   let pre ← Audio.LogMelConfig.loadFromPretrainedDir weights (requiredSamplingRate := some 16000) {
     featureSize := cfg.numMelBins
-    featureSizePos := cfg.numMelBinsPos
     hopLength := 160
     chunkLength := 30
     nFft := 400
@@ -101,7 +100,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let fresh ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype.val) 1 cap device hpos
   let (first, prompted) := model.decodeWithCache promptIds cross fresh (by omega) hcap
   let (tokens, _) ← run model cross hcap prompted first request.max_new_tokens
-    (fun _ logits => argmaxToken cfg.vocabSizePos logits) #[] #[]
+    (fun _ logits => argmaxToken cfg.vocabSize.property logits) #[] #[]
   let steps := request.forced.size
   let (_, forcedLogits) ← run model cross hcap prompted first steps
     (fun index _ => pure (request.forced.getD index 0)) #[] #[]

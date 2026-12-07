@@ -351,8 +351,8 @@ private def buildStreamingFrontendPackWithCache
       if audio16k.size <= fc.audioSamples then
         fullFallback
       else
-        let hopNat := preprocessor.hopLength
-        let nFftNat := preprocessor.nFft
+        let hopNat := preprocessor.hopLength.val
+        let nFftNat := preprocessor.nFft.val
         let halfWindow := nFftNat / 2
         let contextFrames := halfWindow.ceilDiv hopNat + 1
         let prevFramesNat := fc.frames

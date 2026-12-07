@@ -462,7 +462,7 @@ def forward {seq nToken : Nat}
     (inputIds : Indices #[1, seq] nToken device)
     (hPos : seq ≤ cfg.maxPositionEmbeddings)
     : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } :=
-  let tokTypes : Indices #[1, seq] cfg.typeVocabSize device := Indices.full #[1, seq] ⟨0, cfg.typeVocabPos⟩ device
+  let tokTypes : Indices #[1, seq] cfg.typeVocabSize device := Indices.full #[1, seq] ⟨0, cfg.typeVocabSize.property⟩ device
   let posIds : Indices #[1, seq] cfg.maxPositionEmbeddings device :=
     (((Indices.arange seq).to device).widen hPos).reshape #[1, seq]
   let word : Tensor { shape := #[1, seq, cfg.embeddingSize], dtype := .Float32, device := device } := Tensor.embedding inputIds m.wordEmbeddings
@@ -590,7 +590,7 @@ def forward {seq : Nat}
   let mut h := mapped
   for hi : i in [:cfg.numHiddenLayers] do
     have hLayers : i < cfg.layersPerGroup * cfg.numHiddenGroups := by
-      rw [AlbertConfig.layersPerGroup, Nat.div_mul_cancel cfg.hiddenGroupsValid.2]
+      rw [AlbertConfig.layersPerGroup, Nat.div_mul_cancel cfg.hiddenGroupsValid]
       exact hi.upper
     let group := m.groups.get ⟨i / cfg.layersPerGroup, Nat.div_lt_of_lt_mul hLayers⟩
     h := group.forward h
@@ -1254,7 +1254,7 @@ def forward {baseFrames : Nat}
   let multE : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := Tensor.broadcastTo mult #[1, waveFrames, harmonics]
   let f0E : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } :=
     Tensor.broadcastTo f0 #[1, waveFrames, harmonics] (by simp only [waveFrames]; broadcast_shape)
-  let rad0 : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := (f0E * multE) / cfg.sampleRate.toFloat
+  let rad0 : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := (f0E * multE) / cfg.sampleRate.val.toFloat
   let radBase : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := rad0 - floorTensor rad0
 
   let randIni : Tensor { shape := #[1, harmonics], dtype := .Float32, device := device } ← randTensor #[1, harmonics] false f0.device
@@ -1462,12 +1462,13 @@ namespace Generator
 private theorem stftValid_waveSamples (cfg : GeneratorConfig) {baseFrames : Nat}
     (hPad : cfg.genIstftNFft / 2 < cfg.waveSamples baseFrames) :
     Tensor.StftValid (cfg.waveSamples baseFrames) cfg.genIstftNFft cfg.genIstftHopSize cfg.genIstftNFft true :=
-  ⟨cfg.istftValid.1, cfg.istftValid.2.1, Nat.le_refl _, by simpa using hPad⟩
+  ⟨cfg.genIstftHopSize.property, cfg.genIstftNFft.property, Nat.le_refl _, by simpa using hPad⟩
 
 private theorem stftFrames_waveSamples (cfg : GeneratorConfig) (baseFrames : Nat) :
     Tensor.stftFrames (cfg.waveSamples baseFrames) cfg.genIstftNFft cfg.genIstftHopSize true =
       cfg.harFrames baseFrames := by
-  obtain ⟨hHop, _, ⟨half, hHalf⟩⟩ := cfg.istftValid
+  have hHop := cfg.genIstftHopSize.property
+  obtain ⟨half, hHalf⟩ := cfg.istftEven
   unfold Tensor.stftFrames GeneratorConfig.harFrames GeneratorConfig.waveSamples GeneratorConfig.sourceUpsample
   simp only [if_true, hHalf, Nat.mul_div_cancel_left _ (by decide : 0 < 2), Nat.add_sub_cancel]
   rw [← Nat.mul_assoc, Nat.mul_div_cancel _ hHop, Nat.mul_comm]
@@ -1519,7 +1520,7 @@ def debugForward {baseFrames : Nat}
   let ⟨hPad⟩ ← if h : cfg.generator.genIstftNFft / 2 < GeneratorConfig.waveSamples cfg.generator baseFrames then
       pure (PLift.up h)
     else
-      throw <| IO.userError s!"KittenTTS generator: {baseFrames} frames give fewer samples than the STFT reflect-pads ({cfg.generator.genIstftNFft / 2})"
+      throw <| IO.userError s!"KittenTTS generator: {baseFrames} frames give fewer samples than the STFT reflect-pads ({cfg.generator.genIstftNFft.val / 2})"
   let f0Up : Tensor { shape := #[1, 1, GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
     repeatNearest1d (scale := GeneratorConfig.sourceUpsample cfg.generator) f0Curve
   let f0Seq : Tensor { shape := #[1, GeneratorConfig.waveSamples cfg.generator baseFrames, 1], dtype := .Float32, device := device } := cfToSeq f0Up
@@ -1559,7 +1560,7 @@ def debugForward {baseFrames : Nat}
     Tensor.reshape
       (istftTensor cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
         packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
-        ⟨cfg.generator.istftValid.1, cfg.generator.istftValid.2.1, Nat.le_refl _⟩)
+        ⟨cfg.generator.genIstftHopSize.property, cfg.generator.genIstftNFft.property, Nat.le_refl _⟩)
       #[GeneratorConfig.waveSamples cfg.generator baseFrames]
   pure {
     harSource := Tensor.packShape harSource

@@ -56,26 +56,26 @@ structure LagunaConfig where
   intermediate_size : Nat := 12288
   num_hidden_layers : Nat := 48
   /-- Query heads on full-attention layers. -/
-  num_attention_heads : Nat := 48
+  num_attention_heads : PosNat := 48
   /-- Query heads on sliding-window layers. -/
-  num_attention_heads_sliding : Nat := 72
-  num_key_value_heads : Nat := 8
+  num_attention_heads_sliding : PosNat := 72
+  num_key_value_heads : PosNat := 8
   head_dim : Nat := 128
 
   rms_norm_eps : Float := 1e-6
-  sliding_window : Nat := 512
+  sliding_window : PosNat := 512
 
   /-- RoPE base for sliding-window layers (plain rope). -/
   rope_theta_sliding : Float := 10000.0
   /-- Half the leading head channels RoPE rotates on sliding-window layers
       (`head_dim * partial_rotary_factor / 2`). -/
-  half_rotary_dim_sliding : Nat := 64
+  half_rotary_dim_sliding : PosNat := 64
   /-- RoPE base for full-attention layers (YaRN, partial rotary). -/
   rope_theta_full : Float := 500000.0
   /-- Half the leading head channels RoPE rotates on full-attention layers. -/
-  half_rotary_dim_full : Nat := 32
+  half_rotary_dim_full : PosNat := 32
   yarn_factor : Float := 32.0
-  yarn_original_max_position_embeddings : Nat := 8192
+  yarn_original_max_position_embeddings : PosNat := 8192
   yarn_beta_fast : Float := 32.0
   yarn_beta_slow : Float := 1.0
   yarn_attention_factor : Float := 1.3465735902799727
@@ -96,15 +96,11 @@ structure LagunaConfig where
 
   eos_token_ids : Array UInt32 := #[2, 24]
 
-  /-- Sliding layers keep a ring cache of `sliding_window` tokens; checked when the config is built. -/
-  slidingWindowPos : 0 < sliding_window := by decide
   /-- Query heads are whole multiples of K/V heads on both layer kinds; checked when the config is built. -/
-  kvHeadsDivideFull : num_key_value_heads ∣ num_attention_heads := by decide
-  kvHeadsDivideSliding : num_key_value_heads ∣ num_attention_heads_sliding := by decide
-  headsPos : 0 < num_attention_heads ∧ 0 < num_attention_heads_sliding ∧ 0 < num_key_value_heads := by decide
-  /-- Both layer kinds rotate a nonzero prefix of each head; checked when the config is built. -/
-  rotaryValid : 0 < half_rotary_dim_full ∧ 2 * half_rotary_dim_full ≤ head_dim ∧
-    0 < half_rotary_dim_sliding ∧ 2 * half_rotary_dim_sliding ≤ head_dim := by decide
+  kvHeadsDivideFull : num_key_value_heads.val ∣ num_attention_heads.val := by decide
+  kvHeadsDivideSliding : num_key_value_heads.val ∣ num_attention_heads_sliding.val := by decide
+  /-- Both layer kinds rotate a prefix of each head; checked when the config is built. -/
+  rotaryValid : 2 * half_rotary_dim_full.val ≤ head_dim ∧ 2 * half_rotary_dim_sliding.val ≤ head_dim := by decide
   /-- One attention kind per layer; checked when the config is built. -/
   layerTypesSize : layer_types.size = num_hidden_layers := by simp
   /-- Dense-MLP layer indices name decoder layers; checked when the config is built. -/
@@ -117,8 +113,6 @@ structure LagunaConfig where
       dequantization in groups of 16; checked when the config is built. -/
   packedDims : routed_experts_packed.any id = true → 32 ∣ hidden_size ∧ 32 ∣ moe_intermediate_size := by
     first | exact fun _ => ⟨by decide, by decide⟩ | (intro h; simp at h)
-  /-- YaRN rescales from a nonzero original context; checked when the config is built. -/
-  yarnContextPos : 0 < yarn_original_max_position_embeddings := by decide
   /-- RoPE frequencies, YaRN and RMSNorm divide by or take logs of these; checked when the
       config is built. -/
   floatsPos : 0 < rms_norm_eps ∧ 0 < rope_theta_sliding ∧ 0 < rope_theta_full ∧ 0 < yarn_factor := by native_decide
@@ -126,8 +120,6 @@ structure LagunaConfig where
   eosInVocab : eos_token_ids.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
 
-instance (cfg : LagunaConfig) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
-instance (cfg : LagunaConfig) : NeZero cfg.num_attention_heads_sliding := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.2.1⟩
 
 namespace LagunaConfig
 
@@ -172,9 +164,9 @@ def rotaryDimFull (cfg : Config) : Nat := LagunaConfig.rotaryDimFull cfg
 
 def rotaryDimSliding (cfg : Config) : Nat := LagunaConfig.rotaryDimSliding cfg
 
-theorem rotaryDimFull_le (cfg : Config) : 2 * cfg.half_rotary_dim_full ≤ cfg.head_dim := cfg.rotaryValid.2.1
+theorem rotaryDimFull_le (cfg : Config) : 2 * cfg.half_rotary_dim_full ≤ cfg.head_dim := cfg.rotaryValid.1
 
-theorem rotaryDimSliding_le (cfg : Config) : 2 * cfg.half_rotary_dim_sliding ≤ cfg.head_dim := cfg.rotaryValid.2.2.2
+theorem rotaryDimSliding_le (cfg : Config) : 2 * cfg.half_rotary_dim_sliding ≤ cfg.head_dim := cfg.rotaryValid.2
 
 /-- Whether layer `i` uses full attention (otherwise sliding-window attention). -/
 def isFullAttentionLayer (cfg : Config) (i : Nat) : Bool :=

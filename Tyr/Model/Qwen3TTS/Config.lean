@@ -22,15 +22,15 @@ instance (kernel dilation : Nat) : Decidable (SameConv kernel dilation) := by
 
 /-- Speaker encoder config (ECAPA-TDNN style). -/
 structure SpeakerEncoderConfig where
-  melDim : Nat := 128
-  encDim : Nat := 1024
+  melDim : PosNat := 128
+  encDim : PosNat := 1024
   encChannels : Array Nat := #[512, 512, 512, 512, 1536]
   encKernelSizes : Array Nat := #[5, 3, 3, 3, 1]
   encDilations : Array Nat := #[1, 2, 3, 4, 1]
-  encAttentionChannels : Nat := 128
+  encAttentionChannels : PosNat := 128
   encRes2NetScale : Nat := 8
-  encSeChannels : Nat := 128
-  sampleRate : Nat := 24000
+  encSeChannels : PosNat := 128
+  sampleRate : PosNat := 24000
   /-- Each TDNN conv is "same"-padded, so it keeps its length; the index defaults match the
       encoder's own lookups. Checked when the config is built. -/
   sameConvs :
@@ -53,10 +53,8 @@ structure SpeakerEncoderConfig where
       config is built. -/
   mfaChannels : encChannels.getD 4 1536 =
       encChannels.getD 1 512 + encChannels.getD 2 512 + encChannels.getD 3 512 := by decide
-  sampleRatePos : 0 < sampleRate := by decide
-  /-- Every convolution of the encoder has channels; checked when the config is built. -/
-  channelsPos : 0 < melDim ∧ 0 < encDim ∧ 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 ∧
-      0 < encAttentionChannels ∧ 0 < encSeChannels := by decide
+  /-- The TDNN blocks have channels; checked when the config is built. -/
+  channelsPos : 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 := by decide
   deriving Repr
 
 
@@ -66,22 +64,18 @@ structure TalkerCodePredictorConfig where
   hiddenSize : Nat := 1024
   intermediateSize : Nat := 3072
   numHiddenLayers : Nat := 5
-  numAttentionHeads : Nat := 16
-  numKeyValueHeads : Nat := 8
+  numAttentionHeads : PosNat := 16
+  numKeyValueHeads : PosNat := 8
   /-- Half the head dimension; each head has `2 * halfHeadDim` channels. -/
-  halfHeadDim : Nat := 64
+  halfHeadDim : PosNat := 64
   rmsNormEps : Float := 1e-6
   ropeTheta : Float := 10000.0
-  /-- Query heads form whole groups over a nonzero number of K/V heads; checked when the config is built. -/
-  headsValid : 0 < numAttentionHeads ∧ 0 < numKeyValueHeads ∧ numKeyValueHeads ∣ numAttentionHeads := by decide
-  /-- Heads are nonempty; checked when the config is built. -/
-  halfHeadDimPos : 0 < halfHeadDim := by decide
+  /-- Query heads form whole groups over the K/V heads; checked when the config is built. -/
+  kvHeadsDivide : numKeyValueHeads.val ∣ numAttentionHeads.val := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
   deriving Repr
-
-instance (cfg : TalkerCodePredictorConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 /-- Channels per attention head. -/
 def TalkerCodePredictorConfig.headDim (cfg : TalkerCodePredictorConfig) : Nat := 2 * cfg.halfHeadDim
@@ -93,10 +87,10 @@ structure TalkerConfig where
   hiddenSize : Nat := 1024
   intermediateSize : Nat := 2048
   numHiddenLayers : Nat := 20
-  numAttentionHeads : Nat := 16
-  numKeyValueHeads : Nat := 2
+  numAttentionHeads : PosNat := 16
+  numKeyValueHeads : PosNat := 2
   /-- Half the head dimension; each head has `2 * halfHeadDim` channels. -/
-  halfHeadDim : Nat := 32
+  halfHeadDim : PosNat := 32
   rmsNormEps : Float := 1e-6
   ropeTheta : Float := 10000.0
   numCodeGroups : Nat := 32
@@ -113,10 +107,8 @@ structure TalkerConfig where
   /-- Every codec frame has codebook 0 plus at least one residual codebook the code predictor
       generates; checked when the config is loaded. -/
   residualCodeGroups : 1 < numCodeGroups := by decide
-  /-- Query heads form whole groups over a nonzero number of K/V heads; checked when the config is built. -/
-  headsValid : 0 < numAttentionHeads ∧ 0 < numKeyValueHeads ∧ numKeyValueHeads ∣ numAttentionHeads := by decide
-  /-- Heads are nonempty; checked when the config is built. -/
-  halfHeadDimPos : 0 < halfHeadDim := by decide
+  /-- Query heads form whole groups over the K/V heads; checked when the config is built. -/
+  kvHeadsDivide : numKeyValueHeads.val ∣ numAttentionHeads.val := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
@@ -127,8 +119,6 @@ structure TalkerConfig where
     codecBosId.toNat < vocabSize := by decide
   languageIdsInVocab : ∀ e ∈ codecLanguageId, e.2.toNat < vocabSize := by decide
   deriving Repr
-
-instance (cfg : TalkerConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 /-- Channels per attention head. -/
 def TalkerConfig.headDim (cfg : TalkerConfig) : Nat := 2 * cfg.halfHeadDim

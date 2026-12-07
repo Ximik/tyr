@@ -101,7 +101,7 @@ def sampleAnimatedMultiple {cfg : Config}
     IO.println ""
 
     -- Calculate display dimensions
-    let textLen := min cfg.seq_len displayWidth
+    let textLen := min cfg.seq_len.val displayWidth
     let numTextLines := (textLen + displayWidth - 1) / displayWidth
     let totalLines := 1 + numTextLines
 
@@ -139,11 +139,11 @@ def sampleAnimatedMultiple {cfg : Config}
       if !(Tensor.any maskedPositions) then break
 
       let tVal := cfg.diffusion_steps - 1 - step
-      let t := Indices.full #[1] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
+      let t := Indices.full #[1] (⟨tVal, by have := cfg.diffusion_steps.property; omega⟩ : Fin cfg.diffusion_steps)
 
       let logits := forward params x t rotaryCache
       let probs := Tensor.softmax (logits / temperature)
-      let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocabPos
+      let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocab_size.property
 
       -- Extract arrays for display
       let tokensArr ← tensorToArray (x.reshape #[cfg.seq_len])
@@ -262,7 +262,7 @@ def runTrainingRandom (modelCfg : Config) (trainCfg : TrainConfig) : IO (Diffusi
   IO.println "Using random tokens for testing..."
   let numTokens : Nat := 50000
   -- Generate random tokens (1-127, avoiding 0 which is mask)
-  let vocab := modelCfg.vocab_size
+  let vocab := modelCfg.vocab_size.val
   let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens]) vocab)
   let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens / 10]) vocab)
 
@@ -348,7 +348,7 @@ def runGeneration (modelCfg : Config) (params : DiffusionParams modelCfg)
   if prompt != "" then
     IO.println s!"Starting prompt: \"{prompt}\""
 
-  let ⟨hk⟩ ← if h : 4 ≤ modelCfg.seq_len then pure (PLift.up h) else
+  let ⟨hk⟩ ← if h : 4 ≤ modelCfg.seq_len.val then pure (PLift.up h) else
     throw <| IO.userError s!"Generation decodes 4 positions per step; seq_len={modelCfg.seq_len} is shorter"
   let blocks ← sampleAnimatedMultiple params rotaryCache
       (numBlocks := numBlocks) (k := 4) (hk := hk) (temperature := temperature) (frameDelay := 60)
