@@ -48,6 +48,8 @@ A dtype crosses as the `uint8_t` tag of its Lean constructor. `scalarTypeOfLeanD
 
 A device crosses as its Lean constructor: a tag, and for CUDA an ordinal, which is a `Nat` and is narrowed like any other. `getDevice` converts it.
 
+A floating-point scalar that accompanies a tensor (a fill value, a clamp bound, an exponent, a scalar operand) is a `double`. libtorch's own conversion to the tensor's dtype throws on a value outside the dtype's range, so the export converts the scalar itself before the call, once per call.
+
 An `Option` is a scalar for `none` and a constructor with the value in field 0 for `some`. The two are told apart with `lean_is_scalar`. Where libtorch wants a sentinel such as `-1` for "none", the export produces it from `none`; the sentinel never comes from Lean.
 
 ### Numbers that stand for native objects
@@ -129,7 +131,9 @@ Most exports pass their arguments straight to libtorch, which rejects a bad shap
 
 **Values that fail asynchronously on the device.** An out-of-range index or class label on CUDA does not throw. It trips a device-side assertion some time later, and after that the CUDA context is unusable. Index selection and cross-entropy targets are therefore range-checked before the operation is dispatched. The comparison runs on the device and one Boolean is read back.
 
-**Results that are wrong without an error.** The matrix logarithm is computed through an eigendecomposition. For a defective matrix, such as a Jordan block, that method can return the zero matrix and report nothing. A finite result is therefore not accepted as a logarithm. The export checks, in order, that the input is finite; that the imaginary part of the result is at most `1e-6`; that the real result is finite; and that the exponential of the result reproduces the input, with the residual scaled by the input's largest magnitude and a tolerance of `64 · n · ε` for the dtype.
+**Results that are wrong without an error.** The matrix logarithm is computed through an eigendecomposition. For a defective matrix, such as a Jordan block, that method can return the zero matrix and report nothing. A finite result is therefore not accepted as a logarithm. For a finite input the export checks, in order, that the imaginary part of the result is at most `1e-6`; that the real result is finite; and that the exponential of the result reproduces the input, with the residual scaled by the input's largest magnitude and a tolerance of `64 · n · ε` for the dtype.
+
+**Non-finite values.** Elementwise and matrix kernels propagate NaN on their own. A factorization does not: given NaN it fails to converge and libtorch throws, so the export produces the NaN result itself. The matrix logarithm already reads its input once and returns NaN there when the input is not finite. The singular-value exports look at the input only after libtorch has reported a failure, so the ordinary path makes no extra pass; a failure on a finite input stays a failure.
 
 **Failures reported as a status.** Matrix inversion uses libtorch's variant that returns a status and turns a nonzero status into a failure.
 
