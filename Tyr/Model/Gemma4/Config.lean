@@ -32,7 +32,6 @@ end LayerType
 instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, and so is the last layer. -/

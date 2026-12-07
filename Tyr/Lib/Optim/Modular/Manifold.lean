@@ -215,12 +215,6 @@ instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) :
     let w ← TensorStruct.mapM f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
     let bias ← TensorStruct.mapM f lin.bias
     pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
-  zipWith f a b := {
-    weight := MatrixManifoldCarrier.reAmbient (device := device) a.weight
-      (TensorStruct.zipWith f (MatrixManifoldCarrier.toMatrix (device := device) a.weight)
-        (MatrixManifoldCarrier.toMatrix (device := device) b.weight))
-    bias := TensorStruct.zipWith f a.bias b.bias
-  }
   fold f init lin :=
     TensorStruct.fold f
       (TensorStruct.fold f init (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
@@ -233,11 +227,6 @@ instance [VectorManifoldCarrier V device] (n : Nat) : TensorStruct (ManifoldVect
   mapM f p := do
     let v ← TensorStruct.mapM f (VectorManifoldCarrier.toVector (device := device) p.value)
     pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
-  zipWith f a b := {
-    value := VectorManifoldCarrier.reAmbient (device := device) a.value
-      (TensorStruct.zipWith f (VectorManifoldCarrier.toVector (device := device) a.value)
-        (VectorManifoldCarrier.toVector (device := device) b.value))
-  }
   fold f init p := TensorStruct.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
 
 instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
@@ -253,12 +242,6 @@ instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_
     let w ← TensorStructFor.mapM f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
     let bias ← TensorStructFor.mapM f lin.bias
     pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
-  zipWith f a b := {
-    weight := MatrixManifoldCarrier.reAmbient (device := device) a.weight
-      (TensorStructFor.zipWith f (MatrixManifoldCarrier.toMatrix (device := device) a.weight)
-        (MatrixManifoldCarrier.toMatrix (device := device) b.weight))
-    bias := TensorStructFor.zipWith f a.bias b.bias
-  }
   fold f init lin :=
     TensorStructFor.fold f
       (TensorStructFor.fold f init (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
@@ -274,12 +257,28 @@ instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
   mapM f p := do
     let v ← TensorStructFor.mapM f (VectorManifoldCarrier.toVector (device := device) p.value)
     pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
+  fold f init p := TensorStructFor.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
+
+instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
+    [TensorStructFor.Fact (P ⟨#[out_dim, in_dim], .Float32, device⟩)]
+    [TensorStructFor.Fact (P ⟨#[out_dim], .Float32, device⟩)] :
+    TensorStructZip P (ManifoldLinear (device := device) M in_dim out_dim) where
+  zipWith f a b := {
+    weight := MatrixManifoldCarrier.reAmbient (device := device) a.weight
+      (TensorStructZip.zipWith f (MatrixManifoldCarrier.toMatrix (device := device) a.weight)
+        (MatrixManifoldCarrier.toMatrix (device := device) b.weight))
+    bias := TensorStructZip.zipWith f a.bias b.bias
+  }
+
+instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
+    [TensorStructFor.Fact
+      (P ⟨#[VectorManifoldCarrier.ambientDim (device := device) (V := V) n], .Float32, device⟩)] :
+    TensorStructZip P (ManifoldVectorParam (device := device) V n) where
   zipWith f a b := {
     value := VectorManifoldCarrier.reAmbient (device := device) a.value
-      (TensorStructFor.zipWith f (VectorManifoldCarrier.toVector (device := device) a.value)
+      (TensorStructZip.zipWith f (VectorManifoldCarrier.toVector (device := device) a.value)
         (VectorManifoldCarrier.toVector (device := device) b.value))
   }
-  fold f init p := TensorStructFor.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
 
 instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim] :
     NormedModule (ManifoldLinear (device := device) M in_dim out_dim) where

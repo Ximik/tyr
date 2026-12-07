@@ -190,12 +190,6 @@ instance {m n : Nat} {d : DType} {dev : Device} :
       | some t => some <$> TensorStruct.mapM f t
       | none => pure none
     pure { s with momentumBuffer }
-  zipWith f a b := {
-    momentumBuffer := match a.momentumBuffer, b.momentumBuffer with
-      | some t1, some t2 => some (TensorStruct.zipWith f t1 t2)
-      | _, _ => none
-    step := a.step
-  }
   fold f init s := match s.momentumBuffer with
     | some t => TensorStruct.fold f init t
     | none => init
@@ -220,14 +214,6 @@ instance {m n : Nat} {d : DType} {dev : Device} :
     | .norMuon s => pure <| .norMuon (← TensorStruct.mapM f s)
     | .manifoldMuon s => pure <| .manifoldMuon (← TensorStruct.mapM f s)
     | .genericManifold s => pure <| .genericManifold (← TensorStruct.mapM f s)
-  zipWith f a b :=
-    match a, b with
-    | .norMuon s1, .norMuon s2 => .norMuon (TensorStruct.zipWith f s1 s2)
-    | .manifoldMuon s1, .manifoldMuon s2 => .manifoldMuon (TensorStruct.zipWith f s1 s2)
-    | .genericManifold s1, .genericManifold s2 => .genericManifold (TensorStruct.zipWith f s1 s2)
-    | .norMuon s, _ => .norMuon s
-    | .manifoldMuon s, _ => .manifoldMuon s
-    | .genericManifold s, _ => .genericManifold s
   fold f init st :=
     match st with
     | .norMuon s => TensorStruct.fold f init s

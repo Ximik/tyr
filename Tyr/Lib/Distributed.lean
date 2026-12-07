@@ -79,6 +79,8 @@ private def collectiveOutput {σ : StaticSpec} (shape : Shape) (_input : Tensor 
     input spec — no independent output shape can be claimed. -/
 def reduceScatter {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
     (op : ReduceOp := .sum)
+    (_rank : 0 < σ.shape.size := by
+      first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
     : IO (Tensor (σ.withShape (σ.shape.set! 0 (σ.shape.getD 0 0 / worldSize)))) := do
   let output ← collectiveOutput (σ.shape.set! 0 (σ.shape.getD 0 0 / worldSize)) input
   let _ ← reduceScatterImpl output.raw input.raw op 0
@@ -97,6 +99,8 @@ def reduceScatterList {σ : StaticSpec} (output : Tensor σ) (inputs : Array (Te
     `worldSize` per-rank contributions along the leading axis, so its spec is
     computed from the input spec — no independent output shape can be claimed. -/
 def allGather {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
+    (_rank : 0 < σ.shape.size := by
+      first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
     : IO (Tensor (σ.withShape (σ.shape.set! 0 (σ.shape.getD 0 0 * worldSize)))) := do
   let output ← collectiveOutput (σ.shape.set! 0 (σ.shape.getD 0 0 * worldSize)) input
   let _ ← allGatherImpl output.raw input.raw 0

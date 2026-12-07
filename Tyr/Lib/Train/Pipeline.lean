@@ -230,13 +230,6 @@ def readJsonPayload [Lean.FromJson α] (path : System.FilePath) : IO α := do
     | .ok payload =>
       pure payload
 
-/-- Get `LOCAL_RANK` from the environment, defaulting to 0. -/
-def getLocalRankFromEnv : IO Nat := do
-  let envVar ← IO.getEnv "LOCAL_RANK"
-  match envVar with
-  | some r => pure r.toNat!
-  | none => pure 0
-
 /-- Acquire `kind` for this process. In a distributed run each process owns the
 CUDA device at its local rank, so `cuda` takes that ordinal and an explicit
 nonzero ordinal is rejected. -/

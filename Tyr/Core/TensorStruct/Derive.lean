@@ -25,6 +25,7 @@ What it handles well:
 - parametric structures (it generates binders for type/shape parameters),
 - recursive use of existing `TensorStruct` instances on fields,
 - capability-aware `TensorStructFor P` traversal when every field supports `P`,
+- leafwise `TensorStructZip P` combination when every field supports it,
 - explicit conversions between parameterizations of the same record through
   derived `TensorTreeCast` instances.
 
@@ -62,7 +63,6 @@ structure MyLayer where
 instance : TensorStruct MyLayer where
   map f l := { weight := TensorStruct.map f l.weight, bias := TensorStruct.map f l.bias, config := l.config }
   mapM f l := do pure { weight := ← TensorStruct.mapM f l.weight, bias := ← TensorStruct.mapM f l.bias, config := l.config }
-  zipWith f l1 l2 := { weight := TensorStruct.zipWith f l1.weight l2.weight, bias := TensorStruct.zipWith f l1.bias l2.bias, config := l1.config }
   fold f init l := TensorStruct.fold f (TensorStruct.fold f init l.bias) l.weight
 ```
 -/
@@ -101,11 +101,6 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
     let fnameId := mkIdent fname
     `(Lean.Parser.Term.structInstField| $fnameId:ident := $fnameId)
 
-  -- Build field entries for `zipWith`: field := TensorStruct.zipWith f x.field y.field
-  let zipFields ← fieldNames.mapM fun fname => do
-    let fnameId := mkIdent fname
-    `(Lean.Parser.Term.structInstField| $fnameId:ident := TensorStruct.zipWith f x.$fnameId y.$fnameId)
-
   -- Build fold expression: TensorStruct.fold f (TensorStruct.fold f ... init x.field1) x.field2
   -- We build this as a right-to-left chain
   let mut foldExpr ← `(init)
@@ -136,8 +131,7 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
   -- into its parent, making a model's traversal one function of its whole tree.
   let helper (suffix : String) :=
     mkIdent (`_root_ ++ privateToUserName typeName ++ Name.mkSimple s!"tensorStruct{suffix}")
-  let (mapFn, mapMFn, zipFn, foldFn) :=
-    (helper "Map", helper "MapM", helper "ZipWith", helper "Fold")
+  let (mapFn, mapMFn, foldFn) := (helper "Map", helper "MapM", helper "Fold")
   elabCommand (← `(command|
     @[noinline] private def $mapFn $[$binderStxs]*
         (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
@@ -150,12 +144,6 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
       $[$mapMBinds:doElem]*
       pure { $[$mapMFields:structInstField],* }))
   elabCommand (← `(command|
-    @[noinline] private def $zipFn $[$binderStxs]*
-        (f : ∀ {σ : _root_.Tyr.StaticSpec},
-          _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
-        (x y : $appliedType) : $appliedType :=
-      { $[$zipFields:structInstField],* }))
-  elabCommand (← `(command|
     @[noinline] private def $foldFn $[$binderStxs]* {β : Type}
         (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → β → β)
         (init : β) (x : $appliedType) : β :=
@@ -164,7 +152,6 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
     instance $[$binderStxs]* : TensorStruct $appliedType where
       map f x := $mapFn f x
       mapM f x := $mapMFn f x
-      zipWith f x y := $zipFn f x y
       fold f init x := $foldFn f init x))
 
 /-- Derive constrained traversal independently of structural traversal. Each
@@ -187,12 +174,12 @@ private def mkTensorStructForInstanceCmd (typeName : Name) : CommandElabM Unit :
     `(Lean.Parser.Term.structInstField| $field:ident := $field)
   let zipFields ← info.fieldNames.mapM fun field => do
     let field := mkIdent field
-    `(Lean.Parser.Term.structInstField| $field:ident := TensorStructFor.zipWith f x.$field y.$field)
+    `(Lean.Parser.Term.structInstField| $field:ident := TensorStructZip.zipWith f x.$field y.$field)
   let mut foldExpr ← `(init)
   for field in info.fieldNames do
     let field := mkIdent field
     foldExpr ← `(TensorStructFor.fold f $foldExpr x.$field)
-  let (binders, predicate, appliedType) ← liftTermElabM do
+  let (binders, fieldTypes, predicate, appliedType) ← liftTermElabM do
     forallTelescopeReducing inductiveInfo.type fun parameters _ => do
       let parameters := parameters.extract 0 inductiveInfo.numParams
       let predicate := mkIdent `_tensorLeafPredicate
@@ -209,18 +196,22 @@ private def mkTensorStructForInstanceCmd (typeName : Name) : CommandElabM Unit :
         binders := binders.push binder
       let constructor := Lean.mkConst inductiveInfo.ctors.head!
         (inductiveInfo.levelParams.map Level.param)
-      let fieldBinders ← forallTelescopeReducing
+      let fieldTypes ← forallTelescopeReducing
           (← inferType (mkAppN constructor parameters)) fun fields _ =>
         fields.mapM fun field => do
           let type ← inferType field
           if fields.any (fun previous => type.containsFVar previous.fvarId!) then
             throwError "Automatic TensorStructFor derivation does not support dependent fields; use a manual instance."
-          let type ← withOptions (·.setBool `pp.explicit true) <| PrettyPrinter.delab type
-          `(bracketedBinder| [TensorStructFor $predicate $type])
-      binders := binders ++ fieldBinders
+          withOptions (·.setBool `pp.explicit true) <| PrettyPrinter.delab type
       let arguments ← parameters.mapM fun parameter =>
         return mkIdent (← parameter.fvarId!.getDecl).userName
-      return (binders, predicate, ← `(@$(mkIdent typeName) $arguments*))
+      return (binders, fieldTypes, predicate, ← `(@$(mkIdent typeName) $arguments*))
+  let traversalBinders ← fieldTypes.mapM fun type =>
+    `(bracketedBinder| [TensorStructFor $predicate $type])
+  let zipBinders ← fieldTypes.mapM fun type =>
+    `(bracketedBinder| [TensorStructZip $predicate $type])
+  let zipFnBinders := binders ++ zipBinders
+  let binders := binders ++ traversalBinders
   -- Separate non-inlined traversals, as for `TensorStruct` above.
   let helper (suffix : String) :=
     mkIdent (`_root_ ++ privateToUserName typeName ++ Name.mkSimple s!"tensorStructFor{suffix}")
@@ -240,7 +231,7 @@ private def mkTensorStructForInstanceCmd (typeName : Name) : CommandElabM Unit :
       $[$mapMBinds:doElem]*
       pure { $[$mapMFields:structInstField],* }))
   elabCommand (← `(command|
-    @[noinline] private def $zipFn $[$binders]*
+    @[noinline] private def $zipFn $[$zipFnBinders]*
         (f : ∀ {σ : _root_.Tyr.StaticSpec}, $predicate σ →
           _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
         (x y : $appliedType) : $appliedType :=
@@ -254,8 +245,10 @@ private def mkTensorStructForInstanceCmd (typeName : Name) : CommandElabM Unit :
     instance $[$binders]* : TensorStructFor $predicate $appliedType where
       map f x := $mapFn f x
       mapM f x := $mapMFn f x
-      zipWith f x y := $zipFn f x y
       fold f init x := $foldFn f init x))
+  elabCommand (← `(command|
+    instance $[$zipFnBinders]* : TensorStructZip $predicate $appliedType where
+      zipWith f x y := $zipFn f x y))
 
 /-- Add only capability-aware traversal to a record with a custom TensorStruct
 instance. Field traversal remains structural and uses each field's instances. -/

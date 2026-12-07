@@ -38,7 +38,6 @@ end LayerType
 instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 /-- Default layer schedule: full attention at layers 0, 4, 8, ... (i % 4 == 0),

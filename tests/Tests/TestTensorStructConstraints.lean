@@ -13,7 +13,7 @@ structure Block (dtype : DType) {device : Device} where
   deriving TensorStruct
 
 structure Parameters (dtype : DType) {device : Device} where
-  blocks : Array (Option (Block dtype (device := device)))
+  blocks : Vector (Option (Block dtype (device := device))) 2
   step : Nat
   deriving TensorStruct
 
@@ -36,6 +36,14 @@ example : Optim.GradientTransformation (Parameters .Float32 (device := .CPU)) Un
   Optim.sgd 0.1
 example : Optim.GradientTransformation (Parameters .Float64 (device := .CPU))
     (Optim.AdamWState (Parameters .Float64 (device := .CPU))) := Optim.adamw
+
+-- An array's length is not in its type, so two arrays cannot be combined leaf by leaf.
+example : True := by
+  have _ : FloatingTensorStruct (Array (Tensor ⟨#[2], .Float32, .CPU⟩)) := inferInstance
+  fail_if_success
+    have _ : FloatingTensorStructZip (Array (Tensor ⟨#[2], .Float32, .CPU⟩)) := inferInstance
+  have _ : FloatingTensorStructZip (Vector (Tensor ⟨#[2], .Float32, .CPU⟩) 2) := inferInstance
+  trivial
 
 -- A structural traversal is insufficient to justify floating arithmetic.
 example : True := by
@@ -71,7 +79,6 @@ structure CustomTraversal where
 instance customTraversal : TensorStruct CustomTraversal where
   map f value := ⟨f value.tensor⟩
   mapM f value := do pure ⟨← f value.tensor⟩
-  zipWith f lhs rhs := ⟨f lhs.tensor rhs.tensor⟩
   fold f initial value := f value.tensor initial
 
 derive_tensor_struct_for CustomTraversal
@@ -80,7 +87,7 @@ example : FloatingTensorStruct CustomTraversal := inferInstance
 example : (inferInstance : TensorStruct CustomTraversal) = customTraversal := rfl
 
 private def parameters : Parameters .Float32 (device := .CPU) := {
-  blocks := #[some {
+  blocks := #v[some {
     weight := Tensor.fromFloatArray #[1, 2]
     frozen := ⟨Tensor.fromFloatArray #[3]⟩
     label := ⟨"retained metadata"⟩
@@ -99,9 +106,8 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
   assertEqual (← visits.get) #[#[2], #[1]]
     "Constrained traversal must visit ordinary and Frozen leaves in field order"
   assertEqual result.step 7
-  assertEqual result.blocks.size 2
-  assertTrue result.blocks[1]!.isNone
-  let some block := result.blocks[0]! | fail "Missing traversed block"
+  assertTrue result.blocks[1].isNone
+  let some block := result.blocks[0] | fail "Missing traversed block"
   assertEqual block.label.val "retained metadata"
   assertEqual (block.weight.toFloatArray) #[1, 2]
   assertEqual (block.frozen.tensor.toFloatArray) #[3]
@@ -113,7 +119,7 @@ private def parameters : Parameters .Float32 (device := .CPU) := {
 @[test] def testFloatingTreeArithmeticUsesLeafCapabilities : IO Unit := do
   let scaled := TensorStruct.scale parameters 3
   let combined := TensorStruct.sub (TensorStruct.add scaled parameters) parameters
-  let some block := combined.blocks[0]! | fail "Missing transformed block"
+  let some block := combined.blocks[0] | fail "Missing transformed block"
   assertEqual (block.weight.toFloatArray) #[3, 6]
   assertEqual (block.frozen.tensor.toFloatArray) #[9]
   assertEqual block.label.val "retained metadata"

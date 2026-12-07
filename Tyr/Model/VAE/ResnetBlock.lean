@@ -91,9 +91,6 @@ instance {in_ch out_ch : Nat} {dtype : DType} :
   mapM f
     | .identity h => pure (.identity h)
     | .conv c => do pure (.conv (← TensorStruct.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStruct.zipWith f x y)
-    | lhs, _ => lhs
   fold f init
     | .identity _ => init
     | .conv c => TensorStruct.fold f init c
@@ -107,12 +104,16 @@ instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
   mapM f
     | .identity h => pure (.identity h)
     | .conv c => do pure (.conv (← TensorStructFor.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStructFor.zipWith f x y)
-    | lhs, _ => lhs
   fold f init
     | .identity _ => init
     | .conv c => TensorStructFor.fold f init c
+
+instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
+    [TensorStructZip P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :
+    TensorStructZip P (Shortcut (device := device) in_ch out_ch dtype) where
+  zipWith f lhs rhs := match lhs, rhs with
+    | .conv x, .conv y => .conv (TensorStructZip.zipWith f x y)
+    | lhs, _ => lhs
 
 instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     [TensorTreeCast (Conv2dParams (device := device₁) (dtype := d₁) in_ch out_ch 1 0)

@@ -224,10 +224,9 @@ private def mixedParams : MixedParams := {
 def testTypedModelTraversalAndRebuildPreserveFullSpec : IO Unit := do
   let original := mixedParams
   let mapped ← TensorStruct.mapM (fun tensor => pure tensor) original
-  let zipped := TensorStruct.zipWith (fun left _ => left) mapped original
-  LeanTest.assertEqual (TensorStruct.count zipped) 2
+  LeanTest.assertEqual (TensorStruct.count mapped) 2
     "Generic typed leaves should participate in the derived Model traversal."
-  let leaves := TensorStructFlatten.flatten zipped
+  let leaves := TensorStructFlatten.flatten mapped
   LeanTest.assertTrue ((leaves.map (·.dtype)) == #[.Float32, .Int64])
     "Flattening must retain each leaf's dtype."
   let some first := leaves[0]? | LeanTest.fail "Missing first typed parameter leaf."

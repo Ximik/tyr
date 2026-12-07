@@ -40,9 +40,6 @@ instance [TensorStruct M₁] [TensorStruct M₂] : TensorStruct (Sequential M₁
     let first' ← TensorStruct.mapM f s.first
     let second' ← TensorStruct.mapM f s.second
     pure ⟨first', second'⟩
-  zipWith f s1 s2 :=
-    ⟨TensorStruct.zipWith f s1.first s2.first,
-     TensorStruct.zipWith f s1.second s2.second⟩
   fold f init s :=
     let acc := TensorStruct.fold f init s.first
     TensorStruct.fold f acc s.second

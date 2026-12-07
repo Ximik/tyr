@@ -98,11 +98,14 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run 
   merges
 
 /-- The byte strings of the 256 single bytes and of each merge, with their
-ranks: rustbpe's `get_mergeable_ranks`. -/
-def mergeableRanks (merges : Array Pair) : Array (ByteArray × UInt32) := Id.run do
+ranks: rustbpe's `get_mergeable_ranks`. A merge may name only the single bytes
+and the merges before it; any other pair is returned as an error. -/
+def mergeableRanks? (merges : Array Pair) : Except String (Array (ByteArray × UInt32)) := do
   let mut bytes : Array ByteArray := (Array.range 256).map fun b => ByteArray.mk #[b.toUInt8]
   for (l, r) in merges do
-    bytes := bytes.push (bytes[l.toNat]! ++ bytes[r.toNat]!)
-  bytes.mapIdx fun i b => (b, i.toUInt32)
+    let some left := bytes[l.toNat]? | throw s!"merge ({l}, {r}) names token {l}, not yet defined"
+    let some right := bytes[r.toNat]? | throw s!"merge ({l}, {r}) names token {r}, not yet defined"
+    bytes := bytes.push (left ++ right)
+  pure (bytes.mapIdx fun i b => (b, i.toUInt32))
 
 end Tyr.Tokenizer

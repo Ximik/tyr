@@ -14,7 +14,6 @@ structure MockLayer where
 instance : Tyr.TensorStruct MockLayer where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : NormedModule MockLayer where

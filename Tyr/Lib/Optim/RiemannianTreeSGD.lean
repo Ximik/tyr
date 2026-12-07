@@ -29,11 +29,11 @@ structure StepResult (Params : Type) (s : Shape) where
 private abbrev shapeNumel (s : Shape) : Nat :=
   Shape.numel s
 
-private def treeDot [TensorStruct α] [FloatingTensorStruct α] (x y : α) : Float :=
+private def treeDot [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (x y : α) : Float :=
   let prod := FloatingTensorStruct.zipWith Tensor.mul x y
   FloatingTensorStruct.fold (fun t acc => acc + Tensor.item (Tensor.sumAll t)) 0.0 prod
 
-private def clipScale [TensorStruct α] [FloatingTensorStruct α] (x : α) (maxNorm : Float) : α :=
+private def clipScale [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (x : α) (maxNorm : Float) : α :=
   let sqNorm := treeDot x x
   let norm := Float.sqrt sqNorm
   if norm <= maxNorm || norm == 0.0 then
@@ -41,13 +41,13 @@ private def clipScale [TensorStruct α] [FloatingTensorStruct α] (x : α) (maxN
   else
     TensorStruct.scale x (maxNorm / norm)
 
-private def applyMass [TensorStruct α] [FloatingTensorStruct α] (mass : α) (x : α) : α :=
+private def applyMass [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (mass : α) (x : α) : α :=
   FloatingTensorStruct.zipWith Tensor.mul mass x
 
-private def applyInvMass [TensorStruct α] [FloatingTensorStruct α] (mass : α) (x : α) : α :=
+private def applyInvMass [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (mass : α) (x : α) : α :=
   FloatingTensorStruct.zipWith (fun d v => by simpa using Tensor.div v d) mass x
 
-private def weightedInvDot [TensorStruct α] [FloatingTensorStruct α] (mass : α) (x y : α) : Float :=
+private def weightedInvDot [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (mass : α) (x y : α) : Float :=
   treeDot (applyInvMass mass x) y
 
 /-- Tree-valued low-rank factor on parameter space. -/
@@ -56,13 +56,13 @@ structure TreeMetricFactor (Params : Type) (rank : Nat) where
 
 namespace TreeMetricFactor
 
-def apply {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+def apply {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {rank : Nat}
     (K : TreeMetricFactor Params rank)
     (x : Params) : Tensor { shape := #[rank], dtype := .Float32, device := .CPU } :=
   let coeffs := K.rows.toArray.map (treeDot · x)
   Tensor.reshape (Tensor.fromFloatArray coeffs) #[rank]
 
-def applyTranspose {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+def applyTranspose {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {rank : Nat}
     (K : TreeMetricFactor Params rank)
     (prototype : Params)
     (coeffs : Tensor { shape := #[rank], dtype := .Float32, device := .CPU }) : Params :=
@@ -75,7 +75,7 @@ def applyTranspose {Params : Type} [TensorStruct Params] [FloatingTensorStruct P
       acc := TensorStruct.add acc (TensorStruct.scale row coeff)
     pure acc
 
-def woodburyInner {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+def woodburyInner {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {rank : Nat}
     (mass : Params)
     (K : TreeMetricFactor Params rank) : Tensor { shape := #[rank, rank], dtype := .Float32, device := .CPU } :=
   let entries : Array Float := Array.ofFn (n := rank * rank) fun k =>
@@ -86,7 +86,7 @@ def woodburyInner {Params : Type} [TensorStruct Params] [FloatingTensorStruct Pa
     if i.val == j.val then entry + 1.0 else entry
   Tensor.fromFloatArrayShaped entries #[rank, rank] (by simp [entries])
 
-def applyRegularized {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+def applyRegularized {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {rank : Nat}
     (mass : Params)
     (K : TreeMetricFactor Params rank)
     (x : Params) : Params :=
@@ -94,7 +94,7 @@ def applyRegularized {Params : Type} [TensorStruct Params] [FloatingTensorStruct
 
 /-- Solve the regularized system with the Woodbury identity; fails where the inner
     matrix cannot be inverted. -/
-def solveWoodbury? {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] {rank : Nat}
+def solveWoodbury? {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {rank : Nat}
     (mass : Params)
     (K : TreeMetricFactor Params rank)
     (g : Params) : Except String Params := do
@@ -109,7 +109,7 @@ def solveWoodbury? {Params : Type} [TensorStruct Params] [FloatingTensorStruct P
 
 end TreeMetricFactor
 
-private def paramVjpFromPrepared [TensorStruct Params] [FloatingTensorStruct Params] {s : Shape}
+private def paramVjpFromPrepared [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {s : Shape}
     (output : Tensor { shape := s, dtype := .Float32, device := device })
     (params : Params)
     (adjOutput : Tensor { shape := s, dtype := .Float32, device := device })
@@ -118,7 +118,7 @@ private def paramVjpFromPrepared [TensorStruct Params] [FloatingTensorStruct Par
     (retainGraph := some retainGraph)
   pure (TensorStruct.detach gradient)
 
-private def buildTreeFactorFromCotangentRows [TensorStruct Params] [FloatingTensorStruct Params] {s : Shape} {rank : Nat}
+private def buildTreeFactorFromCotangentRows [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {s : Shape} {rank : Nat}
     (output : Tensor { shape := s, dtype := .Float32, device := device })
     (params : Params)
     (rows : Vector (Tensor { shape := s, dtype := .Float32, device := device }) rank) :
@@ -127,7 +127,7 @@ private def buildTreeFactorFromCotangentRows [TensorStruct Params] [FloatingTens
   let pulled ← rows.mapIdxM fun i row => paramVjpFromPrepared output params row (i + 1 < rank)
   pure { rows := pulled }
 
-private def buildTreeFactorFromOutputFactor [TensorStruct Params] [FloatingTensorStruct Params] {s : Shape} {rank : Nat}
+private def buildTreeFactorFromOutputFactor [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params] {s : Shape} {rank : Nat}
     (output : Tensor { shape := s, dtype := .Float32, device := device })
     (params : Params)
     (outputFactor : MetricFactor rank (shapeNumel s) .Float32 device) : IO (TreeMetricFactor Params rank) := do
@@ -140,7 +140,7 @@ private def buildTreeFactorFromOutputFactor [TensorStruct Params] [FloatingTenso
   buildTreeFactorFromCotangentRows output params rows
 
 private def finalizePreparedStepWithTreeFactor
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {s : Shape} {rank : Nat}
     (params : Params)
     (predictionReq : Tensor { shape := s, dtype := .Float32, device := device })
@@ -169,7 +169,7 @@ private def finalizePreparedStepWithTreeFactor
   }
 
 private def stepPreparedWithFactorAndMass
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {s : Shape} {rank : Nat}
     (params : Params)
     (paramsReq : Params)
@@ -185,7 +185,7 @@ private def stepPreparedWithFactorAndMass
 
 /-- Whole-model tree step with explicit output cotangent and output-space factor. -/
 def stepWithFactorAndMass
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {s : Shape} {rank : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := s, dtype := .Float32, device := device }))
@@ -201,7 +201,7 @@ def stepWithFactorAndMass
 
 /-- Whole-model tree step with unit diagonal mass. -/
 def stepWithFactor
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {s : Shape} {rank : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := s, dtype := .Float32, device := device }))
@@ -213,7 +213,7 @@ def stepWithFactor
   stepWithFactorAndMass params forward mass outputFactor outputCotangent lr
 
 private def prepareCrossEntropyStep
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
@@ -262,7 +262,7 @@ private def sampledFisherCotangentRows
   pure ⟨rows, hRows⟩
 
 private def sampledFisherTreeFactor
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {batch seq vocab : Nat} {rank : Nat}
     (predictionReq : Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device })
     (paramsReq : Params)
@@ -272,7 +272,7 @@ private def sampledFisherTreeFactor
 
 /-- Cross-entropy step for tensor-logit models with unit diagonal mass. -/
 def stepCrossEntropy
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
@@ -318,7 +318,7 @@ def stepCrossEntropy
 /-- Cross-entropy step using a sampled logits-Fisher pullback factor.
     The loss gradient remains exact; only the output metric factor is sketched. -/
 def stepCrossEntropySampledFisher
-    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params]
+    {Params : Type} [TensorStruct Params] [FloatingTensorStruct Params] [FloatingTensorStructZip Params]
     {batch seq vocab : Nat}
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))

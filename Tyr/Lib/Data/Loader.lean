@@ -125,6 +125,7 @@ def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String)
 
 /-- Document boundaries over a stream of `n` tokens. -/
 structure BOSFinder (n : Nat) where
+  private mk ::
   bosToken : UInt64
   bosPositions : Array (Fin n)
   currentPos : Fin (n + 1)
@@ -374,6 +375,7 @@ def BatchIterator.next (iter : BatchIterator) (batchSize seqLen : Nat)
 /-! ## Distributed Data Generator -/
 
 structure DistributedDataGenerator where
+  private mk ::
   iterator : BatchIterator
   config : Config
   globalStep : Nat

@@ -793,9 +793,6 @@ instance {inC outC : Nat} : TensorStruct (Shortcut (device := device) inC outC) 
   mapM f
     | .identity h => pure (.identity h)
     | .conv c => do pure (.conv (← TensorStruct.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStruct.zipWith f x y)
-    | lhs, _ => lhs
   fold f init
     | .identity _ => init
     | .conv c => TensorStruct.fold f init c
@@ -1184,13 +1181,6 @@ def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ
   | _, .last hj b => do pure (.last hj (← TensorStruct.mapM f b))
   | _, .cons hj b r => do pure (.cons hj (← TensorStruct.mapM f b) (← mapM f r))
 
-def zipWith (f : ∀ {σ}, Tensor σ → Tensor σ → Tensor σ) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j →
-      StageResBlocks (device := device) g styleDim channels j → StageResBlocks (device := device) g styleDim channels j
-  | _, .last hj a, .last _ b => .last hj (TensorStruct.zipWith f a b)
-  | _, .cons hj a ra, .cons _ b rb => .cons hj (TensorStruct.zipWith f a b) (zipWith f ra rb)
-  | _, lhs, _ => lhs
-
 def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
     {j : Nat} → StageResBlocks (device := device) g styleDim channels j → β
   | _, .last _ b => TensorStruct.fold f init b
@@ -1199,7 +1189,6 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
 instance {j : Nat} : TensorStruct (StageResBlocks (device := device) g styleDim channels j) where
   map f x := map f x
   mapM f x := mapM f x
-  zipWith f x y := zipWith f x y
   fold f init x := fold f init x
 
 def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CPU) :
@@ -1424,13 +1413,6 @@ def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ
   | _, .last h s => do pure (.last h (← TensorStruct.mapM f s))
   | _, .cons h s r => do pure (.cons h (← TensorStruct.mapM f s) (← mapM f r))
 
-def zipWith (f : ∀ {σ}, Tensor σ → Tensor σ → Tensor σ) :
-    {i : Nat} → GeneratorStages (device := device) cfg i → GeneratorStages (device := device) cfg i →
-      GeneratorStages (device := device) cfg i
-  | _, .last h a, .last _ b => .last h (TensorStruct.zipWith f a b)
-  | _, .cons h a ra, .cons _ b rb => .cons h (TensorStruct.zipWith f a b) (zipWith f ra rb)
-  | _, lhs, _ => lhs
-
 def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
     {i : Nat} → GeneratorStages (device := device) cfg i → β
   | _, .last _ s => TensorStruct.fold f init s
@@ -1439,7 +1421,6 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
 instance {i : Nat} : TensorStruct (GeneratorStages (device := device) cfg i) where
   map f x := map f x
   mapM f x := mapM f x
-  zipWith f x y := zipWith f x y
   fold f init x := fold f init x
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) :
