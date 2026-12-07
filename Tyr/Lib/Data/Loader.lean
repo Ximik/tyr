@@ -123,82 +123,123 @@ def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String)
 
 /-! ## BOS Finder -/
 
-/-- A source document placed in a reordered stream of `n` tokens. -/
-structure OrderedDoc (n : Nat) where
+private def lcgNext (state : UInt64) : UInt64 :=
+  state * 6364136223846793005 + 1442695040888963407
+
+/-- A source document in a stream of `n` tokens. -/
+structure Document (n : Nat) where
   start : Nat
   length : Nat
   inSource : start + length ≤ n
-  /-- Exclusive end of the document in the reordered stream. -/
-  streamEnd : Nat
   deriving Repr
 
-/-- Document boundaries over a stream of `n` tokens. -/
+/-- The number of tokens in `docs` from index `d` on. -/
+def Document.lengthFrom {n : Nat} (docs : Array (Document n)) (d : Nat) : Nat :=
+  ((docs.toList.drop d).map (·.length)).sum
+
+private theorem Document.lengthFrom_of_lt {n : Nat} (docs : Array (Document n)) {d : Nat}
+    (h : d < docs.size) : lengthFrom docs d = docs[d].length + lengthFrom docs (d + 1) := by
+  unfold lengthFrom
+  rw [List.drop_eq_getElem_cons (by simpa using h)]
+  simp
+
+private theorem Document.lengthFrom_of_ge {n : Nat} (docs : Array (Document n)) {d : Nat}
+    (h : docs.size ≤ d) : lengthFrom docs d = 0 := by
+  unfold lengthFrom
+  rw [List.drop_eq_nil_of_le (by simpa using h)]
+  rfl
+
+private theorem Document.lengthFrom_le {n : Nat} (docs : Array (Document n)) (d : Nat) :
+    lengthFrom docs d ≤ lengthFrom docs 0 := by
+  unfold lengthFrom
+  conv => rhs; rw [List.drop_zero, ← List.take_append_drop d docs.toList]
+  rw [List.map_append, List.sum_append]
+  omega
+
+/-- Document boundaries over a stream of `n` tokens. The documents cover the
+stream; the stream presents them in `stream` order, and `cursor` is a
+document that starts at or before `currentPos`. -/
 structure BOSFinder (n : Nat) where
   private mk ::
   bosToken : UInt64
-  bosPositions : Array (Fin n)
+  /-- The documents in source order. -/
+  documents : Array (Document n)
+  covers : Document.lengthFrom documents 0 = n
+  /-- The documents in stream order. -/
+  stream : Array (Document n)
+  streamCovers : Document.lengthFrom stream 0 = n
   currentPos : Fin (n + 1)
-  /-- Documents in stream order; empty means source order. -/
-  orderedDocs : Array (OrderedDoc n) := #[]
+  cursor : Nat
+  cursorBefore : n - Document.lengthFrom stream cursor ≤ currentPos.val
   deriving Repr
 
+/-- Documents start at each BOS position; tokens before the first BOS form a
+document too. -/
 def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, device := device }) (bosToken : UInt64)
     : IO (BOSFinder n) := do
   let ⟨_, positionsTensor⟩ ← Tensor.findTokenPositions tokens bosToken.toInt64
   let positions ← IO.ofExcept (positionsTensor.toFinArray? n)
-  -- Preserve a prefix before the first BOS as a document fragment. Rank
-  -- partitions may begin inside a document; no tokens are discarded.
+  -- Rank partitions may begin inside a document; no tokens are discarded.
   let positions :=
     if positions[0]?.map (·.val) == some 0 then positions
     else if h : 0 < n then #[⟨0, h⟩] ++ positions else positions
-  return {
-    bosToken := bosToken
-    bosPositions := positions
-    currentPos := 0
-  }
+  let documents : Array (Document n) := positions.mapFinIdx fun i start _ =>
+    let stop : Fin (n + 1) := match positions[i + 1]? with
+      | some next => next.castSucc
+      | none => Fin.last n
+    { start := start.val, length := stop.val - start.val,
+      inSource := by have := start.isLt; have := stop.isLt; omega }
+  if h : Document.lengthFrom documents 0 = n then
+    return { bosToken, documents, covers := h, stream := documents, streamCovers := h,
+             currentPos := 0, cursor := 0, cursorBefore := by simp [h] }
+  else
+    throw <| IO.userError "BOS positions are not strictly increasing"
 
-/-- Consume up to `count` real tokens in document order. Documents are packed
-    across batch boundaries, never padded or repeated inside a shard.
-    The result holds exactly `min count (remaining)` Int64 tokens. -/
+/-- The stream positions `[pos, pos + need)` as source positions, walking the
+documents from `d`; the document where the walk stopped. -/
+private def BOSFinder.positions {n : Nat} (stream : Array (Document n))
+    (covers : Document.lengthFrom stream 0 = n) (d pos need : Nat)
+    (before : n - Document.lengthFrom stream d ≤ pos) (fits : pos + need ≤ n) :
+    Vector (Fin n) need × { d' : Nat // n - Document.lengthFrom stream d' ≤ pos + need } :=
+  if hneed : need = 0 then (hneed ▸ #v[], ⟨d, by omega⟩)
+  else if hd : d < stream.size then
+    let doc := stream[d]
+    have hlen : Document.lengthFrom stream d = doc.length + Document.lengthFrom stream (d + 1) :=
+      Document.lengthFrom_of_lt stream hd
+    have hle : Document.lengthFrom stream d ≤ n := by
+      have := Document.lengthFrom_le stream d; omega
+    let offset := pos - (n - Document.lengthFrom stream d)
+    have hoffset : offset = pos - (n - Document.lengthFrom stream d) := rfl
+    if hskip : doc.length ≤ offset then
+      positions stream covers (d + 1) pos need (by omega) fits
+    else
+      let taken := min need (doc.length - offset)
+      have htakenDef : taken = min need (doc.length - offset) := rfl
+      have hdoc := doc.inSource
+      let chunk : Vector (Fin n) taken :=
+        Vector.ofFn fun j => ⟨doc.start + offset + j.val, by have := j.isLt; omega⟩
+      if htaken : taken = need then
+        (htaken ▸ chunk, ⟨d, by omega⟩)
+      else
+        let (rest, d') := positions stream covers (d + 1) (pos + taken) (need - taken) (by omega) (by omega)
+        ((chunk ++ rest).cast (by omega), ⟨d'.val, by have := d'.property; omega⟩)
+  else by
+    have := Document.lengthFrom_of_ge stream (Nat.le_of_not_lt hd)
+    exact absurd fits (by omega)
+termination_by stream.size - d
+
+/-- Consume up to `count` tokens in stream order. Documents are packed
+    across batch boundaries, never padded or repeated inside a shard. -/
 def BOSFinder.take {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := #[n], dtype := .Int64, device := device })
     (count : Nat)
     : IO (Tensor { shape := #[min count (n - finder.currentPos.val)], dtype := .Int64, device := device } × BOSFinder n) := do
   have hPos := finder.currentPos.isLt
-  let count := min count (n - finder.currentPos.val)
-  if h : count = 0 then
-    return (tokens.slice 0 0 0 |>.reshape #[count] (by simp [h]), finder)
-  let endPos : Fin (n + 1) := ⟨finder.currentPos.val + count, by omega⟩
-  if finder.orderedDocs.isEmpty then
-    return (tokens.slice 0 finder.currentPos.val count,
-      { finder with currentPos := endPos })
-  -- Binary search avoids rescanning every earlier document for each batch.
-  let mut lo := 0
-  -- The stream start of document `lo`.
-  let mut loStart := 0
-  let mut hi := finder.orderedDocs.size
-  while h : lo < hi ∧ hi ≤ finder.orderedDocs.size do
-    let mid := (lo + hi) / 2
-    if finder.orderedDocs[mid].streamEnd <= finder.currentPos.val then
-      lo := mid + 1
-      loStart := finder.orderedDocs[mid].streamEnd
-    else hi := mid
-  let mut doc := lo
-  let mut docStart := loStart
-  let mut pos := finder.currentPos.val
-  let mut chunks : Array (Sigma fun shape => Tensor { shape := shape, dtype := .Int64, device := device }) := #[]
-  while pos < endPos.val do
-    let some { start, length := docLen, .. } := finder.orderedDocs[doc]? | break
-    let offset := min (pos - docStart) docLen
-    let len := min (endPos.val - pos) (docLen - offset)
-    chunks := chunks.push (Tensor.packShape (tokens.slice 0 (start + offset) len))
-    pos := pos + len
-    docStart := docStart + docLen
-    doc := doc + 1
-  -- Concatenating the document slices yields exactly `count` tokens.
-  let chunk ← match Tensor.catMany? chunks 0 #[count] with
-    | .ok tensor => pure tensor
-    | .error message => throw <| IO.userError s!"BOS document batch: {message}"
-  return (chunk, { finder with currentPos := endPos })
+  let need := min count (n - finder.currentPos.val)
+  let (positions, ⟨cursor, cursorBefore⟩) := BOSFinder.positions finder.stream finder.streamCovers
+    finder.cursor finder.currentPos.val need finder.cursorBefore (by omega)
+  let indices := (Indices.ofFn fun i => positions[i]).to device
+  return (Tensor.indexSelect tokens indices,
+    { finder with currentPos := ⟨finder.currentPos.val + need, by omega⟩, cursor, cursorBefore })
 
 def BOSFinder.getBatch {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := #[n], dtype := .Int64, device := device })
     (batchSize seqLen : Nat)
@@ -210,39 +251,35 @@ def BOSFinder.getBatch {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape
   else
     return (none, finder)
 
+/-- The same stream from position `pos`. -/
+def BOSFinder.seek {n : Nat} (finder : BOSFinder n) (pos : Fin (n + 1)) : BOSFinder n :=
+  { finder with currentPos := pos, cursor := 0, cursorBefore := by simp [finder.streamCovers] }
+
 def BOSFinder.reset {n : Nat} (finder : BOSFinder n) : BOSFinder n :=
-  { finder with currentPos := 0 }
+  finder.seek 0
 
-/-! ## Randomization Utilities -/
+private def fisherYatesShuffle {α : Type} {k : Nat} (v : Vector α k) (state : UInt64) (i : Nat) :
+    { w : Vector α k // w.Perm v } :=
+  if h : i + 1 < k then
+    let state := lcgNext state
+    let j := i + state.toNat % (k - i)
+    have hj : j < k := by have := Nat.mod_lt state.toNat (show k - i > 0 by omega); omega
+    let w := fisherYatesShuffle (v.swap i j (by omega) hj) state (i + 1)
+    ⟨w.val, w.property.trans (Vector.swap_perm _ _)⟩
+  else ⟨v, Vector.Perm.refl v⟩
+termination_by k - i
+decreasing_by omega
 
-private def lcgNext (state : UInt64) : UInt64 :=
-  state * 6364136223846793005 + 1442695040888963407
-
-private def fisherYatesShuffle {α : Type} {k : Nat} (arr : Vector α k) (seed : UInt64) : Vector α k := Id.run do
-  let mut result := arr
-  let mut state := seed
-  for h : i in [:(k - 1)] do
-    state := lcgNext state
-    have hi : i < k - 1 := h.upper
-    have hj := Nat.mod_lt state.toNat (show k - i > 0 by omega)
-    result := result.swap i (i + state.toNat % (k - i)) (by omega) (by omega)
-  return result
-
+/-- The source documents in an order drawn from `seed`, from the stream start. -/
 def BOSFinder.shuffle {n : Nat} (finder : BOSFinder n) (seed : UInt64) : BOSFinder n :=
-  Id.run do
-    let order := fisherYatesShuffle (Vector.ofFn (n := finder.bosPositions.size) id) seed
-    let mut docs : Array (OrderedDoc n) := #[]
-    let mut total := 0
-    for idx in order do
-      let start := finder.bosPositions[idx]
-      let stop : Fin (n + 1) := match finder.bosPositions[idx.val + 1]? with
-        | some next => next.castSucc
-        | none => Fin.last n
-      let docLen := stop.val - start.val
-      total := total + docLen
-      docs := docs.push { start := start.val, length := docLen, streamEnd := total,
-                          inSource := by have := start.isLt; have := stop.isLt; omega }
-    return { finder with currentPos := 0, orderedDocs := docs }
+  let ⟨order, hperm⟩ := fisherYatesShuffle finder.documents.toVector seed 0
+  have samePieces : Document.lengthFrom order.toArray 0 = Document.lengthFrom finder.documents 0 := by
+    unfold Document.lengthFrom
+    simp only [List.drop_zero]
+    simpa using ((hperm.toArray.toList).map (·.length)).sum_nat
+  have streamCovers : Document.lengthFrom order.toArray 0 = n := samePieces.trans finder.covers
+  { finder with stream := order.toArray, streamCovers, currentPos := 0, cursor := 0,
+                cursorBefore := by simp [streamCovers] }
 
 /-! ## Data Shard -/
 
@@ -454,7 +491,7 @@ def DistributedDataGenerator.restoreCursor (gen : DistributedDataGenerator) (cur
     throw <| IO.userError "Data cursor shard length or position mismatch"
   let iterator := BatchIterator.new shard
     (streamSeed gen.config gen.rank cursor.trainPathIdx) cursor.epoch
-  let finder := { iterator.shard.bosFinder with currentPos := ⟨cursor.position, show cursor.position < n + 1 by omega⟩ }
+  let finder := iterator.shard.bosFinder.seek ⟨cursor.position, show cursor.position < n + 1 by omega⟩
   let iterator := { iterator with
     shard := { iterator.shard with bosFinder := finder }
     batchCount := cursor.batchCount }
