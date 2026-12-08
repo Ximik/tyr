@@ -218,6 +218,7 @@ private def prepareCrossEntropyStep
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
     (targets : Indices #[batch, seq] vocab device)
+    (hTokens : 0 < batch * seq)
     : IO (Params × Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device } × Tensor { shape := #[], dtype := .Float32, device := device } ×
         Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }) := do
   let paramsReq ← TensorStruct.makeLeafParams params
@@ -225,9 +226,7 @@ private def prepareCrossEntropyStep
   let logitsFlat : Tensor { shape := #[batch * seq, vocab], dtype := .Float32, device := device } :=
     Tensor.reshape predictionReq #[batch * seq, vocab]
   let targetsFlat := targets.reshape #[batch * seq]
-  let ⟨rows⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
-    throw (IO.userError "cross entropy over an empty batch")
-  let lossT := Tensor.crossEntropy logitsFlat targetsFlat rows
+  let lossT := Tensor.crossEntropy logitsFlat targetsFlat hTokens
   let outputCotangent ← Tensor.grad lossT predictionReq (Tensor.onesLike lossT)
   pure (paramsReq, predictionReq, lossT, Tensor.detach outputCotangent)
 
@@ -277,11 +276,12 @@ def stepCrossEntropy
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
     (targets : Indices #[batch, seq] vocab device)
+    (hTokens : 0 < batch * seq)
     (lr : Float)
     (gradClip : Float := 0.0)
     : IO (StepResult (device := device) Params #[batch, seq, vocab]) := do
   let (paramsReq, predictionReq, lossT, outputCotangent) ←
-    prepareCrossEntropyStep params forward targets
+    prepareCrossEntropyStep params forward targets hTokens
   let outDim := shapeNumel #[batch, seq, vocab]
   let outputFactor : MetricFactor outDim outDim .Float32 device :=
     { matrix := Tensor.eyeFor .Float32 device }
@@ -323,12 +323,13 @@ def stepCrossEntropySampledFisher
     (params : Params)
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
     (targets : Indices #[batch, seq] vocab device)
+    (hTokens : 0 < batch * seq)
     (probeCount : Nat)
     (lr : Float)
     (gradClip : Float := 0.0)
     : IO (StepResult (device := device) Params #[batch, seq, vocab]) := do
   let (paramsReq, predictionReq, lossT, outputCotangent) ←
-    prepareCrossEntropyStep params forward targets
+    prepareCrossEntropyStep params forward targets hTokens
   let mass := TensorStruct.map Tensor.onesLike params
   let rows ← sampledFisherCotangentRows predictionReq probeCount
   let gradient0 ← paramVjpFromPrepared predictionReq paramsReq outputCotangent (probeCount != 0)

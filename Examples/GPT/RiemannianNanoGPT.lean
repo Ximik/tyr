@@ -121,6 +121,8 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
   let (x, y) ←
     Examples.GPT.Train.getBatch
       stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
+  let ⟨hTokens⟩ ← if h : 0 < cfg.trainConfig.batchSize * cfg.trainConfig.blockSize then pure (PLift.up h) else
+    throw <| IO.userError "a training step needs a nonempty batch"
   let step ←
     match cfg.pullbackMetric.mode with
     | .exact =>
@@ -128,6 +130,7 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         lr
         cfg.trainConfig.gradClip
     | .sampledFisher =>
@@ -135,6 +138,7 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         cfg.pullbackMetric.fisherProbeCount
         lr
         cfg.trainConfig.gradClip
@@ -292,6 +296,8 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
     (y : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
     (lr : Float)
     : IO (GPTParams (device := device) modelCfg × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics × Float) := do
+  let ⟨hTokens⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
+    throw <| IO.userError "a training step needs a nonempty batch"
   let step ←
     match pullbackMetric.mode with
     | .exact =>
@@ -299,6 +305,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         lr
         trainCfg.gradClip
     | .sampledFisher =>
@@ -306,6 +313,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         pullbackMetric.fisherProbeCount
         lr
         trainCfg.gradClip
