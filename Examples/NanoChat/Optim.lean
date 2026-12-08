@@ -145,7 +145,7 @@ structure LayerState (cfg : GPT.Config) (sh : Sharding cfg) (dtype : DType) (i :
 
 structure State (cfg : GPT.Config) (sh : Sharding cfg) (dtype : DType) where
   wte : Adam (device := device) #[sh.vocabRows, cfg.modelDim] dtype
-  layers : IndexedList (LayerState (device := device) cfg sh dtype) 0 cfg.nLayer
+  layers : DVector (fun (i : Fin cfg.nLayer) => LayerState (device := device) cfg sh dtype i)
   lm_head : Adam (device := device) #[sh.vocabRows, cfg.modelDim] .Float32
   resid_lambdas : Adam (device := device) #[cfg.nLayer] .Float32
   x0_lambdas : Adam (device := device) #[cfg.nLayer] .Float32

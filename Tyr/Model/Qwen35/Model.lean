@@ -663,8 +663,7 @@ abbrev LayerState (cfg : Config) (batch cap len : Nat) (dtype : DType) (full : B
 
 /-- Every layer's state after `len` positions, keys and values of capacity `cap`. -/
 abbrev HybridCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  IndexedList (fun i => LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
-    0 cfg.num_hidden_layers
+  DVector (fun i => LayerState (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
 
 /-- A layer's token mixer: full attention on full-attention layers
     (`Config.isFullAttentionLayer`), gated delta-net linear attention otherwise. -/
@@ -682,7 +681,7 @@ abbrev Qwen35Mixer (cfg : Config) (dtype : DType := .Float32) :=
 
 /-- Qwen3.5 decoder layer `layerIdx` (token mixer + dense/MoE FFN). The
     configuration selects its mixer and FFN variants. -/
-structure Qwen35Layer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Nat) where
+structure Qwen35Layer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Fin cfg.num_hidden_layers) where
   input_layernorm : Qwen35RMSNorm (device := device) cfg.hidden_size
   mixer : Qwen35Mixer (device := device) cfg dtype (cfg.isFullAttentionLayer layerIdx)
   post_attention_layernorm : Qwen35RMSNorm (device := device) cfg.hidden_size
@@ -691,7 +690,7 @@ structure Qwen35Layer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Nat
 
 namespace Qwen35Layer
 
-def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Layer (device := device) cfg dtype layerIdx) := do
+def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Layer (device := device) cfg dtype layerIdx) := do
   let inputNorm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
   let postNorm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
 
@@ -710,8 +709,8 @@ def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DTyp
     ffn := ffn
   }
 
-def forward {batch seq layerIdx : Nat}
-    (cfg : Config)
+def forward {batch seq : Nat}
+    (cfg : Config) {layerIdx : Fin cfg.num_hidden_layers}
     (layer : Qwen35Layer (device := device) cfg dtype layerIdx)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[seq, Config.rotaryHalfDim cfg], dtype := .Float32 })
@@ -734,8 +733,8 @@ def forward {batch seq layerIdx : Nat}
 
 /-- The layer on a block of `n` positions after the `len` in `state`, which the
 block extends; `cos`/`sin` are the block's rotary rows. -/
-def forwardCached {batch n cap len layerIdx : Nat}
-    (cfg : Config)
+def forwardCached {batch n cap len : Nat}
+    (cfg : Config) {layerIdx : Fin cfg.num_hidden_layers}
     (layer : Qwen35Layer (device := device) cfg dtype layerIdx)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, Config.rotaryHalfDim cfg], dtype := .Float32 })
@@ -764,7 +763,7 @@ end Qwen35Layer
 /-- Text-only Qwen3.5 base model. -/
 structure Qwen35Model (cfg : Config) (dtype : DType := .Float32) where
   embed_tokens : Tensor { device := device, shape := #[cfg.vocab_size, cfg.hidden_size], dtype := dtype }
-  layers : IndexedList (Qwen35Layer (device := device) cfg dtype) 0 cfg.num_hidden_layers
+  layers : DVector (Qwen35Layer (device := device) cfg dtype)
   norm : Qwen35RMSNorm (device := device) cfg.hidden_size
   deriving TensorStruct
 
@@ -774,7 +773,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let embRaw ← Tensor.randn (device := device) #[cfg.vocab_size, cfg.hidden_size]
   let embedTokens ← Tensor.parameter ((Tensor.mulScalar embRaw 0.02).castDType dtype)
 
-  let layers ← IndexedList.ofFnM (fun i => Qwen35Layer.init (dtype := dtype) (device := device) cfg i) 0 cfg.num_hidden_layers
+  let layers ← DVector.ofFnM (fun i => Qwen35Layer.init (dtype := dtype) (device := device) cfg i)
 
   let norm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
   pure { embed_tokens := embedTokens, layers := layers, norm := norm }
@@ -784,10 +783,9 @@ its own storage. -/
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
     IO (HybridCache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
-  IndexedList.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
+  DVector.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
     (pure { conv := Tensor.zerosFor _, recurrent := Tensor.zerosFor _ })
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap cacheDevice dtype h))
-    0 cfg.num_hidden_layers
 
 def forward {batch seq : Nat}
     (cfg : Config)

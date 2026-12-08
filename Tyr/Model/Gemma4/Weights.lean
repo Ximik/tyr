@@ -132,7 +132,7 @@ private def layerAttentionDim (cfg : Config) (layerType : LayerType) : Nat :=
 private def layerKVProjDim (cfg : Config) (layerType : LayerType) : Nat :=
   layerNumKVHeads cfg layerType * layerHeadDim cfg layerType
 
-private def loadAttention (src : Source) (cfg : Config) (layerIdx : Nat) (cast : Bool)
+private def loadAttention (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (cast : Bool)
     : IO (Gemma4Attention (dtype := dtype) (device := device) cfg) := do
   let p := s!"model.language_model.layers.{layerIdx}.self_attn"
   let layerType := Config.layerTypeAt cfg layerIdx
@@ -257,7 +257,7 @@ private def loadMoeBranch (src : Source) (cfg : Config) (layerIdx : Nat) (cast :
     pre_feedforward_layernorm_2 := pre2
   }
 
-private def loadLayer (src : Source) (cfg : Config) (layerIdx : Nat) (cast : Bool)
+private def loadLayer (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (cast : Bool)
     : IO (Gemma4Layer (dtype := dtype) (device := device) cfg) := do
   let p := s!"model.language_model.layers.{layerIdx}"
   let layerType := Config.layerTypeAt cfg layerIdx
@@ -339,11 +339,10 @@ def load (path : String) (cfg : Config := Config.gemma4_E4B)
     else
       pure none
 
-  let indices : Vector Nat cfg.num_hidden_layers := Vector.range cfg.num_hidden_layers
-  let layers ← indices.mapM fun i => do
+  let layers ← Vector.ofFnM (n := cfg.num_hidden_layers) fun i => do
     let layer ← loadLayer src cfg i cast
-    if (i + 1) % 8 == 0 || i + 1 == cfg.num_hidden_layers then
-      log.onInfo s!"  loaded layers {i + 1}/{cfg.num_hidden_layers}"
+    if (i.val + 1) % 8 == 0 || i.val + 1 == cfg.num_hidden_layers then
+      log.onInfo s!"  loaded layers {i.val + 1}/{cfg.num_hidden_layers}"
     pure layer
 
   let norm ← loadRMSNorm src "model.language_model.norm" cfg.hidden_size cfg.hidden_size cfg.rms_norm_eps

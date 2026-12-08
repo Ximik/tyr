@@ -66,7 +66,7 @@ private def loadBank (src : Tyr.SafeTensors.Source) (name : String) (experts out
 
 /-- Build the MoE block from the fixture, moving all tensors to `device`. -/
 private def loadBlock (path : String) (device : Device) :
-    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 moeLayer) := do
+    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 ⟨moeLayer, by decide⟩) := do
   let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]

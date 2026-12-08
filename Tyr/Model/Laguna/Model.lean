@@ -127,8 +127,8 @@ def forward {batch seq : Nat}
 end LagunaMLP
 
 /-- `LagunaSparseMoeBlock.forward2d` over `[batch, seq, hidden]`. -/
-def LagunaSparseMoeBlock.forward3d {batch seq layer : Nat}
-    (cfg : Config) (hMoE : cfg.isMoE)
+def LagunaSparseMoeBlock.forward3d {batch seq : Nat}
+    (cfg : Config) {layer : Fin cfg.num_hidden_layers} (hMoE : cfg.isMoE)
     (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
@@ -283,14 +283,13 @@ abbrev LayerKV (cfg : Config) (batch cap len : Nat) (dtype : DType) (full : Bool
 
 /-- Every layer's keys and values after `len` positions, of capacity `cap`. -/
 abbrev LagunaCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  IndexedList (fun i => LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
-    0 cfg.num_hidden_layers
+  DVector (fun i => LayerKV (device := device) cfg batch cap len dtype (cfg.isFullAttentionLayer i))
 
 /-! ## Decoder layer -/
 
 /-- A layer's feed-forward block: the sparse MoE block on MoE layers
     (`Config.isMoELayer`), the dense MLP otherwise. -/
-abbrev LagunaFfn (cfg : Config) (dtype : DType) (layer : Nat) :=
+abbrev LagunaFfn (cfg : Config) (dtype : DType) (layer : Fin cfg.num_hidden_layers) :=
   Select (LagunaMLP (device := device) (dtype := dtype) cfg)
     (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
 
@@ -300,11 +299,11 @@ abbrev LagunaMixer (cfg : Config) (dtype : DType := .Float32) :=
   Select (LagunaAttention (device := device) (dtype := dtype) cfg cfg.num_attention_heads_sliding)
     (LagunaAttention (device := device) (dtype := dtype) cfg cfg.num_attention_heads)
 
-@[match_pattern] abbrev LagunaFfn.dense {device : Device} {cfg : Config} {dtype : DType} {layer : Nat}
+@[match_pattern] abbrev LagunaFfn.dense {device : Device} {cfg : Config} {dtype : DType} {layer : Fin cfg.num_hidden_layers}
     (mlp : LagunaMLP (device := device) (dtype := dtype) cfg) : LagunaFfn (device := device) cfg dtype layer false :=
   .ofFalse mlp
 
-@[match_pattern] abbrev LagunaFfn.moe {device : Device} {cfg : Config} {dtype : DType} {layer : Nat}
+@[match_pattern] abbrev LagunaFfn.moe {device : Device} {cfg : Config} {dtype : DType} {layer : Fin cfg.num_hidden_layers}
     (moe : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) :
     LagunaFfn (device := device) cfg dtype layer true :=
   .ofTrue moe
@@ -320,7 +319,7 @@ abbrev LagunaMixer (cfg : Config) (dtype : DType := .Float32) :=
   .ofTrue a
 
 def LagunaFfn.forward {batch seq : Nat}
-    (cfg : Config) (layerIdx : Nat)
+    (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers)
     (ffn : LagunaFfn (device := device) cfg dtype layerIdx (cfg.isMoELayer layerIdx))
     (h : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] } :=
@@ -330,7 +329,7 @@ def LagunaFfn.forward {batch seq : Nat}
 
 /-- Laguna decoder layer `layerIdx`: RMSNorm → attention → residual → RMSNorm →
     FFN → residual. The configuration selects its attention and FFN variants. -/
-structure LagunaLayer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Nat) where
+structure LagunaLayer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Fin cfg.num_hidden_layers) where
   input_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
   attn : LagunaMixer (device := device) cfg dtype (cfg.isFullAttentionLayer layerIdx)
   post_attention_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
@@ -354,7 +353,7 @@ private def initPackedBank (experts outFeatures inFeatures : Nat) (device : Devi
 /-- Random-init sparse MoE block of layer `layer` (random router, routed experts
     stored as the configuration says, and a random shared expert). For fresh
     models and tests; checkpoint loading reads the stored tensors. -/
-def initSparseMoeBlock (cfg : Config) (layer : Nat) (device : Device := .CPU) (dtype : DType := .Float32) :
+def initSparseMoeBlock (cfg : Config) (layer : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) :
     IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) := do
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
@@ -379,7 +378,7 @@ def initSparseMoeBlock (cfg : Config) (layer : Nat) (device : Device := .CPU) (d
       downProj := ← Module.initWeight (device := device) (dtype := dtype) #[h, si] si }
   }
 
-def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
+def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
   let inputNorm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   let postNorm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   let attn ← Select.build (cfg.isFullAttentionLayer layerIdx)
@@ -396,8 +395,8 @@ def init (cfg : Config) (layerIdx : Nat) (device : Device := .CPU) (dtype : DTyp
   }
 
 /-- Uncached full-sequence layer forward. -/
-def forward {batch seq layerIdx : Nat}
-    (cfg : Config)
+def forward {batch seq : Nat}
+    (cfg : Config) {layerIdx : Fin cfg.num_hidden_layers}
     (layer : LagunaLayer (device := device) cfg dtype layerIdx)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     (tables : LagunaRotaryTables (device := device) cfg seq)
@@ -419,8 +418,8 @@ def forward {batch seq layerIdx : Nat}
 
 /-- The layer on a block of `n` positions after the `len` in `kv`, which the
 block extends; `tables` hold the rotary rows of every position up to `cap`. -/
-def forwardCached {batch n cap len layerIdx : Nat}
-    (cfg : Config)
+def forwardCached {batch n cap len : Nat}
+    (cfg : Config) {layerIdx : Fin cfg.num_hidden_layers}
     (layer : LagunaLayer (device := device) cfg dtype layerIdx)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.hidden_size] })
     (tables : LagunaRotaryTables (device := device) cfg cap)
@@ -455,7 +454,7 @@ end LagunaLayer
     final RMSNorm. -/
 structure LagunaModel (cfg : Config) (dtype : DType := .Float32) where
   embed_tokens : Tensor { dtype := dtype, device := device, shape := #[cfg.vocab_size, cfg.hidden_size] }
-  layers : IndexedList (LagunaLayer (device := device) cfg dtype) 0 cfg.num_hidden_layers
+  layers : DVector (LagunaLayer (device := device) cfg dtype)
   norm : SomeDTypeTensor #[cfg.hidden_size] device
   deriving TensorStruct
 
@@ -467,7 +466,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let _ := floating.down
   let embRaw ← randnDynamic (device := device) (dtype := dtype) #[cfg.vocab_size, cfg.hidden_size]
   let embedTokens ← Tensor.parameter (Tensor.mulScalar embRaw 0.02)
-  let layers ← IndexedList.ofFnM (fun i => LagunaLayer.init (device := device) (dtype := dtype) cfg i) 0 cfg.num_hidden_layers
+  let layers ← DVector.ofFnM (fun i => LagunaLayer.init (device := device) (dtype := dtype) cfg i)
   let norm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   pure { embed_tokens := embedTokens, layers := layers, norm := norm.packDType }
 
@@ -476,10 +475,9 @@ def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
     IO (LagunaCache (device := cacheDevice) (dtype := dtype) cfg batch cap 0) :=
   have hw := cfg.sliding_window.property
-  IndexedList.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
+  DVector.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim (min cap cfg.sliding_window) cacheDevice dtype (by omega))
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap cacheDevice dtype h))
-    0 cfg.num_hidden_layers
 
 
 /-- Uncached full-sequence forward (token ids → final hidden states).

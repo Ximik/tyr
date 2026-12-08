@@ -273,7 +273,7 @@ private def baseIds : Array Int64 :=
 selected set even when differently sized BF16 matmuls perturb the scores.
 Only selection is stabilized: the distinct expert weights and input-dependent
 routing weights still participate in every cache comparison. -/
-private def mapMoeM {m : Type → Type} [Monad m] {cfg : Config} {layer : Nat}
+private def mapMoeM {m : Type → Type} [Monad m] {cfg : Config} {layer : Fin cfg.num_hidden_layers}
     (f : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer →
       m (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)) :
     {b : Bool} → LagunaFfn (device := device) cfg dtype layer b → m (LagunaFfn (device := device) cfg dtype layer b)

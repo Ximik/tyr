@@ -312,8 +312,8 @@ def maxIntermediateSize (cfg : Gemma4Config) : Nat :=
   else
     cfg.intermediate_size
 
-def layerTypeAt (cfg : Gemma4Config) (layerIdx : Nat) : LayerType :=
-  cfg.layer_types.getD layerIdx .fullAttention
+def layerTypeAt (cfg : Gemma4Config) (layerIdx : Fin cfg.num_hidden_layers) : LayerType :=
+  cfg.layer_types[layerIdx.val]'(by rw [cfg.layerTypesValid.1]; exact layerIdx.isLt)
 
 def firstKVSharedLayer (cfg : Gemma4Config) : Nat :=
   if cfg.num_kv_shared_layers == 0 || cfg.num_kv_shared_layers >= cfg.num_hidden_layers then
@@ -383,19 +383,25 @@ theorem kvFull_le (cfg : Config) : fullNumKVHeads cfg * fullHeadDim cfg ≤ maxK
   Nat.mul_le_mul cfg.fullKVHeads_le_max cfg.fullHeadDim_le_max
 def fullRotaryHalfDim (cfg : Config) : Nat := Gemma4Config.fullRotaryHalfDim cfg
 def maxIntermediateSize (cfg : Config) : Nat := Gemma4Config.maxIntermediateSize cfg
-def layerTypeAt (cfg : Config) (layerIdx : Nat) : LayerType := Gemma4Config.layerTypeAt cfg layerIdx
+def layerTypeAt (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) : LayerType := Gemma4Config.layerTypeAt cfg layerIdx
 def layerIntermediateSize (cfg : Config) (layerIdx : Nat) : Nat := Gemma4Config.layerIntermediateSize cfg layerIdx
 def isMoE (cfg : Config) : Bool := Gemma4Config.isMoE cfg
 def hasPerLayerInput (cfg : Config) : Bool := Gemma4Config.hasPerLayerInput cfg
 
 /-- Whether layer `i` is a full-attention layer. -/
-def isFull (cfg : Config) (i : Nat) : Bool :=
+def isFull (cfg : Config) (i : Fin cfg.num_hidden_layers) : Bool :=
   match cfg.layerTypeAt i with
   | .fullAttention => true
   | .slidingAttention => false
 
 /-- The layers that compute their own K/V: those before the KV-shared layers. -/
 def ownerLayers (cfg : Config) : Nat := cfg.num_hidden_layers - cfg.num_kv_shared_layers
+
+theorem ownerLayers_le (cfg : Config) : cfg.ownerLayers ≤ cfg.num_hidden_layers := Nat.sub_le _ _
+
+/-- The layer index of the `i`-th layer that computes its own K/V. -/
+def ownerLayer (cfg : Config) (i : Fin cfg.ownerLayers) : Fin cfg.num_hidden_layers :=
+  i.castLE cfg.ownerLayers_le
 
 /-- The last `s < n` with `p s`. -/
 private def lastBelow (p : Nat → Prop) [DecidablePred p] : (n : Nat) → Option {s // s < n ∧ p s}
@@ -417,19 +423,25 @@ private theorem lastBelow_isSome (p : Nat → Prop) [DecidablePred p] :
 
 /-- The layer whose K/V KV-shared layer `i` reads: the last earlier layer of its
 attention kind, which computes its own. -/
-def sharedSource (cfg : Config) (i : Nat) (h₁ : cfg.ownerLayers ≤ i) (h₂ : i < cfg.num_hidden_layers) :
-    {s // s < cfg.ownerLayers ∧ cfg.isFull s = cfg.isFull i} :=
-  (lastBelow (fun s => cfg.isFull s = cfg.isFull i) cfg.ownerLayers).get (by
+def sharedSource (cfg : Config) (i : Fin cfg.num_hidden_layers) (h₁ : cfg.ownerLayers ≤ i.val) :
+    {s : Fin cfg.ownerLayers // cfg.isFull (cfg.ownerLayer s) = cfg.isFull i} :=
+  let ⟨s, hslt, heq⟩ := (lastBelow (fun s => cfg.layer_types[s]? = cfg.layer_types[i.val]?) cfg.ownerLayers).get (by
     apply lastBelow_isSome
-    have hsize := cfg.layerTypesValid.1
     rcases cfg.kvSharing with h0 | ⟨_, hall⟩
     · simp [ownerLayers, h0] at h₁; omega
-    · obtain ⟨s, hs, heq⟩ := hall (i - cfg.ownerLayers) (by simp [ownerLayers] at h₁ ⊢; omega)
+    · obtain ⟨s, hs, heq⟩ := hall (i.val - cfg.ownerLayers) (by simp [ownerLayers] at h₁ ⊢; omega)
       refine ⟨s, by simpa [ownerLayers] using hs, ?_⟩
-      have hi : cfg.num_hidden_layers - cfg.num_kv_shared_layers + (i - cfg.ownerLayers) = i := by
+      have hi : cfg.num_hidden_layers - cfg.num_kv_shared_layers + (i.val - cfg.ownerLayers) = i.val := by
         simp [ownerLayers] at h₁ ⊢; omega
       rw [hi] at heq
-      simp only [isFull, layerTypeAt, Gemma4Config.layerTypeAt, Array.getD_eq_getD_getElem?, heq])
+      exact heq)
+  ⟨⟨s, hslt⟩, by
+    have hsize := cfg.layerTypesValid.1
+    have hle := cfg.ownerLayers_le
+    have hs : s < cfg.layer_types.size := by omega
+    have hi : i.val < cfg.layer_types.size := by have := i.isLt; omega
+    rw [Array.getElem?_eq_getElem hs, Array.getElem?_eq_getElem hi] at heq
+    simp only [isFull, layerTypeAt, Gemma4Config.layerTypeAt, ownerLayer, Fin.val_castLE, Option.some.inj heq]⟩
 
 end Config
 

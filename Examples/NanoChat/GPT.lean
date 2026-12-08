@@ -194,7 +194,7 @@ structure Layer (cfg : Config) (dtype : DType) (i : Nat) where
 
 structure GPT (cfg : Config) (dtype : DType) where
   wte : Tensor { shape := #[cfg.paddedVocab, cfg.modelDim], dtype, device := device }
-  layers : IndexedList (Layer (device := device) cfg dtype) 0 cfg.nLayer
+  layers : DVector (fun (i : Fin cfg.nLayer) => Layer (device := device) cfg dtype i)
   lm_head : Tensor { shape := #[cfg.paddedVocab, cfg.modelDim], dtype := .Float32, device := device }
   resid_lambdas : Tensor { shape := #[cfg.nLayer], dtype := .Float32, device := device }
   x0_lambdas : Tensor { shape := #[cfg.nLayer], dtype := .Float32, device := device }
@@ -245,11 +245,11 @@ private def layerFractions (nLayer : Nat) : Array Float :=
 
 def GPT.init (cfg : Config) (dtype : DType) (device : Device) : IO (GPT (device := device) cfg dtype) := do
   let s := initBound cfg
-  let layers ← IndexedList.ofFnM (fun i => do
+  let layers ← DVector.ofFnM (n := cfg.nLayer) (fun i => do
       let block ← Block.init cfg i device
       let value_embed ← When.build (cfg.hasVe i)
         (do castParam (← uniform #[cfg.paddedVocab, cfg.kvDim] (-s) s device) dtype)
-      pure { block, value_embed }) 0 cfg.nLayer
+      pure { block, value_embed })
   let fractions := layerFractions cfg.nLayer
   let resid := Tensor.fromFloatArrayShaped (fractions.map fun f => 1.15 - 0.10 * f) #[cfg.nLayer]
     (by simp [fractions, layerFractions])
@@ -465,10 +465,10 @@ def GPT.forward {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
   let rot := Rotary.ofCache rope dtype 0 seq (by omega)
   let idx := idx.widen cfg.vocab_le_paddedVocab
   let x0 := smear m (m.embed idx) (noneBefore batch cfg dtype device)
-  let (x, backout) ← m.layers.foldlMIn (fun (x, backout) i hi layer => do
-      let (x, ()) := layerForward m i (by omega) layer idx x x0 rot ()
+  let (x, backout) ← m.layers.foldlM (fun (x, backout) i layer => do
+      let (x, ()) := layerForward m i i.isLt layer idx x x0 rot ()
         fun () q k v => (attend (cfg := cfg) q k v (cfg.window i), ())
-      pure (x, if i = cfg.backoutLayer then some x else backout))
+      pure (x, if i.val = cfg.backoutLayer then some x else backout))
     (x0, (none : Option (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩)))
   pure (head m x backout)
 
@@ -480,26 +480,26 @@ abbrev LayerCache (cfg : Config) (dtype : DType) (batch cap len : Nat) :=
 /-- Every layer's keys and values of the first `len` positions, and the
 token embedding of the last one before the smear (`prev_embedding`). -/
 structure Cache (cfg : Config) (dtype : DType) (batch cap len : Nat) where
-  layers : IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len) 0 cfg.nLayer
+  layers : DVector (fun (_ : Fin cfg.nLayer) => LayerCache (device := device) cfg dtype batch cap len)
   prev : Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩
 
 /-- Layer `i` of the model. -/
 private def GPT.layer {cfg : Config} {dtype : DType} (m : GPT (device := device) cfg dtype) (i : Fin cfg.nLayer) :
     Layer (device := device) cfg dtype i :=
-  Nat.zero_add i.val ▸ m.layers.get i.val i.isLt
+  m.layers.get i (Nat.zero_le _)
 
 /-- Run the layers over `caches`, updating each layer's cache with `mix`. -/
 private def runCached {batch seq cap len len' : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (idx : Indices #[batch, seq] cfg.paddedVocab device)
     (x0 : Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩) (rot : Rotary (device := device) cfg dtype seq)
-    (caches : IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len) 0 cfg.nLayer)
+    (caches : DVector (fun (_ : Fin cfg.nLayer) => LayerCache (device := device) cfg dtype batch cap len))
     (mix : (i : Nat) → Mix (device := device) (LayerCache (device := device) cfg dtype batch cap len)
       (LayerCache (device := device) cfg dtype batch cap len') cfg dtype batch seq) :
     Tensor ⟨#[batch, seq, cfg.vocabSize], .Float32, device⟩ ×
-      IndexedList (fun _ => LayerCache (device := device) cfg dtype batch cap len') 0 cfg.nLayer :=
-  let ((x, backout), caches) := caches.mapAccumIn (fun i hi (x, backout) cache =>
-      let (x, cache) := layerForward m i (by omega) (m.layer ⟨i, by omega⟩) idx x x0 rot cache (mix i)
-      ((x, if i = cfg.backoutLayer then some x else backout), cache))
+      DVector (fun (_ : Fin cfg.nLayer) => LayerCache (device := device) cfg dtype batch cap len') :=
+  let ((x, backout), caches) := caches.mapAccum (fun i (x, backout) cache =>
+      let (x, cache) := layerForward m i i.isLt (m.layer i) idx x x0 rot cache (mix i)
+      ((x, if i.val = cfg.backoutLayer then some x else backout), cache))
     (x0, (none : Option (Tensor ⟨#[batch, seq, cfg.modelDim], dtype, device⟩)))
   (head m x backout, caches)
 
@@ -517,8 +517,8 @@ def GPT.prefill {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
   let x := m.embed idx
   let prev : Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩ := Tensor.slice x 1 (seq - 1) 1 (by simp) (by simp; omega)
   let x0 := smear m x (noneBefore batch cfg dtype device)
-  let empty ← IndexedList.ofFnM (α := fun _ => LayerCache (device := device) cfg dtype batch cap 0)
-    (fun _ => KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega)) 0 cfg.nLayer
+  let empty ← DVector.ofFnM (α := fun (_ : Fin cfg.nLayer) => LayerCache (device := device) cfg dtype batch cap 0)
+    (fun _ => KVCache.allocIO batch cfg.nKvHead (2 * cfg.halfHeadDim) cap device dtype (by omega))
   let (logits, layers) := runCached m idx x0 rot empty fun i cache q k v =>
     (attend (cfg := cfg) q k v (cfg.window i), Nat.zero_add seq ▸ cache.append k v (by simpa using hfit))
   pure (logits, { layers, prev })

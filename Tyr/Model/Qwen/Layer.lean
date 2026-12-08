@@ -98,11 +98,11 @@ def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half inte
     (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, half], dtype := .Float32 })
-    (caches : IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype) 0 count)
+    (caches : DVector (fun (_ : Fin count) => KVCache (device := device) batch num_kv_heads (2 * half) cap len dtype))
     (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype } ×
-      IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) 0 count :=
-  caches.mapAccumIn (fun i hi hidden cache => layers[i].forwardCached hkv hidden cos sin cache fits pad) x
+      DVector (fun (_ : Fin count) => KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) :=
+  caches.mapAccum (fun i hidden cache => layers[i].forwardCached hkv hidden cos sin cache fits pad) x
 
 def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat} [NeZero num_heads]
     {maskDtype : DType}
