@@ -259,8 +259,7 @@ structure DistributedSamplerConfig where
     ```lean
     let sampler := DistributedSampler.create cfg
     for idx in sampler.indices do
-      let sample := dataset[idx]!
-      -- process sample
+      -- process the sample at `idx`
     ```
 -/
 structure DistributedSampler where

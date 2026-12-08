@@ -1,6 +1,6 @@
-# Architecture
+# Layout
 
-`lake exe CheckLayers` checks the import, `@[extern]` and `!` rules under Layers and FFI, and the rules under Namespaces.
+Where library code under `Tyr/` lives. `lake exe CheckLayers` checks Layers, Namespaces and FFI; Shape is held by review.
 
 ## Layers
 - `Tyr/Core` ← `Tyr/IO` ← `Tyr/Lib` ← `Tyr/Model`: a module imports only from its own layer or those to its left.

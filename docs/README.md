@@ -30,12 +30,13 @@ Two kinds of documentation exist:
 
 - [Getting started](getting-started.md) — dependencies, build, environment,
   tests, and running examples.
-- [Architecture](architecture.md) — rules for where code lives.
+- [Layout](layout.md) — where library code lives.
+- [Guarantees](guarantees.md) — what an operation's type guarantees and where each condition is checked.
 - [Tensors and the torch FFI](core/tensors.md) — `Shape`, the shape-indexed
   tensor type `Tensor σ`, pure specification arithmetic, and checked native
   adapter boundaries.
 - [TensorStruct](core/tensorstruct.md) — the pytree-style traversal typeclass
-  (`map`/`mapM`/`zipWith`/`fold`), `Vector`, `Static`, `Frozen`, and the
+  (`map`/`mapM`/`fold`, and `zipWith` through `TensorStructZip`), `Vector`, `Static`, `Frozen`, and the
   `deriving` handlers.
 - [Typed facade](core/typed.md) — `Tensor (σ : StaticSpec)`: phantom-typed
   tensors tracking shape, dtype, and concrete device.

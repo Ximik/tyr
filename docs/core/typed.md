@@ -300,22 +300,8 @@ CPU/MPS/CUDA indices, and CPU numerical execution.
 
 ## Operator checks and failures
 
-Static promotion, domain, and shape evidence is separate from backend kernel
-availability. `relu?`, `sumDim?`, and `meanAll?` check their supported
-domains and valid reduction axes. `maxAll` requires an ordered dtype and a
-nonempty shape. `cat?` and `catMany?` validate placement
-and the returned shape. These APIs and the arithmetic/matrix `?` families return
-native operation failures through `Except String`. Their pure convenience
-wrappers call `nativeInvariantFailure` on error: the native boundary prints a
-diagnostic and aborts the process, without allocating or returning a default
-tensor. Callers that need to handle failure should use the checked variants.
-This contract applies to those adapters, not every
-raw native declaration. Static rules and metadata checks do not prove an extern's
-implementation correct.
-
 `argmax`, `maxLast3d`, and `topKLast2d` require `DType.Ordered` evidence.
-`argmax` also requires a valid, nonempty reduction axis; scalar input permits
-axis zero. `maxLast3d` requires a nonempty last axis, while `topKLast2d` requires
+`argmax` also requires a valid, nonempty reduction axis. `maxLast3d` requires a nonempty last axis, while `topKLast2d` requires
 `k ≤ cols` and permits `k = 0`. Concrete dimensions usually discharge these
 proofs automatically, as do positivity hypotheses in scope (`numel_pos`).
 Selected values retain the actual input dtype; the positions they return are
@@ -332,8 +318,7 @@ The first returns a scalar mean loss and requires `0 < N`; the second returns
 one loss per row.
 
 `indexSelect` selects the entries of a vector of length `n` at `Indices #[k] n`
-and preserves the data dtype and device. `sumAll?` and `item?` retain reduction
-and host-scalar conversion failures for recoverable callers.
+and preserves the data dtype and device.
 
 `conv1d`, `conv2dBias`, `conv1dGroups`, and `convTranspose1d` require a floating
 or complex dtype shared by input, weight, and any bias on one device; convolution
