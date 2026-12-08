@@ -40,6 +40,10 @@ import Tyr.Lib.Tokenizer
 -- HuggingFace Hub utilities
 import Tyr.IO.Hub
 
+-- HTTP downloads and archives
+import Tyr.IO.Http
+import Tyr.IO.Archive
+
 -- Shared model utilities and generation infrastructure
 import Tyr.Lib.Inference.Generation
 
