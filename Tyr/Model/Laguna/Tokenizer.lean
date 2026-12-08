@@ -16,6 +16,7 @@
 -/
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.Types
+import Tyr.Lib.Tokenizer.MergeTable
 import Tyr.Lib.Tokenizer.ByteLevel
 import Tyr.Lib.Tokenizer.WordSplit
 import Lean.Data.Json
@@ -48,8 +49,7 @@ structure LagunaTokenizer where
   idToToken : Array String
   tokenToId : Std.HashMap String UInt32
   charToId : Std.HashMap Char UInt32
-  mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32
-  mergePriority : Std.HashMap (UInt32 × UInt32) Nat
+  merges : MergeTable
   /-- All added tokens (ids 0-69, both `special: true` and `special: false`):
       matched atomically in input text, like HF AddedVocabulary. -/
   addedTokens : Std.HashMap String UInt32
@@ -126,45 +126,14 @@ def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
   let padTokenId' : UInt32 := addedTokens.getD padToken Tokenizer.padTokenId
 
   -- Build merges
-  let mut mergeLookup : Std.HashMap (UInt32 × UInt32) UInt32 := {}
-  let mut mergePriority : Std.HashMap (UInt32 × UInt32) Nat := {}
-  let mut idx : Nat := 0
-  for entry in mergesJson do
-    let (leftStr, rightStr) ←
-      match entry with
-      | .str mergeStr =>
-        match mergeStr.splitOn " " with
-        | l :: r :: _ => pure (l, r)
-        | _ => throw (IO.userError s!"Invalid merge entry: {mergeStr}")
-      | .arr arr =>
-        if h : arr.size >= 2 then
-          match arr[0].getStr?.toOption, arr[1].getStr?.toOption with
-          | some l, some r => pure (l, r)
-          | _, _ => throw (IO.userError "Invalid merge entry: non-string pair")
-        else
-          throw (IO.userError "Invalid merge entry: array too short")
-      | _ =>
-        throw (IO.userError "Invalid merge entry: unsupported JSON type")
-    match tokenToId.get? leftStr, tokenToId.get? rightStr with
-    | some leftId, some rightId =>
-      let resultStr := leftStr ++ rightStr
-      match tokenToId.get? resultStr with
-      | some resultId =>
-        mergeLookup := mergeLookup.insert (leftId, rightId) resultId
-        mergePriority := mergePriority.insert (leftId, rightId) idx
-        idx := idx + 1
-      | none =>
-        throw (IO.userError s!"Missing merge result token: {resultStr}")
-    | _, _ =>
-      throw (IO.userError s!"Missing merge pair tokens: {leftStr} {rightStr}")
+  let merges ← IO.ofExcept (MergeTable.ofJson tokenToId mergesJson)
 
   pure {
     vocabSize
     idToToken
     tokenToId
     charToId
-    mergeLookup
-    mergePriority
+    merges
     addedTokens
     idToAdded
     addedList
@@ -260,29 +229,6 @@ private def pretokenize (text : String) : Array String := Id.run do
 
 /-! ## Byte-level BPE -/
 
-/-- Find the best merge (lowest rank) among adjacent pairs. -/
-private def findBestMerge (tok : LagunaTokenizer) (tokens : Array UInt32)
-    : Option (Nat × UInt32) := Id.run do
-  if tokens.size < 2 then return none
-  let mut best : Option (Nat × UInt32) := none
-  let mut bestRank : Nat := tok.mergePriority.size + 1
-  for h : i in [:tokens.size - 1] do
-    have : i < tokens.size - 1 := h.upper
-    let left := tokens[i]
-    let right := tokens[i + 1]
-    match tok.mergePriority.get? (left, right) with
-    | some rank =>
-      if rank < bestRank then
-        bestRank := rank
-        best := some (i, tok.mergeLookup.getD (left, right) left)
-    | none => pure ()
-  return best
-
-private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32)
-    : Array UInt32 :=
-  if idx + 1 >= tokens.size then tokens
-  else (tokens.extract 0 idx).push mergeResult ++ tokens.extract (idx + 2) tokens.size
-
 /-- BPE-encode a single pretokenized piece (byte-level). -/
 private def encodePiece (tok : LagunaTokenizer) (piece : String) : Array UInt32 := Id.run do
   if piece.isEmpty then return #[]
@@ -297,15 +243,7 @@ private def encodePiece (tok : LagunaTokenizer) (piece : String) : Array UInt32 
       | some id => tokens := tokens.push id
       | none => pure ()
   if tokens.isEmpty then return #[]
-  let mut changed := true
-  while changed do
-    match findBestMerge tok tokens with
-    | some (idx, result) =>
-      tokens := applyMerge tokens idx result
-      changed := true
-    | none =>
-      changed := false
-  tokens
+  MergeTable.apply tok.merges tokens
 
 /-- Encode text without the post-processor (no BOS prepend). -/
 def encodeTextRaw (tok : LagunaTokenizer) (text : String) : Array UInt32 := Id.run do

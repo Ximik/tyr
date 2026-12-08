@@ -124,28 +124,23 @@ private def geluApprox {s : Shape} (x : Tensor { shape := s, dtype := .Float32, 
   let t := Tensor.tanh (Tensor.mulScalar inner 0.7978846)
   Tensor.mulScalar x 0.5 * Tensor.addScalar t 1.0
 
-private def durationToFrames (vals : Array Float) (speed : Float) : Array Nat :=
-  vals.map fun v =>
-    let denom := if speed <= 0.0 then 1.0 else speed
-    let raw := (v / denom).round.toUInt64.toNat
-    if raw == 0 then 1 else raw
+private def durationToFrames (speed : Float) (v : Float) : Nat :=
+  let denom := if speed <= 0.0 then 1.0 else speed
+  let raw := (v / denom).round.toUInt64.toNat
+  if raw == 0 then 1 else raw
 
 private def buildAlignment {seq frames : Nat}
-    (durations : Array Nat)
+    (durations : Vector Nat seq)
     (device : Device := Device.CPU)
-    : Tensor { shape := #[1, seq, frames], dtype := .Float32, device := device } := Id.run do
-  if frames == 0 then
-    Tensor.reshape (Tensor.zeros #[1, seq, frames] false device) #[1, seq, frames]
-  else
-    -- Token `i` covers frames `[starts[i], starts[i] + dur_i)`, clipped to `frames`.
-    let starts : Array Nat := (Array.range seq).map fun i =>
-      (List.range i).foldl (fun acc j => acc + durations.getD j 1) 0
-    let flat : Array Float := Array.ofFn (n := seq * frames) fun idx =>
-      let i := idx.val / frames
-      let t := idx.val % frames
-      let start := starts.getD i 0
-      if start ≤ t && t < start + durations.getD i 1 then 1.0 else 0.0
-    (Tensor.fromFloatArrayShaped flat #[1, seq, frames] (by simp [flat])).to device
+    : Tensor { shape := #[1, seq, frames], dtype := .Float32, device := device } :=
+  -- Token `i` covers frames `[starts[i], starts[i] + durations[i])`, clipped to `frames`.
+  let starts : Vector Nat seq := Vector.ofFn fun i => (durations.toArray.extract 0 i).sum
+  let flat : Array Float := Array.ofFn (n := seq * frames) fun idx =>
+    let i : Fin seq := ⟨idx.val / frames, Nat.div_lt_of_lt_mul (by
+      have h := idx.isLt; simp only [Nat.mul_comm seq] at h; exact h)⟩
+    let t := idx.val % frames
+    if starts[i] ≤ t && t < starts[i] + durations[i] then 1.0 else 0.0
+  (Tensor.fromFloatArrayShaped flat #[1, seq, frames] (by simp [flat])).to device
 
 /-- Linear layer with explicit weight / bias tensors. -/
 structure LinearNorm (inDim outDim : Nat) where
@@ -1653,9 +1648,9 @@ structure KittenTTSDebugOutput (cfg : KittenTTSConfig) where
   audio : ShapePackedTensor .Float32 device
   predDurations : Array Nat
 
-structure KittenTTSDurationPrediction where
-  durVals : Array Float
-  predDurations : Array Nat
+structure KittenTTSDurationPrediction (seq : Nat) where
+  durVals : Vector Float seq
+  predDurations : Vector Nat seq
   alignmentFrames : Nat
   deriving Repr
 
@@ -1708,13 +1703,13 @@ def predictDurations {seq : Nat}
     (inputIds : Indices #[1, seq] cfg.nToken device)
     (refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := device })
     (speed : Float := 1.0)
-    : IO KittenTTSDurationPrediction := do
+    : IO (KittenTTSDurationPrediction seq) := do
   let (inputIds, refStyle) := prepareInputs m inputIds refStyle
   let ⟨hPos⟩ ← positionsFit (cfg := cfg) seq
   if hSeq : seq = 0 then
     pure {
-      durVals := #[]
-      predDurations := #[]
+      durVals := hSeq ▸ #v[]
+      predDurations := hSeq ▸ #v[]
       alignmentFrames := 0
     }
   else
@@ -1730,8 +1725,8 @@ def predictDurations {seq : Nat}
       m.predictor.durationLogits durEnc
     let durSig : Tensor { shape := #[1, seq, cfg.maxDur], dtype := .Float32, device := device } := Tensor.sigmoid durLogits
     let durSum : Tensor { shape := #[1, seq], dtype := .Float32, device := device } := Tensor.reshape (Tensor.sumDim durSig 2 false) #[1, seq]
-    let durVals := Tensor.toFloatArray durSum
-    let predDurations := durationToFrames durVals speed
+    let durVals : Vector Float seq := (Tensor.toFloatVector durSum).cast (by simp)
+    let predDurations := durVals.map (durationToFrames speed)
     let frames := predDurations.sum
     pure {
       durVals
@@ -1770,7 +1765,7 @@ private def prepareSynthesis {seq : Nat}
       alignmentFrames := frames
       framesPos := hFrames
       decoderStyle, asr, f0Curve, nCurve
-      predDurations := durPred.predDurations
+      predDurations := durPred.predDurations.toArray
     }
 
 def synthesizeIds {seq : Nat}

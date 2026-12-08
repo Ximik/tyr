@@ -78,16 +78,16 @@ def checkTwoRankValues (rank : Nat) : IO Unit := do
     "Broadcast results retain the input's trainability"
 
   let template ← (Tensor.zeros #[1]).setRequiresGrad true
-  let gathered ← Distributed.allGatherList #[template, template] input
+  let gathered ← Distributed.allGatherList #v[template, template] input
   LeanTest.assertEqual (template.toFloatArray) #[0.0]
-  LeanTest.assertEqual ((← Tests.get gathered 0).toFloatArray) #[1.0]
-  LeanTest.assertEqual ((← Tests.get gathered 1).toFloatArray) #[2.0]
+  LeanTest.assertEqual (gathered[0].toFloatArray) #[1.0]
+  LeanTest.assertEqual (gathered[1].toFloatArray) #[2.0]
   LeanTest.assertTrue (gathered.all Tensor.requiresGrad)
-  let next ← Distributed.allGatherList #[template, template] (Tensor.fromFloatArray #[rankValue + 10.0])
-  LeanTest.assertEqual ((← Tests.get next 0).toFloatArray) #[11.0]
-  LeanTest.assertEqual ((← Tests.get next 1).toFloatArray) #[12.0]
-  LeanTest.assertEqual ((← Tests.get gathered 0).toFloatArray) #[1.0]
-  LeanTest.assertEqual ((← Tests.get gathered 1).toFloatArray) #[2.0]
+  let next ← Distributed.allGatherList #v[template, template] (Tensor.fromFloatArray #[rankValue + 10.0])
+  LeanTest.assertEqual (next[0].toFloatArray) #[11.0]
+  LeanTest.assertEqual (next[1].toFloatArray) #[12.0]
+  LeanTest.assertEqual (gathered[0].toFloatArray) #[1.0]
+  LeanTest.assertEqual (gathered[1].toFloatArray) #[2.0]
 
   let scattered ← Distributed.reduceScatterList template
     #[input, Tensor.fromFloatArray #[rankValue + 10.0]] .sum

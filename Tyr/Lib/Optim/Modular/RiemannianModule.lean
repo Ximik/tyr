@@ -206,9 +206,9 @@ instance linearRiemannianModule (inDim outDim : Nat) :
 instance manifoldLinearRiemannianModule
     (M : Nat → Nat → Type)
     [MatrixManifoldCarrier M device]
-    {inDim outDim : Nat}
+    {inDim outDim : Nat} {hasBias : Bool}
     :
-    RiemannianModule (ManifoldLinear (device := device) M inDim outDim) inDim outDim device where
+    RiemannianModule (ManifoldLinear (device := device) M inDim outDim hasBias) inDim outDim device where
   paramDim := outDim * inDim + outDim
   Tape := AmbientVector (device := device) inDim
   forwardWithTape lin x :=
@@ -216,15 +216,15 @@ instance manifoldLinearRiemannianModule
     let x2 : AmbientMatrix (device := device) 1 inDim :=
       Tensor.reshape x #[1, inDim] (by simp [Shape.numel])
     let y2 : AmbientMatrix (device := device) 1 outDim :=
-      match lin.bias with
+      match lin.bias.toOption with
       | some b => Add.add (Tensor.linear x2 weight) (Tensor.broadcastTo b #[1, outDim])
       | none => Tensor.linear x2 weight
     (Tensor.reshape y2 #[outDim] (by simp [Shape.numel]), x)
   localLinearization lin x := {
     applyA := linearApplyInput (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
     applyAT := linearApplyInputAdjoint (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
-    applyB := linearApplyParam x lin.bias.isSome
-    applyBT := linearApplyParamAdjoint x lin.bias.isSome
+    applyB := linearApplyParam x hasBias
+    applyBT := linearApplyParamAdjoint x hasBias
   }
   paramMass _ := DiagonalMass.ones (device := device) (outDim * inDim + outDim)
   applyAmbientUpdate lin update lr := do
@@ -233,11 +233,7 @@ instance manifoldLinearRiemannianModule
       (Tensor.mulScalar dW lr)
     let weight' := MatrixManifoldCarrier.projectLike (device := device) lin.weight updatedMatrix
     let weight' ← makeManifoldLeaf weight'
-    let bias' ←
-      match lin.bias with
-      | some b => do
-        pure (some (← Tensor.parameter (Sub.sub b (Tensor.mulScalar dB lr))))
-      | none => pure none
+    let bias' ← lin.bias.mapM fun b => Tensor.parameter (Sub.sub b (Tensor.mulScalar dB lr))
     pure { lin with weight := weight', bias := bias' }
 
 end RiemannianModule

@@ -6,7 +6,7 @@
   occurrences, and each merge takes the adjacent pair with the most
   occurrences, the smallest pair on a tie. Pairs occurring once are merged
   too; training stops after the requested number of merges or when no pair is
-  left. Merge `i` creates token `256 + i`.
+  left. Merge `i` creates token `byteTokenCount + i`.
 -/
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -24,21 +24,22 @@ def PieceCounts.add (counts : PieceCounts) (text : String) (maxDigits : PosNat) 
   (WordSplit.splitWords text.toList.toArray 0 maxDigits).foldl
     (fun m piece => m.insert piece (m.getD piece 0 + 1)) counts
 
-private abbrev Pair := UInt32 × UInt32
+/-- A pair of token ids below `n`. -/
+private abbrev TokenPair (n : Nat) := Fin n × Fin n
 
 /-- Most occurrences first, then the smaller pair. -/
-private def cmpEntry (x y : Int × Pair) : Ordering :=
+private def cmpEntry {n : Nat} (x y : Int × TokenPair n) : Ordering :=
   if x.1 != y.1 then compare y.1 x.1
   else if x.2.1 != y.2.1 then compare x.2.1 y.2.1
   else compare x.2.2 y.2.2
 
 /-- Merge every non-overlapping occurrence of `pair` in `ids`, left to right;
 the changes of pair counts, per occurrence of the word. -/
-private def mergeWord (ids : Array UInt32) (pair : Pair) (newId : UInt32) :
-    Array UInt32 × Array (Pair × Int) := Id.run do
+private def mergeWord {n : Nat} (ids : Array (Fin n)) (pair : TokenPair n) (newId : Fin n) :
+    Array (Fin n) × Array (TokenPair n × Int) := Id.run do
   let (a, b) := pair
-  let mut out : Array UInt32 := #[]
-  let mut deltas : Array (Pair × Int) := #[]
+  let mut out : Array (Fin n) := #[]
+  let mut deltas : Array (TokenPair n × Int) := #[]
   let mut i := 0
   while h : i < ids.size do
     if ids[i] == a && ids[i + 1]? == some b then
@@ -54,14 +55,90 @@ private def mergeWord (ids : Array UInt32) (pair : Pair) (newId : UInt32) :
       i := i + 1
   (out, deltas)
 
+/-- Training state when the ids below `n` exist: the pieces as ids, the
+weighted count of each adjacent pair, the pieces containing each pair, and the
+pairs with a positive count in merge order. -/
+private structure State (pieces n : Nat) where
+  words : Vector (Array (Fin n)) pieces
+  pairCounts : Std.HashMap (TokenPair n) Int
+  wordsOf : Std.HashMap (TokenPair n) (Std.HashSet (Fin pieces))
+  queue : Std.TreeSet (Int × TokenPair n) cmpEntry
+
+private def castPair {n : Nat} (p : TokenPair n) : TokenPair (n + 1) :=
+  (p.1.castSucc, p.2.castSucc)
+
+private unsafe def State.widenUnsafe {pieces n : Nat} (s : State pieces n) : State pieces (n + 1) :=
+  unsafeCast s
+
+/-- The same state with one more id allowed. `Fin n` has the runtime
+representation of its `Nat`, and hashes and comparisons read only that value,
+so the state is reused as it is. -/
+@[implemented_by State.widenUnsafe]
+private def State.widen {pieces n : Nat} (s : State pieces n) : State pieces (n + 1) where
+  words := s.words.map (·.map Fin.castSucc)
+  pairCounts := s.pairCounts.fold (fun m p c => m.insert (castPair p) c) {}
+  wordsOf := s.wordsOf.fold (fun m p ws => m.insert (castPair p) ws) {}
+  queue := s.queue.foldl (fun q (c, p) => q.insert (c, castPair p)) {}
+
+/-- Replace every occurrence of `top` by the id `n`. -/
+private def State.merge {pieces n : Nat} (weights : Vector Int pieces) (s : State pieces (n + 1))
+    (top : TokenPair (n + 1)) : State pieces (n + 1) := Id.run do
+  let newId : Fin (n + 1) := Fin.last n
+  let mut words := s.words
+  let mut pairCounts := s.pairCounts
+  let mut wordsOf := s.wordsOf
+  let mut queue := s.queue
+  let mut changed : Std.HashMap (TokenPair (n + 1)) Int := {}
+  for w in (wordsOf.getD top {}).toArray do
+    let (ids, deltas) := mergeWord words[w] top newId
+    words := words.set w ids
+    for (p, d) in deltas do
+      let total := d * weights[w]
+      if total != 0 then
+        let before := changed.getD p (pairCounts.getD p 0)
+        let old := pairCounts.getD p 0
+        pairCounts := pairCounts.insert p (old + total)
+        changed := changed.insert p before
+        if d > 0 then
+          wordsOf := wordsOf.insert p ((wordsOf.getD p {}).insert w)
+  for (p, before) in changed.toArray do
+    if before > 0 then queue := queue.erase (before, p)
+    let now := pairCounts.getD p 0
+    if now > 0 then queue := queue.insert (now, p)
+  { words, pairCounts, wordsOf, queue }
+
+private def Merges.push (m : Merges) {n : Nat} (p : TokenPair n)
+    (h : byteTokenCount + m.pairs.size = n) : Merges where
+  pairs := m.pairs.push (p.1.val, p.2.val)
+  valid i hi := by
+    rw [Array.size_push] at hi
+    by_cases hlt : i < m.pairs.size
+    · rw [Array.getElem_push_lt hlt]
+      exact m.valid i hlt
+    · have hi' : i = m.pairs.size := by omega
+      subst hi'
+      rw [Array.getElem_push_eq]
+      exact ⟨by have := p.1.isLt; omega, by have := p.2.isLt; omega⟩
+
+private def train {pieces : Nat} (weights : Vector Int pieces) :
+    (remaining n : Nat) → State pieces n → (merges : Merges) →
+    byteTokenCount + merges.pairs.size = n → Merges
+  | 0, _, _, merges, _ => merges
+  | remaining + 1, n, s, merges, h =>
+    match s.queue.min? with
+    | none => merges
+    | some (_, top) =>
+      train weights remaining (n + 1) (s.widen.merge weights (castPair top))
+        (merges.push top h) (by simp [Merges.push]; omega)
+
 /-- Up to `numMerges` merges of the pieces in `counts`, in order. -/
-def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run do
+def trainMerges (counts : PieceCounts) (numMerges : Nat) : Merges := Id.run do
   let entries := counts.toArray
-  let mut words : Vector (Array UInt32) entries.size := entries.toVector.map fun (piece, _) =>
-    piece.toUTF8.toList.toArray.map (·.toUInt32)
+  let words : Vector (Array (Fin byteTokenCount)) entries.size := entries.toVector.map fun (piece, _) =>
+    piece.toUTF8.toList.toArray.map (·.toFin)
   let weights : Vector Int entries.size := entries.toVector.map fun (_, c) => (c : Int)
-  let mut pairCounts : Std.HashMap Pair Int := {}
-  let mut wordsOf : Std.HashMap Pair (Std.HashSet (Fin entries.size)) := {}
+  let mut pairCounts : Std.HashMap (TokenPair byteTokenCount) Int := {}
+  let mut wordsOf : Std.HashMap (TokenPair byteTokenCount) (Std.HashSet (Fin entries.size)) := {}
   for h : w in [:entries.size] do
     let w : Fin entries.size := ⟨w, h.upper⟩
     let ids := words[w]
@@ -70,42 +147,10 @@ def trainMerges (counts : PieceCounts) (numMerges : Nat) : Array Pair := Id.run 
       let p := (ids[k], ids[k + 1])
       pairCounts := pairCounts.insert p (pairCounts.getD p 0 + weights[w])
       wordsOf := wordsOf.insert p ((wordsOf.getD p {}).insert w)
-  let mut queue : Std.TreeSet (Int × Pair) cmpEntry := {}
+  let mut queue : Std.TreeSet (Int × TokenPair byteTokenCount) cmpEntry := {}
   for (p, c) in pairCounts.toArray do
     if c > 0 then queue := queue.insert (c, p)
-  let mut merges : Array Pair := #[]
-  while merges.size < numMerges do
-    let some (_, top) := queue.min? | break
-    let newId : UInt32 := (256 + merges.size).toUInt32
-    merges := merges.push top
-    let mut changed : Std.HashMap Pair Int := {}
-    for w in (wordsOf.getD top {}).toArray do
-      let (ids, deltas) := mergeWord words[w] top newId
-      words := words.set w ids
-      for (p, d) in deltas do
-        let total := d * weights[w]
-        if total != 0 then
-          let before := changed.getD p (pairCounts.getD p 0)
-          let old := pairCounts.getD p 0
-          pairCounts := pairCounts.insert p (old + total)
-          changed := changed.insert p before
-          if d > 0 then
-            wordsOf := wordsOf.insert p ((wordsOf.getD p {}).insert w)
-    for (p, before) in changed.toArray do
-      if before > 0 then queue := queue.erase (before, p)
-      let now := pairCounts.getD p 0
-      if now > 0 then queue := queue.insert (now, p)
-  merges
-
-/-- The byte strings of the 256 single bytes and of each merge, with their
-ranks: rustbpe's `get_mergeable_ranks`. A merge may name only the single bytes
-and the merges before it; any other pair is returned as an error. -/
-def mergeableRanks? (merges : Array Pair) : Except String (Array (ByteArray × UInt32)) := do
-  let mut bytes : Array ByteArray := (Array.range 256).map fun b => ByteArray.mk #[b.toUInt8]
-  for (l, r) in merges do
-    let some left := bytes[l.toNat]? | throw s!"merge ({l}, {r}) names token {l}, not yet defined"
-    let some right := bytes[r.toNat]? | throw s!"merge ({l}, {r}) names token {r}, not yet defined"
-    bytes := bytes.push (left ++ right)
-  pure (bytes.mapIdx fun i b => (b, i.toUInt32))
+  train weights numMerges byteTokenCount { words, pairCounts, wordsOf, queue }
+    { pairs := #[], valid := fun _ h => absurd h (Nat.not_lt_zero _) } rfl
 
 end Tyr.Tokenizer
