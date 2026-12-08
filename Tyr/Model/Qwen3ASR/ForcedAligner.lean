@@ -134,12 +134,11 @@ private def nextNormalIndex {n : Nat} (isNormal : Vector Bool n) (j : Nat) (hj :
 termination_by n - j
 
 /-- Port of reference monotonic timestamp repair (`fix_timestamp`). -/
-def fixTimestamp (data : Array UInt64) : Array UInt64 :=
-  if hEmpty : data.size = 0 then
-    #[]
+def fixTimestamp {n : Nat} (data : Vector UInt64 n) : Vector UInt64 n :=
+  if hEmpty : n = 0 then
+    data
   else
     Id.run do
-      let n := data.size
       let mut dp : Vector Nat n := Vector.replicate n 1
       let mut parent : Vector (Option (Fin n)) n := Vector.replicate n none
 
@@ -170,7 +169,7 @@ def fixTimestamp (data : Array UInt64) : Array UInt64 :=
           isNormal := isNormal.set k true
           idx := parent[k]
 
-      let mut result : Vector UInt64 n := ⟨data, rfl⟩
+      let mut result : Vector UInt64 n := data
       let mut leftVal : Option UInt64 := none
       let mut i : Nat := 0
       while hi : i < n do
@@ -216,32 +215,21 @@ def fixTimestamp (data : Array UInt64) : Array UInt64 :=
               pure ()
           i := j
 
-      result.toArray
+      result
 
-def parseTimestamp (wordList : Array String) (timestampMs : Array UInt64) : ForcedAlignResult :=
-  Id.run do
-    let needed := wordList.size * 2
-    let fixed0 :=
-      if timestampMs.size >= needed then
-        fixTimestamp (timestampMs[:needed].toArray)
-      else
-        fixTimestamp timestampMs
-    let fixed :=
-      if fixed0.size >= needed then
-        fixed0
-      else
-        Id.run do
-          let mut out := fixed0
-          let padVal := out.getD (out.size - 1) 0
-          for _ in [:needed - out.size] do
-            out := out.push padVal
-          out
-    let mut items : Array ForcedAlignItem := #[]
-    for i in [:wordList.size] do
-      let s := fixed.getD (i * 2) 0
-      let e := fixed.getD (i * 2 + 1) s
-      items := items.push { text := wordList.getD i "", startTime := s.toFloat / 1000.0, endTime := e.toFloat / 1000.0 }
-    pure { items }
+/-- One span per word, from the first two timestamps per word; fails when
+`timestampMs` holds fewer. -/
+def parseTimestamp? (wordList : Array String) (timestampMs : Array UInt64) :
+    Except String ForcedAlignResult :=
+  if h : wordList.size * 2 ≤ timestampMs.size then
+    let fixed : Vector UInt64 (wordList.size * 2) :=
+      fixTimestamp ((Vector.mk timestampMs rfl).take (wordList.size * 2) |>.cast (Nat.min_eq_left h))
+    pure { items := Array.ofFn fun (i : Fin wordList.size) =>
+      { text := wordList[i]
+        startTime := fixed[i.val * 2].toFloat / 1000.0
+        endTime := fixed[i.val * 2 + 1].toFloat / 1000.0 } }
+  else
+    throw s!"forced alignment has {timestampMs.size} timestamps for {wordList.size} words"
 
 end Qwen3ForceAlignProcessor
 
@@ -268,25 +256,25 @@ private def extractTimestampRows {batch seq : Nat}
         ts := ts.push (outVals[k].toFloat * timestampSegmentTime).toUInt64
     ts
 
-def alignFromOutputIds {batch seq : Nat}
+def alignFromOutputIds? {batch seq : Nat}
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32)
     (timestampSegmentTime : Float := 1.0)
-    : Vector ForcedAlignResult batch :=
-  wordLists.zipWith Qwen3ForceAlignProcessor.parseTimestamp
-    (extractTimestampRows inputIds outputIds timestampTokenId timestampSegmentTime)
+    : Except String (Vector ForcedAlignResult batch) :=
+  let rows := extractTimestampRows inputIds outputIds timestampTokenId timestampSegmentTime
+  Vector.ofFnM fun i => Qwen3ForceAlignProcessor.parseTimestamp? wordLists[i] rows[i]
 
-def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype] [DType.NonBool dtype]
+def alignFromLogits? {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype] [DType.NonBool dtype]
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (logits : Tensor { device := device, shape := #[batch, seq, vocab], dtype := dtype })
     (hVocab : 0 < vocab)
     (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32)
     (timestampSegmentTime : Float := 1.0)
-    : Vector ForcedAlignResult batch :=
+    : Except String (Vector ForcedAlignResult batch) :=
   let indices := Tensor.argmax logits 2 (_nonempty := by simpa using hVocab)
-  alignFromOutputIds inputIds (indices.toTensor.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
+  alignFromOutputIds? inputIds (indices.toTensor.reshape #[batch, seq]) wordLists timestampTokenId timestampSegmentTime
 
 end Tyr.Qwen3ASR

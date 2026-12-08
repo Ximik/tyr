@@ -961,25 +961,25 @@ def generateGreedyUncached {batch seq frames : Nat}
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.thinkerConfig.textConfig.vocabSize device)) :=
   m.thinker.generateGreedyUncached inputIds inputFeatures featureAttentionMask maxNewTokens eosTokenIds
 
-def alignFromOutputIds {batch seq : Nat}
+def alignFromOutputIds? {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (outputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
-    : Vector ForcedAlignResult batch :=
-  Tyr.Qwen3ASR.alignFromOutputIds inputIds.toTensor outputIds wordLists timestampTokenId timestampSegmentTime
+    : Except String (Vector ForcedAlignResult batch) :=
+  Tyr.Qwen3ASR.alignFromOutputIds? inputIds.toTensor outputIds wordLists timestampTokenId timestampSegmentTime
 
-def alignFromLogits {batch seq : Nat}
+def alignFromLogits? {batch seq : Nat}
     (_m : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputIds : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device)
     (logits : Tensor { dtype := dtype, device := device, shape := #[batch, seq, ThinkerLmVocabSize cfg.thinkerConfig] })
     (wordLists : Vector (Array String) batch)
     (timestampTokenId : UInt32 := cfg.timestampTokenId)
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
-    : Vector ForcedAlignResult batch :=
-  Tyr.Qwen3ASR.alignFromLogits inputIds.toTensor logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
+    : Except String (Vector ForcedAlignResult batch) :=
+  Tyr.Qwen3ASR.alignFromLogits? inputIds.toTensor logits (ThinkerConfig.lmHeadOutDim_pos _) wordLists
     timestampTokenId timestampSegmentTime
 
 def alignPrepared {batch seq frames : Nat}
@@ -993,7 +993,7 @@ def alignPrepared {batch seq frames : Nat}
     (timestampSegmentTime : Float := cfg.timestampSegmentTime)
     : IO (Vector ForcedAlignResult batch) := do
   let logits ← m.forward inputIds inputFeatures featureAttentionMask attentionMask
-  pure <| m.alignFromLogits inputIds logits wordLists timestampTokenId timestampSegmentTime
+  IO.ofExcept <| m.alignFromLogits? inputIds logits wordLists timestampTokenId timestampSegmentTime
 
 end Qwen3ASRForConditionalGeneration
 
