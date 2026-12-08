@@ -204,9 +204,10 @@ def maskedSelect {s : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩) :
     Sigma (fun n => Tensor ⟨#[n], d, dev⟩) :=
   let raw := RawTensor.maskedSelect input.raw mask.raw
-  let n := raw.runtimeShape.getD 0 0
-  let result := Tensor.ofRaw! (σ := ⟨#[n], d, dev⟩) raw
-  ⟨n, result⟩
+  let n : Nat := match raw.runtimeShape with
+    | #[n] => n
+    | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
+  ⟨n, Tensor.ofRaw! raw⟩
 
 /-- `input` with the elements of `source`, in order, written where `mask` holds.
 How many positions `mask` selects depends on its values, so a source whose element
@@ -467,9 +468,10 @@ def findTokenPositions {n : Nat} {dev : Device}
     (tokens : Tensor ⟨#[n], .Int64, dev⟩) (token : Int64) :
     IO (Sigma fun count => Tensor ⟨#[count], .Int64, dev⟩) := do
   let raw ← RawTensor.findTokenPositions tokens.raw token
-  let count := raw.runtimeShape.getD 0 0
-  let result := Tensor.ofRaw! (σ := ⟨#[count], .Int64, dev⟩) raw
-  pure ⟨count, result⟩
+  let count : Nat := match raw.runtimeShape with
+    | #[count] => count
+    | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
+  pure ⟨count, Tensor.ofRaw! raw⟩
 
 /-- `log (1 + exp x)` elementwise. -/
 def softplus {σ : StaticSpec} (t : Tensor σ)
