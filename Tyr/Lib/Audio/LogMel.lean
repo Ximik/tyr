@@ -39,18 +39,9 @@ private def melToHertzSlaney (mel : Float) : Float :=
   else
     200.0 * mel / 3.0
 
-private def linspace (start stop : Float) (n : Nat) : Array Float :=
-  if n == 0 then
-    #[]
-  else if n == 1 then
-    #[start]
-  else
-    Id.run do
-      let mut out : Array Float := Array.mkEmpty n
-      let step := (stop - start) / ((n - 1).toFloat)
-      for i in [:n] do
-        out := out.push (start + step * i.toFloat)
-      out
+private def linspace (start stop : Float) (n : Nat) : Vector Float n :=
+  let step := (stop - start) / ((n - 1).toFloat)
+  Vector.ofFn fun i => if n == 1 then start else start + step * i.val.toFloat
 
 private def buildSlaneyMelFilterBankFlat
     (numFrequencyBins numMelFilters samplingRate : Nat)
@@ -67,12 +58,13 @@ private def buildSlaneyMelFilterBankFlat
     let fftFreqs := linspace 0.0 maxHz numFrequencyBins
     Id.run do
       let mut out : Array Float := Array.mkEmpty (numFrequencyBins * numMelFilters)
-      for i in [:numFrequencyBins] do
-        let fft := fftFreqs.getD i 0.0
-        for j in [:numMelFilters] do
-          let f0 := filterFreqs.getD j 0.0
-          let f1 := filterFreqs.getD (j + 1) 0.0
-          let f2 := filterFreqs.getD (j + 2) 0.0
+      for hi : i in [:numFrequencyBins] do
+        let fft := fftFreqs[i]'hi.upper
+        for hj : j in [:numMelFilters] do
+          have hj : j < numMelFilters := hj.upper
+          let f0 := filterFreqs[j]
+          let f1 := filterFreqs[j + 1]
+          let f2 := filterFreqs[j + 2]
           let downDen := f1 - f0
           let upDen := f2 - f1
           let down :=
@@ -170,28 +162,30 @@ def logMelFeatures
   if stftDyn.runtimeShape != #[freqBins, stftFrames, packed] then
     throw <| IO.userError s!"Unexpected STFT shape {stftDyn.runtimeShape}, expected {#[freqBins, stftFrames, packed]}"
 
-  let droppedFrames := if stftFrames > 0 then stftFrames - 1 else 0
-  if droppedFrames != expectedFrames then
+  let ⟨hFrames⟩ ← if h : stftFrames - 1 = expectedFrames then pure (PLift.up h) else
     throw <| IO.userError
-      s!"STFT frames mismatch: got={droppedFrames}, expected={expectedFrames} (stft_frames={stftFrames})"
+      s!"STFT frames mismatch: got={stftFrames - 1}, expected={expectedFrames} (stft_frames={stftFrames})"
   let ⟨framesPos⟩ ← if h : 0 < expectedFrames then pure (PLift.up h) else
     throw <| IO.userError "Preprocessor config yields no feature frames"
 
-  let stftVals := stftDyn.toFloatArray
-  let freqNat := freqBins
-  let stftFramesNat := stftFrames
-  let framesNat := expectedFrames
-  let packedNat := packed
+  let stftVals : Vector Float (freqBins * stftFrames * 2) :=
+    stftDyn.toFloatVector.cast (by simp +zetaDelta [Shape.numel, Nat.mul_assoc])
 
-  let mut powerFlat : Array Float := Array.mkEmpty (freqNat * framesNat)
-  for f in [:freqNat] do
-    for t in [:framesNat] do
-      let base := ((f * stftFramesNat + t) * packedNat)
-      let re := stftVals.getD base 0.0
-      let im := stftVals.getD (base + 1) 0.0
+  let mut powerFlat : Array Float := Array.mkEmpty (freqBins * expectedFrames)
+  for hf : f in [:freqBins] do
+    for ht : t in [:expectedFrames] do
+      have hrow : f * stftFrames + t < freqBins * stftFrames := by
+        have hf : f < freqBins := hf.upper
+        have ht : t < expectedFrames := ht.upper
+        calc f * stftFrames + t < f * stftFrames + stftFrames := by omega
+          _ = (f + 1) * stftFrames := by rw [Nat.succ_mul]
+          _ ≤ freqBins * stftFrames := Nat.mul_le_mul_right _ (by omega)
+      let base := (f * stftFrames + t) * 2
+      let re := stftVals[base]
+      let im := stftVals[base + 1]
       powerFlat := powerFlat.push (re * re + im * im)
 
-  let melFilterFlat := buildSlaneyMelFilterBankFlat freqNat melBins cfg.samplingRate.val
+  let melFilterFlat := buildSlaneyMelFilterBankFlat freqBins melBins cfg.samplingRate.val
   let powerSpec : Tensor { device := .CPU, shape := #[freqBins, expectedFrames], dtype := .Float32 } ←
     IO.ofExcept (Tensor.fromFloatArrayAs? powerFlat #[freqBins, expectedFrames])
   let melFilter : Tensor { device := .CPU, shape := #[freqBins, melBins], dtype := .Float32 } ←
@@ -343,10 +337,10 @@ def wavLogMelFeatures
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let (sr, wav) ← loadMonoPcm16Wav path
   let wavTarget ←
-    if sr == cfg.samplingRate.val || sr == 0 then
+    if sr == cfg.samplingRate then
       pure wav
     else
-      Data.resampleSoxrHQ wav sr cfg.samplingRate.val
+      Data.resampleSoxrHQ wav sr.val cfg.samplingRate.val
   logMelFeatures cfg wavTarget
 
 end Tyr.Audio

@@ -60,8 +60,6 @@ structure WhisperDecodeOptions where
   noFallback : Bool := true
   deriving Repr
 
-private def sampleRate16k : Nat := 16000
-
 private structure DecodeState where
   allIds : Array UInt32
   generated : Array UInt32 := #[]
@@ -130,6 +128,16 @@ private def languageTokenString (language : String) : String :=
 private def tokenIdByText? (tok : Tyr.Tokenizer.ByteLevelBPETokenizer) (text : String) : Option UInt32 :=
   tok.specialTokens.get? text <|> tok.tokenToId.get? text
 
+/-- The id the tokenizer gives `text`, if it has one; an id outside the model
+vocabulary is an error. -/
+private def vocabTokenId? (tok : Tyr.Tokenizer.ByteLevelBPETokenizer) (cfg : WhisperConfig) (text : String) :
+    IO (Option (Fin cfg.vocabSize)) :=
+  match tokenIdByText? tok text with
+  | none => pure none
+  | some id =>
+    if h : id.toNat < cfg.vocabSize then pure (some ⟨id.toNat, h⟩) else
+      throw <| IO.userError s!"Whisper tokenizer has {text} at id {id}, outside the model vocabulary of {cfg.vocabSize}"
+
 private def isTimestampSpecialToken (text : String) : Bool :=
   text.startsWith "<|" && text.endsWith "|>" && text.contains '.'
 
@@ -137,6 +145,7 @@ private def buildDecodeTokenRules
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (cfg : WhisperConfig)
     (noTimestamps : Bool)
+    (timestampBeginId : Option UInt32)
     : DecodeTokenRules :=
   Id.run do
     let mut forbidden : Array UInt32 := #[]
@@ -152,8 +161,6 @@ private def buildDecodeTokenRules
     let mut beginSuppress : Array UInt32 := #[]
     for id in cfg.beginSuppressTokens do
       beginSuppress := beginSuppress.pushUnique id
-    let timestampBeginId :=
-      if noTimestamps then none else tokenIdByText? tok "<|0.00|>"
     let maxInitialTimestampTokens :=
       -- whisper.cpp default: max_initial_ts = 1.0s, 0.02s timestamp precision => 50 bins.
       if noTimestamps then 0 else 50
@@ -317,21 +324,22 @@ private def whisperMaxChunkSeconds
   let maxFrames := cfg.maxSourcePositions * 2
   (maxFrames * hop).toFloat / sr.toFloat
 
-private def decodeTemperatures (opts : WhisperDecodeOptions) : Array Float :=
+/-- The decoding temperature and the fallback temperatures after it, in order. -/
+private def decodeTemperatures (opts : WhisperDecodeOptions) : Float × List Float :=
   let t0 := if opts.temperature < 0.0 then 0.0 else opts.temperature
   if opts.noFallback || opts.temperatureInc <= 0.0 then
-    #[t0]
+    (t0, [])
   else
     Id.run do
       let maxT := if opts.maxTemperature < t0 then t0 else opts.maxTemperature
-      let mut out : Array Float := #[t0]
+      let mut out : Array Float := #[]
       let mut t := t0
       let mut guard : Nat := 0
       while t + opts.temperatureInc <= maxT + (1e-6 : Float) && guard < 64 do
         t := t + opts.temperatureInc
         out := out.push t
         guard := guard + 1
-      out
+      (t0, out.toList)
 
 private def approxCompressionRatio (ids : Array UInt32) : Float :=
   if ids.isEmpty then
@@ -531,7 +539,7 @@ private def applyTimestampPairMask
 
 private def logProbsFromLogitsArray (logits : Array Float) : Array Float :=
   match logits.max? with
-  | none => #[]
+  | none => logits
   | some maxLogit =>
     let sumExp := logits.foldl (fun acc x => acc + Float.exp (x - maxLogit)) 0.0
     let logDen :=
@@ -541,32 +549,28 @@ private def logProbsFromLogitsArray (logits : Array Float) : Array Float :=
         maxLogit + Float.log sumExp
     logits.map (fun x => x - logDen)
 
-private def topKLogProbPairs (logProbs : Array Float) (k : Nat) : Array (Nat × Float) :=
-  if k == 0 || logProbs.isEmpty then
-    #[]
-  else
-    Id.run do
-      let mut pairs : Array (Nat × Float) := #[]
-      for h : i in [:logProbs.size] do
-        pairs := pairs.push (i, logProbs[i]'h.upper)
-      let sorted := pairs.qsort (fun a b => a.2 > b.2)
-      sorted.extract 0 k
+/-- The log-probability of each token of a row of logits. -/
+private def logProbsFromLogits {vocab : Nat}
+    (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] }) : Vector Float vocab :=
+  let vals : Vector Float vocab := (Tensor.toFloatVector logits).cast (by simp)
+  ⟨logProbsFromLogitsArray vals.toArray, by unfold logProbsFromLogitsArray; split <;> simp⟩
+
+/-- The `k` most probable tokens with their log-probabilities, the most probable first. -/
+private def topKLogProbPairs {n : Nat} (logProbs : Vector Float n) (k : Nat) : Array (Fin n × Float) :=
+  let pairs := (Array.finRange n).map fun i => (i, logProbs[i])
+  (pairs.qsort (fun a b => a.2 > b.2)).extract 0 k
 
 private def tokenLogProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
-    (tokenId : UInt32)
-    : IO Float := do
-  let vals := Tensor.toFloatArray logits
-  let logProbs := logProbsFromLogitsArray vals
-  pure (logProbs.getD tokenId.toNat (-100.0))
+    (tokenId : Fin vocab)
+    : IO Float :=
+  pure (logProbsFromLogits logits)[tokenId]
 
 private def tokenProbFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
-    (tokenId : UInt32)
-    : IO Float := do
-  let vals := Tensor.toFloatArray logits
-  let logProbs := logProbsFromLogitsArray vals
-  pure (Float.exp (logProbs.getD tokenId.toNat (-100.0)))
+    (tokenId : Fin vocab)
+    : IO Float :=
+  pure (Float.exp (logProbsFromLogits logits)[tokenId])
 
 private def filteredSamplingLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
@@ -598,40 +602,32 @@ private def filteredSamplingLogits {vocab : Nat}
 private def argmaxTokenFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (hVocab : 0 < vocab)
-    (fallback : UInt32)
     (rules : DecodeTokenRules := {})
-    : IO UInt32 := do
+    : IO (Fin vocab) := do
   let kNat := Nat.max 1 (Nat.min 64 vocab)
-  let logProbs := logProbsFromLogitsArray (Tensor.toFloatArray logits)
-  let topPairs := topKLogProbPairs logProbs kNat
-  for p in topPairs do
-    let id := p.1.toUInt32
-    if !(isForbiddenToken rules id) then
-      return id
-  let indices := Tensor.argmax logits 1 (_nonempty := by simpa using hVocab)
-  let nextTokRaw : Tensor { device := device, shape := #[1], dtype := .Int64 } := indices.toTensor.reshape #[1]
-  let nextVals := Tensor.toUInt64Array nextTokRaw
-  pure (nextVals[0]?.map (·.toUInt32) |>.getD fallback)
+  for p in topKLogProbPairs (logProbsFromLogits logits) kNat do
+    if !(isForbiddenToken rules p.1.val.toUInt32) then
+      return p.1
+  let best : Indices #[1] vocab device :=
+    (Tensor.argmax logits 1 (_nonempty := by simpa using hVocab)).reshape #[1]
+  pure best.toFinVector[0]
 
 private def sampleTokenFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (hVocab : 0 < vocab)
     (rules : DecodeTokenRules := {})
-    (fallback : UInt32 := 0)
-    : IO UInt32 := do
-  let vals := Tensor.toFloatArray logits
-  let probsVals := (logProbsFromLogitsArray vals).map Float.exp
+    : IO (Fin vocab) := do
+  let probsVals := (logProbsFromLogits logits).toArray.map Float.exp
   let probs : Tensor { device := device, shape := #[1, vocab], dtype := .Float32 } := (← IO.ofExcept (Tensor.fromFloatArrayAs? probsVals #[1, vocab])).to device
   let mut tries : Nat := 0
   while tries < 8 do
     let sampled ← Tensor.multinomial probs 1 false
-    let sampledFlat : Tensor { device := device, shape := #[1], dtype := .Int64 } := Tensor.reshape sampled.toTensor #[1]
-    let sampledVals := Tensor.toUInt64Array sampledFlat
-    let id := (sampledVals.getD 0 0).toUInt32
-    if !isForbiddenToken rules id then
+    let drawn : Indices #[1] vocab device := sampled.reshape #[1]
+    let id := drawn.toFinVector[0]
+    if !isForbiddenToken rules id.val.toUInt32 then
       return id
     tries := tries + 1
-  argmaxTokenFromLogits logits hVocab fallback rules
+  argmaxTokenFromLogits logits hVocab rules
 
 private def prefillPromptCaches
     {cfg : WhisperConfig}
@@ -656,7 +652,7 @@ private partial def decodeLoopCached
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (temperature : Float)
@@ -692,12 +688,13 @@ private partial def decodeLoopCached
       else
         rules
     let stepRules := applyTimestampPairMask (cfg := cfg) stepRules state.generated eosTokenId
-    let nextId ←
+    let next ←
       if sample then
-        sampleTokenFromLogits distLogits cfg.vocabSize.property stepRules eosTokenId
+        sampleTokenFromLogits distLogits cfg.vocabSize.property stepRules
       else
-        argmaxTokenFromLogits lastLogits cfg.vocabSize.property eosTokenId stepRules
-    let tokLogprob ← tokenLogProbFromLogits distLogits nextId
+        argmaxTokenFromLogits lastLogits cfg.vocabSize.property stepRules
+    let tokLogprob ← tokenLogProbFromLogits distLogits next
+    let nextId := next.val.toUInt32
     let generated' :=
       if nextId == eosTokenId then state.generated else state.generated.push nextId
     let tokenCount' :=
@@ -750,7 +747,7 @@ private def expandBeamCached
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (beamWidth : Nat)
@@ -772,9 +769,7 @@ private def expandBeamCached
           | none => pure 0.0
           | some tid => tokenProbFromLogits last tid
       let kNat := Nat.min beamWidth cfg.vocabSize
-      let logitsArr := Tensor.toFloatArray last
-      let logProbs := logProbsFromLogitsArray logitsArr
-      let topPairs := topKLogProbPairs logProbs kNat
+      let topPairs := topKLogProbPairs (logProbsFromLogits last) kNat
       let stepRules :=
         if beam.tokenCount == 0 then
           let forb := (rules.forbidden ++ rules.beginSuppress).push eosTokenId
@@ -784,7 +779,7 @@ private def expandBeamCached
       let stepRules := applyTimestampPairMask (cfg := cfg) stepRules beam.generated eosTokenId
       let mut out : Array (BeamState (device := device) (dtype := dtype) cfg) := #[]
       for p in topPairs do
-        let nextId := p.1.toUInt32
+        let nextId := p.1.val.toUInt32
         if isForbiddenToken stepRules nextId then
           continue
         let lp := p.2
@@ -835,7 +830,7 @@ private partial def beamDecodeLoopCached
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (beamWidth : Nat)
@@ -890,7 +885,7 @@ private def decodeBeamCached
     (_encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (beamWidth : Nat)
@@ -965,7 +960,7 @@ private def decodeAtTemperature
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (maxNewTokens : Nat)
@@ -1041,7 +1036,7 @@ private def decodeAtTemperature
     | some best => pure best
     | none => throw <| IO.userError "Whisper sampling needs bestOf > 0"
 
-private partial def decodeWithFallbackLoop
+private def decodeWithFallbackLoop
     {cfg : WhisperConfig}
     {encSeq : Nat}
     (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
@@ -1050,18 +1045,17 @@ private partial def decodeWithFallbackLoop
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     (promptIdsFallback : Array UInt32) (hFallback : promptIdsFallback.size ≤ cfg.maxTargetPositions)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (maxNewTokens : Nat)
     (opts : WhisperDecodeOptions)
-    (temperatures : Array Float)
-    (idx : Nat)
+    (t : Float)
+    (later : List Float)
     (usedFallback : Bool)
     : IO (WhisperDecodeCandidate × Bool) := do
-  let t := temperatures.getD idx opts.temperature
   let ⟨prompt, hPromptUsed⟩ : { p : Array UInt32 // p.size ≤ cfg.maxTargetPositions } :=
-    if idx > 0 && opts.resetContextOnFallback then ⟨promptIdsFallback, hFallback⟩ else ⟨promptIds, hPrompt⟩
+    if usedFallback && opts.resetContextOnFallback then ⟨promptIdsFallback, hFallback⟩ else ⟨promptIds, hPrompt⟩
   let cand ←
     decodeAtTemperature
       model
@@ -1075,27 +1069,27 @@ private partial def decodeWithFallbackLoop
       maxNewTokens
       opts
       t
-  let isLast := idx + 1 >= temperatures.size
-  if isLast then
-    pure (cand, usedFallback)
-  else if candidateNeedsFallback opts cand then
-    decodeWithFallbackLoop
-      model
-      tok
-      encoderHidden
-      crossCaches
-      promptIds hPrompt
-      promptIdsFallback hFallback
-      noSpeechTokenId
-      rules
-      eosTokenId
-      maxNewTokens
-      opts
-      temperatures
-      (idx + 1)
-      true
-  else
-    pure (cand, usedFallback)
+  match later with
+  | [] => pure (cand, usedFallback)
+  | next :: later =>
+    if candidateNeedsFallback opts cand then
+      decodeWithFallbackLoop
+        model
+        tok
+        encoderHidden
+        crossCaches
+        promptIds hPrompt
+        promptIdsFallback hFallback
+        noSpeechTokenId
+        rules
+        eosTokenId
+        maxNewTokens
+        opts
+        next
+        later
+        true
+    else
+      pure (cand, usedFallback)
 
 private def decodeWithFallback
     {cfg : WhisperConfig}
@@ -1105,14 +1099,14 @@ private def decodeWithFallback
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, encSeq, cfg.dModel] })
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     (promptIdsFallback : Array UInt32) (hFallback : promptIdsFallback.size ≤ cfg.maxTargetPositions)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (eosTokenId : UInt32)
     (maxNewTokens : Nat)
     (opts : WhisperDecodeOptions)
     : IO (WhisperDecodeCandidate × Bool) := do
   let crossCaches := model.precomputeCrossCaches encoderHidden
-  let temperatures := decodeTemperatures opts
+  let (temperature, later) := decodeTemperatures opts
   decodeWithFallbackLoop
     model
     tok
@@ -1125,8 +1119,8 @@ private def decodeWithFallback
     eosTokenId
     maxNewTokens
     opts
-    temperatures
-    0
+    temperature
+    later
     false
 
 private def maybeAppendTailRescue
@@ -1137,7 +1131,7 @@ private def maybeAppendTailRescue
     (hMel : pre.featureSize = cfg.numMelBins)
     (wav16k : Array Float)
     (basePrompt : Array UInt32) (hBase : basePrompt.size ≤ cfg.maxTargetPositions)
-    (noSpeechTokenId : Option UInt32)
+    (noSpeechTokenId : Option (Fin cfg.vocabSize))
     (rules : DecodeTokenRules)
     (decodeOpts : WhisperDecodeOptions)
     (chunkSeconds : Float)
@@ -1236,7 +1230,9 @@ private def transcribeWavCore
     : IO WhisperTranscription := do
   let frontendDevice := model.model.decoderTokenEmbedding.device
   let basePrompt := buildPromptIds cfg tok language noTimestamps
-  let rules := buildDecodeTokenRules tok cfg noTimestamps
+  let timestampBeginId ← if noTimestamps then pure none else
+    (·.map (·.val.toUInt32)) <$> vocabTokenId? tok cfg "<|0.00|>"
+  let rules := buildDecodeTokenRules tok cfg noTimestamps timestampBeginId
   let maxTarget := cfg.maxTargetPositions.val
   let ⟨hBaseFits⟩ ← if h : basePrompt.size + 1 < cfg.maxTargetPositions then pure (PLift.up h) else
     throw <| IO.userError
@@ -1250,7 +1246,7 @@ private def transcribeWavCore
     | some limit => Nat.min limit modelContextLimit
   let promptExtraBudget := if decodeOpts.conditionOnPreviousText then contextLimit + 1 else 0
   let promptMaxLen := Nat.min maxTarget (basePrompt.size + promptExtraBudget)
-  let noSpeechTokenId := tokenIdByText? tok "<|nospeech|>"
+  let noSpeechTokenId ← vocabTokenId? tok cfg "<|nospeech|>"
   let prevTokenId := tokenIdByText? tok "<|startofprev|>"
   let cfgCapSec := whisperMaxChunkSeconds cfg pre
   let preChunkSec :=
@@ -1278,7 +1274,6 @@ private def transcribeWavCore
     else
       Nat.min overlapSamplesRaw (chunkSamples - 1)
   let defaultAdvance := Nat.max 1 (chunkSamples - overlapSamples)
-  let timestampBeginId := if noTimestamps then none else tokenIdByText? tok "<|0.00|>"
   let samplesPerTimestamp := Nat.max 1 ((0.02 * sr.toFloat).round.toUInt64.toNat)
 
   let mut rollingContext : Array UInt32 := #[]

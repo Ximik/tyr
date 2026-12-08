@@ -4,6 +4,7 @@
   PCM16 WAV decoding to a mono waveform in `[-1, 1]` (channels averaged).
 -/
 import Tyr.Core.Util
+import Tyr.Core.FFI.Basic.PosNat
 
 namespace Tyr.Audio
 
@@ -22,7 +23,7 @@ private def i16ToFloat (u : UInt16) : Float :=
 def loadMonoPcm16WavFromBytes
     (bytes : ByteArray)
     (sourceLabel : String := "<bytes>")
-    : IO (Nat × Array Float) := do
+    : IO (PosNat × Array Float) := do
   if bytes.size < 12 then
     throw <| IO.userError s!"Invalid WAV (too small): {sourceLabel}"
   if !(hasTag4 bytes 0 "RIFF" && hasTag4 bytes 8 "WAVE") then
@@ -87,6 +88,8 @@ def loadMonoPcm16WavFromBytes
     throw <| IO.userError s!"Only 16-bit WAV is supported, got bits_per_sample={bitsPerSample} in {sourceLabel}"
   if channels == 0 then
     throw <| IO.userError s!"Invalid WAV channels=0 in {sourceLabel}"
+  let ⟨hRate⟩ ← if h : 0 < sampleRate.toNat then pure (PLift.up h) else
+    throw <| IO.userError s!"Invalid WAV sample_rate=0 in {sourceLabel}"
   if dataSize % 2 != 0 then
     throw <| IO.userError s!"Invalid PCM16 data size (odd number of bytes) in {sourceLabel}"
 
@@ -109,10 +112,10 @@ def loadMonoPcm16WavFromBytes
       acc := acc + i16ToFloat u
     mono := mono.push (acc / channels.toFloat)
 
-  pure (sampleRate.toNat, mono)
+  pure (⟨sampleRate.toNat, hRate⟩, mono)
 
 /-- Parse PCM16 WAV data chunk(s) and return `(sampleRate, monoWaveform)` in `[-1, 1]`. -/
-def loadMonoPcm16Wav (path : String) : IO (Nat × Array Float) := do
+def loadMonoPcm16Wav (path : String) : IO (PosNat × Array Float) := do
   let bytes ← IO.FS.readBinFile path
   loadMonoPcm16WavFromBytes bytes path
 

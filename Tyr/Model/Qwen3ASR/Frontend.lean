@@ -127,9 +127,9 @@ def normalizeAudioInputTo16k (input : ASRAudioInput) : IO (Array Float) := do
         | .ok b => pure b
         | .error e => throw <| IO.userError s!"Invalid base64 audio payload: {e}"
       let (sr, wav) ← loadMonoPcm16WavFromBytes bytes "base64-audio"
-      if sr == 16000 || sr == 0 then
+      if sr.val == 16000 then
         pure (normalizeFloatRange wav)
       else
-        pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr 16000))
+        pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr.val 16000))
 
 end Tyr.Qwen3ASR

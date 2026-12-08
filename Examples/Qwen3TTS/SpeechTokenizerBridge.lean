@@ -191,10 +191,10 @@ private def computeSpeakerMelFromWave
 
 private def loadResampledMonoWav (path : String) (targetSr : Nat) : IO (Array Float) := do
   let (sr, wav) ← Audio.loadMonoPcm16Wav path
-  if sr == targetSr then
+  if sr.val == targetSr then
     pure wav
   else
-    Data.resampleSoxrHQ wav sr targetSr
+    Data.resampleSoxrHQ wav sr.val targetSr
 
 private def formatCodesRows (flat : Array UInt64) (numCodeGroups : Nat) : String := Id.run do
   let g := numCodeGroups

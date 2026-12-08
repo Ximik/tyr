@@ -274,7 +274,7 @@ def testQwen3TTSSpeakerEmbeddingAlignsFeatureDType : IO Unit := do
   -- Small ECAPA blocks exercise the complete speaker path with real convolutions.
   let cfg : Qwen3TTSConfig := { tinyCfg with speakerEncoderConfig := {
     tinyCfg.speakerEncoderConfig with
-    encChannels := #[8, 8, 8, 8, 24]
+    encChannels := #v[8, 8, 8, 8, 24]
     encAttentionChannels := 4
     encRes2NetScale := 2
     encSeChannels := 4

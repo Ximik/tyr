@@ -508,8 +508,8 @@ private def mropeTables (cfg : Config) (positions : Array (Nat × Nat × Nat)) (
     for hm : j in [:half] do
       have hj : j < half := hm.upper
       let position :=
-        if j % 3 == 1 && j < 3 * sections.getD 1 0 then h
-        else if j % 3 == 2 && j < 3 * sections.getD 2 0 then w
+        if j % 3 == 1 && j < 3 * sections[1] then h
+        else if j % 3 == 2 && j < 3 * sections[2] then w
         else t
       args := args.push (position.toFloat32 * invFreq[j])
   let cos ← IO.ofExcept (Tensor.fromFloatArrayAs? (args.map (·.cos.toFloat)) #[rows, half])

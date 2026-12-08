@@ -137,38 +137,41 @@ private def parseTalkerConfig (j : Json) (d : TalkerConfig := {}) : Except Strin
 
 private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}) :
     Except String SpeakerEncoderConfig := do
-  let encChannels ← fieldD? j "enc_channels" d.encChannels
-  let encKernelSizes ← fieldD? j "enc_kernel_sizes" d.encKernelSizes
-  let encDilations ← fieldD? j "enc_dilations" d.encDilations
-  let ⟨hArrays⟩ ← if h : encChannels.size = 5 ∧ encKernelSizes.size = 5 ∧ encDilations.size = 5 then
+  let channels ← fieldD? j "enc_channels" d.encChannels.toArray
+  let kernelSizes ← fieldD? j "enc_kernel_sizes" d.encKernelSizes.toArray
+  let dilations ← fieldD? j "enc_dilations" d.encDilations.toArray
+  let ⟨hBlocks⟩ ← if h : channels.size = 5 ∧ kernelSizes.size = 5 ∧ dilations.size = 5 then
       pure (PLift.up h)
     else
-      throw s!"Invalid speaker encoder config: enc_channels, enc_kernel_sizes and enc_dilations need one entry per TDNN block (5), got {encChannels}, {encKernelSizes} and {encDilations}"
-  let ⟨hPadding⟩ ← if h :
-      SameConv (encKernelSizes.getD 0 5) (encDilations.getD 0 1) ∧
-      SameConv (encKernelSizes.getD 1 3) (encDilations.getD 1 2) ∧
-      SameConv (encKernelSizes.getD 2 3) (encDilations.getD 2 3) ∧
-      SameConv (encKernelSizes.getD 3 3) (encDilations.getD 3 4) ∧
-      SameConv (encKernelSizes.getD 4 1) (encDilations.getD 4 1) then pure (PLift.up h) else
-    throw s!"Invalid speaker encoder config: every TDNN block needs a positive kernel and dilation with dilation * (kernel - 1) even, got kernels {encKernelSizes} and dilations {encDilations}"
-  let ⟨hResidual⟩ ← if h :
-      encChannels.getD 0 512 = encChannels.getD 1 512 ∧
-      encChannels.getD 1 512 = encChannels.getD 2 512 ∧
-      encChannels.getD 2 512 = encChannels.getD 3 512 then pure (PLift.up h) else
-    throw s!"Invalid speaker encoder config: enc_channels {encChannels} must be equal across the SE-Res2Net blocks"
-  let ⟨hMfa⟩ ← if h : encChannels.getD 4 1536 =
-      encChannels.getD 1 512 + encChannels.getD 2 512 + encChannels.getD 3 512 then pure (PLift.up h) else
-    throw s!"Invalid speaker encoder config: enc_channels[4] must equal the sum of enc_channels[1..3], got {encChannels}"
+      throw s!"Invalid speaker encoder config: enc_channels, enc_kernel_sizes and enc_dilations need one entry per TDNN block (5), got {channels}, {kernelSizes} and {dilations}"
+  let encChannels : Vector Nat 5 := ⟨channels, hBlocks.1⟩
+  let encKernelSizes : Vector Nat 5 := ⟨kernelSizes, hBlocks.2.1⟩
+  let encDilations : Vector Nat 5 := ⟨dilations, hBlocks.2.2⟩
+  let hPadding ← if h :
+      SameConv (encKernelSizes[0]) (encDilations[0]) ∧
+      SameConv (encKernelSizes[1]) (encDilations[1]) ∧
+      SameConv (encKernelSizes[2]) (encDilations[2]) ∧
+      SameConv (encKernelSizes[3]) (encDilations[3]) ∧
+      SameConv (encKernelSizes[4]) (encDilations[4]) then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: every TDNN block needs a positive kernel and dilation with dilation * (kernel - 1) even, got kernels {kernelSizes} and dilations {dilations}"
+  let hResidual ← if h :
+      encChannels[0] = encChannels[1] ∧
+      encChannels[1] = encChannels[2] ∧
+      encChannels[2] = encChannels[3] then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: enc_channels {channels} must be equal across the SE-Res2Net blocks"
+  let hMfa ← if h : encChannels[4] =
+      encChannels[1] + encChannels[2] + encChannels[3] then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: enc_channels[4] must equal the sum of enc_channels[1..3], got {channels}"
   let encRes2NetScale ← fieldD? j "enc_res2net_scale" d.encRes2NetScale
-  let ⟨hScale⟩ ← if h : 2 ≤ encRes2NetScale ∧ encRes2NetScale ∣ encChannels.getD 0 512 then pure (PLift.up h) else
+  let hScale ← if h : 2 ≤ encRes2NetScale ∧ encRes2NetScale ∣ encChannels[0] then pure (PLift.up h) else
     throw s!"Invalid speaker encoder config: enc_res2net_scale={encRes2NetScale} must be at least 2 and divide enc_channels[0]"
   let sampleRate ← fieldD? j "sample_rate" d.sampleRate
   let melDim ← fieldD? j "mel_dim" d.melDim
   let encDim ← fieldD? j "enc_dim" d.encDim
   let encAttentionChannels ← fieldD? j "enc_attention_channels" d.encAttentionChannels
   let encSeChannels ← fieldD? j "enc_se_channels" d.encSeChannels
-  let ⟨hChannels⟩ ← if h : 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 then pure (PLift.up h) else
-    throw s!"Invalid speaker encoder config: enc_channels={encChannels} must be positive"
+  let hChannels ← if h : 0 < encChannels[0] ∧ 0 < encChannels[1] then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: enc_channels={channels} must be positive"
   pure {
     melDim
     encDim
@@ -179,12 +182,11 @@ private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}
     encRes2NetScale
     encSeChannels
     sampleRate
-    sameConvs := hPadding
-    residualChannels := hResidual
-    blockArrays := hArrays
-    res2NetScale := hScale
-    mfaChannels := hMfa
-    channelsPos := hChannels
+    sameConvs := PLift.down hPadding
+    residualChannels := PLift.down hResidual
+    res2NetScale := PLift.down hScale
+    mfaChannels := PLift.down hMfa
+    channelsPos := PLift.down hChannels
   }
 
 namespace Qwen3TTSConfig

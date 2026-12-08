@@ -314,9 +314,9 @@ def dropChunks (tss : Array SpeechTimestamp) (wav : Array Float) : Array Float :
 /-- WAV-only audio loader (PCM16 WAV through existing Qwen3-ASR frontend parser). -/
 def readAudio (path : String) (samplingRate : Nat := 16000) : IO (Array Float) := do
   let (srcRate, wav) ← Audio.loadMonoPcm16Wav path
-  if srcRate == samplingRate then
+  if srcRate.val == samplingRate then
     pure wav
   else
-    pure (Audio.resampleLinear wav srcRate samplingRate)
+    pure (Audio.resampleLinear wav srcRate.val samplingRate)
 
 end Tyr.SileroVAD

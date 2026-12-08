@@ -98,7 +98,8 @@ def forwardWithHiddenStates {batch seq : Nat} (cfg : QwenConfig)
     (input_ids : Indices #[batch, seq] cfg.vocab_size device)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
-    : Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }) :=
+    : Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }) ×
+      Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   -- Embed tokens
   let hidden := Tensor.embedding input_ids model.embed_tokens
   -- Process each layer, accumulating (current_hidden, collected_states)
@@ -110,7 +111,7 @@ def forwardWithHiddenStates {batch seq : Nat} (cfg : QwenConfig)
     (hidden, #[])
   -- Add final normalized state
   let finalHidden : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } := model.norm.forward3d finalH
-  hiddenStates.push finalHidden
+  (hiddenStates.push finalHidden, finalHidden)
 
 def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
     {maskDtype : DType}
@@ -119,7 +120,8 @@ def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (attn_mask : Tensor ⟨#[batch, seq], maskDtype, device⟩)
-    : Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }) :=
+    : Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype }) ×
+      Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   -- Embed tokens
   let hidden := Tensor.embedding input_ids model.embed_tokens
   -- Process each layer, accumulating (current_hidden, collected_states)
@@ -131,7 +133,7 @@ def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
     (hidden, #[])
   -- Add final normalized state
   let finalHidden : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } := model.norm.forward3d finalH
-  hiddenStates.push finalHidden
+  (hiddenStates.push finalHidden, finalHidden)
 
 /-- Forward pass returning only the final hidden state.
     Input: [batch, seq] token IDs

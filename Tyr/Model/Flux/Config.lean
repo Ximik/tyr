@@ -40,7 +40,6 @@ structure FluxConfig where
   deriving Repr
 
 
-
 namespace FluxConfig
 
 /-- Channels per attention head. -/

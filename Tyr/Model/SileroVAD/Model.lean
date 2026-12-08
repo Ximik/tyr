@@ -317,8 +317,7 @@ def step (rt : (SileroVADRuntime (device := device))) (chunk : Array Float) (sam
       rt
   let (x, nextContext) ← prepareChunkTensor rt0.context chunk
   let (out, nextState) := rt0.model.forwardPrepared x rt0.state
-  let vals := Tensor.toFloatArray out
-  let prob := vals.getD 0 0.0
+  let prob := (Tensor.toFloatVector out)[0]
   pure (prob, {
     rt0 with
     state := nextState

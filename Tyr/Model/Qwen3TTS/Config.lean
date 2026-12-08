@@ -24,37 +24,35 @@ instance (kernel dilation : Nat) : Decidable (SameConv kernel dilation) := by
 structure SpeakerEncoderConfig where
   melDim : PosNat := 128
   encDim : PosNat := 1024
-  encChannels : Array Nat := #[512, 512, 512, 512, 1536]
-  encKernelSizes : Array Nat := #[5, 3, 3, 3, 1]
-  encDilations : Array Nat := #[1, 2, 3, 4, 1]
+  /-- Channels, kernel and dilation of each TDNN block. -/
+  encChannels : Vector Nat 5 := #v[512, 512, 512, 512, 1536]
+  encKernelSizes : Vector Nat 5 := #v[5, 3, 3, 3, 1]
+  encDilations : Vector Nat 5 := #v[1, 2, 3, 4, 1]
   encAttentionChannels : PosNat := 128
   encRes2NetScale : Nat := 8
   encSeChannels : PosNat := 128
   sampleRate : PosNat := 24000
-  /-- Each TDNN conv is "same"-padded, so it keeps its length; the index defaults match the
-      encoder's own lookups. Checked when the config is built. -/
+  /-- Each TDNN conv is "same"-padded, so it keeps its length; checked when the config is built. -/
   sameConvs :
-      SameConv (encKernelSizes.getD 0 5) (encDilations.getD 0 1) ∧
-      SameConv (encKernelSizes.getD 1 3) (encDilations.getD 1 2) ∧
-      SameConv (encKernelSizes.getD 2 3) (encDilations.getD 2 3) ∧
-      SameConv (encKernelSizes.getD 3 3) (encDilations.getD 3 4) ∧
-      SameConv (encKernelSizes.getD 4 1) (encDilations.getD 4 1) := by decide
+      SameConv (encKernelSizes[0]) (encDilations[0]) ∧
+      SameConv (encKernelSizes[1]) (encDilations[1]) ∧
+      SameConv (encKernelSizes[2]) (encDilations[2]) ∧
+      SameConv (encKernelSizes[3]) (encDilations[3]) ∧
+      SameConv (encKernelSizes[4]) (encDilations[4]) := by decide
   /-- The SE-Res2Net blocks add their input as the residual, so their channels must match. -/
   residualChannels :
-      encChannels.getD 0 512 = encChannels.getD 1 512 ∧
-      encChannels.getD 1 512 = encChannels.getD 2 512 ∧
-      encChannels.getD 2 512 = encChannels.getD 3 512 := by decide
-  /-- Five TDNN blocks each read their channels, kernel and dilation; checked when the config is built. -/
-  blockArrays : encChannels.size = 5 ∧ encKernelSizes.size = 5 ∧ encDilations.size = 5 := by decide
+      encChannels[0] = encChannels[1] ∧
+      encChannels[1] = encChannels[2] ∧
+      encChannels[2] = encChannels[3] := by decide
   /-- Res2Net splits the block channels into `encRes2NetScale ≥ 2` equal parts; checked when the
       config is built. -/
-  res2NetScale : 2 ≤ encRes2NetScale ∧ encRes2NetScale ∣ encChannels.getD 0 512 := by decide
+  res2NetScale : 2 ≤ encRes2NetScale ∧ encRes2NetScale ∣ encChannels[0] := by decide
   /-- Multi-layer feature aggregation concatenates the three SE-Res2Net outputs; checked when the
       config is built. -/
-  mfaChannels : encChannels.getD 4 1536 =
-      encChannels.getD 1 512 + encChannels.getD 2 512 + encChannels.getD 3 512 := by decide
+  mfaChannels : encChannels[4] =
+      encChannels[1] + encChannels[2] + encChannels[3] := by decide
   /-- The TDNN blocks have channels; checked when the config is built. -/
-  channelsPos : 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 := by decide
+  channelsPos : 0 < encChannels[0] ∧ 0 < encChannels[1] := by decide
   deriving Repr
 
 

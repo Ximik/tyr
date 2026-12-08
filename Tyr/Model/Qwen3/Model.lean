@@ -96,12 +96,10 @@ def forwardWithHiddenStates {batch seq : Nat}
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) := none)
     : CausalLMOutput (device := device) cfg batch seq :=
   let (cos, sin) := Tensor.rotaryFreqs seq cfg.half_head_dim cfg.rope_theta device
-  let hiddenStates :=
+  let (hiddenStates, finalHidden) :=
     match attnMask with
     | some mask => m.model.forwardWithHiddenStatesMasked cfg inputIds cos sin mask
     | none => m.model.forwardWithHiddenStates cfg inputIds cos sin
-  let finalHidden : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := .Float32 } :=
-    hiddenStates.back?.getD (Tensor.zeros (device := device) #[batch, seq, cfg.hidden_size])
   let logits := Tensor.linear3d finalHidden m.lmHead
   { logits, hiddenStates := some hiddenStates }
 

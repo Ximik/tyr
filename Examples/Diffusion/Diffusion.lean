@@ -35,7 +35,6 @@ structure Config where
   contextFits : context_len ≤ seq_len.val := by decide
   deriving Repr
 
-
 /-- Embedding dimension: `n_head` heads of `headDim` channels -/
 def Config.n_embd (cfg : Config) : Nat := cfg.n_head * (2 * cfg.half_head_dim)
 

@@ -31,7 +31,6 @@ structure Qwen35VisionConfig where
   deriving Repr
 
 
-
 namespace Qwen35VisionConfig
 
 def qwen35_0_8B : Qwen35VisionConfig := {
