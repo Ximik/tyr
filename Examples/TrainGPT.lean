@@ -161,7 +161,9 @@ def main (args : List String) : IO UInt32 := do
   else
     IO.println "Shakespeare data not found, using random tokens for testing..."
     let numTokens : Nat := 10000
-    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens]
+    let ⟨hVocab⟩ ← if h : 0 < modelCfg.vocab_size then pure (PLift.up h) else
+      throw <| IO.userError "vocab_size must be positive"
+    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens] (_pos := hVocab)
     runTraining modelCfg trainCfg tokens
 
   -- Generate some text

@@ -69,7 +69,9 @@ structure RunStats where
 
 /-- Random character-token stream in Shakespeare-sized vocab (65) by default. -/
 def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens] cfg.modelConfig.vocab_size) := do
-  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens]
+  let ⟨hVocab⟩ ← if h : 0 < cfg.modelConfig.vocab_size then pure (PLift.up h) else
+    throw <| IO.userError "vocab_size must be positive"
+  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens] (_pos := hVocab)
 
 private def validateConfig (cfg : PrototypeConfig) : IO Unit := do
   let needed := cfg.trainConfig.batchSize * (cfg.trainConfig.blockSize + 1)

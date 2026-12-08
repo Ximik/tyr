@@ -126,7 +126,7 @@ private def promptTokens (cfg : DemoConfig) (prompt : String) : IO (Tensor { sha
     pure (tokens, attnMask, tokenCount)
   else
     let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load s!"{cfg.modelDir}/tokenizer"
-    let (tokIds, maskIds) := Tyr.Qwen.Tokenizer.encodePrompt tok prompt maxSeqLen
+    let (tokIds, maskIds) ← IO.ofExcept (Tyr.Qwen.Tokenizer.encodePrompt? tok prompt maxSeqLen)
     let tokenCount := maskIds.foldl (fun acc v => if v != 0 then acc + 1 else acc) (0 : Nat)
     let tokens := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (Tyr.Tokenizer.toInt64Array tokIds) #[1, maxSeqLen]))
     let attnMask := (← IO.ofExcept (Tensor.fromInt64ArrayAs? (Tyr.Tokenizer.toInt64Array maskIds) #[1, maxSeqLen]))

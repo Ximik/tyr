@@ -45,7 +45,7 @@ private def tinyForcedAlignerCfg : Qwen3ASRConfig :=
         downsampleHiddenSize := 4
       }
       textConfig := {
-        vocabSize := 96
+        vocabSize := 97
         hiddenSize := 16
         intermediateSize := 32
         numHiddenLayers := 2
@@ -59,6 +59,7 @@ private def tinyForcedAlignerCfg : Qwen3ASRConfig :=
       classifyNum := 7
     }
     supportLanguages := #["English"]
+    timestampTokenId := 96
   }
 
 private def tinyChunkedCfg : Qwen3ASRConfig :=
@@ -145,10 +146,14 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
   let asrId : UInt32 := next.toUInt32
   idToToken := idToToken.push asrTag
   tokenToId := tokenToId.insert asrTag asrId
+  let timestampTag := "<timestamp>"
+  let timestampId : UInt32 := asrId + 1
+  idToToken := idToToken.push timestampTag
+  tokenToId := tokenToId.insert timestampTag timestampId
   let specialTokens : Std.HashMap String UInt32 :=
-    ({} : Std.HashMap String UInt32).insert asrTag asrId
+    (({} : Std.HashMap String UInt32).insert asrTag asrId).insert timestampTag timestampId
   let idToSpecial : Std.HashMap UInt32 String :=
-    ({} : Std.HashMap UInt32 String).insert asrId asrTag
+    (({} : Std.HashMap UInt32 String).insert asrId asrTag).insert timestampId timestampTag
   {
     vocabSize := idToToken.size
     idToToken
@@ -157,9 +162,9 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
     merges := {}
     specialTokens
     idToSpecial
-    specialList := #[asrTag]
+    specialList := #[asrTag, timestampTag]
     unkToken := none
-    padToken := 0
+    padToken := some 0
     nfc := false
   }
 
@@ -1100,8 +1105,8 @@ def testQwen3ASRAudioEncoderFeatureDType : IO Unit := do
       let mel := features.castDType featureDType
       let expectedInput := mel.castDType modelDType
       -- Full and partial convolution chunks, output padding, and an empty sample.
-      let audio := encoder.forwardVarLen mel #[25, 13, 0]
-      let expected := encoder.forwardVarLen expectedInput #[25, 13, 0]
+      let audio := encoder.forwardVarLen mel #v[25, 13, 0]
+      let expected := encoder.forwardVarLen expectedInput #v[25, 13, 0]
       LeanTest.assertEqual audio.runtimeShape #[3, 4, cfg.outputDim] "Varlen encoder output shape"
       LeanTest.assertEqual audio.actualSpec.dtype encoder.conv2d1Weight.actualSpec.dtype "Varlen output uses model dtype"
       LeanTest.assertTrue (audio.device == encoder.conv2d1Weight.device) "Varlen output uses model device"
@@ -1120,7 +1125,7 @@ def testQwen3ASRAudioEncoderFeatureDType : IO Unit := do
       LeanTest.assertEqual (Tensor.item (Tensor.maxAll (Tensor.abs (Tensor.sub (Tensor.toFloat32 dense) (Tensor.toFloat32 denseExpected))))) 0.0
         "Dense path also aligns features and positional embeddings"
     let noBatch : Tensor { shape := #[0, cfg.numMelBins, 32], dtype := .Float32, device := .CPU } := Tensor.zeros #[0, cfg.numMelBins, 32]
-    let empty := encoder.forwardVarLen noBatch #[]
+    let empty := encoder.forwardVarLen noBatch #v[]
     LeanTest.assertEqual empty.runtimeShape #[0, 4, cfg.outputDim] "Empty batch has the declared shape"
     LeanTest.assertEqual empty.actualSpec.dtype encoder.conv2d1Weight.actualSpec.dtype "Empty batch keeps model dtype"
 
@@ -1165,7 +1170,7 @@ def testQwen3ASRVarLenAudioEncoderChunkedPath : IO Unit := do
   let batch : Nat := 2
   let frames : Nat := 96
   let mel ← Tensor.randn #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames]
-  let featureLens : Array Nat := #[80, 56]
+  let featureLens : Vector Nat batch := #v[80, 56]
   let before ← Data.valueUpdateCopies
   let audio := model.thinker.encodeAudioVarLen mel featureLens
   let s := Tensor.item (Tensor.sumAll audio)
@@ -1218,7 +1223,7 @@ def testQwen3ASRForcedAlignFromOutputIds : IO Unit := do
   let outputVals : Array Int64 := #[0, 10, 20, 0, 30, 40]
   let inputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array inputVals) #[batch, seq]
   let outputIds : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array outputVals) #[batch, seq]
-  let results := alignFromOutputIds inputIds outputIds #v[#["a", "b"]] timestampTokenId 10.0
+  let results ← IO.ofExcept (alignFromOutputIds? inputIds outputIds #v[#["a", "b"]] timestampTokenId 10.0)
   let r := results[0]
   LeanTest.assertEqual r.items.size 2 "forced aligner should return one span per word"
   let i0 ← Tests.get r.items 0

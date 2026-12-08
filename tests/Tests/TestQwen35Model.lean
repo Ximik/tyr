@@ -472,10 +472,10 @@ logits of forced tokens and the greedy continuation. -/
   LeanTest.assertEqual (cached.toTensor.toUInt64Array) (uncached.toTensor.toUInt64Array)
 
 private def qwen35CheckpointEntries (cfg : Config) (optionalWeights : Bool) : Array (String × Shape) := Id.run do
-  let mut entries := #[ ("model.embed_tokens.weight", #[cfg.vocab_size, cfg.hidden_size]),
+  let mut entries := #[ ("model.embed_tokens.weight", #[cfg.vocab_size.val, cfg.hidden_size]),
     ("model.norm.weight", #[cfg.hidden_size]) ]
   if optionalWeights then
-    entries := entries.push ("lm_head.weight", #[cfg.vocab_size, cfg.hidden_size])
+    entries := entries.push ("lm_head.weight", #[cfg.vocab_size.val, cfg.hidden_size])
   for i in [:cfg.num_hidden_layers] do
     let p := s!"model.layers.{i}."
     let mut localEntries := #[ ("input_layernorm.weight", #[cfg.hidden_size]),

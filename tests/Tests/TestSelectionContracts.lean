@@ -37,16 +37,9 @@ example (_complex : Tensor ⟨#[1, 1, 2], .Complex64, .CPU⟩)
   LeanTest.assertEqual empty.runtimeShape #[2, 0]
   LeanTest.assertEqual emptyIndices.toTensor.raw.dtype .Int64
 
-@[test] def testGreedySamplingEmptyVocabularyIsRecoverable : IO Unit := do
-  let failed ← try
-    let _ ← Inference.sampleFromLogits (Tensor.zeros #[1, 0]) .greedy
-    pure false
-  catch error =>
-    LeanTest.assertTrue (error.toString.containsSubstr "nonempty") error.toString
-    pure true
-  LeanTest.assertTrue failed "Empty-vocabulary sampling must return an IO error"
+@[test] def testGreedySamplingTakesTheLargestLogit : IO Unit := do
   let tokens ← Inference.sampleFromLogits
-    ((Tensor.fromFloatArray #[1, 4, 2]).reshape #[1, 3]) .greedy
+    ((Tensor.fromFloatArray #[1, 4, 2]).reshape #[1, 3]) .greedy (by decide)
   LeanTest.assertEqual (tokens.toTensor.toFloatArray) #[1]
 
 end Tests.SelectionContracts

@@ -24,12 +24,8 @@ def loadImagePatchGrid (cfg : VLConfig) (path : String)
     cfg.vision_config.pooling_kernel_size
     cfg.imageSoftTokenCount
     cfg.image_processor.rescale_factor
-  let shp := dyn.runtimeShape
-  if shp.size != 3 then
-    throw <| IO.userError s!"Expected Gemma4 image patch grid rank 3, got shape={shp}"
-  let patchRows := shp.getD 0 0
-  let patchCols := shp.getD 1 0
-  let patchDim := shp.getD 2 0
+  let #[patchRows, patchCols, patchDim] := dyn.runtimeShape
+    | throw <| IO.userError s!"Expected Gemma4 image patch grid rank 3, got shape={dyn.runtimeShape}"
   if patchDim != VisionConfig.patchDim cfg.vision_config then
     throw <| IO.userError
       s!"Gemma4 image patch dim mismatch: expected {VisionConfig.patchDim cfg.vision_config}, got {patchDim}"

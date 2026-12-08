@@ -65,16 +65,16 @@ private structure DecodeState where
   generated : Array UInt32 := #[]
   sumLogprob : Float := 0.0
   tokenCount : Nat := 0
-  noSpeechProb : Float := 0.0
-  measuredNoSpeech : Bool := false
+  /-- Probability of the no-speech token at the first decode step; `none` before that step and without such a token. -/
+  noSpeechProb? : Option Float := none
 
 private structure BeamState (cfg : WhisperConfig) (dtype : DType := .Float32) where
   allIds : Array UInt32
   generated : Array UInt32 := #[]
   sumLogprob : Float := 0.0
   tokenCount : Nat := 0
-  noSpeechProb : Float := 0.0
-  measuredNoSpeech : Bool := false
+  /-- Probability of the no-speech token at the first decode step; `none` before that step and without such a token. -/
+  noSpeechProb? : Option Float := none
   finished : Bool := false
   nextPos : Nat := 0
   caches : WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions nextPos
@@ -87,7 +87,7 @@ private structure WhisperDecodeCandidate where
   generated : Array UInt32 := #[]
   text : String := ""
   avgLogprob : Float := -100.0
-  noSpeechProb : Float := 0.0
+  noSpeechProb? : Option Float := none
   compressionRatio : Float := 0.0
   repetitionLoop : Bool := false
   temperature : Float := 0.0
@@ -464,12 +464,12 @@ private def candidateNeedsFallback (opts : WhisperDecodeOptions) (cand : Whisper
       cand.compressionRatio > opts.compressionRatioThreshold
   let badLogprob :=
     cand.avgLogprob < opts.logprobThreshold &&
-      cand.noSpeechProb < opts.noSpeechThreshold
-  let likelyDecodeFailure := cand.generated.isEmpty && cand.noSpeechProb < opts.noSpeechThreshold
+      cand.noSpeechProb?.all (· < opts.noSpeechThreshold)
+  let likelyDecodeFailure := cand.generated.isEmpty && cand.noSpeechProb?.all (· < opts.noSpeechThreshold)
   cand.repetitionLoop || badCompression || badLogprob || likelyDecodeFailure
 
 private def isNoSpeechChunk (opts : WhisperDecodeOptions) (cand : WhisperDecodeCandidate) : Bool :=
-  cand.noSpeechProb > opts.noSpeechThreshold &&
+  cand.noSpeechProb?.any (· > opts.noSpeechThreshold) &&
     cand.avgLogprob < opts.logprobThreshold
 
 private def buildSingleTokenOnDevice {cfg : WhisperConfig}
@@ -669,13 +669,10 @@ private partial def decodeLoopCached
   if hr : remaining = 0 then
     pure state
   else
-    let noSpeechProb ←
-      if state.measuredNoSpeech then
-        pure state.noSpeechProb
-      else
-        match noSpeechTokenId with
-        | none => pure 0.0
-        | some tid => tokenProbFromLogits lastLogits tid
+    let noSpeechProb? ←
+      match state.noSpeechProb?, noSpeechTokenId with
+      | none, some tid => some <$> tokenProbFromLogits lastLogits tid
+      | measured, _ => pure measured
     let distLogits :=
       if sample then
         filteredSamplingLogits lastLogits temperature topK topP
@@ -706,8 +703,7 @@ private partial def decodeLoopCached
       generated := generated'
       sumLogprob := sumLogprob'
       tokenCount := tokenCount'
-      noSpeechProb := noSpeechProb
-      measuredNoSpeech := true
+      noSpeechProb? := noSpeechProb?
     }
     if nextId == eosTokenId then
       pure state'
@@ -761,13 +757,10 @@ private def expandBeamCached
     match beam.lastLogits? with
     | none => pure #[{ beam with finished := true }]
     | some last =>
-      let noSpeechProb ←
-        if beam.measuredNoSpeech then
-          pure beam.noSpeechProb
-        else
-          match noSpeechTokenId with
-          | none => pure 0.0
-          | some tid => tokenProbFromLogits last tid
+      let noSpeechProb? ←
+        match beam.noSpeechProb?, noSpeechTokenId with
+        | none, some tid => some <$> tokenProbFromLogits last tid
+        | measured, _ => pure measured
       let kNat := Nat.min beamWidth cfg.vocabSize
       let topPairs := topKLogProbPairs (logProbsFromLogits last) kNat
       let stepRules :=
@@ -795,8 +788,7 @@ private def expandBeamCached
             generated := generated'
             sumLogprob := sumLogprob'
             tokenCount := tokenCount'
-            noSpeechProb := noSpeechProb
-            measuredNoSpeech := true
+            noSpeechProb? := noSpeechProb?
             finished := true
             caches := beam.caches
             lastLogits? := none
@@ -814,8 +806,7 @@ private def expandBeamCached
             generated := generated'
             sumLogprob := sumLogprob'
             tokenCount := tokenCount'
-            noSpeechProb := noSpeechProb
-            measuredNoSpeech := true
+            noSpeechProb? := noSpeechProb?
             finished := false
             caches := caches'
             lastLogits? := some nextLogits
@@ -922,8 +913,7 @@ private def decodeBeamCached
       generated := best.generated
       sumLogprob := best.sumLogprob
       tokenCount := best.tokenCount
-      noSpeechProb := best.noSpeechProb
-      measuredNoSpeech := best.measuredNoSpeech
+      noSpeechProb? := best.noSpeechProb?
     }
 
 private def toDecodeCandidate
@@ -943,7 +933,7 @@ private def toDecodeCandidate
     generated := st.generated
     text := text
     avgLogprob := avg
-    noSpeechProb := st.noSpeechProb
+    noSpeechProb? := st.noSpeechProb?
     compressionRatio := ratio
     repetitionLoop := repetition
     temperature := temperature

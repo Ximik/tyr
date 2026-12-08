@@ -463,7 +463,7 @@ private def forwardVarLenWith {M : Type → Type} [Monad M] {batch frames : Nat}
     (layerForward : LayerForward M cfg device dtype)
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     : M (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.outputDim] }) := do
   let inputFeatures := alignFeatures m inputFeatures
   let outSeq := AudioEncoderConfig.featExtractOutputLength frames
@@ -473,7 +473,7 @@ private def forwardVarLenWith {M : Type → Type} [Monad M] {batch frames : Nat}
     let rows ← Vector.ofFnM (n := batch) fun ⟨b, hb⟩ => do
       let sample : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, frames] } :=
         Tensor.slice inputFeatures 0 b 1 (_bounds := by simp; omega)
-      encodeOneSampleVarLenWith layerForward m sample (featureLens.getD b frames)
+      encodeOneSampleVarLenWith layerForward m sample featureLens[b]
     return Tensor.reshape (Tensor.catVector rows 0 (by simp; omega)) #[batch, outSeq, cfg.outputDim] (by simp [outSeq])
 
 /-- Deterministic chunk-local inference. Each row holds its windowed output
@@ -482,7 +482,7 @@ windowed output of the full width. -/
 def forwardVarLenInference {batch frames : Nat}
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     : Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.outputDim] } :=
   Id.run <| forwardVarLenWith (M := Id)
     (fun layer x mask => pure (layer.forwardInference x mask)) m inputFeatures featureLens
@@ -491,7 +491,7 @@ def forwardVarLenInference {batch frames : Nat}
 def forwardVarLenIO {batch frames : Nat}
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     (training : Bool)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.outputDim] }) :=
   forwardVarLenWith (fun layer x mask => layer.forwardIO x training mask) m inputFeatures featureLens
@@ -500,7 +500,7 @@ def forwardVarLenIO {batch frames : Nat}
 def forwardVarLen {batch frames : Nat}
     (m : AudioEncoder (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     : Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.outputDim] } :=
   m.forwardVarLenInference inputFeatures featureLens
 

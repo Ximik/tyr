@@ -69,12 +69,12 @@ private def assertClose (actual expected : Array Float) : IO Unit := do
   let features := (Tensor.ones #[1, 8, 32])
   assertClose ((← model.forwardIO features (by simp +zetaDelta) true).toFloatArray)
     ((reference.forwardInference features (by simp +zetaDelta)).toFloatArray)
-  assertClose ((← model.forwardVarLenIO features #[24] true).toFloatArray)
-    ((reference.forwardVarLenInference features #[24]).toFloatArray)
+  assertClose ((← model.forwardVarLenIO features #v[24] true).toFloatArray)
+    ((reference.forwardVarLenInference features #v[24]).toFloatArray)
   assertClose ((← model.forwardIO features (by simp +zetaDelta) false).toFloatArray)
     ((model.forwardInference features (by simp +zetaDelta)).toFloatArray)
-  assertClose ((← model.forwardVarLenIO features #[24] false).toFloatArray)
-    ((model.forwardVarLenInference features #[24]).toFloatArray)
+  assertClose ((← model.forwardVarLenIO features #v[24] false).toFloatArray)
+    ((model.forwardVarLenInference features #v[24]).toFloatArray)
 
 private def baseParentCfg : Qwen3ASRConfig :=
   { thinkerConfig := {
@@ -107,7 +107,7 @@ private def expectDropoutError (action : IO α) : IO Unit := do
   let placeholders := (← IO.ofExcept (Indices.ofArray? #[7, 7, 7, 7] vocab)).reshape #[1, 4]
   let featureMask := (Tensor.fullInt #[1, 32] 1)
   expectDropoutError (model.thinker.encodeAudioIO features (by simp +zetaDelta) true)
-  expectDropoutError (model.thinker.encodeAudioVarLenIO features #[32] true)
+  expectDropoutError (model.thinker.encodeAudioVarLenIO features #v[32] true)
   expectDropoutError (model.forwardFromMelIO features (by simp +zetaDelta) textIds true)
   expectDropoutError (model.forward placeholders (some features) (training := true))
   expectDropoutError (model.forwardWithAux placeholders (some features) (some featureMask)
@@ -130,7 +130,7 @@ private def expectDropoutError (action : IO α) : IO Unit := do
     ("encodeAudioIO", fun training =>
       (model.thinker.encodeAudioIO features (by simp +zetaDelta) training).map (fun _ => ())),
     ("encodeAudioVarLenIO", fun training =>
-      (model.thinker.encodeAudioVarLenIO features #[32] training).map (fun _ => ())),
+      (model.thinker.encodeAudioVarLenIO features #v[32] training).map (fun _ => ())),
     ("thinker.forwardFromMelIO", fun training =>
       (model.thinker.forwardFromMelIO features (by simp +zetaDelta) textIds training).map (fun _ => ())),
     ("forwardFromMelIO", fun training =>

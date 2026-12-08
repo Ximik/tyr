@@ -259,7 +259,7 @@ def main : IO Unit := do
     pure ((Tyr.Qwen35.Tokenizer.encodeText tok (Tyr.Qwen35.Tokenizer.chatTemplate prompt)).map (·.toUInt64))
   -- Pads to a batch; shapes are existentially packed because seq is runtime data.
   let ⟨batch, ⟨seq, (inputIds, _promptLens)⟩⟩ ←
-    Examples.ModelRunner.buildBatchInputWithEncoder tok.padToken.toUInt64 #["What is Lean?"] encode
+    Examples.ModelRunner.buildBatchInputWithEncoder (← Examples.ModelRunner.requirePadToken tok.padToken) #["What is Lean?"] encode
 
   let eos : Array UInt64 := match cfg.eos_token_id with | some id => #[id] | none => #[]
   let ⟨_outSeq, out⟩ ← model.generate cfg inputIds 32 .greedy eos

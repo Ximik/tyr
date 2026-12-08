@@ -31,13 +31,11 @@ abbrev StreamCallback (batch vocab : Nat) := Nat → Indices #[batch] vocab devi
 /-- Sample a batch of next tokens from logits according to a strategy. -/
 def sampleFromLogits {batch vocab : Nat}
     (logits : Tensor { device := device, shape := #[batch, vocab], dtype := .Float32 })
-    (strategy : SamplingStrategy)
+    (strategy : SamplingStrategy) (hVocab : 0 < vocab)
     : IO (Indices #[batch] vocab device) := do
   match strategy with
   | .greedy =>
-    let ⟨_hVocab⟩ ← if h : 0 < vocab then pure (PLift.up h) else
-      throw <| IO.userError "greedy sampling requires a nonempty vocabulary"
-    pure ((Tensor.argmax logits 1).reshape #[batch])
+    pure ((Tensor.argmax logits 1 (by simp) (by simpa using hVocab)).reshape #[batch])
   | .multinomial temperature topK topP =>
     if temperature <= 0.0 then
       throw <| IO.userError s!"multinomial sampling requires temperature > 0, got {temperature}"
