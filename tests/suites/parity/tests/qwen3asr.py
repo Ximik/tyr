@@ -11,7 +11,7 @@ TEST = Test(
     probe="Qwen3ASR",
     devices=("cpu", "cuda"),
     gpu_dtype="float32",
-    cases=["qwen3asr/short", "qwen3asr/long"],
+    cases=["qwen3asr/short", "qwen3asr/long", "qwen3asr/batch"],
 )
 
 CHECKS = [
@@ -22,29 +22,54 @@ CHECKS = [
 ]
 
 
+def audios(case):
+    """The WAV files of a case: `"audio"`, or each of `"audios"`."""
+    spec = json.loads(case.read_text())
+    return [audio.CASES / name for name in spec.get("audios", [spec.get("audio")])]
+
+
 def reference(case, weights, device, dtype, out):
     """`transformers`' Qwen3-ASR on the converted `-hf` checkpoint; the prompt is
-    its transcription request with the language forced."""
+    its transcription request with the language forced. Each audio's features
+    and prompt are built alone; a batch pads the prompts on the left and the
+    features on the right."""
     import torch
     from safetensors.torch import save_file
     from transformers import AutoProcessor, Qwen3ASRForConditionalGeneration
 
-    _, samples = audio.read(audio.case_audio(case))
     language = json.loads(case.read_text())["language"]
     processor = AutoProcessor.from_pretrained(weights)
-    inputs = processor.apply_transcription_request(audio=samples, language=language, return_tensors="pt")
+    rows = [processor.apply_transcription_request(audio=audio.read(path)[1], language=language, return_tensors="pt")
+            for path in audios(case)]
     torch_dtype = getattr(torch, dtype)
     with timing.part("load", device):
         model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype).to(device).eval()
-    features = inputs["input_features"].to(device, torch_dtype)
-    features_mask = inputs["input_features_mask"].to(device)
-    prompt = inputs["input_ids"].to(device)
+
+    width = max(r["input_ids"].shape[1] for r in rows)
+    frames = max(r["input_features"].shape[-1] for r in rows)
+    mels = rows[0]["input_features"].shape[1]
+    prompt = torch.full((len(rows), width), processor.tokenizer.pad_token_id, dtype=torch.long)
+    mask = torch.zeros(len(rows), width, dtype=torch.long)
+    features = torch.zeros(len(rows), mels, frames)
+    features_mask = torch.zeros(len(rows), frames, dtype=rows[0]["input_features_mask"].dtype)
+    for i, r in enumerate(rows):
+        n, f = r["input_ids"].shape[1], r["input_features"].shape[-1]
+        prompt[i, width - n:] = r["input_ids"][0]
+        mask[i, width - n:] = 1
+        features[i, :, :f] = r["input_features"][0]
+        features_mask[i, :f] = r["input_features_mask"][0]
+    prompt, mask = prompt.to(device), mask.to(device)
+    features, features_mask = features.to(device, torch_dtype), features_mask.to(device)
+    positions = (mask.cumsum(-1) - 1).clamp(min=0)
 
     tokens, logits, margins = [], [], []
     with timing.part("encoder", device), torch.inference_mode():
-        encoder = model.get_audio_features(features, features_mask).pooler_output
+        encoder = torch.cat([
+            model.get_audio_features(features[i:i + 1], features_mask[i:i + 1]).pooler_output.reshape(-1, model.config.text_config.hidden_size)
+            for i in range(len(rows))])
     with timing.part("generate", device), torch.inference_mode():
-        output = model(input_ids=prompt, input_features=features, input_features_mask=features_mask, use_cache=True)
+        output = model(input_ids=prompt, input_features=features, input_features_mask=features_mask,
+                       attention_mask=mask, position_ids=positions, use_cache=True)
         for step in range(lm.STEPS):
             last = output.logits[:, -1, :].float()
             top2 = last.topk(2, dim=-1).values
@@ -54,22 +79,25 @@ def reference(case, weights, device, dtype, out):
             margins.append(top2[:, 0] - top2[:, 1])
             if step + 1 == lm.STEPS:
                 break
-            output = model(input_ids=token[:, None], past_key_values=output.past_key_values, use_cache=True)
+            mask = torch.cat([mask, torch.ones_like(mask[:, :1])], dim=1)
+            positions = positions[:, -1:] + 1
+            output = model(input_ids=token[:, None], attention_mask=mask, position_ids=positions,
+                           past_key_values=output.past_key_values, use_cache=True)
 
     with timing.part("write", device):
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps(
-            {"tokens": torch.stack(tokens, 1).tolist(), "prompt": prompt[0].tolist()}))
+            {"tokens": torch.stack(tokens, 1).tolist(), "prompt": [t for r in rows for t in r["input_ids"][0].tolist()]}))
         save_file({
-            "mel": inputs["input_features"][..., :int(inputs["input_features_mask"].sum())].float().contiguous(),
-            "encoder": encoder.float().reshape(-1, encoder.shape[-1]).cpu().contiguous(),
+            "mel": torch.cat([r["input_features"][..., :int(r["input_features_mask"].sum())] for r in rows], -1).float().contiguous(),
+            "encoder": encoder.float().cpu().contiguous(),
             "logits": torch.stack(logits, 1).cpu().contiguous(),
             "margin": torch.stack(margins, 1).cpu().contiguous(),
         }, str(out / "tensors.safetensors"))
 
 
 def tyr(case, weights, device, dtype, out):
-    forced = json.loads((out.parent / "reference" / "result.json").read_text())["tokens"][0]
-    request = {"dtype": dtype, "audio": str(audio.case_audio(case)), "language": json.loads(case.read_text())["language"],
-               "max_new_tokens": lm.STEPS, "forced": forced}
+    forced = json.loads((out.parent / "reference" / "result.json").read_text())["tokens"]
+    request = {"dtype": dtype, "audios": [str(path) for path in audios(case)],
+               "language": json.loads(case.read_text())["language"], "max_new_tokens": lm.STEPS, "forced": forced}
     probe.run(TEST.probe, request, weights, device, out)

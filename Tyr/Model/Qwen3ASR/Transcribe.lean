@@ -444,10 +444,6 @@ private def broadcastBatch {α : Type} (n : Nat) (field : String) (xs : Array α
   else
     throw <| IO.userError s!"Batch size mismatch: audio={n}, {field}={xs.size}"
 
-private def requireSize {α : Type} (n : Nat) (xs : Array α) (err : IO.Error) :
-    IO {ys : Array α // ys.size = n} :=
-  if h : xs.size = n then pure ⟨xs, h⟩ else throw err
-
 /-- Inputs decoded per batch; `none` decodes all `n` at once. -/
 private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
     (hBatch : ∀ k ∈ maxInferenceBatchSize, 0 < k) : { step : Nat // 0 < step } :=
@@ -455,140 +451,148 @@ private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
   | some k, hBatch => ⟨k, hBatch k rfl⟩
   | none, _ => ⟨max 1 n, by omega⟩
 
-private structure BatchedDecodeRow (n vocab seq frames melBins : Nat) where
-  idx : Fin n
+private theorem le_foldr_max {l : List Nat} {x : Nat} (h : x ∈ l) : x ≤ l.foldr max 0 := by
+  induction l with
+  | nil => cases h
+  | cons y ys ih =>
+    rcases List.mem_cons.mp h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
+
+/-- One input of a batched transcription. -/
+structure BatchItem where
+  audio : Array Float
+  context : String
+  language : Option String
+
+/-- A row of a batch as a lone transcription prepares it: its prompt tokens
+and its audio features. -/
+structure BatchRow (vocab melBins : Nat) where
   forceLanguage : Option String
-  inputIdsRow : Indices #[1, seq] vocab device
-  inputFeaturesRow : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 }
-  featureAttentionMaskRow : Tensor { device := device, shape := #[1, frames], dtype := .Int64 }
-
-private structure BatchedDecodeBucket (n vocab melBins : Nat) where
+  ids : Array (Fin vocab)
+  nonempty : 0 < ids.size
   frames : Nat
+  features : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 }
+  featureMask : Tensor { device := device, shape := #[1, frames], dtype := .Int64 }
+
+/-- The row of `item`, or `none` when its audio is longer than one chunk. -/
+def prepareBatchRow
+    {cfg : Qwen3ASRConfig}
+    (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
+    (item : BatchItem)
+    : IO (Option (BatchRow (device := device) cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize)) := do
+  let vocab := cfg.thinkerConfig.textConfig.vocabSize
+  let #[(chunkWav, _)] := splitAudioIntoChunks item.audio sampleRate16k maxAsrInputSeconds (searchExpandSec := 1.0)
+    | return none
+  let forceLanguage ← validateForcedLanguage model.supportLanguages item.language
+  let prompt := buildTextPrompt item.context forceLanguage
+  let ⟨frames, frontendOut⟩ ←
+    Audio.logMelFeaturesDynamic preprocessor chunkWav (minSeconds := minAsrInputSeconds)
+      (maxSeconds := some maxAsrInputSeconds) (device := modelDevice model)
+  let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
+  let promptIds ← IO.ofExcept <|
+    ({} : Qwen3ASRProcessor).encodeWithExpandedAudioTokenIds tok prompt #[audioLen] cfg.thinkerConfig.audioTokenId
+  let ids ← promptIds.mapM fun id =>
+    if h : id.toNat < vocab then pure (⟨id.toNat, h⟩ : Fin vocab) else
+      throw <| IO.userError s!"prompt token {id} is outside the vocabulary of {vocab}"
+  let ⟨nonempty⟩ ← if h : 0 < ids.size then pure (PLift.up h) else
+    throw <| IO.userError "ASR prompt/input sequence is empty"
+  pure <| some {
+    forceLanguage, ids, nonempty, frames
+    features := Tensor.reshape frontendOut.inputFeatures #[1, preprocessor.featureSize, frames]
+    featureMask := Tensor.reshape frontendOut.featureAttentionMask #[1, frames]
+  }
+
+/-- Rows as one batch: prompts padded on the left to the longest, row `b`
+starting at `pad[b]` (`none` when no row is padded); features padded on the
+right with zeros outside their masks. -/
+structure BatchInputs (vocab melBins k : Nat) where
   seq : Nat
-  rows : Array (BatchedDecodeRow (device := device) n vocab seq frames melBins) := #[]
+  frames : Nat
+  inputIds : Indices #[k, seq] vocab device
+  features : Tensor { device := device, shape := #[k, melBins, frames], dtype := .Float32 }
+  featureMask : Tensor { device := device, shape := #[k, frames], dtype := .Int64 }
+  pad : Option (Vector (Fin seq) k)
 
-private def addRowToBuckets {n vocab melBins : Nat}
-    (buckets : Array (BatchedDecodeBucket (device := device) n vocab melBins))
-    (frames seq : Nat)
-    (row : BatchedDecodeRow (device := device) n vocab seq frames melBins)
-    : Array (BatchedDecodeBucket (device := device) n vocab melBins) :=
-  go 0
-where
-  go (i : Nat) : Array (BatchedDecodeBucket (device := device) n vocab melBins) :=
-    if hi : i < buckets.size then
-      let b := buckets[i]
-      if h : b.seq = seq ∧ b.frames = frames then
-        buckets.set i { b with rows := b.rows.push (h.1 ▸ h.2 ▸ row) }
-      else go (i + 1)
-    else
-      buckets.push { frames := frames, seq := seq, rows := #[row] }
-  termination_by buckets.size - i
+def BatchInputs.ofRows {vocab melBins k : Nat}
+    (rows : Vector (BatchRow (device := device) vocab melBins) k) (hk : 0 < k) :
+    BatchInputs (device := device) vocab melBins k :=
+  let seq := (rows.toList.map (·.ids.size)).foldr max 0
+  have hWidth (b : Fin k) : rows[b].ids.size ≤ seq := le_foldr_max (List.mem_map.mpr ⟨rows[b], by simp, rfl⟩)
+  let frames := (rows.toList.map (·.frames)).foldr max 0
+  have hFrames (b : Fin k) : rows[b].frames ≤ frames := le_foldr_max (List.mem_map.mpr ⟨rows[b], by simp, rfl⟩)
+  have hSeq : 0 < seq := Nat.lt_of_lt_of_le rows[0].nonempty (hWidth ⟨0, hk⟩)
+  let flat : Indices #[k * seq] vocab .CPU := Indices.ofFn fun e =>
+    let b : Fin k := ⟨e.val / seq, Nat.div_lt_of_lt_mul (by have h := e.isLt; simp only [Nat.mul_comm k] at h; exact h)⟩
+    let t := e.val % seq
+    -- Positions before a row's first token are attended by none of its tokens.
+    if h : t < seq - rows[b].ids.size then rows[b].ids[0]'rows[b].nonempty
+    else rows[b].ids[t - (seq - rows[b].ids.size)]'(by have := Nat.mod_lt e.val hSeq; have := hWidth b; omega)
+  let padded (b : Fin k) :
+      Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 } ×
+      Tensor { device := device, shape := #[1, frames], dtype := .Int64 } :=
+    let row := rows[b]
+    have e : row.frames + (frames - row.frames) = frames := by have : row.frames ≤ frames := hFrames b; omega
+    let rest := frames - row.frames
+    (((Tensor.cat row.features (Tensor.zeros #[1, melBins, rest] (device := device)) 2)).reshape
+        #[1, melBins, frames] (by simp [rest, e]),
+     ((Tensor.cat row.featureMask (Tensor.toInt64 (Tensor.zeros #[1, rest] (device := device))) 1)).reshape
+        #[1, frames] (by simp [rest, e]))
+  { seq, frames
+    inputIds := (flat.reshape #[k, seq] (by simp)).to device
+    features := Tensor.reshape (Tensor.catVector (Vector.ofFn fun b => (padded b).1) 0 (by simp; omega)) #[k, melBins, frames] (by simp)
+    featureMask := Tensor.reshape (Tensor.catVector (Vector.ofFn fun b => (padded b).2) 0 (by simp; omega)) #[k, frames] (by simp)
+    pad :=
+      let pad : Vector (Fin seq) k := Vector.ofFn fun b => ⟨seq - rows[b].ids.size, by have := rows[b].nonempty; omega⟩
+      if pad.all (·.val == 0) then none else some pad }
 
-/-- Try native batched decode for one chunk of waveforms.
-    Returns `none` when inputs are not batch-collatable (e.g. multi-chunk split). -/
-private def tryTranscribeWaveformsBatchedChunk
+/-- Transcriptions of `rows` decoded as one batch. -/
+private def transcribeBatchRows
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
-    (audios16k : Array (Array Float))
-    (contexts : Array String)
-    (languages : Array (Option String))
+    {k : Nat}
+    (rows : Vector (BatchRow (device := device) cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize) k)
+    (hk : 0 < k)
+    (maxNewTokens : Nat)
+    (eosTokenIds : Array UInt32)
+    : IO (Vector ASRTranscription k) := do
+  let inputs := BatchInputs.ofRows rows hk
+  let ⟨outSeq, outIds⟩ ←
+    model.generateGreedy inputs.inputIds
+      (inputFeatures := some (Tensor.reshape inputs.features #[k, cfg.thinkerConfig.audioConfig.numMelBins, inputs.frames] (by simp [hMel])))
+      (featureAttentionMask := some inputs.featureMask)
+      (maxNewTokens := maxNewTokens)
+      (eosTokenIds := eosTokenIds)
+      (pad := inputs.pad)
+  let raws ← decodeGeneratedTextsBatch tok (seq := inputs.seq) outSeq outIds
+  pure <| Vector.ofFn fun b =>
+    let (language, text) := parseAsrOutput raws[b] rows[b].forceLanguage
+    { language, text, timeStamps := none }
+
+/-- Transcriptions of `items` decoded as one batch, or `none` when an audio is
+longer than one chunk. -/
+private def tryTranscribeBatch
+    {cfg : Qwen3ASRConfig}
+    (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg)
+    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
+    (preprocessor : Audio.LogMelConfig)
+    (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
+    (items : Array BatchItem)
     (maxNewTokens : Nat)
     (eosTokenIds : Array UInt32)
     : IO (Option (Array ASRTranscription)) := do
   let model := TensorStruct.detach model
-  let dev := modelDevice model
-  let n := audios16k.size
-  if n == 0 then
-    return some #[]
-  let mismatch := IO.userError
-    s!"Internal batch collation mismatch: audio={n}, context={contexts.size}, language={languages.size}"
-  let ⟨contexts, hContexts⟩ ← requireSize n contexts mismatch
-  let ⟨languages, hLanguages⟩ ← requireSize n languages mismatch
-
-  let maxChunkSec := maxAsrInputSeconds
-  let mut buckets : Array (BatchedDecodeBucket (device := device) n cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize) := #[]
-  for h : i in [:n] do
-    have hi : i < n := h.upper
-    let searchExpandSec : Float := 1.0
-    let chunks :=
-      splitAudioIntoChunks
-        audios16k[i]
-        sampleRate16k
-        maxChunkSec
-        (searchExpandSec := searchExpandSec)
-    let #[(chunkWav, _)] := chunks | return none
-    let forceLanguage ← validateForcedLanguage model.supportLanguages (languages[i]'(by omega))
-    let prompt := buildTextPrompt (contexts[i]'(by omega)) forceLanguage
-    let frontendPack ←
-      Audio.logMelFeaturesDynamic
-        preprocessor
-        chunkWav
-        (minSeconds := minAsrInputSeconds)
-        (maxSeconds := some maxChunkSec)
-        (device := dev)
-    let frames := frontendPack.1
-    let frontendOut := frontendPack.2
-    let audioLen ← extractAudioLenFromFeatureMask (frames := frames) frontendOut.featureAttentionMask
-    let promptPack ← preparePromptInputIds (cfg := cfg) tok prompt audioLen
-    let seq := promptPack.1
-    let inputIdsRowDyn := promptPack.2.to device
-    let inputFeaturesRowDyn : Tensor { device := device, shape := #[1, preprocessor.featureSize, frames], dtype := .Float32 } :=
-      Tensor.reshape frontendOut.inputFeatures #[1, preprocessor.featureSize, frames]
-    let featureAttentionMaskRowDyn : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := Tensor.reshape frontendOut.featureAttentionMask #[1, frames]
-    buckets := addRowToBuckets buckets frames seq {
-      idx := ⟨i, hi⟩
-      forceLanguage := forceLanguage
-      inputIdsRow := inputIdsRowDyn
-      inputFeaturesRow := inputFeaturesRowDyn
-      featureAttentionMaskRow := featureAttentionMaskRowDyn
-    }
-
-  let mut outByIdx : Vector (Option ASRTranscription) n := Vector.replicate n none
-  for bucket in buckets do
-    if hEmpty : bucket.rows.size = 0 then
-      pure ()
-    else
-      let batch := bucket.rows.size
-      let seq := bucket.seq
-      let frames := bucket.frames
-      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) n cfg.thinkerConfig.textConfig.vocabSize seq frames preprocessor.featureSize → α) :
-          Vector α batch := ⟨bucket.rows.map f, by simp [batch]⟩
-      let inputIdsCpu : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device :=
-        Indices.reshape (Indices.catVector (rowsOf (·.inputIdsRow)) 0 (by simp; omega)) #[batch, seq] (by simp)
-      let inputFeaturesCpu : Tensor { device := device, shape := #[batch, preprocessor.featureSize, frames], dtype := .Float32 } :=
-        Tensor.reshape (Tensor.catVector (rowsOf (·.inputFeaturesRow)) 0 (by simp; omega)) #[batch, preprocessor.featureSize, frames] (by simp)
-      let featureAttentionMaskCpu : Tensor { device := device, shape := #[batch, frames], dtype := .Int64 } :=
-        Tensor.reshape (Tensor.catVector (rowsOf (·.featureAttentionMaskRow)) 0 (by simp; omega)) #[batch, frames] (by simp)
-      let generated ←
-        do
-          model.generateGreedy
-            (inputIdsCpu.to dev)
-            (inputFeatures := some (Tensor.reshape (inputFeaturesCpu.to dev) #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])))
-            (featureAttentionMask := some (featureAttentionMaskCpu.to dev))
-            (maxNewTokens := maxNewTokens)
-            (eosTokenIds := eosTokenIds)
-      let outSeq := generated.1
-      let outIds := generated.2
-      let raws ← decodeGeneratedTextsBatch tok (batch := batch) (seq := seq) outSeq outIds
-      for hj : j in [:batch] do
-        let row := bucket.rows[j]'hj.upper
-        let (lang, txt) := parseAsrOutput (raws[j]'hj.upper) row.forceLanguage
-        outByIdx := outByIdx.set row.idx (some {
-          language := lang
-          text := txt
-          timeStamps := none
-        }) row.idx.isLt
-
-  let mut out : Array ASRTranscription := Array.mkEmpty n
-  for h : i in [:n] do
-    match outByIdx[i]'h.upper with
-    | some r => out := out.push r
-    | none =>
-        throw <| IO.userError s!"Internal batch decode missing output for row {i}"
-  pure (some out)
+  let rows ← items.mapM (prepareBatchRow model tok preprocessor)
+  let some rows := rows.mapM id | return none
+  if hk : 0 < rows.size then
+    pure (some (← transcribeBatchRows model tok preprocessor hMel rows.toVector hk maxNewTokens eosTokenIds).toArray)
+  else
+    pure (some #[])
 
 /-- Offline ASR for a batch of in-memory 16k mono waveforms. -/
 def transcribeWaveforms
@@ -610,27 +614,18 @@ def transcribeWaveforms
   let n := audios16k.size
   let ⟨ctxs, hCtxs⟩ ← broadcastBatch n "context" contexts (pure ⟨Array.replicate n "", by simp⟩)
   let ⟨langs, hLangs⟩ ← broadcastBatch n "language" languages (pure ⟨Array.replicate n none, by simp⟩)
+  let items : Array BatchItem := Array.ofFn fun (i : Fin n) =>
+    { audio := audios16k[i], context := ctxs[i]'(by omega), language := langs[i]'(by omega) }
   let mut out : Array ASRTranscription := Array.mkEmpty n
   let step := (effectiveBatchStep n maxInferenceBatchSize hBatch).val
   let mut off : Nat := 0
   while off < n do
     let hi := Nat.min n (off + step)
-    let audChunk := audios16k.extract off hi
-    let ctxChunk := ctxs.extract off hi
-    let langChunk := langs.extract off hi
     let usedBatch ←
       if returnTimeStamps || forcedAligner.isSome then
         pure false
       else
-        match (← tryTranscribeWaveformsBatchedChunk
-          model
-          tok
-          preprocessor hMel
-          audChunk
-          ctxChunk
-          langChunk
-          maxNewTokens
-          eosTokenIds) with
+        match (← tryTranscribeBatch model tok preprocessor hMel (items.extract off hi) maxNewTokens eosTokenIds) with
         | some rs =>
             out := out ++ rs
             pure true

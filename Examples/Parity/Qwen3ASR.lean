@@ -3,13 +3,15 @@
 
   Parity probe for `tests/suites/parity/tests/qwen3asr.py`. `--weights` is the model
   directory with its tokenizer files. Request:
-  `{"dtype", "audio": <16 kHz PCM16 WAV path>, "language", "max_new_tokens", "forced": [token]}`.
-  Features and the prompt, forcing `language`, are built as transcription
-  builds them. Writes the prompt with its audio placeholders (`prompt`,
-  `[token]`), the greedy tokens after it (`tokens`, `[[token]]`) and the
-  Float32 tensors `mel` (`[1, mels, frames]`),
-  `encoder` (the audio embeddings that fill the placeholders, `[audioTokens, hidden]`)
-  and `logits` (`[1, steps, vocab]`) of feeding `forced` after the prompt.
+  `{"dtype", "audios": [<16 kHz PCM16 WAV path>], "language", "max_new_tokens", "forced": [[token]]}`.
+  Each audio is a row prepared as batched transcription prepares it, forcing
+  `language`; the rows are one batch padded as batched transcription pads them.
+  Writes the rows' prompts with their audio placeholders one after another
+  (`prompt`, `[token]`), each row's greedy tokens after its prompt (`tokens`,
+  `[[token]]`) and the Float32 tensors `mel` (each row's valid frames one after
+  another, `[1, mels, frames]`), `encoder` (the audio embeddings that fill the
+  placeholders, `[audioTokens, hidden]`) and `logits` (`[rows, steps, vocab]`)
+  of feeding `forced` after the prompts.
 -/
 import Examples.Parity.LM
 import Tyr.Model.Qwen3ASR
@@ -21,10 +23,10 @@ open Lean Tyr Tyr.Qwen3ASR
 
 structure Request where
   dtype : String
-  audio : String
+  audios : Array String
   language : String
   max_new_tokens : Nat
-  forced : Array Nat
+  forced : Array (Array Nat)
   deriving FromJson
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
@@ -43,32 +45,41 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨dtype, model⟩ ← part device "load" (Qwen3ASRForConditionalGeneration.loadSharded weights cfg device {} (some dtype))
   have : DType.RealFloating dtype.val := inferInstance
 
-  let ⟨frames, features⟩ ← Audio.logMelFeaturesDynamic pre (← Audio.normalizeAudioTo16kFromWav request.audio)
-    (device := device)
-  let mel : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] } :=
-    Tensor.reshape features.inputFeatures #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel])
-  let mask := features.featureAttentionMask
+  let items ← request.audios.mapM fun path => do
+    pure ({ audio := ← Audio.normalizeAudioTo16kFromWav path, context := "", language := some language } : BatchItem)
+  let some rows := (← items.mapM (prepareBatchRow model tok pre)).mapM id
+    | throw <| IO.userError "an audio is longer than one chunk"
+  let ⟨hk⟩ ← if h : 0 < rows.size then pure (PLift.up h) else
+    throw <| IO.userError "request has no audio"
+  let k := rows.size
+  let inputs := BatchInputs.ofRows rows.toVector hk
 
-  let featureLens := ((Tensor.sumDim mask 1 false).toUInt64Array).map (·.toNat)
-  let audioTokens := (AudioEncoderConfig.featExtractOutputLengths featureLens).getD 0 0
-  let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO mel featureLens false)
-  let encoderRaw := Tensor.toTensor (Tensor.castDType encoded .Float32)
-  let encoder := RawTensor.reshape! (RawTensor.slice encoderRaw 1 0 audioTokens) #[audioTokens, cfg.thinkerConfig.audioConfig.outputDim]
+  let mut mels : Array RawTensor := #[]
+  let mut encoders : Array RawTensor := #[]
+  for row in rows do
+    let valid := (Tensor.sumAll row.featureMask).itemInt.toInt.toNat
+    mels := mels.push (RawTensor.slice (Tensor.toTensor row.features) 2 0 valid)
+    let features := Tensor.reshape row.features #[1, cfg.thinkerConfig.audioConfig.numMelBins, row.frames] (by simp [hMel])
+    let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO features #[valid] false)
+    let audioTokens := AudioEncoderConfig.featExtractOutputLength valid
+    encoders := encoders.push <| RawTensor.reshape!
+      (RawTensor.slice (Tensor.toTensor (Tensor.castDType encoded .Float32)) 1 0 audioTokens)
+      #[audioTokens, cfg.thinkerConfig.audioConfig.outputDim]
 
-  let promptIds ← IO.ofExcept <| ({} : Qwen3ASRProcessor).encodeWithExpandedAudioTokenIds tok
-    (buildTextPrompt "" (some language)) #[audioTokens] cfg.thinkerConfig.audioTokenId
-  let promptIds := promptIds.map (·.toNat)
-  let prompt ← LM.tokenMatrix #[promptIds] 1 promptIds.size cfg.thinkerConfig.textConfig.vocabSize device
-  let forced ← LM.tokenMatrix #[request.forced] 1 request.forced.size cfg.thinkerConfig.textConfig.vocabSize device
-  let ⟨outSeq, generated⟩ ← part device "generate" (model.generateGreedy prompt (some mel) (some mask) request.max_new_tokens #[])
+  let features := some (Tensor.reshape inputs.features #[k, cfg.thinkerConfig.audioConfig.numMelBins, inputs.frames] (by simp [hMel, k]))
+  let forced ← LM.tokenMatrix request.forced k (request.forced[0]?.map (·.size) |>.getD 0)
+    cfg.thinkerConfig.textConfig.vocabSize device
+  let ⟨outSeq, generated⟩ ← part device "generate"
+    (model.generateGreedy inputs.inputIds features (some inputs.featureMask) request.max_new_tokens #[] (pad := inputs.pad))
   let flat := (generated.toFinArray).map (·.val)
-  let tokens := flat.extract promptIds.size outSeq
-  let logits ← part device "forced" (model.thinker.forcedLogitsByStep prompt (some mel) (some mask) forced)
+  let tokens := (Array.range k).map fun b => flat.extract (b * outSeq + inputs.seq) ((b + 1) * outSeq)
+  let logits ← part device "forced"
+    (model.thinker.forcedLogitsByStep inputs.inputIds features (some inputs.featureMask) forced (pad := inputs.pad))
   pure {
-    json := Json.mkObj [("prompt", toJson promptIds), ("tokens", toJson #[tokens])]
+    json := Json.mkObj [("prompt", toJson (rows.flatMap (·.ids.map (·.val)))), ("tokens", toJson tokens)]
     tensors := #[
-      ("mel", Tensor.toTensor mel),
-      ("encoder", encoder),
+      ("mel", RawTensor.catMany! mels 2),
+      ("encoder", RawTensor.catMany! encoders 0),
       ("logits", Tensor.toTensor (Tensor.castDType logits .Float32))]
   }
 
