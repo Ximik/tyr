@@ -37,14 +37,15 @@ inductive ResizeMode where
   | nearest
   | linear
 
-def ResizeMode.name : ResizeMode → String
-  | .nearest => "nearest"
-  | .linear => "linear"
+def ResizeMode.toInterpolateMode : ResizeMode → InterpolateMode
+  | .nearest => .nearest
+  | .linear => .linear
 
 def resizeTensor {batch channels frames : Nat} (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
     (outFrames : Nat) (mode : ResizeMode)
     (_nonempty : outFrames = 0 ∨ 0 < frames := by omega) : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
-  Tensor.ofRaw! (RawTensor.interpolate x.raw #[outFrames] mode.name false)
+  if hEmpty : Shape.numel #[batch, channels, outFrames] = 0 then Tensor.empty _ hEmpty
+  else Tensor.ofRaw! (RawTensor.interpolate x.raw #[outFrames] mode.toInterpolateMode false)
 
 /-- Inverse of a one-sided STFT whose real and imaginary parts are packed in
 the last axis. Frames `hopLength` apart overlap-add under windows of

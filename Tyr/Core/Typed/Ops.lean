@@ -45,6 +45,10 @@ def zeros (shape : Shape) (requiresGrad : Bool := false)
     (device : Device := Device.CPU) (noGrad : requiresGrad = false := by exact of_decide_eq_true rfl) : Tensor { shape, dtype := .Float32, device } :=
   Tensor.ofRaw! (RawTensor.zeros shape requiresGrad device noGrad)
 
+/-- The tensor of a shape without elements. -/
+def empty (σ : StaticSpec) (_empty : Shape.numel σ.shape = 0) : Tensor σ :=
+  Tensor.ofRaw! (RawTensor.castDType (RawTensor.zeros σ.shape false σ.device) σ.dtype)
+
 def ones (shape : Shape) (requiresGrad : Bool := false)
     (device : Device := Device.CPU) (noGrad : requiresGrad = false := by exact of_decide_eq_true rfl) : Tensor { shape, dtype := .Float32, device } :=
   Tensor.ofRaw! (RawTensor.ones shape requiresGrad device noGrad)

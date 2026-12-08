@@ -181,9 +181,10 @@ void testModelArguments(lean_object* tensor) {
     input.get(), weight.get(), bias.get(), stride.transfer(), padding.transfer(), dilation.transfer()));
   stride.consumed("conv2d stride"); padding.consumed("conv2d padding"); dilation.consumed("conv2d dilation");
 
-  ObservedArg size(shape({6, 6})), mode(lean_mk_string("nearest"));
-  lean_dec(lean_torch_interpolate(input.get(), size.transfer(), mode.transfer(), 0));
-  size.consumed("interpolate size"); mode.consumed("interpolate mode");
+  ObservedArg size(shape({6, 6}));
+  lean_dec(lean_torch_interpolate(input.get(), size.transfer(),
+      static_cast<uint8_t>(tyr::lean::InterpolateMode::nearest), 0));
+  size.consumed("interpolate size");
 }
 } // namespace
 
