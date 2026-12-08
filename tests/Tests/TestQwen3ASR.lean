@@ -45,7 +45,7 @@ private def tinyForcedAlignerCfg : Qwen3ASRConfig :=
         downsampleHiddenSize := 4
       }
       textConfig := {
-        vocabSize := 96
+        vocabSize := 97
         hiddenSize := 16
         intermediateSize := 32
         numHiddenLayers := 2
@@ -59,6 +59,7 @@ private def tinyForcedAlignerCfg : Qwen3ASRConfig :=
       classifyNum := 7
     }
     supportLanguages := #["English"]
+    timestampTokenId := 96
   }
 
 private def tinyChunkedCfg : Qwen3ASRConfig :=
@@ -145,10 +146,14 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
   let asrId : UInt32 := next.toUInt32
   idToToken := idToToken.push asrTag
   tokenToId := tokenToId.insert asrTag asrId
+  let timestampTag := "<timestamp>"
+  let timestampId : UInt32 := asrId + 1
+  idToToken := idToToken.push timestampTag
+  tokenToId := tokenToId.insert timestampTag timestampId
   let specialTokens : Std.HashMap String UInt32 :=
-    ({} : Std.HashMap String UInt32).insert asrTag asrId
+    (({} : Std.HashMap String UInt32).insert asrTag asrId).insert timestampTag timestampId
   let idToSpecial : Std.HashMap UInt32 String :=
-    ({} : Std.HashMap UInt32 String).insert asrId asrTag
+    (({} : Std.HashMap UInt32 String).insert asrId asrTag).insert timestampId timestampTag
   {
     vocabSize := idToToken.size
     idToToken
@@ -157,7 +162,7 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
     merges := {}
     specialTokens
     idToSpecial
-    specialList := #[asrTag]
+    specialList := #[asrTag, timestampTag]
     unkToken := none
     padToken := 0
     nfc := false
