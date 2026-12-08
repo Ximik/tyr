@@ -70,7 +70,7 @@ def forward4d {a b c dim : Nat}
 end Gemma4RMSNorm
 
 /-- Final logits, softcapped as `cap * tanh (logits / cap)` when the config sets a cap. -/
-private def capLogits {σ : StaticSpec} (cfg : Config) (logits : Tensor σ) : Tensor σ :=
+private def capLogits {σ : StaticSpec} [DType.RealFloating σ.dtype] (cfg : Config) (logits : Tensor σ) : Tensor σ :=
   match cfg.final_logit_softcapping with
   | some cap => softcap logits cap
   | none => logits
@@ -168,7 +168,7 @@ structure Gemma4TextExperts (cfg : Config) (dtype : DType := .Float32) where
 namespace Gemma4TextExperts
 
 def forward2d {tokens : Nat} {routingDType : DType} [DType.RealFloating routingDType]
-    (cfg : Config)
+    (cfg : Config) [NeZero cfg.moe_intermediate_size]
     (m : Gemma4TextExperts (dtype := dtype) (device := device) cfg)
     (hidden : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype })
     (topVals : Tensor { device := device, shape := #[tokens, cfg.top_k_experts], dtype := routingDType })
@@ -524,7 +524,7 @@ structure Gemma4Layer (cfg : Config) (dtype : DType := .Float32) where
   pre_feedforward_layernorm : Gemma4RMSNorm (device := device) cfg.hidden_size
   post_feedforward_layernorm : Gemma4RMSNorm (device := device) cfg.hidden_size
   per_layer_input : Option (Gemma4PerLayerInputBlock (dtype := dtype) (device := device) cfg) := none
-  moe : Option (Gemma4MoeBranch (dtype := dtype) (device := device) cfg) := none
+  moe : When (Gemma4MoeBranch (dtype := dtype) (device := device) cfg) (Config.isMoE cfg)
   layer_scalar : Tensor { device := device, shape := #[1], dtype := dtype }
   deriving TensorStruct
 
@@ -564,8 +564,10 @@ private def afterAttention {batch seq : Nat}
   let h3 := layer.pre_feedforward_layernorm.forward3d h2
   let mlpOut := layer.mlp.forward cfg h3
   let ffCombined :=
-    match layer.moe with
-    | some moe =>
+    match hMoe : Config.isMoE cfg, layer.moe with
+    | true, .ofTrue moe =>
+      have : NeZero cfg.moe_intermediate_size :=
+        ⟨Nat.pos_iff_ne_zero.mp (cfg.moeValid (by simpa [Config.isMoE, Gemma4Config.isMoE] using hMoe)).2⟩
       let denseBranch := moe.post_feedforward_layernorm_1.forward3d mlpOut
       let tokens := batch * seq
       let routerInput : Tensor { device := device, shape := #[tokens, cfg.hidden_size], dtype := dtype } := Tensor.reshape h2 #[tokens, cfg.hidden_size]
@@ -575,7 +577,7 @@ private def afterAttention {batch seq : Nat}
       let expert2d := moe.experts.forward2d cfg expertInput2d topVals topIdx
       let expert3d : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } := Tensor.reshape expert2d #[batch, seq, cfg.hidden_size]
       Tensor.add denseBranch (moe.post_feedforward_layernorm_2.forward3d expert3d)
-    | none =>
+    | false, .ofFalse () =>
       mlpOut
   let h4 := Tensor.add h2 (layer.post_feedforward_layernorm.forward3d ffCombined)
   let h5 :=

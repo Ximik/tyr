@@ -119,6 +119,14 @@ def loadFromJson (root : Json) (defaults : KittenTTSConfig := {}) : Except Strin
     throw s!"Invalid KittenTTS config: sample_rate={sampleRate} must be positive"
   let ⟨hHidden⟩ ← if h : 2 ∣ hiddenDim then pure (PLift.up h) else
     throw s!"Invalid KittenTTS config: hidden_dim={hiddenDim} must be divisible by 2"
+  let ⟨hHiddenPos⟩ ← if h : 0 < hiddenDim then pure (PLift.up h) else
+    throw "Invalid KittenTTS config: hidden_dim must be positive"
+  let asrResDim ← fieldD? root "dim_in" defaults.asrResDim
+  let maxConvDim ← fieldD? root "max_conv_dim" defaults.maxConvDim
+  let ⟨hMaxConv⟩ ← if h : 0 < maxConvDim then pure (PLift.up h) else
+    throw "Invalid KittenTTS config: max_conv_dim must be positive"
+  let ⟨hAsrRes⟩ ← if h : 0 < asrResDim then pure (PLift.up h) else
+    throw "Invalid KittenTTS config: dim_in must be positive"
   let ⟨hKernel⟩ ← if h : textEncoderKernelSize % 2 = 1 then pure (PLift.up h) else
     throw s!"Invalid KittenTTS config: text_encoder_kernel_size={textEncoderKernelSize} must be odd"
   let ⟨hDecoder⟩ ← if h : (if decoderOutDim == 0 then generator.upsampleInitialChannel else decoderOutDim) =
@@ -126,18 +134,21 @@ def loadFromJson (root : Json) (defaults : KittenTTSConfig := {}) : Except Strin
     throw s!"Invalid KittenTTS config: decoder_out_dim={decoderOutDim} must match upsample_initial_channel={generator.upsampleInitialChannel}"
   pure {
     hiddenDim
-    maxConvDim := ← fieldD? root "max_conv_dim" defaults.maxConvDim
+    maxConvDim
     maxDur
     nLayer := ← fieldD? root "n_layer" defaults.nLayer
     nToken := ← fieldD? root "n_token" defaults.nToken
     styleDim := ← fieldD? root "style_dim" defaults.styleDim
     textEncoderKernelSize
-    asrResDim := ← fieldD? root "dim_in" defaults.asrResDim
+    asrResDim
     decoderOutDim
     sampleRate
     plbert
     generator
     hiddenDimEven := hHidden
+    hiddenDimPos := hHiddenPos
+    asrResDimPos := hAsrRes
+    maxConvDimPos := hMaxConv
     textKernelOdd := hKernel
     sampleRatePos := hRate
     maxDurPos := hDur

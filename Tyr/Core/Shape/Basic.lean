@@ -117,7 +117,7 @@ instance (s1 s2 : Shape) (dim : Nat) : Decidable (CatCompatible s1 s2 dim) := by
 the result type makes failing `decide` attempts on later shape goals several
 times more expensive. -/
 @[simp] def cat (s1 s2 : Shape) (dim : Nat) : Shape :=
-  s1.set! dim (s1.getD dim 0 + s2.getD dim 0)
+  s1.setIfInBounds dim (s1.getD dim 0 + s2.getD dim 0)
 
 /-- `n` tensors of shape `s` concatenate along `dim`: the axis exists and there
 is at least one tensor. -/
@@ -129,7 +129,7 @@ instance (s : Shape) (dim n : Nat) : Decidable (CatVectorCompatible s dim n) := 
 
 /-- Concatenation of `n` tensors of shape `s` along `dim`. Like `cat`, it takes no proof. -/
 @[simp] def catVector (s : Shape) (dim n : Nat) : Shape :=
-  s.set! dim (n * s.getD dim 0)
+  s.setIfInBounds dim (n * s.getD dim 0)
 
 /-- Dimensions reordered by `permutation`. Like `cat`, it takes no proof. -/
 @[simp] def permute (s : Shape) (permutation : Array Nat) : Shape :=

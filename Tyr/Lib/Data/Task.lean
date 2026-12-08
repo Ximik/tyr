@@ -68,16 +68,16 @@ def Conversation.ofMessages? (messages : Array Lean.Json) : Except String Conver
     | none => throw "a conversation has at least one message"
   let mut exchanges : Array Exchange := #[]
   let mut i := 0
-  while i + 1 < rest.size do
-    let u := rest[i]!
-    let a := rest[i + 1]!
+  while h : i + 1 < rest.size do
+    let u := rest[i]
+    let a := rest[i + 1]
     if (← role u) != "user" then throw s!"message {i} is from {← role u}, not user"
     if (← role a) != "assistant" then throw s!"message {i + 1} is from {← role a}, not assistant"
     exchanges := exchanges.push { user := ← u.getObjValAs? String "content",
                                   assistant := ← replyOfJson? (← a.getObjVal? "content") }
     i := i + 2
-  let next ← if i < rest.size then do
-      let u := rest[i]!
+  let next ← if h : i < rest.size then do
+      let u := rest[i]
       if (← role u) != "user" then throw s!"message {i} is from {← role u}, not user"
       pure (some (← u.getObjValAs? String "content"))
     else pure none

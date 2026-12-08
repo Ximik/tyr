@@ -15,7 +15,7 @@ open Tyr
   let moved ← TensorStruct.mapM (fun t => pure (t.to t.device)) mapped
   let shapes := TensorStruct.fold (fun t acc => acc.push t.runtimeShape) #[] moved
   LeanTest.assertEqual shapes #[#[2], #[2, 2]]
-  let summed := FloatingTensorStruct.zipWith Tensor.add values moved
+  let summed := FloatingTensorStruct.map (fun t => Tensor.addScalar (Tensor.mulScalar t 2) 1) values
   LeanTest.assertEqual ((← Tests.get summed 0).2.toFloatArray) #[3, 5]
   LeanTest.assertEqual ((← Tests.get summed 1).2.toFloatArray) #[7, 9, 11, 13]
   Checkpoint.saveParams summed dir.toString

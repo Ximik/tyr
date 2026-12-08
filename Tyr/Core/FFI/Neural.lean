@@ -41,8 +41,8 @@ namespace RawTensor
     (input : @& RawTensor) (dim : @& Nat) (indices : @& RawTensor) : RawTensor
 @[extern "lean_torch_masked_select"] opaque maskedSelect
     (input mask : @& RawTensor) : RawTensor
-@[extern "lean_torch_masked_scatter"] opaque maskedScatter
-    (input mask source : @& RawTensor) : RawTensor
+@[extern "lean_torch_masked_scatter_try"] opaque maskedScatter?
+    (input mask source : @& RawTensor) : Except String RawTensor
 
 @[extern "lean_torch_slice_scatter_along_dim"] opaque sliceScatter
     (input : RawTensor) (dim start : @& Nat) (source : @& RawTensor) : RawTensor

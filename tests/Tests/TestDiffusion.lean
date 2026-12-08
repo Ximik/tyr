@@ -47,8 +47,7 @@ def testMaskPreservesContext : IO Unit := do
   LeanTest.assertTrue (numMasked > 50) "Many positions are masked"
   let originalContext := x_0.toTensor.slice 1 0 16
   let maskedContext := x_t.toTensor.slice 1 0 16
-  LeanTest.assertTrue (Tensor.allclose originalContext maskedContext 0.0 0.0)
-    "Every context token is preserved"
+  LeanTest.assertEqual (Tensor.toUInt64Array maskedContext) (Tensor.toUInt64Array originalContext)
 
 @[test]
 def testMaskedLoss : IO Unit := do

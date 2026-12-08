@@ -125,106 +125,98 @@ def encodeTimestampText (text : String) (language : String) : Array String × St
   let inputText := "<|audio_start|><|audio_pad|><|audio_end|>" ++ body
   (wordList, inputText)
 
+private def nextNormalIndex {n : Nat} (isNormal : Vector Bool n) (j : Nat) (hj : j ≤ n) :
+    {k : Nat // k ≤ n} :=
+  if h : j < n then
+    if isNormal[j] then ⟨j, hj⟩ else nextNormalIndex isNormal (j + 1) h
+  else
+    ⟨j, hj⟩
+termination_by n - j
+
 /-- Port of reference monotonic timestamp repair (`fix_timestamp`). -/
 def fixTimestamp (data : Array UInt64) : Array UInt64 :=
-  Id.run do
-    let n := data.size
-    if n == 0 then
-      return #[]
+  if hEmpty : data.size = 0 then
+    #[]
+  else
+    Id.run do
+      let n := data.size
+      let mut dp : Vector Nat n := Vector.replicate n 1
+      let mut parent : Vector (Option (Fin n)) n := Vector.replicate n none
 
-    let mut dp : Array Nat := Array.replicate n 1
-    let mut parent : Array Int64 := Array.replicate n (-1)
+      for hi : i in [1:n] do
+        have hi : i < n := hi.upper
+        for hj : j in [:i] do
+          have hj : j < n := Nat.lt_trans hj.upper hi
+          if data[j] <= data[i] then
+            let cand := dp[j] + 1
+            if cand > dp[i] then
+              dp := dp.set i cand
+              parent := parent.set i (some ⟨j, hj⟩)
 
-    for i in [1:n] do
-      for j in [:i] do
-        if data.getD j 0 <= data.getD i 0 then
-          let cand := dp.getD j 1 + 1
-          if cand > dp.getD i 1 then
-            dp := dp.set! i cand
-            parent := parent.set! i (Int64.ofNat j)
+      let mut maxLen : Nat := 0
+      let mut maxIdx : Fin n := ⟨0, by omega⟩
+      for hi : i in [:n] do
+        let v := dp[i]'hi.upper
+        if v > maxLen then
+          maxLen := v
+          maxIdx := ⟨i, hi.upper⟩
 
-    let mut maxLen : Nat := 0
-    let mut maxIdx : Nat := 0
-    for i in [:n] do
-      let v := dp.getD i 0
-      if v > maxLen then
-        maxLen := v
-        maxIdx := i
+      let mut isNormal : Vector Bool n := Vector.replicate n false
+      let mut idx : Option (Fin n) := some maxIdx
+      while true do
+        match idx with
+        | none => break
+        | some k =>
+          isNormal := isNormal.set k true
+          idx := parent[k]
 
-    let mut lis : Array Nat := #[]
-    let mut idx : Int64 := Int64.ofNat maxIdx
-    while idx != -1 do
-      let k := idx.toUInt64.toNat
-      lis := lis.push k
-      idx := parent.getD k (-1)
-    lis := lis.reverse
-
-    let mut isNormal : Array Bool := Array.replicate n false
-    for k in lis do
-      isNormal := isNormal.set! k true
-
-    let mut result := data
-    let mut i : Nat := 0
-    while i < n do
-      if !(isNormal.getD i false) then
-        let mut j := i
-        while j < n && !(isNormal.getD j false) do
-          j := j + 1
-        let anomalyCount := j - i
-
-        let mut leftVal : Option UInt64 := none
-        if i > 0 then
-          let mut k := i
-          while k > 0 do
-            let kk := k - 1
-            if isNormal.getD kk false then
-              leftVal := some (result.getD kk 0)
-              k := 0
-            else
-              k := kk
-
-        let mut rightVal : Option UInt64 := none
-        let mut k2 := j
-        while k2 < n do
-          if isNormal.getD k2 false then
-            rightVal := some (result.getD k2 0)
-            k2 := n
-          else
-            k2 := k2 + 1
-
-        if anomalyCount <= 2 then
-          for k in [i:j] do
-            let v :=
-              match leftVal, rightVal with
-              | none, some r => r
-              | some l, none => l
-              | some l, some r =>
-                let dl := k - (i - 1)
-                let dr := j - k
-                if dl <= dr then l else r
-              | none, none => result.getD k 0
-            result := result.set! k v
+      let mut result : Vector UInt64 n := ⟨data, rfl⟩
+      let mut leftVal : Option UInt64 := none
+      let mut i : Nat := 0
+      while hi : i < n do
+        if isNormal[i] then
+          leftVal := some result[i]
+          i := i + 1
         else
-          match leftVal, rightVal with
-          | some l, some r =>
-            let steps := anomalyCount + 1
-            for k in [i:j] do
-              let numer := (r - l) * (k - i + 1).toUInt64
-              let v := l + (numer / steps.toUInt64)
-              result := result.set! k v
-          | some l, none =>
-            for k in [i:j] do
-              result := result.set! k l
-          | none, some r =>
-            for k in [i:j] do
-              result := result.set! k r
-          | none, none =>
-            pure ()
-        i := j
-      else
-        i := i + 1
+          let ⟨j, hj⟩ := nextNormalIndex isNormal i (by omega)
+          let anomalyCount := j - i
+          let rightVal := if h : j < n then some result[j] else none
 
-    result
+          if anomalyCount <= 2 then
+            for hk : k in [i:j] do
+              have hk : k < n := Nat.lt_of_lt_of_le hk.upper hj
+              let v :=
+                match leftVal, rightVal with
+                | none, some r => r
+                | some l, none => l
+                | some l, some r =>
+                  let dl := k - (i - 1)
+                  let dr := j - k
+                  if dl <= dr then l else r
+                | none, none => result[k]
+              result := result.set k v
+          else
+            match leftVal, rightVal with
+            | some l, some r =>
+              let steps := anomalyCount + 1
+              for hk : k in [i:j] do
+                have hk : k < n := Nat.lt_of_lt_of_le hk.upper hj
+                let numer := (r - l) * (k - i + 1).toUInt64
+                let v := l + (numer / steps.toUInt64)
+                result := result.set k v
+            | some l, none =>
+              for hk : k in [i:j] do
+                have hk : k < n := Nat.lt_of_lt_of_le hk.upper hj
+                result := result.set k l
+            | none, some r =>
+              for hk : k in [i:j] do
+                have hk : k < n := Nat.lt_of_lt_of_le hk.upper hj
+                result := result.set k r
+            | none, none =>
+              pure ()
+          i := j
+
+      result.toArray
 
 def parseTimestamp (wordList : Array String) (timestampMs : Array UInt64) : ForcedAlignResult :=
   Id.run do
@@ -290,7 +282,7 @@ def alignFromOutputIds {batch seq : Nat}
     out := out.push (Qwen3ForceAlignProcessor.parseTimestamp words ts)
   pure out
 
-def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype]
+def alignFromLogits {batch seq vocab : Nat} {dtype : DType} [DType.Ordered dtype] [DType.NonBool dtype]
     (inputIds : Tensor { device := device, shape := #[batch, seq], dtype := .Int64 })
     (logits : Tensor { device := device, shape := #[batch, seq, vocab], dtype := dtype })
     (hVocab : 0 < vocab)

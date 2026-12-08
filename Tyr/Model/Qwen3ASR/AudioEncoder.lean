@@ -307,7 +307,7 @@ theorem downsampleOnce_pos {n : Nat} (h : 0 < n) : 0 < AudioEncoderConfig.downsa
 
 /-- The 3×3, stride-2, padding-1 downsampling convolution fits any nonempty extent. -/
 theorem convValid_downsample {n : Nat} (h : 0 < n) : Tensor.ConvValid n 3 2 1 1 :=
-  ⟨by decide, by decide, by decide, by omega⟩
+  ⟨h, by decide, by decide, by decide, by omega⟩
 
 private def padRightFrames {cfg : AudioEncoderConfig} {frames maxFrames : Nat}
     (x : Tensor { dtype := dtype, device := device, shape := #[1, cfg.numMelBins, frames] })

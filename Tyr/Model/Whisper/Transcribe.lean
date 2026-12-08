@@ -366,12 +366,11 @@ private def hasTailRepeatPattern (ids : Array UInt32) (patternLen repeats : Nat)
         ok
 
 private def hasRepeatedSingleTail (ids : Array UInt32) (runLen : Nat) : Bool :=
-  if runLen <= 1 || ids.size < runLen then
+  if h : runLen ≤ 1 ∨ ids.size < runLen then
     false
   else
-    let tail := ids.extract (ids.size - runLen) ids.size
-    let first := tail[0]!
-    tail.all (· == first)
+    let first := ids[ids.size - runLen]'(by omega)
+    (ids.extract (ids.size - runLen) ids.size).all (· == first)
 
 private def hasRepetitionLoop (ids : Array UInt32) : Bool :=
   hasRepeatedSingleTail ids 8 ||
@@ -507,18 +506,18 @@ private def applyTimestampPairMask
   match rules.timestampBeginId with
   | none => rules
   | some tsBegin =>
-      if generated.isEmpty then
+      if hEmpty : generated.size = 0 then
         rules
       else
-        let last := generated[generated.size - 1]!
+        let last := generated[generated.size - 1]'(by omega)
         if last.toUInt64 < tsBegin.toUInt64 then
           rules
         else
           let penultimateWasTimestamp :=
-            if generated.size < 2 then
+            if hShort : generated.size < 2 then
               true
             else
-              generated[generated.size - 2]!.toUInt64 >= tsBegin.toUInt64
+              generated[generated.size - 2].toUInt64 >= tsBegin.toUInt64
           Id.run do
             let mut forb := rules.forbidden
             if penultimateWasTimestamp then
@@ -551,8 +550,8 @@ private def topKLogProbPairs (logProbs : Array Float) (k : Nat) : Array (Nat × 
   else
     Id.run do
       let mut pairs : Array (Nat × Float) := #[]
-      for i in [:logProbs.size] do
-        pairs := pairs.push (i, logProbs[i]!)
+      for h : i in [:logProbs.size] do
+        pairs := pairs.push (i, logProbs[i]'h.upper)
       let sorted := pairs.qsort (fun a b => a.2 > b.2)
       sorted.extract 0 k
 
@@ -1394,9 +1393,9 @@ private def transcribeWavCore
             advance := Nat.max minTimestampAdvance tsAdvance
           else
             advance := Nat.max minTimestampAdvance (Nat.min chunk.size defaultAdvance)
-          if cand.generated.size > 1 then
-            let last := cand.generated[cand.generated.size - 1]!
-            let prev := cand.generated[cand.generated.size - 2]!
+          if hGenerated : cand.generated.size > 1 then
+            let last := cand.generated[cand.generated.size - 1]
+            let prev := cand.generated[cand.generated.size - 2]
             if isTimestampTokenId tok last && !(isTimestampTokenId tok prev) then
               advance := chunk.size
         if advance == 0 then

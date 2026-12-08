@@ -48,11 +48,6 @@ instance [TensorStruct α] : TensorStruct (ScaleByAdamState α) where
     let mu' ← TensorStruct.mapM f s.mu
     let nu' ← TensorStruct.mapM f s.nu
     pure { count := s.count, mu := mu', nu := nu' }
-  zipWith f s1 s2 := {
-    count := s1.count
-    mu := TensorStruct.zipWith f s1.mu s2.mu
-    nu := TensorStruct.zipWith f s1.nu s2.nu
-  }
   fold f acc s :=
     let acc' := TensorStruct.fold f acc s.mu
     TensorStruct.fold f acc' s.nu
@@ -62,7 +57,6 @@ instance [TensorStruct α] : TensorStruct (TraceState α) where
   mapM f s := do
     let trace' ← TensorStruct.mapM f s.trace
     pure { trace := trace' }
-  zipWith f s1 s2 := { trace := TensorStruct.zipWith f s1.trace s2.trace }
   fold f acc s := TensorStruct.fold f acc s.trace
 
 derive_tensor_struct_for ScaleByAdamState
@@ -94,7 +88,7 @@ def scale [TensorStruct α] [FloatingTensorStruct α] (stepSize : Float) : Gradi
     (FloatingTensorStruct.map (fun t => Tensor.mulScalar t stepSize) grads, state)
 
 /-- Scale by Adam: EMA of gradients and squared gradients with bias correction -/
-def scale_by_adam [TensorStruct α] [FloatingTensorStruct α] (b1 : Float := 0.9) (b2 : Float := 0.999) (eps : Float := 1e-8)
+def scale_by_adam [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (b1 : Float := 0.9) (b2 : Float := 0.999) (eps : Float := 1e-8)
     : GradientTransformation α (ScaleByAdamState α) where
   init model := {
     count := 0
@@ -126,7 +120,7 @@ def scale_by_adam [TensorStruct α] [FloatingTensorStruct α] (b1 : Float := 0.9
     (updates, { count, mu, nu })
 
 /-- Add weight decay to gradients: g' = g + decay * p -/
-def add_decayed_weights [TensorStruct α] [FloatingTensorStruct α] (decay : Float) : GradientTransformation α Unit where
+def add_decayed_weights [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (decay : Float) : GradientTransformation α Unit where
   init _ := ()
   update params grads state :=
     let updates := FloatingTensorStruct.zipWith (fun p g =>
@@ -136,7 +130,7 @@ def add_decayed_weights [TensorStruct α] [FloatingTensorStruct α] (decay : Flo
     (updates, state)
 
 /-- Accumulate momentum trace: trace = decay * trace + g -/
-def trace [TensorStruct α] [FloatingTensorStruct α] (decay : Float) : GradientTransformation α (TraceState α) where
+def trace [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (decay : Float) : GradientTransformation α (TraceState α) where
   init model := { trace := TensorStruct.map Tensor.zerosLike model }
   update _params grads state :=
     let new_trace := FloatingTensorStruct.zipWith (fun t g =>
@@ -164,7 +158,7 @@ abbrev AdamWState (α : Type) := ScaleByAdamState α × Unit × Unit
 
     Equivalent to: scale_by_adam → add_decayed_weights → scale(-lr)
 -/
-def adamw [TensorStruct α] [FloatingTensorStruct α] (lr : Float := 1e-3) (b1 : Float := 0.9) (b2 : Float := 0.999)
+def adamw [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (lr : Float := 1e-3) (b1 : Float := 0.9) (b2 : Float := 0.999)
     (eps : Float := 1e-8) (weight_decay : Float := 0.01) : GradientTransformation α (AdamWState α) :=
   chain (scale_by_adam b1 b2 eps)
     (chain (add_decayed_weights weight_decay)
@@ -174,7 +168,7 @@ def adamw [TensorStruct α] [FloatingTensorStruct α] (lr : Float := 1e-3) (b1 :
 abbrev SGDState (α : Type) := TraceState α × Unit
 
 /-- SGD with momentum -/
-def sgd_momentum [TensorStruct α] [FloatingTensorStruct α] (lr : Float) (momentum : Float := 0.9)
+def sgd_momentum [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (lr : Float) (momentum : Float := 0.9)
     : GradientTransformation α (SGDState α) :=
   chain (trace momentum) (scale (-lr))
 
@@ -187,7 +181,7 @@ def sgd [TensorStruct α] [FloatingTensorStruct α] (lr : Float) : GradientTrans
 /-- Apply gradient updates to parameters: p' = p + updates
 
     Handles detaching and re-enabling requires_grad for training. -/
-def apply_updates [TensorStruct α] [FloatingTensorStruct α] (params : α) (updates : α) : IO α :=
+def apply_updates [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (params : α) (updates : α) : IO α :=
   let updated := FloatingTensorStruct.zipWith (fun p u =>
     let p_d := Tensor.detach p
     Tensor.add p_d u
@@ -197,7 +191,7 @@ def apply_updates [TensorStruct α] [FloatingTensorStruct α] (params : α) (upd
 /-- Full optimizer step: transform gradients and apply to parameters
 
     Returns (new_params, new_state) -/
-def step [TensorStruct α] [FloatingTensorStruct α] (opt : GradientTransformation α S) (params grads : α) (state : S)
+def step [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (opt : GradientTransformation α S) (params grads : α) (state : S)
     : IO (α × S) := do
   let (updates, newState) := opt.update params grads state
   let params ← apply_updates params updates
@@ -244,7 +238,7 @@ abbrev AdamWScheduleState (α : Type) :=
 
     The schedule receives the optimizer's internal step count and should return
     the learning rate for that step. -/
-def adamw_schedule [TensorStruct α] [FloatingTensorStruct α] (lr_schedule : Schedule)
+def adamw_schedule [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (lr_schedule : Schedule)
     (b1 : Float := 0.9) (b2 : Float := 0.999) (eps : Float := 1e-8)
     (weight_decay : Float := 0.01) : GradientTransformation α (AdamWScheduleState α) :=
   chain (scale_by_adam b1 b2 eps)
@@ -257,7 +251,7 @@ abbrev SGDScheduleState (α : Type) :=
   TraceState α × ScaleByScheduleState × Unit
 
 /-- SGD with momentum and a learning rate schedule. -/
-def sgd_momentum_schedule [TensorStruct α] [FloatingTensorStruct α] (lr_schedule : Schedule) (momentum : Float := 0.9)
+def sgd_momentum_schedule [TensorStruct α] [FloatingTensorStruct α] [FloatingTensorStructZip α] (lr_schedule : Schedule) (momentum : Float := 0.9)
     : GradientTransformation α (SGDScheduleState α) :=
   chain (trace momentum)
     (chain (scale_by_schedule lr_schedule)

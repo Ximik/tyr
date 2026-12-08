@@ -57,11 +57,6 @@ private def clampRange {s : Shape}
   | some hi => clampMax x1 hi
   | none => x1
 
-private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
-  let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (Tensor.toInt64 mask) 1 false) #[batch]
-  let counts := Tensor.toUInt64Array row
-  pure (counts.foldl (· + ·.toNat) 0)
-
 private def positionIds (patchRows patchCols : Nat) :
     Indices #[patchRows * patchCols] patchCols .CPU × Indices #[patchRows * patchCols] patchRows .CPU :=
   ( Indices.ofFn fun i => ⟨i.val % patchCols, Nat.mod_lt _ (Nat.pos_of_ne_zero fun h => by
@@ -276,7 +271,7 @@ private def poolFeatures {patchRows patchCols : Nat}
     Tensor.reshape x #[1, patchRows, patchCols, cfg.vision_config.hidden_size]
   let xNchw : Tensor { device := device, shape := #[1, cfg.vision_config.hidden_size, patchRows, patchCols], dtype := .Float32 } := (Tensor.permute xGrid #[0, 3, 1, 2]).reshape #[1, cfg.vision_config.hidden_size, patchRows, patchCols]
   let pooled : Tensor { device := device, shape := #[1, cfg.vision_config.hidden_size, pooledRows, pooledCols], dtype := .Float32 } :=
-    avgPool2d xNchw pool
+    avgPool2d xNchw pool cfg.vision_config.patchPoolPos.2
   let pooledNhwc : Tensor { device := device, shape := #[1, pooledRows, pooledCols, cfg.vision_config.hidden_size], dtype := .Float32 } :=
     (Tensor.permute pooled #[0, 2, 3, 1]).reshape #[1, pooledRows, pooledCols, cfg.vision_config.hidden_size]
   Tensor.mulScalar
@@ -391,15 +386,14 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens vocab : Nat}
     (features : Tensor { device := device, shape := #[featTokens, hidden], dtype := projectorDType })
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
   let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := inputIds.eq tokenId
-  let nTokens ← countMask2d tokenMask2d
-  if nTokens != featTokens then
-    throw <| IO.userError
-      s!"Gemma4 placeholder token count mismatch for token={tokenId}: ids={nTokens} features={featTokens}"
   let tokenMask : Tensor { device := device, shape := #[batch, seq, hidden], dtype := .Bool } :=
     Tensor.broadcastTo (Tensor.reshape tokenMask2d #[batch, seq, 1]) #[batch, seq, hidden]
   let flat := Tensor.reshape features #[featTokens * hidden]
   if h : projectorDType = dtype then
-    pure (Tensor.maskedScatter inputsEmbeds tokenMask (h ▸ flat))
+    match Tensor.maskedScatter? inputsEmbeds tokenMask (h ▸ flat) with
+    | .ok embeds => pure embeds
+    | .error message =>
+      throw (IO.userError s!"Gemma4 placeholder tokens {tokenId} do not match {featTokens} feature rows: {message}")
   else
     throw <| IO.userError s!"Gemma4 feature dtype {projectorDType} differs from text dtype {dtype}"
 
@@ -437,28 +431,31 @@ private def buildVisionBidirectionalPrefillMasks {batch seq : Nat}
       Tensor.slice inputIds.toTensor 0 b 1 (_bounds := by have := hb.upper; simp at this ⊢; omega)
     let row1 : Tensor { device := device, shape := #[seq], dtype := .Int64 } := Tensor.reshape row2 #[seq]
     let ids := Tensor.toUInt64Array row1
-    let mut groupIds : Array Int64 := Array.replicate ids.size (-1)
+    let mut groupIds : Vector Int64 ids.size := Vector.replicate ids.size (-1)
     let mut nextGroup : Int64 := 0
 
-    for i in [:ids.size] do
-      let tok := ids[i]!
+    for h : i in [:ids.size] do
+      have hi : i < ids.size := h.upper
+      let tok := ids[i]
       if tok == cfg.image_token_id.toUInt64 then
         let prevIsImage :=
-          i > 0 && ids[i - 1]! == cfg.image_token_id.toUInt64
+          if hPrev : 0 < i then ids[i - 1] == cfg.image_token_id.toUInt64 else false
         if prevIsImage then
-          groupIds := groupIds.set! i (nextGroup - 1)
+          groupIds := groupIds.set i (nextGroup - 1)
         else
-          groupIds := groupIds.set! i nextGroup
+          groupIds := groupIds.set i nextGroup
           nextGroup := nextGroup + 1
 
-    for q in [:ids.size] do
-      let qTok := ids[q]!
+    for hq : q in [:ids.size] do
+      have hq : q < ids.size := hq.upper
+      let qTok := ids[q]
       let qValid := qTok != padId.toUInt64
-      let qGroup := groupIds[q]!
-      for k in [:ids.size] do
-        let kTok := ids[k]!
+      let qGroup := groupIds[q]
+      for hk : k in [:ids.size] do
+        have hk : k < ids.size := hk.upper
+        let kTok := ids[k]
         let kValid := kTok != padId.toUInt64
-        let sameVisionGroup := qGroup >= 0 && qGroup == groupIds[k]!
+        let sameVisionGroup := qGroup >= 0 && qGroup == groupIds[k]
         let causal := qValid && kValid && k <= q
         fullFlat := fullFlat.push (if causal then 1 else 0)
         let sliding := qValid && kValid && q < k + slidingWindow && (k <= q || sameVisionGroup)

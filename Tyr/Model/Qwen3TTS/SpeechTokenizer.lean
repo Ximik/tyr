@@ -440,7 +440,7 @@ private def decodeSplitRVQ {batch frames : Nat}
   let rest := decodeRVQSlice m.rvqRest codes 1 hf
   Tensor.add first rest
 
-private def causalConv1d {batch inC outC frames kernel : Nat}
+private def causalConv1d {batch inC outC frames kernel : Nat} [NeZero inC] [NeZero outC]
     (x : Tensor { shape := #[batch, inC, frames], dtype := dtypes.compute.val, device := device })
     (hf : 0 < frames)
     (weight : Tensor { shape := #[outC, inC, kernel], dtype := dtypes.compute.val, device := device })
@@ -454,11 +454,11 @@ private def causalConv1d {batch inC outC frames kernel : Nat}
     Tensor.reshape (Tensor.cat left x 2) #[batch, inC, frames + leftPad] (by simp [Nat.add_comm])
   let y0 : Tensor { shape := #[batch, outC, frames], dtype := dtypes.compute.val, device := device } :=
     Tensor.reshape (Tensor.conv1d xPad weight 1 0 dilation
-        ⟨by decide, hConv.2, hConv.1, by simp only [leftPad]; omega⟩) #[batch, outC, frames]
+        ⟨by omega, by decide, hConv.2, hConv.1, by simp only [leftPad]; omega⟩) #[batch, outC, frames]
       (by simp only [leftPad, Shape.convLength]; congr 2; simp; omega)
   addBias3d y0 bias
 
-private def causalDepthwiseConv1d {batch channels frames : Nat}
+private def causalDepthwiseConv1d {batch channels frames : Nat} [NeZero channels]
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtypes.compute.val, device := device })
     (hf : 0 < frames)
     (weight : Tensor { shape := #[channels, 1, 7], dtype := dtypes.compute.val, device := device })
@@ -474,7 +474,7 @@ private def causalDepthwiseConv1d {batch channels frames : Nat}
       (by simp [Shape.convLength, Nat.sub_add_cancel hf])
   y
 
-private def causalTransConv1d {batch inC outC frames kernel stride rightPad : Nat}
+private def causalTransConv1d {batch inC outC frames kernel stride rightPad : Nat} [NeZero inC] [NeZero outC]
     (x : Tensor { shape := #[batch, inC, frames], dtype := dtypes.compute.val, device := device })
     (hValid : 0 < kernel ∧ 0 < stride ∧ 0 < frames)
     (weight : Tensor { shape := #[inC, outC, kernel], dtype := dtypes.compute.val, device := device })
@@ -579,7 +579,7 @@ private def forwardPreTransformer {batch frames : Nat}
     let hOut : Tensor { shape := #[batch, frames, 1024], dtype := dtypes.compute.val, device := device } := Tensor.affine3d hNorm m.preTransformerOutputProj m.preTransformerOutputBias
     Tensor.reshape (Tensor.transpose hOut 1 2) #[batch, 1024, frames]
 
-private def forwardResidualUnit {batch frames dim dilation : Nat}
+private def forwardResidualUnit {batch frames dim dilation : Nat} [NeZero dim]
     (u : DecoderResidualUnit (device := device) (dtypes := dtypes) dim dilation)
     (x : Tensor { shape := #[batch, dim, frames], dtype := dtypes.compute.val, device := device })
     (hf : 0 < frames) (hd : 0 < dilation := by decide) :
@@ -591,7 +591,7 @@ private def forwardResidualUnit {batch frames dim dilation : Nat}
   let h4 := causalConv1d h3 hf u.conv2Weight u.conv2Bias
   Tensor.add residual h4
 
-private def forwardDecoderBlock {batch frames inDim outDim upRate : Nat}
+private def forwardDecoderBlock {batch frames inDim outDim upRate : Nat} [NeZero inDim] [NeZero outDim]
     (blk : DecoderBlock (device := device) (dtypes := dtypes) inDim outDim upRate)
     (x : Tensor { shape := #[batch, inDim, frames], dtype := dtypes.compute.val, device := device })
     (hf : 0 < frames) (hu : 0 < upRate) : Tensor { shape := #[batch, outDim, frames * upRate], dtype := dtypes.compute.val, device := device } :=

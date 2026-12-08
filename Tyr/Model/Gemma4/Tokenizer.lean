@@ -32,9 +32,8 @@ structure GemmaTokenizer where
   eosToken : Option UInt32
 
 private def byteFallbackToken (b : UInt8) : String :=
-  let digits := "0123456789ABCDEF".toList.toArray
-  let hi := digits[(b.toNat / 16)]!
-  let lo := digits[(b.toNat % 16)]!
+  let hi := (Nat.digitChar (b.toNat / 16)).toUpper
+  let lo := (Nat.digitChar (b.toNat % 16)).toUpper
   String.ofList ['<', '0', 'x', hi, lo, '>']
 
 def loadTokenizer (dir : String) : IO GemmaTokenizer := do
@@ -76,8 +75,8 @@ def loadTokenizer (dir : String) : IO GemmaTokenizer := do
   let vocabSize := maxId + 1
   let mut idToToken : Array String := Array.replicate (maxId + 1) ""
   for (tok, id) in tokenToId.toList do
-    if id.toNat < idToToken.size then
-      idToToken := idToToken.set! id.toNat tok
+    if h : id.toNat < idToToken.size then
+      idToToken := idToToken.set id.toNat tok
 
   let mut specialTokens : Std.HashMap String UInt32 := {}
   let mut idToSpecial : Std.HashMap UInt32 String := {}
@@ -144,14 +143,12 @@ def loadTokenizer (dir : String) : IO GemmaTokenizer := do
     let (leftStr, rightStr) ←
       match entry with
       | .str mergeStr =>
-        let parts := mergeStr.splitOn " "
-        if parts.length >= 2 then
-          pure (parts[0]!, parts[1]!)
-        else
-          throw (IO.userError s!"Invalid merge entry: {mergeStr}")
+        match mergeStr.splitOn " " with
+        | l :: r :: _ => pure (l, r)
+        | _ => throw (IO.userError s!"Invalid merge entry: {mergeStr}")
       | .arr arr =>
-        if arr.size >= 2 then
-          match arr[0]!.getStr?.toOption, arr[1]!.getStr?.toOption with
+        if h : arr.size >= 2 then
+          match arr[0].getStr?.toOption, arr[1].getStr?.toOption with
           | some l, some r => pure (l, r)
           | _, _ => throw (IO.userError "Invalid merge entry: non-string pair")
         else
@@ -200,13 +197,8 @@ private def matchSpecial (chars : Array Char) (i : Nat) (specials : Array String
   for s in specials do
     let pat := s.toList
     let len := pat.length
-    if i + len <= chars.size then
-      let mut ok := true
-      for j in [:len] do
-        if chars[i + j]! != pat[j]! then
-          ok := false
-      if ok then
-        return some (s, len)
+    if i + len <= chars.size && (chars.extract i (i + len)).toList == pat then
+      return some (s, len)
   none
 
 private def splitWithSpecials (text : String) (specials : Array String)
@@ -215,7 +207,7 @@ private def splitWithSpecials (text : String) (specials : Array String)
   let mut out : Array (Bool × String) := #[]
   let mut buf : Array Char := #[]
   let mut i : Nat := 0
-  while i < chars.size do
+  while h : i < chars.size do
     match matchSpecial chars i specials with
     | some (tok, len) =>
       if !buf.isEmpty then
@@ -224,7 +216,7 @@ private def splitWithSpecials (text : String) (specials : Array String)
       out := out.push (true, tok)
       i := i + len
     | none =>
-      buf := buf.push chars[i]!
+      buf := buf.push chars[i]
       i := i + 1
   if !buf.isEmpty then
     out := out.push (false, String.ofList buf.toList)
@@ -234,34 +226,23 @@ private def findBestMerge (tok : GemmaTokenizer) (tokens : Array UInt32)
     : Option (Nat × UInt32) := Id.run do
   if tokens.size < 2 then
     return none
-  let mut bestIdx : Option Nat := none
+  let mut best : Option (Nat × UInt32) := none
   let mut bestRank : Nat := tok.merges.size
-  for i in [:tokens.size - 1] do
-    let left := tokens[i]!
-    let right := tokens[i + 1]!
+  for h : i in [:tokens.size - 1] do
+    have : i < tokens.size - 1 := h.upper
+    let left := tokens[i]
+    let right := tokens[i + 1]
     match tok.mergePriority.get? (left, right) with
     | some rank =>
       if rank < bestRank then
         bestRank := rank
-        bestIdx := some i
+        best := some (i, tok.mergeLookup.getD (left, right) left)
     | none => pure ()
-  match bestIdx with
-  | some i =>
-    let left := tokens[i]!
-    let right := tokens[i + 1]!
-    some (i, tok.mergeLookup.getD (left, right) left)
-  | none => none
+  return best
 
-private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32) : Array UInt32 := Id.run do
-  if idx + 1 >= tokens.size then
-    return tokens
-  let mut out := Array.mkEmpty (tokens.size - 1)
-  for i in [:idx] do
-    out := out.push tokens[i]!
-  out := out.push mergeResult
-  for i in [idx + 2:tokens.size] do
-    out := out.push tokens[i]!
-  out
+private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32) : Array UInt32 :=
+  if idx + 1 >= tokens.size then tokens
+  else (tokens.extract 0 idx).push mergeResult ++ tokens.extract (idx + 2) tokens.size
 
 private def encodeCharTokens (tok : GemmaTokenizer) (c : Char) : Array UInt32 := Id.run do
   let s := String.ofList [c]
@@ -330,13 +311,12 @@ private def hexValue? (c : Char) : Option UInt8 :=
     none
 
 private def parseByteFallbackToken? (s : String) : Option UInt8 :=
-  let cs := s.toList.toArray
-  if cs.size == 6 && cs[0]! == '<' && cs[1]! == '0' && cs[2]! == 'x' && cs[5]! == '>' then
-    match hexValue? cs[3]!, hexValue? cs[4]! with
+  match s.toList with
+  | ['<', '0', 'x', h, l, '>'] =>
+    match hexValue? h, hexValue? l with
     | some hi, some lo => some (hi * 16 + lo)
     | _, _ => none
-  else
-    none
+  | _ => none
 
 /-- Decode UTF-8, replacing each byte that does not start a valid sequence with
     U+FFFD. -/

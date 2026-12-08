@@ -37,9 +37,6 @@ instance [TensorStruct α] [TensorStruct β] : TensorStruct (Select α β b) whe
   mapM f
     | .ofFalse x => return .ofFalse (← TensorStruct.mapM f x)
     | .ofTrue x => return .ofTrue (← TensorStruct.mapM f x)
-  zipWith f
-    | .ofFalse x, .ofFalse y => .ofFalse (TensorStruct.zipWith f x y)
-    | .ofTrue x, .ofTrue y => .ofTrue (TensorStruct.zipWith f x y)
   fold f init
     | .ofFalse x => TensorStruct.fold f init x
     | .ofTrue x => TensorStruct.fold f init x
@@ -52,12 +49,15 @@ instance {P : StaticSpec → Prop} [TensorStructFor P α] [TensorStructFor P β]
   mapM f
     | .ofFalse x => return .ofFalse (← TensorStructFor.mapM f x)
     | .ofTrue x => return .ofTrue (← TensorStructFor.mapM f x)
-  zipWith f
-    | .ofFalse x, .ofFalse y => .ofFalse (TensorStructFor.zipWith f x y)
-    | .ofTrue x, .ofTrue y => .ofTrue (TensorStructFor.zipWith f x y)
   fold f init
     | .ofFalse x => TensorStructFor.fold f init x
     | .ofTrue x => TensorStructFor.fold f init x
+
+instance {P : StaticSpec → Prop} [TensorStructZip P α] [TensorStructZip P β] :
+    TensorStructZip P (Select α β b) where
+  zipWith f
+    | .ofFalse x, .ofFalse y => .ofFalse (TensorStructZip.zipWith f x y)
+    | .ofTrue x, .ofTrue y => .ofTrue (TensorStructZip.zipWith f x y)
 
 instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
     TensorTreeCast (Select α β b) (Select α' β' b) where
@@ -225,15 +225,17 @@ def get {start count : Nat} : IndexedList α start count → (k : Nat) → k < c
 instance {start count : Nat} [∀ i, TensorStruct (α i)] : TensorStruct (IndexedList α start count) where
   map f xs := xs.map fun _ x => TensorStruct.map f x
   mapM f xs := xs.mapM fun _ x => TensorStruct.mapM f x
-  zipWith f xs ys := xs.zipWith (fun _ x y => TensorStruct.zipWith f x y) ys
   fold f init xs := xs.foldl (fun acc _ x => TensorStruct.fold f acc x) init
 
 instance {P : StaticSpec → Prop} {start count : Nat} [∀ i, TensorStructFor P (α i)] :
     TensorStructFor P (IndexedList α start count) where
   map f xs := xs.map fun _ x => TensorStructFor.map f x
   mapM f xs := xs.mapM fun _ x => TensorStructFor.mapM f x
-  zipWith f xs ys := xs.zipWith (fun _ x y => TensorStructFor.zipWith f x y) ys
   fold f init xs := xs.foldl (fun acc _ x => TensorStructFor.fold f acc x) init
+
+instance {P : StaticSpec → Prop} {start count : Nat} [∀ i, TensorStructZip P (α i)] :
+    TensorStructZip P (IndexedList α start count) where
+  zipWith f xs ys := xs.zipWith (fun _ x y => TensorStructZip.zipWith f x y) ys
 
 instance {start count : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (IndexedList α start count) where
   describeLeaves xs path :=

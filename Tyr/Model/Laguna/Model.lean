@@ -226,7 +226,7 @@ private def gateAndOut {batch seq numHeads : Nat}
 
 /-- Uncached full-sequence forward: implicit causal attention for full layers,
     bounded window attention for sliding layers. -/
-def forward {batch seq rotaryHalf numHeads : Nat}
+def forward {batch seq rotaryHalf numHeads : Nat} [NeZero numHeads]
     (cfg : Config)
     (m : LagunaAttention (device := device) (dtype := dtype) cfg numHeads)
     (hkv : cfg.num_key_value_heads ∣ numHeads)

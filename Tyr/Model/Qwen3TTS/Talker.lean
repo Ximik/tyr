@@ -638,16 +638,16 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
 
 
     let rec frames (step : Nat) (hstep : step ≤ maxFrames) (caches : IndexedList (fun _ => KVCache batch cfg.numKeyValueHeads cfg.headDim cacheMaxLen (seq + step) dtype.val) 0 cfg.numHiddenLayers)
-        (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) (done : Array Bool) (lengths : Array Nat)
+        (lastHidden : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) (done : Vector Bool batch) (lengths : Vector Nat batch)
         (historyCols : Array (Indices #[batch, 1] cfg.vocabSize device))
         : IO (Array Nat) := do
-      let ⟨_hMore⟩ ← if h : step < maxFrames then pure (PLift.up h) else return lengths
+      let ⟨_hMore⟩ ← if h : step < maxFrames then pure (PLift.up h) else return lengths.toArray
       let mut done := done
       let mut lengths := lengths
       let mut historyCols := historyCols
       let allDone := done.all id
       if allDone then
-        return lengths
+        return lengths.toArray
 
       let historyIx :=
         if hEmpty : historyCols.size = 0 then
@@ -669,12 +669,12 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       let firstCode := frameOut.firstCode
       historyCols := historyCols.push firstCode
       let firstCodes := (firstCode.reshape #[batch]).toFinArray
-      for i in [:batch] do
-        let isDone := done.getD i false
+      for h : i in [:batch] do
+        have hi : i < batch := h.upper
         let tok := (firstCodes[i]?.map (·.val)).getD cfg.codecEosTokenId.toNat
-        if !isDone && allowEos && tok == cfg.codecEosTokenId.toNat then
-          done := done.set! i true
-          lengths := lengths.set! i step
+        if !done[i] && allowEos && tok == cfg.codecEosTokenId.toNat then
+          done := done.set i true
+          lengths := lengths.set i step
 
       let trailingAdd : Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device } :=
         match trailingTextHidden with
@@ -689,7 +689,7 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       frames (step + 1) (by omega) caches' lastHidden' done lengths historyCols
     termination_by maxFrames - step
     frames 0 (Nat.zero_le _) cachesPrompt lastHidden0
-      (Array.replicate batch false) (Array.replicate batch maxFrames) #[]
+      (Vector.replicate batch false) (Vector.replicate batch maxFrames) #[]
 
 end
 

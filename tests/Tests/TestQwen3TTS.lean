@@ -280,7 +280,8 @@ def testQwen3TTSSpeakerEmbeddingAlignsFeatureDType : IO Unit := do
     encSeChannels := 4
     residualChannels := by decide
     res2NetScale := by decide
-    mfaChannels := by decide } }
+    mfaChannels := by decide
+    channelsPos := by decide } }
   let features : Tensor { shape := #[2, 12, cfg.speakerEncoderConfig.melDim], dtype := .Float32, device := .CPU } ←
     Tensor.randn #[2, 12, cfg.speakerEncoderConfig.melDim]
   for bf16Weights in #[false, true] do

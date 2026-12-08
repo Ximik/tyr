@@ -46,33 +46,34 @@ private def maxAsrInputSeconds : Float := 1200.0
 private def maxForceAlignInputSeconds : Float := 180.0
 
 private def argminFloatArray (xs : Array Float) : Nat :=
-  if xs.isEmpty then
+  if h : xs.size = 0 then
     0
   else
     Id.run do
       let mut bestIdx : Nat := 0
-      let mut bestVal := xs[0]!
-      for i in [1:xs.size] do
-        let v := xs[i]!
+      let mut bestVal := xs[0]'(by omega)
+      for hi : i in [1:xs.size] do
+        let v := xs[i]'hi.upper
         if v < bestVal then
           bestVal := v
           bestIdx := i
       bestIdx
 
 private def slidingWindowArgminAbs (xs : Array Float) (win : Nat) : Nat :=
-  if xs.isEmpty || win == 0 || xs.size <= win then
+  if h : win = 0 ∨ xs.size ≤ win then
     0
   else
     Id.run do
       let mut cur : Float := 0.0
-      for i in [:win] do
-        cur := cur + Float.abs (xs[i]!)
+      for hi : i in [:win] do
+        cur := cur + Float.abs (xs[i]'(by have : i < win := hi.upper; omega))
       let mut bestVal := cur
       let mut bestPos : Nat := 0
-      let limit := xs.size - win + 1
-      for pos in [1:limit] do
-        let dropV := Float.abs (xs[pos - 1]!)
-        let addV := Float.abs (xs[pos + win - 1]!)
+      for hp : pos in [1:xs.size - win + 1] do
+        have : pos < xs.size - win + 1 := hp.upper
+        have : 1 ≤ pos := hp.lower
+        let dropV := Float.abs (xs[pos - 1]'(by omega))
+        let addV := Float.abs (xs[pos + win - 1]'(by omega))
         cur := cur - dropV + addV
         if cur < bestVal then
           bestVal := cur
@@ -439,17 +440,21 @@ def transcribeWaveform
 
 /-- Repeat a single value across `n` inputs, or require one value per input. -/
 private def broadcastBatch {α : Type} (n : Nat) (field : String) (xs : Array α)
-    (onEmpty : IO (Array α)) : IO (Array α) := do
-  if n == 0 then
-    pure #[]
+    (onEmpty : IO {ys : Array α // ys.size = n}) : IO {ys : Array α // ys.size = n} := do
+  if hn : n = 0 then
+    pure ⟨#[], by simp [hn]⟩
   else if xs.isEmpty then
     onEmpty
   else if h : xs.size = 1 then
-    pure (Array.replicate n (xs[0]'(by omega)))
-  else if xs.size == n then
-    pure xs
+    pure ⟨Array.replicate n (xs[0]'(by omega)), by simp⟩
+  else if hs : xs.size = n then
+    pure ⟨xs, hs⟩
   else
     throw <| IO.userError s!"Batch size mismatch: audio={n}, {field}={xs.size}"
+
+private def requireSize {α : Type} (n : Nat) (xs : Array α) (err : IO.Error) :
+    IO {ys : Array α // ys.size = n} :=
+  if h : xs.size = n then pure ⟨xs, h⟩ else throw err
 
 /-- Inputs decoded per batch; `none` decodes all `n` at once. -/
 private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
@@ -458,23 +463,23 @@ private def effectiveBatchStep (n : Nat) (maxInferenceBatchSize : Option Nat)
   | some k, hBatch => ⟨k, hBatch k rfl⟩
   | none, _ => ⟨max 1 n, by omega⟩
 
-private structure BatchedDecodeRow (vocab seq frames melBins : Nat) where
-  idx : Nat
+private structure BatchedDecodeRow (n vocab seq frames melBins : Nat) where
+  idx : Fin n
   forceLanguage : Option String
   inputIdsRow : Indices #[1, seq] vocab device
   inputFeaturesRow : Tensor { device := device, shape := #[1, melBins, frames], dtype := .Float32 }
   featureAttentionMaskRow : Tensor { device := device, shape := #[1, frames], dtype := .Int64 }
 
-private structure BatchedDecodeBucket (vocab melBins : Nat) where
+private structure BatchedDecodeBucket (n vocab melBins : Nat) where
   frames : Nat
   seq : Nat
-  rows : Array (BatchedDecodeRow (device := device) vocab seq frames melBins) := #[]
+  rows : Array (BatchedDecodeRow (device := device) n vocab seq frames melBins) := #[]
 
-private def addRowToBuckets {vocab melBins : Nat}
-    (buckets : Array (BatchedDecodeBucket (device := device) vocab melBins))
+private def addRowToBuckets {n vocab melBins : Nat}
+    (buckets : Array (BatchedDecodeBucket (device := device) n vocab melBins))
     (frames seq : Nat)
-    (row : BatchedDecodeRow (device := device) vocab seq frames melBins)
-    : Array (BatchedDecodeBucket (device := device) vocab melBins) :=
+    (row : BatchedDecodeRow (device := device) n vocab seq frames melBins)
+    : Array (BatchedDecodeBucket (device := device) n vocab melBins) :=
   match buckets.findIdx? (fun b => b.frames == frames && b.seq == seq) with
   | some i => buckets.modify i fun b =>
       if h : b.seq = seq ∧ b.frames = frames then
@@ -502,25 +507,25 @@ private def tryTranscribeWaveformsBatchedChunk
   let n := audios16k.size
   if n == 0 then
     return some #[]
-  if contexts.size != n || languages.size != n then
-    throw <| IO.userError
-      s!"Internal batch collation mismatch: audio={n}, context={contexts.size}, language={languages.size}"
+  let mismatch := IO.userError
+    s!"Internal batch collation mismatch: audio={n}, context={contexts.size}, language={languages.size}"
+  let ⟨contexts, hContexts⟩ ← requireSize n contexts mismatch
+  let ⟨languages, hLanguages⟩ ← requireSize n languages mismatch
 
   let maxChunkSec := maxAsrInputSeconds
-  let mut buckets : Array (BatchedDecodeBucket (device := device) cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize) := #[]
-  for i in [:n] do
+  let mut buckets : Array (BatchedDecodeBucket (device := device) n cfg.thinkerConfig.textConfig.vocabSize preprocessor.featureSize) := #[]
+  for h : i in [:n] do
+    have hi : i < n := h.upper
     let searchExpandSec : Float := 1.0
     let chunks :=
       splitAudioIntoChunks
-        (audios16k[i]!)
+        audios16k[i]
         sampleRate16k
         maxChunkSec
         (searchExpandSec := searchExpandSec)
-    if chunks.size != 1 then
-      return none
-    let chunkWav := (chunks[0]!).1
-    let forceLanguage ← validateForcedLanguage model.supportLanguages (languages[i]!)
-    let prompt := buildTextPrompt (contexts[i]!) forceLanguage
+    let #[(chunkWav, _)] := chunks | return none
+    let forceLanguage ← validateForcedLanguage model.supportLanguages (languages[i]'(by omega))
+    let prompt := buildTextPrompt (contexts[i]'(by omega)) forceLanguage
     let frontendPack ←
       Audio.logMelFeaturesDynamic
         preprocessor
@@ -538,14 +543,14 @@ private def tryTranscribeWaveformsBatchedChunk
       Tensor.reshape frontendOut.inputFeatures #[1, preprocessor.featureSize, frames]
     let featureAttentionMaskRowDyn : Tensor { device := device, shape := #[1, frames], dtype := .Int64 } := Tensor.reshape frontendOut.featureAttentionMask #[1, frames]
     buckets := addRowToBuckets buckets frames seq {
-      idx := i
+      idx := ⟨i, hi⟩
       forceLanguage := forceLanguage
       inputIdsRow := inputIdsRowDyn
       inputFeaturesRow := inputFeaturesRowDyn
       featureAttentionMaskRow := featureAttentionMaskRowDyn
     }
 
-  let mut outByIdx : Array (Option ASRTranscription) := Array.replicate n none
+  let mut outByIdx : Vector (Option ASRTranscription) n := Vector.replicate n none
   for bucket in buckets do
     if hEmpty : bucket.rows.size = 0 then
       pure ()
@@ -553,7 +558,7 @@ private def tryTranscribeWaveformsBatchedChunk
       let batch := bucket.rows.size
       let seq := bucket.seq
       let frames := bucket.frames
-      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) cfg.thinkerConfig.textConfig.vocabSize seq frames preprocessor.featureSize → α) :
+      let rowsOf {α : Type} (f : BatchedDecodeRow (device := device) n cfg.thinkerConfig.textConfig.vocabSize seq frames preprocessor.featureSize → α) :
           Vector α batch := ⟨bucket.rows.map f, by simp [batch]⟩
       let inputIdsCpu : Indices #[batch, seq] cfg.thinkerConfig.textConfig.vocabSize device :=
         Indices.reshape (Indices.catVector (rowsOf (·.inputIdsRow)) 0 (by simp; omega)) #[batch, seq] (by simp)
@@ -577,15 +582,15 @@ private def tryTranscribeWaveformsBatchedChunk
           s!"Internal batch decode mismatch: rows={bucket.rows.size}, decoded={raws.size}"
       for row in bucket.rows, raw in raws do
         let (lang, txt) := parseAsrOutput raw row.forceLanguage
-        outByIdx := outByIdx.set! row.idx (some {
+        outByIdx := outByIdx.set row.idx (some {
           language := lang
           text := txt
           timeStamps := none
-        })
+        }) row.idx.isLt
 
   let mut out : Array ASRTranscription := Array.mkEmpty n
-  for i in [:n] do
-    match outByIdx[i]! with
+  for h : i in [:n] do
+    match outByIdx[i]'h.upper with
     | some r => out := out.push r
     | none =>
         throw <| IO.userError s!"Internal batch decode missing output for row {i}"
@@ -609,8 +614,8 @@ def transcribeWaveforms
     (eosTokenIds : Array UInt32 := defaultEosTokenIds)
     : IO (Array ASRTranscription) := do
   let n := audios16k.size
-  let ctxs ← broadcastBatch n "context" contexts (pure (Array.replicate n ""))
-  let langs ← broadcastBatch n "language" languages (pure (Array.replicate n none))
+  let ⟨ctxs, hCtxs⟩ ← broadcastBatch n "context" contexts (pure ⟨Array.replicate n "", by simp⟩)
+  let ⟨langs, hLangs⟩ ← broadcastBatch n "language" languages (pure ⟨Array.replicate n none, by simp⟩)
   let mut out : Array ASRTranscription := Array.mkEmpty n
   let step := (effectiveBatchStep n maxInferenceBatchSize hBatch).val
   let mut off : Nat := 0
@@ -638,12 +643,13 @@ def transcribeWaveforms
         | none =>
             pure false
     if !usedBatch then
-      for i in [off:hi] do
+      for h : i in [off:hi] do
+        have : i < n := Nat.lt_of_lt_of_le h.upper (Nat.min_le_left _ _)
         let r ← transcribeWaveform
-          model tok preprocessor hMel (audios16k[i]!)
+          model tok preprocessor hMel audios16k[i]
           (forcedAligner := forcedAligner)
-          (context := ctxs[i]!)
-          (language := langs[i]!)
+          (context := ctxs[i]'(by omega))
+          (language := langs[i]'(by omega))
           (returnTimeStamps := returnTimeStamps)
           (maxNewTokens := maxNewTokens)
           (eosTokenIds := eosTokenIds)
@@ -902,17 +908,18 @@ def alignWaveforms
     (hBatch : ∀ k ∈ maxInferenceBatchSize, 0 < k := by decide)
     : IO (Array ForcedAlignResult) := do
   let n := audios16k.size
-  let ts ← broadcastBatch n "text" texts
+  let ⟨ts, hTs⟩ ← broadcastBatch n "text" texts
     (throw <| IO.userError "Forced aligner requires non-empty text input")
-  let ls ← broadcastBatch n "language" languages
+  let ⟨ls, hLs⟩ ← broadcastBatch n "language" languages
     (throw <| IO.userError "Forced aligner requires non-empty language input")
   let step := (effectiveBatchStep n maxInferenceBatchSize hBatch).val
   let mut out : Array ForcedAlignResult := Array.mkEmpty n
   let mut off : Nat := 0
   while off < n do
     let hi := Nat.min n (off + step)
-    for i in [off:hi] do
-      out := out.push (← alignWaveform aligner (audios16k[i]!) (ts[i]!) (ls[i]!))
+    for h : i in [off:hi] do
+      have : i < n := Nat.lt_of_lt_of_le h.upper (Nat.min_le_left _ _)
+      out := out.push (← alignWaveform aligner audios16k[i] (ts[i]'(by omega)) (ls[i]'(by omega)))
     off := hi
   pure out
 
@@ -926,9 +933,9 @@ def alignAudioInputs
     (hBatch : ∀ k ∈ maxInferenceBatchSize, 0 < k := by decide)
     : IO (Array ForcedAlignResult) := do
   let n := audios.size
-  let ts ← broadcastBatch n "text" texts
+  let ⟨ts, hTs⟩ ← broadcastBatch n "text" texts
     (throw <| IO.userError "Forced aligner requires non-empty text input")
-  let ls ← broadcastBatch n "language" languages
+  let ⟨ls, hLs⟩ ← broadcastBatch n "language" languages
     (throw <| IO.userError "Forced aligner requires non-empty language input")
   let step := (effectiveBatchStep n maxInferenceBatchSize hBatch).val
   let mut out : Array ForcedAlignResult := Array.mkEmpty n
@@ -937,7 +944,7 @@ def alignAudioInputs
     let hi := Nat.min n (off + step)
     for h : i in [off:hi] do
       have : i < audios.size := Nat.lt_of_lt_of_le h.upper (Nat.min_le_left _ _)
-      out := out.push (← alignAudioInput aligner audios[i] (ts[i]!) (ls[i]!))
+      out := out.push (← alignAudioInput aligner audios[i] (ts[i]'(by omega)) (ls[i]'(by omega)))
     off := hi
   pure out
 

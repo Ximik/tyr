@@ -205,6 +205,10 @@ def solveDirection {m n : Nat}
     column-wise; wide matrices retract row-wise via the transposed projection,
     matching Muon's usual tall/wide handling. -/
 def retractStiefel {m n : Nat} (W : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, n], d, dev⟩ :=
+  -- A matrix with no elements is its own retraction.
+  if hEmpty : m = 0 ∨ n = 0 then W else
+  have : NeZero m := ⟨fun h => hEmpty (.inl h)⟩
+  have : NeZero n := ⟨fun h => hEmpty (.inr h)⟩
   if h : n ≤ m then
     (Tensor.qrReduced W h).1
   else

@@ -145,8 +145,9 @@ namespace Tyr.RawTensor
 @[extern "lean_torch_clamp_float"] opaque clampFloat (t : @& RawTensor) (lo hi : Float) : RawTensor
 @[extern "lean_torch_diag"] opaque diag (t : @& RawTensor) : RawTensor
 @[extern "lean_torch_matrix_exp"] opaque matrixExp (t : @& RawTensor) : RawTensor
-/-- Real matrix logarithm. Native code rejects non-finite input, a matrix with no
-real logarithm and an unreliable reconstruction; a rejection aborts. -/
+/-- Real matrix logarithm. A non-finite input gives NaN; native code rejects a
+matrix with no real logarithm and an unreliable reconstruction, and a rejection
+aborts. -/
 @[extern "lean_torch_matrix_log"] opaque matrixLog! (t : @& RawTensor) : RawTensor
 /-- Inverse of a square matrix; a singular matrix aborts. -/
 @[extern "lean_torch_inv"] opaque inv! (t : @& RawTensor) : RawTensor

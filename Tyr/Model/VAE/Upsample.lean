@@ -30,7 +30,7 @@ def init (channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) 
 /-- Forward pass: 2× upsample + conv.
     Input: [batch, channels, height, width]
     Output: [batch, channels, height*2, width*2] -/
-def forward {batch channels height width : Nat}
+def forward {batch channels height width : Nat} [NeZero channels]
     (up : Upsample (device := device) (dtype := dtype) channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
     (hh : 0 < height) (hw : 0 < width)
@@ -58,7 +58,7 @@ namespace Downsample
 /-- Forward pass: strided conv for 2× downsample.
     Input: [batch, channels, height, width]
     Output: [batch, channels, ceil(height/2), ceil(width/2)] -/
-def forward {batch channels height width : Nat}
+def forward {batch channels height width : Nat} [NeZero channels]
     (down : Downsample (device := device) (dtype := dtype) channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
     (hh : 0 < height) (hw : 0 < width)

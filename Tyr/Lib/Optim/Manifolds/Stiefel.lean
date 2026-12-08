@@ -43,6 +43,7 @@ namespace Stiefel
 /-- Create a Stiefel element from the first p columns of a random matrix via QR.
     Uses QR decomposition of a random n×p matrix. -/
 def random (n p : Nat) (h : p ≤ n := by decide) (hp : 0 < p := by decide) : IO (Stiefel n p) := do
+  have : NeZero p := ⟨Nat.pos_iff_ne_zero.mp hp⟩
   let mat ← Tensor.randn #[n, p]
   -- QR decomposition gives Q with orthonormal columns
   let (Q, _R) := Tensor.qrReduced mat h
@@ -56,6 +57,7 @@ def identity [DType.ConstantSupported d dev] (n : Nat) (hn : 0 < n := by decide)
     The Q factor of QR has orthonormal columns. -/
 def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
     (h : p ≤ n := by decide) (hp : 0 < p := by decide) : Stiefel n p d dev :=
+  have : NeZero p := ⟨Nat.pos_iff_ne_zero.mp hp⟩
   let (Q, _R) := Tensor.qrReduced mat h
   ⟨Q, h, hp⟩
 
@@ -109,6 +111,7 @@ instance stiefelManifold (n p : Nat) : DifferentiableManifold (Stiefel n p d dev
   flat := id
   exp X Z :=
     -- QR retraction: R(X, Z) = qr(X + Z).Q
+    have : NeZero p := ⟨Nat.pos_iff_ne_zero.mp X.nonempty⟩
     let (Q, _R) := Tensor.qrReduced (Tensor.add X.matrix Z.vec) X.tall
     ⟨Q, X.tall, X.nonempty⟩
 

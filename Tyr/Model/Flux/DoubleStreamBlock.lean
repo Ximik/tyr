@@ -119,7 +119,7 @@ def init (hidden_size num_heads head_dim mlp_hidden : Nat)
     vec: [batch, hidden_size] - timestep embedding
     pe: RoPE embeddings
     Returns: (img_out, txt_out) -/
-def forward {batch img_seq txt_seq hidden_size num_heads half mlp_hidden : Nat}
+def forward {batch img_seq txt_seq hidden_size num_heads half mlp_hidden : Nat} [NeZero num_heads]
     (block : DoubleStreamBlock (device := device) (dtype := dtype) hidden_size num_heads (2 * half) mlp_hidden)
     (img : Tensor { dtype := dtype, device := device, shape := #[batch, img_seq, hidden_size] })
     (txt : Tensor { dtype := dtype, device := device, shape := #[batch, txt_seq, hidden_size] })

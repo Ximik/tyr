@@ -20,6 +20,7 @@ variable {device : Device}
 /-- Qwen-based text embedder for Flux.
     Extracts hidden states from specified layers and concatenates them. -/
 structure QwenFluxEmbedder (cfg : QwenConfig) (max_seq : Nat) where
+  private mk ::
   /-- The Qwen3 model -/
   model : Qwen3Model (device := device) cfg
   /-- RoPE cache for position embeddings -/

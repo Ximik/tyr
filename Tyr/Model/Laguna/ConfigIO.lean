@@ -134,6 +134,9 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
   let perTok ← fieldD? j "num_experts_per_tok" d.num_experts_per_tok
   let ⟨hExperts⟩ ← if h : 0 < numExperts → 0 < perTok ∧ perTok ≤ numExperts then pure (PLift.up h) else
     throw s!"Invalid Laguna config: num_experts_per_tok={perTok} must be between 1 and num_experts={numExperts}"
+  let moeWidth ← fieldD? j "moe_intermediate_size" d.moe_intermediate_size
+  let ⟨hMoeWidth⟩ ← if h : 0 < numExperts → 0 < moeWidth then pure (PLift.up h) else
+    throw "Invalid Laguna config: moe_intermediate_size must be positive when num_experts is"
   let yarnContext := (← ropeField? j "full_attention" "original_max_position_embeddings").getD
     d.yarn_original_max_position_embeddings
   let ⟨hYarnContext⟩ ← if h : 0 < yarnContext then pure (PLift.up h) else
@@ -175,7 +178,7 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
     yarn_attention_factor := (← ropeField? j "full_attention" "attention_factor").getD d.yarn_attention_factor
     num_experts := numExperts
     num_experts_per_tok := perTok
-    moe_intermediate_size := ← fieldD? j "moe_intermediate_size" d.moe_intermediate_size
+    moe_intermediate_size := moeWidth
     shared_expert_intermediate_size := ← fieldD? j "shared_expert_intermediate_size" d.shared_expert_intermediate_size
     norm_topk_prob := ← fieldD? j "norm_topk_prob" d.norm_topk_prob
     moe_routed_scaling_factor := ← fieldD? j "moe_routed_scaling_factor" d.moe_routed_scaling_factor
@@ -191,6 +194,7 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
     layerTypesSize := hLayers
     mlpOnlyLayersValid := hMlpOnly
     expertsValid := hExperts
+    moeWidthPos := hMoeWidth
     yarnContextPos := hYarnContext
     floatsPos := hFloats
     eosInVocab := hEos

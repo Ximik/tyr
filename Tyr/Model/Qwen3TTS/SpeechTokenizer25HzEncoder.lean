@@ -101,7 +101,7 @@ private def addBias3d {batch channels frames : Nat}
   let b : Tensor { shape := #[1, channels, 1], dtype := dtype.val, device := device } := Tensor.reshape bias #[1, channels, 1]
   Tensor.add x (Tensor.broadcastTo b #[batch, channels, frames])
 
-private def conv1dWithBias {batch inC outC inFrames kernel : Nat}
+private def conv1dWithBias {batch inC outC inFrames kernel : Nat} [NeZero inC] [NeZero outC]
     (x : Tensor { shape := #[batch, inC, inFrames], dtype := dtype.val, device := device })
     (w : Tensor { shape := #[outC, inC, kernel], dtype := dtype.val, device := device })
     (b : Tensor { shape := #[outC], dtype := dtype.val, device := device })

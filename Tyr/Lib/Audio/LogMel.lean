@@ -92,21 +92,22 @@ private def zeroMeanUnitVar (audio : Array Float) (validLen : Nat) (paddingValue
     Id.run do
       let useLen := Nat.min validLen audio.size
       let mut sum : Float := 0.0
-      for i in [:useLen] do
-        sum := sum + audio[i]!
+      have hUse : useLen ≤ audio.size := Nat.min_le_right validLen audio.size
+      for h : i in [:useLen] do
+        sum := sum + audio[i]'(by have : i < useLen := h.upper; omega)
       let mean := sum / useLen.toFloat
 
       let mut varAcc : Float := 0.0
-      for i in [:useLen] do
-        let d := audio[i]! - mean
+      for h : i in [:useLen] do
+        let d := audio[i]'(by have : i < useLen := h.upper; omega) - mean
         varAcc := varAcc + d * d
       let std := Float.sqrt (varAcc / useLen.toFloat + 1e-7)
       let denom := if std <= 0.0 then 1.0 else std
 
       let mut out : Array Float := Array.mkEmpty audio.size
-      for i in [:audio.size] do
+      for h : i in [:audio.size] do
         if i < useLen then
-          out := out.push ((audio[i]! - mean) / denom)
+          out := out.push ((audio[i]'h.upper - mean) / denom)
         else
           out := out.push paddingValue
       out

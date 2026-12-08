@@ -54,7 +54,7 @@ def init (hidden_size num_heads num_kv_heads head_dim intermediate_size : Nat)
     Output: [batch, seq, hidden_size]
 
     Pre-norm: x + attn(norm1(x)) + mlp(norm2(x + attn(...))) -/
-def forward {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat}
+def forward {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat} [NeZero num_heads]
     (layer : QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype)
     (hkv : num_kv_heads ∣ num_heads)
     (x : Tensor { device := device, shape := #[batch, seq, hidden_size], dtype := dtype })
@@ -76,7 +76,7 @@ def forward {batch seq hidden_size num_heads num_kv_heads half intermediate_size
 
 /-- `forward` for a block of `n` positions after the `len` positions in
 `cache`, whose keys and values it extends. Input/output: `[batch, n, hidden_size]`. -/
-def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat}
+def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat} [NeZero num_heads]
     (layer : QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype)
     (hkv : num_kv_heads ∣ num_heads)
     (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
@@ -92,7 +92,7 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half intermediate_
 
 /-- `forwardCached` through `layers` in order, each layer extending its own
 cache. -/
-def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat}
+def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half intermediate_size cap len : Nat} [NeZero num_heads]
     (layers : Vector (QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype) count)
     (hkv : num_kv_heads ∣ num_heads)
     (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
@@ -104,7 +104,7 @@ def forwardCachedAll {count batch n hidden_size num_heads num_kv_heads half inte
       IndexedList (fun _ => KVCache (device := device) batch num_kv_heads (2 * half) cap (len + n) dtype) 0 count :=
   caches.mapAccumIn (fun i hi hidden cache => layers[i].forwardCached hkv hidden cos sin cache fits pad) x
 
-def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat}
+def forwardMasked {batch seq hidden_size num_heads num_kv_heads half intermediate_size : Nat} [NeZero num_heads]
     {maskDtype : DType}
     (layer : QwenLayer (device := device) hidden_size num_heads num_kv_heads (2 * half) intermediate_size dtype)
     (hkv : num_kv_heads ∣ num_heads)

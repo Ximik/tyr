@@ -13,7 +13,10 @@ or does not reach, through imports, every module of `Tyr.Core`, `Tyr.IO` and
 `Tyr.<layer>.<D>…` is named outside `Tyr.<D>` (`Tyr` for `Tyr.Core`) without
 being in the namespace of a type former declared in another module; or if a
 module under `Tyr/` outside `Tyr.Core.FFI` declares a constant whose name ends
-in `!`. -/
+in `!`; or if a constant of a module under `Tyr/` uses a function that panics
+(`xs[i]!`, `Array.set!`, `String.toNat!`, `List.head!`, `Option.get!`, `panic!`
+and the like). Code that runs only while elaborating (deriving handlers,
+`deriving FromJson` output) is exempt. -/
 
 open Lean
 
@@ -114,6 +117,54 @@ def bangOutsideFFI (env : Environment) (modules : Array Name) : Array (Name × N
     out := out.push (userName, module)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 
+/-- Functions that print a message and continue with a default value when their
+precondition fails. -/
+private def panicking : NameSet := NameSet.empty.insertMany #[
+  ``panic, ``panicCore, ``panicWithPos, ``panicWithPosWithDecl, ``GetElem?.getElem!,
+  ``Array.set!, ``Array.back!, ``List.head!,
+  ``List.tail!, ``List.getLast!, ``Option.get!, ``String.toNat!, ``String.toInt!]
+
+/-- Whether `type` runs only while elaborating: a value in one of Lean's
+elaboration monads. -/
+private def elaborationOnly (type : Expr) : Bool :=
+  type.getUsedConstants.any fun name =>
+    name == ``Lean.Elab.Command.CommandElabM || name == ``Lean.Elab.Term.TermElabM ||
+      name == ``Lean.Meta.MetaM || name == ``Lean.CoreM || name == ``Lean.MacroM
+
+/-- The declaration that `name` belongs to: `name` without the components Lean
+adds for auxiliary definitions, matches and proofs. -/
+private partial def ownerOf (name : Name) : Name :=
+  match name with
+  | .str p s =>
+    if s.startsWith "_" || s.startsWith "match_" || s.startsWith "proof_" || s.startsWith "eq_" ||
+        s == "go" || s == "loop" then ownerOf p
+    else name
+  | .num p _ => ownerOf p
+  | .anonymous => name
+
+/-- Lean's `deriving FromJson`/`ToJson` handlers emit their own `xs[i]!`. -/
+private def derivedJson (name : Name) : Bool :=
+  name.components.any fun component =>
+    let s := component.toString
+    s.startsWith "instFromJson" || s.startsWith "instToJson"
+
+/-- Constants of the modules in `modules` that use a panicking function, with their module
+and the functions they use. -/
+def panickingUses (env : Environment) (modules : Array Name) : Array (Name × Name × Array Name) := Id.run do
+  let mut out := #[]
+  for (name, info) in env.constants.map₁.toList do
+    let some idx := env.getModuleIdxFor? name | continue
+    let module := env.header.moduleNames[idx.toNat]!
+    if !modules.contains module then continue
+    let some value := info.value? (allowOpaque := true) | continue
+    let used := value.getUsedConstants.filter panicking.contains
+    if used.isEmpty then continue
+    let owner := ownerOf name
+    if derivedJson owner then continue
+    if (env.find? owner).any (elaborationOnly ·.type) then continue
+    out := out.push ((privateToUserName? name).getD name, module, used)
+  return out.qsort (fun a b => a.1.toString < b.1.toString)
+
 private def parseImports (path : System.FilePath) : IO (Option (Array Name)) := do
   let (imports, _, messages) ← Elab.parseImports (← IO.FS.readFile path) path.toString
   return if messages.hasErrors then none else some (imports.map (·.module))
@@ -167,6 +218,9 @@ def main : IO UInt32 := do
     failed := true
   for (name, module) in bangOutsideFFI env tyrModules do
     IO.eprintln s!"{module} declares {name} outside Tyr.Core.FFI"
+    failed := true
+  for (name, module, used) in panickingUses env tyrModules do
+    IO.eprintln s!"{module}: {name} uses {used.toList}"
     failed := true
   for module in built do
     if inFFI module then continue

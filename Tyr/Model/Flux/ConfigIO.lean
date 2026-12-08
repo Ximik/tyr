@@ -24,6 +24,8 @@ def parseJson (j : Json) : Except String FluxConfig := do
   requireEq j "patch_size" 1
   requireEq j "guidance_embeds" false
   let heads : Nat ← required j "num_attention_heads"
+  let ⟨hHeads⟩ ← if h : 0 < heads then pure (PLift.up h) else
+    throw "Flux config: num_attention_heads must be positive"
   let headDim : Nat ← required j "attention_head_dim"
   unless headDim % 2 == 0 do
     throw s!"Flux config: attention_head_dim={headDim} must be even"
@@ -62,6 +64,7 @@ def parseJson (j : Json) : Except String FluxConfig := do
     half_axes_dims := halfAxes
     axesValid := hAxes
     thetaPos := hTheta
+    headsPos := hHeads
   }
 
 def loadFromFile (path : String) : IO FluxConfig := do

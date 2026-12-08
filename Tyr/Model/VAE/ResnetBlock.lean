@@ -35,9 +35,9 @@ def init (num_groups channels : Nat) (device : Device := .CPU) (dtype : DType :=
 def forward {batch channels height width num_groups : Nat}
     (gn : GroupNormParams (device := device) (dtype := dtype) num_groups channels)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
-    (eps : Float := 1e-6)
+    (eps : Float := 1e-6) (groups : 0 < num_groups ∧ num_groups ∣ channels := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] } :=
-  groupNorm x num_groups gn.weight gn.bias eps
+  groupNorm x num_groups gn.weight gn.bias eps groups
 
 end GroupNormParams
 
@@ -67,7 +67,7 @@ def init (in_ch out_ch kernel_size : Nat) (padding : Nat := 0) (device : Device 
   }
 
 /-- Apply convolution -/
-def forward {batch in_ch out_ch kernel_size padding height width : Nat}
+def forward {batch in_ch out_ch kernel_size padding height width : Nat} [NeZero in_ch] [NeZero out_ch]
     (conv : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch kernel_size padding)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, in_ch, height, width] })
     (_height : Tensor.ConvValid height kernel_size 1 padding 1 := by conv_valid)
@@ -81,38 +81,40 @@ end Conv2dParams
 /-- The skip path of a ResnetBlock: the input itself when channels match, else a 1×1 conv. -/
 inductive Shortcut (in_ch out_ch : Nat) (dtype : DType := .Float32) where
   | identity (h : in_ch = out_ch)
-  | conv (c : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)
+  | conv (h : in_ch ≠ out_ch) (c : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)
 
 instance {in_ch out_ch : Nat} {dtype : DType} :
     TensorStruct (Shortcut (device := device) in_ch out_ch dtype) where
   map f
     | .identity h => .identity h
-    | .conv c => .conv (TensorStruct.map f c)
+    | .conv h c => .conv h (TensorStruct.map f c)
   mapM f
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorStruct.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStruct.zipWith f x y)
-    | lhs, _ => lhs
+    | .conv h c => do pure (.conv h (← TensorStruct.mapM f c))
   fold f init
     | .identity _ => init
-    | .conv c => TensorStruct.fold f init c
+    | .conv _ c => TensorStruct.fold f init c
 
 instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
     [TensorStructFor P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :
     TensorStructFor P (Shortcut (device := device) in_ch out_ch dtype) where
   map f
     | .identity h => .identity h
-    | .conv c => .conv (TensorStructFor.map f c)
+    | .conv h c => .conv h (TensorStructFor.map f c)
   mapM f
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorStructFor.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStructFor.zipWith f x y)
-    | lhs, _ => lhs
+    | .conv h c => do pure (.conv h (← TensorStructFor.mapM f c))
   fold f init
     | .identity _ => init
-    | .conv c => TensorStructFor.fold f init c
+    | .conv _ c => TensorStructFor.fold f init c
+
+instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
+    [TensorStructZip P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :
+    TensorStructZip P (Shortcut (device := device) in_ch out_ch dtype) where
+  zipWith f lhs rhs := match lhs, rhs with
+    | .identity h, _ => .identity h
+    | .conv h x, .conv _ y => .conv h (TensorStructZip.zipWith f x y)
+    | .conv h _, .identity h' => absurd h' h
 
 instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     [TensorTreeCast (Conv2dParams (device := device₁) (dtype := d₁) in_ch out_ch 1 0)
@@ -120,7 +122,7 @@ instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     TensorTreeCast (Shortcut (device := device₁) in_ch out_ch d₁) (Shortcut (device := device₂) in_ch out_ch d₂) where
   castAt path
     | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorTreeCast.castAt path c))
+    | .conv h c => do pure (.conv h (← TensorTreeCast.castAt path c))
 
 /-- Swish activation: x * sigmoid(x) -/
 def swish {s : Shape} (x : Tensor { dtype := dtype, device := device, shape := s }) : Tensor { dtype := dtype, device := device, shape := s } :=
@@ -154,30 +156,31 @@ def init (in_ch out_ch : Nat) (device : Device := .CPU) (dtype : DType := .Float
     pure { norm1, conv1, norm2, conv2, nin_shortcut := .identity h }
   else
     let c ← Conv2dParams.init (dtype := dtype) (device := device) in_ch out_ch 1 0
-    pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv c }
+    pure { norm1, conv1, norm2, conv2, nin_shortcut := .conv h c }
 
 /-- Forward pass for ResnetBlock.
     Input: [batch, in_ch, height, width]
     Output: [batch, out_ch, height, width] -/
-def forward {batch in_ch out_ch height width : Nat}
+def forward {batch in_ch out_ch height width : Nat} [NeZero in_ch] [NeZero out_ch]
     (block : ResnetBlock (device := device) (dtype := dtype) in_ch out_ch)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, in_ch, height, width] })
     (hh : 0 < height) (hw : 0 < width)
+    (hIn : 32 ∣ in_ch := by decide) (hOut : 32 ∣ out_ch := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, out_ch, height, width] } :=
   -- Main path
-  let h := block.norm1.forward x
+  let h := block.norm1.forward x (groups := ⟨by decide, hIn⟩)
   let h := swish h
   let h := Tensor.conv2dBias h block.conv1.weight block.conv1.bias (1, 1) (1, 1)
   let h := Tensor.reshape h #[batch, out_ch, height, width] (by simp [Shape.convLength_same hh (by decide : 2 * 1 + 1 = 3), Shape.convLength_same hw (by decide : 2 * 1 + 1 = 3)])
 
-  let h := block.norm2.forward h
+  let h := block.norm2.forward h (groups := ⟨by decide, hOut⟩)
   let h := swish h
   let h := Tensor.conv2dBias h block.conv2.weight block.conv2.bias (1, 1) (1, 1)
   let h := Tensor.reshape h #[batch, out_ch, height, width] (by simp [Shape.convLength_same hh (by decide : 2 * 1 + 1 = 3), Shape.convLength_same hw (by decide : 2 * 1 + 1 = 3)])
 
   -- Skip connection
   let skip := match block.nin_shortcut with
-    | .conv conv => Tensor.reshape (Tensor.conv2dBias x conv.weight conv.bias (1, 1) (0, 0)) #[batch, out_ch, height, width]
+    | .conv _ conv => Tensor.reshape (Tensor.conv2dBias x conv.weight conv.bias (1, 1) (0, 0)) #[batch, out_ch, height, width]
         (by simp [Shape.convLength_same hh (by decide : 2 * 0 + 1 = 1), Shape.convLength_same hw (by decide : 2 * 0 + 1 = 1)])
     | .identity h => Tensor.reshape x #[batch, out_ch, height, width] (by simp [h])
 

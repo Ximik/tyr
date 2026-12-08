@@ -32,6 +32,8 @@ structure WhisperConfig where
   /-- Attention splits `dModel` into equal heads; checked when the config is built. -/
   encoderHeadsDivide : encoderAttentionHeads ∣ dModel := by decide
   decoderHeadsDivide : decoderAttentionHeads ∣ dModel := by decide
+  /-- The encoder convolutions have channels; checked when the config is built. -/
+  dModelPos : 0 < dModel := by decide
   encoderHeadsPos : 0 < encoderAttentionHeads := by decide
   decoderHeadsPos : 0 < decoderAttentionHeads := by decide
   /-- The decoder KV cache holds `maxTargetPositions` tokens; checked when the config is built. -/
@@ -47,6 +49,11 @@ structure WhisperConfig where
   beginSuppressInVocab : ∀ t ∈ beginSuppressTokens, t.toNat < vocabSize := by decide
   activationSupported : activationFunction = "gelu" ∨ activationFunction = "relu" := by decide
   deriving Repr
+
+instance (cfg : WhisperConfig) : NeZero cfg.encoderAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.encoderHeadsPos⟩
+instance (cfg : WhisperConfig) : NeZero cfg.decoderAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.decoderHeadsPos⟩
+instance (cfg : WhisperConfig) : NeZero cfg.numMelBins := ⟨Nat.pos_iff_ne_zero.mp cfg.numMelBinsPos⟩
+instance (cfg : WhisperConfig) : NeZero cfg.dModel := ⟨Nat.pos_iff_ne_zero.mp cfg.dModelPos⟩
 
 
 namespace WhisperConfig

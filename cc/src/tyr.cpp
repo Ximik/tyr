@@ -1109,7 +1109,29 @@ lean_object* lean_torch_avg_pool2d(
     options.stride(stride_);
   }
   options.padding(padding_);
-  
+
+  // libtorch rejects a pooling whose output is empty ("Output size is too
+  // small") and an input with an empty non-batch axis; the empty result is
+  // returned here.
+  if (input_.dim() >= 3 && kernel_size_.size() == 2 && padding_.size() == 2 &&
+      (stride_.empty() || stride_.size() == 2)) {
+    auto sizes = input_.sizes().vec();
+    const auto& step = stride_.empty() ? kernel_size_ : stride_;
+    bool valid = true;
+    for (size_t i = 0; i < 2; ++i) {
+      valid = valid && kernel_size_[i] > 0 && step[i] > 0 && padding_[i] >= 0 &&
+        padding_[i] <= kernel_size_[i] / 2;
+    }
+    for (size_t i = 0; valid && i < 2; ++i) {
+      auto& extent = sizes[sizes.size() - 2 + i];
+      int64_t span = extent + 2 * padding_[i];
+      extent = span < kernel_size_[i] ? 0 : (span - kernel_size_[i]) / step[i] + 1;
+    }
+    if (valid && c10::multiply_integers(sizes) == 0) {
+      return giveTensor(torch::empty(sizes, input_.options()));
+    }
+  }
+
   auto output_ = torch::nn::functional::avg_pool2d(input_, options);
   return giveTensor(output_);
 }
@@ -1308,6 +1330,32 @@ lean_object* lean_torch_rsqrt(b_lean_obj_arg input) {
   return giveTensor(result_);
 }
 
+// libtorch converts a scalar stored in the tensor's dtype with an overflow check
+// (c10::checked_convert) and throws on a finite value outside the dtype's range.
+// IEEE conversion rounds such a value to ±inf instead.
+static double ieeeFloat(double value) {
+  // Half an ulp above FLT_MAX: from here on round-to-nearest-even gives infinity.
+  constexpr double overflow = 0x1.ffffffp127;
+  if (std::fabs(value) >= overflow) return std::copysign(std::numeric_limits<double>::infinity(), value);
+  return static_cast<float>(value);
+}
+
+static double ieeeScalarFor(const torch::Tensor& tensor, double value) {
+  if (!std::isfinite(value)) return value;
+  switch (tensor.scalar_type()) {
+    case torch::kHalf:
+    case torch::kComplexHalf:
+      return static_cast<float>(c10::Half(static_cast<float>(ieeeFloat(value))));
+    case torch::kBFloat16:
+      return static_cast<float>(c10::BFloat16(static_cast<float>(ieeeFloat(value))));
+    case torch::kFloat:
+    case torch::kComplexFloat:
+      return ieeeFloat(value);
+    default:
+      return value;
+  }
+}
+
 lean_object* lean_torch_div(b_lean_obj_arg input, b_lean_obj_arg other) {
   auto input_ = borrowTensor(input);
   auto other_ = borrowTensor(other);
@@ -1317,7 +1365,7 @@ lean_object* lean_torch_div(b_lean_obj_arg input, b_lean_obj_arg other) {
 
 lean_object* lean_torch_pow(b_lean_obj_arg input, double exponent) {
   auto input_ = borrowTensor(input);
-  auto result_ = torch::pow(input_, exponent);
+  auto result_ = torch::pow(input_, ieeeScalarFor(input_, exponent));
   return giveTensor(result_);
 }
 
@@ -1376,7 +1424,7 @@ lean_object* lean_torch_max_all(b_lean_obj_arg input) {
 lean_object* lean_torch_masked_fill(b_lean_obj_arg input, b_lean_obj_arg mask, double value) {
   auto input_ = borrowTensor(input);
   auto mask_ = borrowTensor(mask);
-  auto result_ = input_.masked_fill(mask_, value);
+  auto result_ = input_.masked_fill(mask_, ieeeScalarFor(input_, value));
   return giveTensor(result_);
 }
 
@@ -1387,12 +1435,18 @@ lean_object* lean_torch_masked_select(b_lean_obj_arg input, b_lean_obj_arg mask)
   return giveTensor(result_);
 }
 
-lean_object* lean_torch_masked_scatter(b_lean_obj_arg input, b_lean_obj_arg mask, b_lean_obj_arg source) {
-  auto input_ = borrowTensor(input);
-  auto mask_ = borrowTensor(mask);
-  auto source_ = borrowTensor(source);
-  auto result_ = input_.masked_scatter(mask_, source_);
-  return giveTensor(result_);
+lean_object* lean_torch_masked_scatter_try(b_lean_obj_arg input, b_lean_obj_arg mask, b_lean_obj_arg source) {
+  return tyr::tryCall("maskedScatter", [&] {
+    auto input_ = borrowTensor(input);
+    auto mask_ = borrowTensor(mask);
+    auto source_ = borrowTensor(source);
+    TORCH_CHECK(mask_.sizes() == input_.sizes(), "maskedScatter: the mask must have the input's shape");
+    // libtorch rejects only a source with fewer elements than selected positions.
+    const auto selected = mask_.sum().item<int64_t>();
+    TYR_DATA_CHECK(selected == source_.numel(), selected,
+        " selected positions, ", source_.numel(), " source elements");
+    return giveTensor(input_.masked_scatter(mask_, source_));
+  });
 }
 
 lean_object* lean_torch_gated_experts(
@@ -1871,6 +1925,9 @@ static void checkAttentionInputs(const torch::Tensor& q, const torch::Tensor& k,
   TORCH_CHECK(std::isfinite(dropout_p) && dropout_p >= 0.0 && dropout_p <= 1.0,
       "attention: dropout must be finite and in [0, 1]");
   TORCH_CHECK(k.dim() == 4 && v.dim() == 4, "attention: K/V must be rank-4");
+  // libtorch's SDPA divides by the head count: zero heads is SIGFPE, not an exception.
+  TORCH_CHECK(q.dim() >= 2 && q.size(1) > 0 && k.size(1) > 0 && v.size(1) > 0,
+      "attention: the head counts must be positive");
   TORCH_CHECK(q.scalar_type() == k.scalar_type() && k.scalar_type() == v.scalar_type(),
       "attention: Q/K/V must have the same dtype");
   TORCH_CHECK(q.device() == k.device() && k.device() == v.device(),
@@ -1897,6 +1954,7 @@ static torch::Tensor groupedAttentionFromLean(b_lean_obj_arg query, b_lean_obj_a
     TORCH_CHECK(mask_tensor->device() == q.device(), "attention: mask must be on the Q/K/V device");
   }
   TORCH_CHECK(q.dim() == 5, "attention: grouped Q must be rank-5");
+  TORCH_CHECK(q.size(2) > 0, "attention: the query heads per K/V head must be positive");
   TORCH_CHECK(q.size(4) == k.size(3) && k.size(3) == v.size(3),
       "attention: head-dimension mismatch between Q/K/V");
   if (window_size) {
@@ -2782,7 +2840,7 @@ lean_object* lean_torch_logical_and(b_lean_obj_arg a, b_lean_obj_arg b) {
 // Clamp values to a floating-point range
 lean_object* lean_torch_clamp_float(b_lean_obj_arg input, double min_val, double max_val) {
   auto input_ = borrowTensor(input);
-  auto result_ = torch::clamp(input_, min_val, max_val);
+  auto result_ = torch::clamp(input_, ieeeScalarFor(input_, min_val), ieeeScalarFor(input_, max_val));
   return giveTensor(result_);
 }
 
@@ -3086,6 +3144,16 @@ lean_object* lean_torch_interpolate(b_lean_obj_arg input,
     options.align_corners(align_corners != 0);
   }
 
+  // libtorch rejects an empty input or output size ("Input and output sizes
+  // should be greater than 0"); an empty output is returned here.
+  if (input_.dim() >= 2 && input_.dim() - 2 == static_cast<int64_t>(size_.size())) {
+    std::vector<int64_t> sizes{input_.size(0), input_.size(1)};
+    sizes.insert(sizes.end(), size_.begin(), size_.end());
+    if (c10::multiply_integers(sizes) == 0) {
+      return giveTensor(torch::empty(sizes, input_.options()));
+    }
+  }
+
   auto result_ = torch::nn::functional::interpolate(input_, options);
   return giveTensor(result_);
 }
@@ -3232,7 +3300,8 @@ lean_object* lean_torch_matrix_log(
 ) {
   auto A = borrowTensor(A_obj);
   TORCH_CHECK(at::isFloatingType(A.scalar_type()), "matrixLog requires a real floating dtype");
-  TYR_DATA_CHECK(torch::isfinite(A).all().item<bool>(), "matrixLog requires finite input");
+  if (!torch::isfinite(A).all().item<bool>())
+    return giveTensor(torch::full_like(A, std::numeric_limits<double>::quiet_NaN()));
   // Eigendecomposition: A = V @ diag(L) @ V^{-1}, so log(A) = V @ diag(log L) @ V^{-1}.
   auto eig_result = torch::linalg_eig(A);
   auto L = std::get<0>(eig_result);
@@ -3282,17 +3351,41 @@ lean_object* lean_torch_inv_try(b_lean_obj_arg A_obj) {
   return tyr::tryCall("inv", [&] { return lean_torch_inv(A_obj); });
 }
 
+static bool hasNonFinite(const torch::Tensor& A) {
+  return !torch::isfinite(A).all().item<bool>();
+}
+
+// libtorch's SVD throws LinAlgError on a NaN input instead of propagating it. The
+// input is inspected only after that failure, so the ordinary path makes no extra
+// pass; a failure on a finite input is rethrown.
+static torch::Tensor singularValues(const torch::Tensor& A) {
+  try {
+    return torch::linalg_svdvals(A);
+  } catch (const c10::LinAlgError&) {
+    if (!hasNonFinite(A)) throw;
+    return torch::full({std::min(A.size(-2), A.size(-1))}, std::numeric_limits<double>::quiet_NaN(),
+        A.options().dtype(c10::toRealValueType(A.scalar_type())));
+  }
+}
+
 // SVD decomposition: A = U @ diag(S) @ V^T
 // Returns (U, S, Vh) where Vh = V^T
 lean_object* lean_torch_svd(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
-  // full_matrices=false gives reduced SVD
-  auto result = torch::linalg_svd(A, false);
-  auto U = std::get<0>(result);
-  auto S = std::get<1>(result);
-  auto Vh = std::get<2>(result);
+  torch::Tensor U, S, Vh;
+  try {
+    // full_matrices=false gives reduced SVD
+    std::tie(U, S, Vh) = torch::linalg_svd(A, false);
+  } catch (const c10::LinAlgError&) {
+    if (!hasNonFinite(A)) throw;
+    const auto m = A.size(-2), n = A.size(-1), k = std::min(m, n);
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    U = torch::full({m, k}, nan, A.options());
+    S = torch::full({k}, nan, A.options().dtype(c10::toRealValueType(A.scalar_type())));
+    Vh = torch::full({k, n}, nan, A.options());
+  }
 
   // Return as nested pairs (U, (S, Vh)): Lean's `A × B × C` is
   // `Prod A (Prod B C)`, i.e. two 2-field ctors, not a flat 3-field ctor.
@@ -3309,9 +3402,7 @@ lean_object* lean_torch_svd(
 lean_object* lean_torch_svdvals(
     b_lean_obj_arg A_obj
 ) {
-  auto A = borrowTensor(A_obj);
-  auto S = torch::linalg_svdvals(A);
-  return giveTensor(S);
+  return giveTensor(singularValues(borrowTensor(A_obj)));
 }
 
 // Extract diagonal of a matrix
@@ -3340,8 +3431,7 @@ lean_object* lean_torch_diagflat(
 double lean_torch_spectral_norm(
     b_lean_obj_arg A_obj
 ) {
-  auto A = borrowTensor(A_obj);
-  auto sv = torch::linalg_svdvals(A);
+  auto sv = singularValues(borrowTensor(A_obj));
   return sv[0].item<double>();
 }
 
@@ -3349,8 +3439,7 @@ double lean_torch_spectral_norm(
 double lean_torch_nuclear_norm(
     b_lean_obj_arg A_obj
 ) {
-  auto A = borrowTensor(A_obj);
-  auto sv = torch::linalg_svdvals(A);
+  auto sv = singularValues(borrowTensor(A_obj));
   return sv.sum().item<double>();
 }
 

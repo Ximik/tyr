@@ -98,16 +98,16 @@ private def emptyPathNode : PathNode := {}
 private def upsertNamed (children : Array (String × PathNode)) (key : String) (child : PathNode)
     : Array (String × PathNode) :=
   let updated :=
-    match children.findIdx? (fun pair => pair.1 == key) with
-    | some i => children.set! i (key, child)
+    match children.findFinIdx? (fun pair => pair.1 == key) with
+    | some i => children.set i (key, child)
     | none => children.push (key, child)
   updated.qsort (fun a b => a.1 < b.1)
 
 private def upsertIndexed (children : Array (Nat × PathNode)) (key : Nat) (child : PathNode)
     : Array (Nat × PathNode) :=
   let updated :=
-    match children.findIdx? (fun pair => pair.1 == key) with
-    | some i => children.set! i (key, child)
+    match children.findFinIdx? (fun pair => pair.1 == key) with
+    | some i => children.set i (key, child)
     | none => children.push (key, child)
   updated.qsort (fun a b => a.1 < b.1)
 

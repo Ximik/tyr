@@ -147,7 +147,7 @@ def init (cfg : FluxConfig) (device : Device := .CPU) (dtype : DType := .Float32
     txt_ids: [batch, txt_seq, 4] - text position IDs for RoPE
     Returns: [batch, img_seq, in_channels] - predicted noise -/
 -- Helper to process double blocks using fold (avoids Id.run array iteration bug)
-private def processDoubleBlocks {batch img_seq txt_seq hidden_size num_heads half mlp_hidden n : Nat}
+private def processDoubleBlocks {batch img_seq txt_seq hidden_size num_heads half mlp_hidden n : Nat} [NeZero num_heads]
     (blocks : Vector (DoubleStreamBlock (device := device) (dtype := dtype) hidden_size num_heads (2 * half) mlp_hidden) n)
     (img : Tensor { dtype := dtype, device := device, shape := #[batch, img_seq, hidden_size] })
     (txt : Tensor { dtype := dtype, device := device, shape := #[batch, txt_seq, hidden_size] })
@@ -160,7 +160,7 @@ private def processDoubleBlocks {batch img_seq txt_seq hidden_size num_heads hal
     block.forward img txt img_pe txt_pe mod_img mod_txt) (img, txt)
 
 -- Helper to process single blocks using fold
-private def processSingleBlocks {batch seq hidden_size num_heads half mlp_hidden n : Nat}
+private def processSingleBlocks {batch seq hidden_size num_heads half mlp_hidden n : Nat} [NeZero num_heads]
     (blocks : Vector (SingleStreamBlock (device := device) (dtype := dtype) hidden_size num_heads (2 * half) mlp_hidden) n)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, hidden_size] })
     (pe : Tensor { device := device, shape := #[batch, 1, seq, half, 2, 2], dtype := .Float32 })

@@ -75,8 +75,8 @@ def timestampsFromProbabilities
   let mut nextStart : Nat := 0
   let mut possibleEnds : Array (Nat × Nat) := #[]
 
-  for i in [:speechProbs.size] do
-    let speechProb := speechProbs[i]!
+  for h : i in [:speechProbs.size] do
+    let speechProb := speechProbs[i]'h.upper
     let curSample := windowSize * i
 
     if speechProb >= cfg.threshold && tempEnd != 0 then
@@ -93,10 +93,10 @@ def timestampsFromProbabilities
       continue
 
     if triggered && (curSample - currentStart).toFloat > maxSpeechSamplesFloat then
-      if cfg.useMaxPossibleSilenceAtMaxSpeech && !possibleEnds.isEmpty then
+      if hEnds : cfg.useMaxPossibleSilenceAtMaxSpeech = true ∧ 0 < possibleEnds.size then
         let best := possibleEnds.foldl
           (fun acc x => if x.2 > acc.2 then x else acc)
-          (possibleEnds[0]!)
+          (possibleEnds[0]'hEnds.2)
         prevEnd := best.1
         let dur := best.2
         speeches := speeches.push { start := currentStart, endPos := prevEnd }
@@ -154,30 +154,32 @@ def timestampsFromProbabilities
     speeches := speeches.push { start := currentStart, endPos := audioLengthSamples }
 
   let adjusted := Id.run do
-    let mut out := speeches
-    for i in [:out.size] do
-      let some cur := out[i]? | continue
+    let mut out : Vector SpeechTimestamp speeches.size := speeches.toVector
+    for h : i in [:speeches.size] do
+      have hi : i < speeches.size := h.upper
+      let cur := out[i]
       let mut curStart := cur.start
       let mut curEnd := cur.endPos
 
       if i == 0 then
         curStart := curStart - speechPadSamples
 
-      if let some nxt := out[i + 1]? then
+      if hNext : i + 1 < speeches.size then
+        let nxt := out[i + 1]
         let silenceDuration := nxt.start - curEnd
         if silenceDuration < 2 * speechPadSamples then
           curEnd := curEnd + silenceDuration / 2
           let nxtStart := nxt.start - silenceDuration / 2
-          out := out.set! (i + 1) { nxt with start := nxtStart }
+          out := out.set (i + 1) { nxt with start := nxtStart }
         else
           curEnd := Nat.min audioLengthSamples (curEnd + speechPadSamples)
           let nxtStart := nxt.start - speechPadSamples
-          out := out.set! (i + 1) { nxt with start := nxtStart }
-        out := out.set! i { start := curStart, endPos := curEnd }
+          out := out.set (i + 1) { nxt with start := nxtStart }
+        out := out.set i { start := curStart, endPos := curEnd }
       else
         curEnd := Nat.min audioLengthSamples (curEnd + speechPadSamples)
-        out := out.set! i { start := curStart, endPos := curEnd }
-    out
+        out := out.set i { start := curStart, endPos := curEnd }
+    out.toArray
 
   pure adjusted
 

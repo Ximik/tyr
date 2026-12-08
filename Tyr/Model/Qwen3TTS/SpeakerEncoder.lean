@@ -45,6 +45,21 @@ private def d4 (cfg : SpeakerEncoderConfig) : Nat := cfg.encDilations.getD 4 1
 
 private def mfaInChannels (cfg : SpeakerEncoderConfig) : Nat := c1 cfg + c2 cfg + c3 cfg
 
+private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.melDim := ⟨by have := cfg.channelsPos; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encDim := ⟨by have := cfg.channelsPos; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encAttentionChannels := ⟨by have := cfg.channelsPos; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero cfg.encSeChannels := ⟨by have := cfg.channelsPos; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (c0 cfg) := ⟨by have := cfg.channelsPos; unfold c0; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (c1 cfg) := ⟨by have := cfg.channelsPos; unfold c1; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (c2 cfg) :=
+  ⟨by have := cfg.channelsPos; have := cfg.residualChannels; unfold c2; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (c3 cfg) :=
+  ⟨by have := cfg.channelsPos; have := cfg.residualChannels; unfold c3; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (mfaInChannels cfg) :=
+  ⟨by have := cfg.channelsPos; unfold mfaInChannels c1; omega⟩
+private instance (cfg : SpeakerEncoderConfig) : NeZero (c4 cfg) :=
+  ⟨by have := cfg.channelsPos; have := cfg.mfaChannels; unfold c4; omega⟩
+
 private def samePadding (kernelSize dilation : Nat) : Nat :=
   (dilation * (kernelSize - 1)) / 2
 
@@ -103,6 +118,7 @@ def init (inChannels outChannels kernelSize dilation : Nat) (device : Device := 
   pure { weight, bias }
 
 def forward {batch frames inChannels outChannels kernelSize dilation : Nat}
+    [NeZero inChannels] [NeZero outChannels]
     (m : TimeDelayNetBlock (dtype := dtype) (device := device) inChannels outChannels kernelSize dilation)
     (hSame : SameConv kernelSize dilation) (hf : 1 < frames)
     (x : Tensor { shape := #[batch, inChannels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
@@ -116,7 +132,7 @@ def forward {batch frames inChannels outChannels kernelSize dilation : Nat}
     unfold Shape.convLength; omega
   let y : Tensor { shape := #[batch, outChannels, frames], dtype := dtype.val, device := device } :=
     Tensor.reshape (Tensor.conv1d (reflectPadFrames x (samePadding kernelSize dilation) hf) m.weight 1 0 dilation
-        ⟨by decide, hSame.2.1, hSame.1, by omega⟩)
+        ⟨by omega, by decide, hSame.2.1, hSame.1, by omega⟩)
       #[batch, outChannels, frames] (by rw [hlen])
   Tensor.relu (addBias3d y m.bias)
 
@@ -139,7 +155,7 @@ def init (channels seChannels : Nat) (device : Device := .CPU) (dtype : RealFloa
   let conv2Bias ← initBias (device := device) #[channels]
   pure { conv1Weight, conv1Bias, conv2Weight, conv2Bias }
 
-def forward {batch frames channels seChannels : Nat}
+def forward {batch frames channels seChannels : Nat} [NeZero channels] [NeZero seChannels]
     (m : SqueezeExcitationBlock (dtype := dtype) (device := device) channels seChannels)
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device } :=
   let mean : Tensor { shape := #[batch, channels, 1], dtype := dtype.val, device := device } := Tensor.reshape (Tensor.meanDim x 2 true) #[batch, channels, 1]
@@ -168,7 +184,7 @@ def init (channels scale kernelSize dilation : Nat) (device : Device := .CPU) (d
     TimeDelayNetBlock.init (dtype := dtype) (device := device) (channels / scale) (channels / scale) kernelSize dilation
   pure { blocks }
 
-def forward {batch frames channels scale kernelSize dilation : Nat}
+def forward {batch frames channels scale kernelSize dilation : Nat} [NeZero channels]
     (m : Res2NetBlock (dtype := dtype) (device := device) channels scale kernelSize dilation)
     (hSame : SameConv kernelSize dilation) (hf : 1 < frames) (hDiv : scale ∣ channels)
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device } :=
@@ -177,6 +193,8 @@ def forward {batch frames channels scale kernelSize dilation : Nat}
   else
     Id.run do
       let partChannels := channels / scale
+      have : NeZero partChannels := ⟨Nat.pos_iff_ne_zero.mp
+        (Nat.div_pos (Nat.le_of_dvd (Nat.pos_of_ne_zero (NeZero.ne channels)) hDiv) (by omega))⟩
       let parts : Vector (Tensor { shape := #[batch, partChannels, frames], dtype := dtype.val, device := device }) scale :=
         Vector.ofFn fun i =>
           have hFit : i.val * partChannels + partChannels ≤ channels := by
@@ -221,6 +239,7 @@ def init (inChannels outChannels res2netScale seChannels kernelSize dilation : N
   pure { tdnn1, res2net, tdnn2, seBlock }
 
 def forward {batch frames inChannels outChannels res2netScale seChannels kernelSize dilation : Nat}
+    [NeZero inChannels] [NeZero outChannels] [NeZero seChannels]
     (m : SqueezeExcitationRes2NetBlock (dtype := dtype) (device := device) inChannels outChannels res2netScale seChannels kernelSize dilation)
     (hChannels : inChannels = outChannels) (hSame : SameConv kernelSize dilation) (hf : 1 < frames)
     (hDiv : res2netScale ∣ outChannels)
@@ -252,7 +271,7 @@ def init (channels attentionChannels : Nat) (device : Device := .CPU) (dtype : R
   let convBias ← initBias (device := device) #[channels]
   pure { tdnn, convWeight, convBias }
 
-def forward {batch frames channels attentionChannels : Nat}
+def forward {batch frames channels attentionChannels : Nat} [NeZero channels] [NeZero attentionChannels]
     (m : AttentiveStatisticsPooling (dtype := dtype) (device := device) channels attentionChannels)
     (hf : 1 < frames)
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtype.val, device := device }) : Tensor { shape := #[batch, channels * 2, 1], dtype := dtype.val, device := device } :=

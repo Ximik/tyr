@@ -27,11 +27,11 @@ def decode? (input : String) : Except String ByteArray := do
     chars := chars.push '='
   let mut out := ByteArray.empty
   let mut i : Nat := 0
-  while i + 3 < chars.size do
-    let c2 := chars[i + 2]!
-    let c3 := chars[i + 3]!
-    let v0 ← digit chars[i]!
-    let v1 ← digit chars[i + 1]!
+  while h : i + 3 < chars.size do
+    let c2 := chars[i + 2]
+    let c3 := chars[i + 3]
+    let v0 ← digit chars[i]
+    let v1 ← digit chars[i + 1]
     out := out.push ((v0 <<< 2) ||| (v1 >>> 4))
     if c2 != '=' then
       let v2 ← digit c2
@@ -44,22 +44,22 @@ def decode? (input : String) : Except String ByteArray := do
     i := i + 4
   pure out
 
-private def alphabet : Array Char :=
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.toArray
+private def alphabet : Vector Char 64 :=
+  ⟨"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.toArray, by decide⟩
 
 /-- The standard alphabet, padded with `=`. -/
 def encode (bytes : ByteArray) : String := Id.run do
   let mut out : Array Char := #[]
   let mut i := 0
-  while i < bytes.size do
-    let b0 := bytes[i]!.toNat
-    let b1 := if i + 1 < bytes.size then bytes[i + 1]!.toNat else 0
-    let b2 := if i + 2 < bytes.size then bytes[i + 2]!.toNat else 0
+  while h : i < bytes.size do
+    let b0 := bytes[i].toNat
+    let b1 := if h1 : i + 1 < bytes.size then bytes[i + 1].toNat else 0
+    let b2 := if h2 : i + 2 < bytes.size then bytes[i + 2].toNat else 0
     let n := b0 * 65536 + b1 * 256 + b2
-    out := out.push alphabet[n / 262144 % 64]!
-    out := out.push alphabet[n / 4096 % 64]!
-    out := out.push (if i + 1 < bytes.size then alphabet[n / 64 % 64]! else '=')
-    out := out.push (if i + 2 < bytes.size then alphabet[n % 64]! else '=')
+    out := out.push alphabet[n / 262144 % 64]
+    out := out.push alphabet[n / 4096 % 64]
+    out := out.push (if i + 1 < bytes.size then alphabet[n / 64 % 64] else '=')
+    out := out.push (if i + 2 < bytes.size then alphabet[n % 64] else '=')
     i := i + 3
   String.ofList out.toList
 
