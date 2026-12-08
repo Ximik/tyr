@@ -723,7 +723,7 @@ private def precomputeFullRotary {seq : Nat}
     : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 } × Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 } :=
   let fullHalf := Config.fullHalfHeadDim cfg
   let rotHalf := Config.fullRotaryHalfDim cfg
-  have hRot : rotHalf ≤ fullHalf := cfg.fullRotaryValid.2
+  have hRot : rotHalf ≤ fullHalf := cfg.fullRotaryValid
   let (cos0, sin0) := Tensor.rotaryFreqs seq (Config.fullHalfHeadDim cfg) cfg.full_rope_theta device
   let cosRot : Tensor { device := device, shape := #[seq, rotHalf], dtype := .Float32 } := Tensor.slice cos0 1 0 rotHalf
   let sinRot : Tensor { device := device, shape := #[seq, rotHalf], dtype := .Float32 } := Tensor.slice sin0 1 0 rotHalf
@@ -770,7 +770,7 @@ def initCache {batch : Nat} (cfg : Config) (cap : Nat) (cacheDevice : Device)
     Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0 :=
   IndexedList.ofFnIn fun i _ => Id.run <| Select.build (cfg.isFull i)
     (pure (KVCache.init (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim)
-      cfg.sliding_window cacheDevice dtype cfg.slidingWindowPos))
+      cfg.sliding_window cacheDevice dtype cfg.sliding_window.property))
     (pure (KVCache.init (batch := batch) (heads := Config.fullNumKVHeads cfg) (headDim := Config.fullHeadDim cfg)
       cap cacheDevice dtype h))
 
@@ -779,7 +779,7 @@ def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
     IO (Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
   IndexedList.ofFnM (fun i => Select.build (cfg.isFull i)
-    (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cfg.sliding_window cacheDevice dtype cfg.slidingWindowPos)
+    (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cfg.sliding_window cacheDevice dtype cfg.sliding_window.property)
     (KVCache.allocIO batch (Config.fullNumKVHeads cfg) (Config.fullHeadDim cfg) cap cacheDevice dtype h))
     0 cfg.ownerLayers
 

@@ -23,9 +23,7 @@ def parseJson (j : Json) : Except String FluxConfig := do
   requireOneOf j "_class_name" ["Flux2Transformer2DModel"]
   requireEq j "patch_size" 1
   requireEq j "guidance_embeds" false
-  let heads : Nat ← required j "num_attention_heads"
-  let ⟨hHeads⟩ ← if h : 0 < heads then pure (PLift.up h) else
-    throw "Flux config: num_attention_heads must be positive"
+  let heads : PosNat ← required j "num_attention_heads"
   let headDim : Nat ← required j "attention_head_dim"
   unless headDim % 2 == 0 do
     throw s!"Flux config: attention_head_dim={headDim} must be even"
@@ -46,9 +44,7 @@ def parseJson (j : Json) : Except String FluxConfig := do
   let halfAxes := axes.map (· / 2)
   let ⟨hAxes⟩ ← if h : halfAxes.size = 4 ∧ halfAxes.toList.sum = headDim / 2 then pure (PLift.up h) else
     throw s!"Flux config: axes_dims_rope={axes} must be four axes summing to attention_head_dim={headDim}"
-  let theta : Nat ← required j "rope_theta"
-  let ⟨hTheta⟩ ← if h : 0 < theta then pure (PLift.up h) else
-    throw "Flux config: rope_theta must be positive"
+  let theta : PosNat ← required j "rope_theta"
   pure {
     hidden_size := hidden
     num_heads := heads
@@ -63,8 +59,6 @@ def parseJson (j : Json) : Except String FluxConfig := do
     eps := ← required j "eps"
     half_axes_dims := halfAxes
     axesValid := hAxes
-    thetaPos := hTheta
-    headsPos := hHeads
   }
 
 def loadFromFile (path : String) : IO FluxConfig := do

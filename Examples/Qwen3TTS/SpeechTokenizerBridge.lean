@@ -294,7 +294,7 @@ def extractSpeakerEmbeddingFromAudio {dtypes : DTypeLayout}
     wave
     cfg.speakerEncoderConfig.sampleRate
     cfg.speakerEncoderConfig.melDim
-    1024 256 1024 0.0 (some (cfg.speakerEncoderConfig.sampleRate.toFloat / 2.0))
+    1024 256 1024 0.0 (some (cfg.speakerEncoderConfig.sampleRate.val.toFloat / 2.0))
 
   let melOutPath := melOutPath.trimAscii.toString
   let melFramesPath := melFramesPath.trimAscii.toString

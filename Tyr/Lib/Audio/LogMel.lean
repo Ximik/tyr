@@ -136,10 +136,10 @@ def logMelFeatures
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let targetSamples := LogMelConfig.expectedSampleCount cfg
   let expectedFrames := LogMelConfig.expectedFrames cfg
-  let nFft := cfg.nFft
-  let hop := cfg.hopLength
-  let melBins := cfg.featureSize
-  have melPos : 0 < melBins := cfg.featureSizePos
+  let nFft := cfg.nFft.val
+  let hop := cfg.hopLength.val
+  let melBins := cfg.featureSize.val
+  have melPos : 0 < melBins := cfg.featureSize.property
   if targetSamples == 0 then
     throw <| IO.userError "Preprocessor config has n_samples=0"
 
@@ -191,7 +191,7 @@ def logMelFeatures
       let im := stftVals.getD (base + 1) 0.0
       powerFlat := powerFlat.push (re * re + im * im)
 
-  let melFilterFlat := buildSlaneyMelFilterBankFlat freqNat melBins cfg.samplingRate
+  let melFilterFlat := buildSlaneyMelFilterBankFlat freqNat melBins cfg.samplingRate.val
   let powerSpec : Tensor { device := .CPU, shape := #[freqBins, expectedFrames], dtype := .Float32 } ←
     IO.ofExcept (Tensor.fromFloatArrayAs? powerFlat #[freqBins, expectedFrames])
   let melFilter : Tensor { device := .CPU, shape := #[freqBins, melBins], dtype := .Float32 } ←
@@ -222,12 +222,12 @@ def logMelFeaturesDynamic
     (maxSeconds : Option Float := none)
     (device : Device := Device.CPU)
     : IO (Sigma (fun frames => LogMelFeatures (device := device) cfg.featureSize frames)) := do
-  let nFft := cfg.nFft
-  let hop := cfg.hopLength
-  let melBins := cfg.featureSize
-  have melPos : 0 < melBins := cfg.featureSizePos
+  let nFft := cfg.nFft.val
+  let hop := cfg.hopLength.val
+  let melBins := cfg.featureSize.val
+  have melPos : 0 < melBins := cfg.featureSize.property
 
-  let minSamplesRaw := (minSeconds * cfg.samplingRate.toFloat).round.toUInt64.toNat
+  let minSamplesRaw := (minSeconds * cfg.samplingRate.val.toFloat).round.toUInt64.toNat
   let minSamples := if minSamplesRaw == 0 then 1 else minSamplesRaw
   -- `stft(center := true)` reflection-pads by `nFft/2`, so very short inputs must
   -- still exceed that padding width to avoid a hard runtime exception in libtorch.
@@ -244,7 +244,7 @@ def logMelFeaturesDynamic
   | none => pure ()
   | some sec =>
       if sec > 0.0 then
-        let maxSamples := (sec * cfg.samplingRate.toFloat).round.toUInt64.toNat
+        let maxSamples := (sec * cfg.samplingRate.val.toFloat).round.toUInt64.toNat
         if maxSamples > 0 && targetSamples > maxSamples then
           throw <| IO.userError
             s!"Audio duration exceeds maxSeconds={sec}: samples={targetSamples}, limit={maxSamples}"
@@ -299,7 +299,7 @@ def logMelFeaturesDynamic
     let im : Tensor { device := runDevice, shape := #[freqBins, frames], dtype := .Float32 } := Tensor.reshape im3 #[freqBins, frames]
     let powerSpec : Tensor { device := runDevice, shape := #[freqBins, frames], dtype := .Float32 } := re * re + im * im
 
-    let melFilterFlat := buildSlaneyMelFilterBankFlat freqBins melBins cfg.samplingRate
+    let melFilterFlat := buildSlaneyMelFilterBankFlat freqBins melBins cfg.samplingRate.val
     let melFilterCpu : Tensor { device := .CPU, shape := #[freqBins, melBins], dtype := .Float32 } ←
       IO.ofExcept (Tensor.fromFloatArrayAs? melFilterFlat #[freqBins, melBins])
     let melFilter : Tensor { device := runDevice, shape := #[freqBins, melBins], dtype := .Float32 } :=
@@ -343,10 +343,10 @@ def wavLogMelFeatures
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let (sr, wav) ← loadMonoPcm16Wav path
   let wavTarget ←
-    if sr == cfg.samplingRate || sr == 0 then
+    if sr == cfg.samplingRate.val || sr == 0 then
       pure wav
     else
-      Data.resampleSoxrHQ wav sr cfg.samplingRate
+      Data.resampleSoxrHQ wav sr cfg.samplingRate.val
   logMelFeatures cfg wavTarget
 
 end Tyr.Audio

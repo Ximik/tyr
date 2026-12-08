@@ -134,7 +134,7 @@ private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) 
   close (← model.decode tokens encoded) (← restored.decode tokens other) 0
 
 @[test] def testWhisperWaveformGreedyBeamAndSampling : IO Unit := do
-  let audioCfg := { cfg with maxSourcePositions := 16, maxTargetPositions := 16, eosTokenId := 15, maxTargetPositionsPos := by decide, eosInVocab := by decide }
+  let audioCfg := { cfg with maxSourcePositions := 16, maxTargetPositions := 16, eosTokenId := 15, eosInVocab := by decide }
   let model ← WhisperForConditionalGeneration.init audioCfg
   let model := TensorStruct.detach model
   let norm : LayerNorm 8 .Float32 := {
@@ -152,7 +152,7 @@ private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) 
   let greedy : WhisperDecodeOptions := {
     maxNewTokens := some 2, noFallback := true, conditionOnPreviousText := false,
     chunkOverlapSeconds := 0, noSpeechThreshold := 1.0 }
-  for opts in #[greedy, { greedy with beamSize := 2, beamSizePos := by decide },
+  for opts in #[greedy, { greedy with beamSize := 2 },
       { greedy with temperature := 0.7 }] do
     let result ← transcribeWaveform16k model tok pre rfl waveform "english" true opts
     LeanTest.assertEqual result.language "en"

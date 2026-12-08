@@ -127,11 +127,11 @@ def forwardEmbeds {batch seq : Nat} (cfg : TalkerConfig)
   let hidden := match attnMask with
     | some mask =>
       m.layers.foldl
-        (fun h layer => layer.forwardMasked cfg.headsValid.2.2 h cos sin mask true)
+        (fun h layer => layer.forwardMasked cfg.kvHeadsDivide h cos sin mask true)
         inputsEmbeds
     | none =>
       m.layers.foldl
-        (fun h layer => layer.forward cfg.headsValid.2.2 h cos sin true)
+        (fun h layer => layer.forward cfg.kvHeadsDivide h cos sin true)
         inputsEmbeds
   m.norm.forward3d hidden
 
@@ -222,11 +222,11 @@ def forwardHidden {batch seq : Nat} (cfg : TalkerConfig)
   let hidden := match attnMask with
     | some mask =>
       m.layers.foldl
-        (fun h layer => layer.forwardMasked cfg.codePredictorConfig.headsValid.2.2 h cos sin mask true)
+        (fun h layer => layer.forwardMasked cfg.codePredictorConfig.kvHeadsDivide h cos sin mask true)
         hidden0
     | none =>
       m.layers.foldl
-        (fun h layer => layer.forward cfg.codePredictorConfig.headsValid.2.2 h cos sin true)
+        (fun h layer => layer.forward cfg.codePredictorConfig.kvHeadsDivide h cos sin true)
         hidden0
   m.norm.forward3d hidden
 
@@ -427,7 +427,7 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
         TalkerCodePredictor.projectInputs m.codePredictor inputs
       let cos : Tensor { shape := #[n, cpCfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cpCosAll 0 len n
       let sin : Tensor { shape := #[n, cpCfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cpSinAll 0 len n
-      let (h, caches) := Qwen.QwenLayer.forwardCachedAll m.codePredictor.layers cpCfg.headsValid.2.2 xProj cos sin caches fits
+      let (h, caches) := Qwen.QwenLayer.forwardCachedAll m.codePredictor.layers cpCfg.kvHeadsDivide xProj cos sin caches fits
       (m.codePredictor.norm.forward3d h, caches)
 
   -- Positions 0 and 1 hold the talker state and the first code; group `g` reads position `g + 1`.
@@ -615,7 +615,7 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       fun {len n} x caches fits =>
         let cos : Tensor { shape := #[n, cfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice cosAll 0 len n
         let sin : Tensor { shape := #[n, cfg.halfHeadDim], dtype := .Float32, device := device } := Tensor.slice sinAll 0 len n
-        let (h, caches) := Qwen.QwenLayer.forwardCachedAll m.model.layers cfg.headsValid.2.2 x cos sin caches fits
+        let (h, caches) := Qwen.QwenLayer.forwardCachedAll m.model.layers cfg.kvHeadsDivide x cos sin caches fits
         (m.model.norm.forward3d h, caches)
 
     -- The prompt as one block; generation then runs one token per step.

@@ -34,10 +34,8 @@ open Lean
 /-- Qwen3-TTS 25 Hz tokenizer encoder metadata. The encoder architecture is
 fixed and `loadFromFile` rejects any other value; only the waveform rates vary. -/
 structure SpeechTokenizer25HzEncoderConfig where
-  inputSampleRate : Nat := 24000
-  encodeDownsampleRate : Nat := 1920
-  /-- Audio is framed at a positive rate; checked when the config is built. -/
-  ratesPos : 0 < inputSampleRate ∧ 0 < encodeDownsampleRate := by decide
+  inputSampleRate : PosNat := 24000
+  encodeDownsampleRate : PosNat := 1920
   deriving Repr
 
 namespace SpeechTokenizer25HzEncoderConfig
@@ -58,9 +56,7 @@ def loadFromJson (root : Json) (defaults : SpeechTokenizer25HzEncoderConfig := {
       throw s!"Invalid n_layer={nLayer}: the six quantized encoder blocks come first"
   let inputSampleRate ← fieldD? root "input_sample_rate" defaults.inputSampleRate
   let encodeDownsampleRate ← fieldD? root "encode_downsample_rate" defaults.encodeDownsampleRate
-  let ⟨hRates⟩ ← if h : 0 < inputSampleRate ∧ 0 < encodeDownsampleRate then pure (PLift.up h) else
-    throw s!"Invalid input_sample_rate={inputSampleRate}/encode_downsample_rate={encodeDownsampleRate}: both must be positive"
-  pure { inputSampleRate, encodeDownsampleRate, ratesPos := hRates }
+  pure { inputSampleRate, encodeDownsampleRate }
 
 def loadFromFile (path : String) (defaults : SpeechTokenizer25HzEncoderConfig := {}) :
     IO SpeechTokenizer25HzEncoderConfig := do
@@ -160,7 +156,7 @@ structure SpeechTokenizer25HzEncoder (dtype : RealFloatingDType := float32DType)
   vqDownWeight : Tensor { shape := #[1280, 1280, 2], dtype := dtype.val, device := device }
   vqDownBias : Tensor { shape := #[1280], dtype := dtype.val, device := device }
   vqCodebook : Tensor { shape := #[32768, 1280], dtype := dtype.val, device := device }
-  inputSampleRate : Static {rate : Nat // 0 < rate} := ⟨⟨24000, by decide⟩⟩
+  inputSampleRate : Static PosNat := ⟨24000⟩
   encodeDownsampleRate : Nat := 1920
   deriving TensorStruct
 
@@ -238,8 +234,8 @@ def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : 
     vqDownWeight
     vqDownBias
     vqCodebook
-    inputSampleRate := ⟨⟨cfg.inputSampleRate, cfg.ratesPos.1⟩⟩
-    encodeDownsampleRate := cfg.encodeDownsampleRate
+    inputSampleRate := ⟨cfg.inputSampleRate⟩
+    encodeDownsampleRate := cfg.encodeDownsampleRate.val
   }
   pure ⟨dtype, enc⟩
 
@@ -341,8 +337,7 @@ def encodeWaveToCodes
 
   let preCfg : Audio.LogMelConfig := {
     featureSize := 128
-    samplingRate := m.inputSampleRate.val.val
-    samplingRatePos := m.inputSampleRate.val.property
+    samplingRate := m.inputSampleRate.val
     hopLength := 160
     nFft := 400
     paddingValue := 0.0

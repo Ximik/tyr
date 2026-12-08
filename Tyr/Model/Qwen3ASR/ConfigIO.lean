@@ -15,26 +15,22 @@ open Lean ConfigJson
 private def parseAudioConfig (j : Json) (d : AudioEncoderConfig := {}) : Except String AudioEncoderConfig := do
   requireEq j "scale_embedding" false
   let numMelBins ← fieldD? j "num_mel_bins" d.numMelBins
-  let ⟨hMel⟩ ← if h : 0 < numMelBins then pure (PLift.up h) else
-    throw "Invalid Qwen3-ASR audio config: num_mel_bins must be positive"
   let dModel ← fieldD? j "d_model" d.dModel
   let heads ← fieldD? j "encoder_attention_heads" d.encoderAttentionHeads
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ heads ∣ dModel then pure (PLift.up h) else
-    throw s!"Invalid Qwen3-ASR audio config: encoder_attention_heads={heads} must be positive and divide d_model={dModel}"
+  let ⟨hHeads⟩ ← if h : heads.val ∣ dModel then pure (PLift.up h) else
+    throw s!"Invalid Qwen3-ASR audio config: encoder_attention_heads={heads.val} must divide d_model={dModel}"
   let ⟨hEven⟩ ← if h : 2 ∣ dModel then pure (PLift.up h) else
     throw s!"Invalid Qwen3-ASR audio config: d_model={dModel} must be even"
   let nWindow ← fieldD? j "n_window" d.nWindow
   let nWindowInfer ← fieldD? j "n_window_infer" d.nWindowInfer
-  let ⟨hWindow⟩ ← if h : 0 < nWindow ∧ 0 < nWindowInfer ∧ 2 * nWindow ∣ nWindowInfer then pure (PLift.up h) else
-    throw s!"Invalid Qwen3-ASR audio config: n_window_infer={nWindowInfer} must be a positive multiple of 2 * n_window (n_window={nWindow})"
+  let ⟨hWindow⟩ ← if h : 2 * nWindow.val ∣ nWindowInfer.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3-ASR audio config: n_window_infer={nWindowInfer.val} must be a multiple of 2 * n_window (n_window={nWindow.val})"
   let activationFunction ← fieldD? j "activation_function" d.activationFunction
   let ⟨hAct⟩ ← if h : activationFunction = "gelu" ∨ activationFunction = "relu" ∨ activationFunction = "silu" then
       pure (PLift.up h)
     else
       throw s!"Invalid Qwen3-ASR audio config: unsupported activation_function=\"{activationFunction}\"; this model implements gelu, relu and silu"
   let downsampleHiddenSize ← fieldD? j "downsample_hidden_size" d.downsampleHiddenSize
-  let ⟨hDownsample⟩ ← if h : 0 < downsampleHiddenSize then pure (PLift.up h) else
-    throw "Invalid Qwen3-ASR audio config: downsample_hidden_size must be positive"
   pure {
     numMelBins
     encoderLayers := ← fieldD? j "encoder_layers" d.encoderLayers
@@ -47,12 +43,10 @@ private def parseAudioConfig (j : Json) (d : AudioEncoderConfig := {}) : Except 
     outputDim := ← fieldD? j "output_dim" d.outputDim
     nWindowInfer
     downsampleHiddenSize
-    numMelBinsPos := hMel
     headsDivide := hHeads
     dModelEven := hEven
     windowValid := hWindow
     activationSupported := hAct
-    downsampleHiddenSizePos := hDownsample
   }
 
 /-- Text decoder through the shared Qwen parser, which checks the same facts and
@@ -72,9 +66,7 @@ private def parseTextConfig (j : Json) (d : TextConfig := {}) : Except String Te
     ropeTheta := q.rope_theta
     tieWordEmbeddings := tie
     mrope := q.mrope
-    headsValid := q.headsValid
-    halfHeadDimPos := q.halfHeadDimPos
-    vocabPos := q.vocabPos
+    kvHeadsDivide := q.kvHeadsDivide
     ropeThetaPos := q.ropeThetaPos
     rmsNormEpsPos := q.rmsNormEpsPos
   }
@@ -89,8 +81,8 @@ private def parseThinkerConfig (j : Json) (d : ThinkerConfig := {}) : Except Str
   let ⟨hMatch⟩ ← if h : audioConfig.outputDim = textConfig.hiddenSize then pure (PLift.up h) else
     throw s!"Invalid Qwen3-ASR config: audio output_dim={audioConfig.outputDim} must equal text hidden_size={textConfig.hiddenSize}"
   let audioTokenId ← tokenIdFieldD? j "audio_token_id" d.audioTokenId
-  let ⟨hAudio⟩ ← if h : audioTokenId.toNat < textConfig.vocabSize then pure (PLift.up h) else
-    throw s!"Invalid Qwen3-ASR config: audio_token_id={audioTokenId} must be below vocab_size={textConfig.vocabSize}"
+  let ⟨hAudio⟩ ← if h : audioTokenId.toNat < textConfig.vocabSize.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3-ASR config: audio_token_id={audioTokenId} must be below vocab_size={textConfig.vocabSize.val}"
   let modelType ← fieldD? j "model_type" d.modelType
   let classifyNum ← fieldD? j "classify_num" d.classifyNum
   let ⟨hClasses⟩ ← if h : isForcedAlignerType modelType = true → 0 < classifyNum then pure (PLift.up h) else

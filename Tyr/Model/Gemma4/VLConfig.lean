@@ -12,34 +12,27 @@ structure Gemma4VisionConfig where
   hidden_size : Nat := 768
   intermediate_size : Nat := 3072
   num_hidden_layers : Nat := 16
-  num_attention_heads : Nat := 12
+  num_attention_heads : PosNat := 12
   num_key_value_heads : Nat := 12
   /-- A quarter of the head dimension: 2-D RoPE rotates each head's two axis halves in
       channel pairs, so heads have `4 * quarter_head_dim` channels. -/
-  quarter_head_dim : Nat := 16
-  patch_size : Nat := 16
-  pooling_kernel_size : Nat := 3
+  quarter_head_dim : PosNat := 16
+  patch_size : PosNat := 16
+  pooling_kernel_size : PosNat := 3
   position_embedding_size : Nat := 10240
   rms_norm_eps : Float := 1e-6
   rope_theta : Float := 100.0
   standardize : Bool := false
   use_clipped_linears : Bool := false
   /-- The `hidden_size` projections split into query and key/value heads; checked when the config is built. -/
-  queryHeadsSplit : num_attention_heads * (4 * quarter_head_dim) = hidden_size := by decide
-  keyValueHeadsSplit : num_key_value_heads * (4 * quarter_head_dim) = hidden_size := by decide
+  queryHeadsSplit : num_attention_heads.val * (4 * quarter_head_dim.val) = hidden_size := by decide
+  keyValueHeadsSplit : num_key_value_heads * (4 * quarter_head_dim.val) = hidden_size := by decide
   /-- Query heads are whole multiples of K/V heads; checked when the config is built. -/
-  kvHeadsDivide : num_key_value_heads ∣ num_attention_heads := by decide
-  /-- Heads are nonempty; checked when the config is built. -/
-  headDimPos : 0 < quarter_head_dim := by decide
-  /-- Patches and pooling windows are nonempty; checked when the config is built. -/
-  patchPoolPos : 0 < patch_size ∧ 0 < pooling_kernel_size := by decide
+  kvHeadsDivide : num_key_value_heads ∣ num_attention_heads.val := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   floatsPos : 0 < rms_norm_eps ∧ 0 < rope_theta := by native_decide
-  /-- Attention has heads; checked when the config is built. -/
-  headsPos : 0 < num_attention_heads := by decide
   deriving Repr
 
-instance (cfg : Gemma4VisionConfig) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 
 namespace Gemma4VisionConfig
@@ -96,8 +89,8 @@ structure Gemma4VLConfig where
       config is built. -/
   padPresent : text_config.pad_token_id.isSome = true := by decide
   /-- The processor patches and pools like the vision tower; checked when the config is built. -/
-  processorMatchesVision : image_processor.patch_size = vision_config.patch_size ∧
-    image_processor.pooling_kernel_size = vision_config.pooling_kernel_size := by decide
+  processorMatchesVision : image_processor.patch_size = vision_config.patch_size.val ∧
+    image_processor.pooling_kernel_size = vision_config.pooling_kernel_size.val := by decide
   deriving Repr
 
 namespace Gemma4VLConfig

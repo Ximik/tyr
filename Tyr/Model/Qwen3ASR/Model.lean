@@ -161,11 +161,11 @@ def forwardEmbeds {batch seq : Nat}
   let hidden := match attnMask with
     | some mask =>
       m.textModel.layers.foldl
-        (fun h layer => layer.forwardMasked cfg.textConfig.headsValid.2.2 h cos sin mask true)
+        (fun h layer => layer.forwardMasked cfg.textConfig.kvHeadsDivide h cos sin mask true)
         inputsEmbeds
     | none =>
       m.textModel.layers.foldl
-        (fun h layer => layer.forward cfg.textConfig.headsValid.2.2 h cos sin true)
+        (fun h layer => layer.forward cfg.textConfig.kvHeadsDivide h cos sin true)
         inputsEmbeds
   let hidden := m.textModel.norm.forward3d hidden
   Tensor.linear3d hidden m.lmHead
@@ -199,7 +199,7 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
         let maskB : Tensor { device := device, shape := #[1, seq], dtype := .Int64 } := Tensor.slice attnMask 0 b 1 (_bounds := by simp; omega)
         let hiddenB :=
           m.textModel.layers.foldl
-            (fun h layer => layer.forwardMasked cfg.textConfig.headsValid.2.2 h cosB sinB maskB true)
+            (fun h layer => layer.forwardMasked cfg.textConfig.kvHeadsDivide h cosB sinB maskB true)
             embB
         m.textModel.norm.forward3d hiddenB
     let hidden : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.textConfig.hiddenSize] } :=

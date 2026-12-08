@@ -17,22 +17,20 @@ namespace AlbertConfig
 def loadFromJson (root : Json) (defaults : AlbertConfig := {}) : Except String AlbertConfig := do
   let numHiddenLayers ← fieldD? root "num_hidden_layers" defaults.numHiddenLayers
   let numHiddenGroups ← fieldD? root "num_hidden_groups" defaults.numHiddenGroups
-  let ⟨hGroups⟩ ← if h : 0 < numHiddenGroups ∧ numHiddenGroups ∣ numHiddenLayers then
+  let ⟨hGroups⟩ ← if h : numHiddenGroups.val ∣ numHiddenLayers then
       pure (PLift.up h)
     else
-      throw s!"Invalid KittenTTS plbert config: num_hidden_groups={numHiddenGroups} must be positive and divide num_hidden_layers={numHiddenLayers}"
+      throw s!"Invalid KittenTTS plbert config: num_hidden_groups={numHiddenGroups.val} must divide num_hidden_layers={numHiddenLayers}"
   let numAttentionHeads ← fieldD? root "num_attention_heads" defaults.numAttentionHeads
   let hiddenSize ← fieldD? root "hidden_size" defaults.hiddenSize
-  let ⟨hHeads⟩ ← if h : 0 < numAttentionHeads ∧ numAttentionHeads ∣ hiddenSize then
+  let ⟨hHeads⟩ ← if h : numAttentionHeads.val ∣ hiddenSize then
       pure (PLift.up h)
     else
-      throw s!"Invalid KittenTTS plbert config: num_attention_heads={numAttentionHeads} must be positive and divide hidden_size={hiddenSize}"
+      throw s!"Invalid KittenTTS plbert config: num_attention_heads={numAttentionHeads.val} must divide hidden_size={hiddenSize}"
   let layerNormEps ← fieldD? root "layer_norm_eps" defaults.layerNormEps
   let ⟨hEps⟩ ← if h : 0 < layerNormEps then pure (PLift.up h) else
     throw s!"Invalid KittenTTS plbert config: layer_norm_eps={layerNormEps} must be positive"
   let typeVocabSize ← fieldD? root "type_vocab_size" defaults.typeVocabSize
-  let ⟨hTypes⟩ ← if h : 0 < typeVocabSize then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS plbert config: type_vocab_size={typeVocabSize} must hold token type 0"
   requireOneOf root "hidden_act" ["gelu_new", "gelu_pytorch_tanh"]
   pure {
     numHiddenLayers
@@ -47,7 +45,6 @@ def loadFromJson (root : Json) (defaults : AlbertConfig := {}) : Except String A
     layerNormEps
     hiddenGroupsValid := hGroups
     headsDivide := hHeads
-    typeVocabPos := hTypes
     layerNormEpsPos := hEps
   }
 
@@ -78,8 +75,8 @@ def loadFromJson (root : Json) (defaults : GeneratorConfig := {}) : Except Strin
     throw s!"Invalid KittenTTS generator config: resblock_dilation_sizes={resblockDilationSizes} must hold three positive dilations per resblock kernel {resblockKernelSizes}"
   let ⟨hChannels⟩ ← if h : 2 ^ upsampleRates.size ≤ upsampleInitialChannel then pure (PLift.up h) else
     throw s!"Invalid KittenTTS generator config: upsample_initial_channel={upsampleInitialChannel} must keep a channel after halving once per upsample stage ({upsampleRates.size})"
-  let ⟨hIstft⟩ ← if h : 0 < genIstftHopSize ∧ 0 < genIstftNFft ∧ 2 ∣ genIstftNFft then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS generator config: gen_istft_hop_size={genIstftHopSize} must be positive and gen_istft_n_fft={genIstftNFft} positive and even"
+  let ⟨hIstft⟩ ← if h : 2 ∣ genIstftNFft.val then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS generator config: gen_istft_n_fft={genIstftNFft.val} must be even"
   pure {
     resblockKernelSizes
     upsampleRates
@@ -94,7 +91,7 @@ def loadFromJson (root : Json) (defaults : GeneratorConfig := {}) : Except Strin
     kernelsMatchRates := hKernels
     dilationsValid := hDilations
     channelsValid := hChannels
-    istftValid := hIstft
+    istftEven := hIstft
   }
 
 end GeneratorConfig
@@ -110,23 +107,13 @@ def loadFromJson (root : Json) (defaults : KittenTTSConfig := {}) : Except Strin
     | none => pure defaults.generator
   let hiddenDim ← fieldD? root "hidden_dim" defaults.hiddenDim
   let maxDur ← fieldD? root "max_dur" defaults.maxDur
-  let ⟨hDur⟩ ← if h : 0 < maxDur then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS config: max_dur={maxDur} must be positive"
   let textEncoderKernelSize ← fieldD? root "text_encoder_kernel_size" defaults.textEncoderKernelSize
   let decoderOutDim ← fieldD? root "decoder_out_dim" defaults.decoderOutDim
   let sampleRate ← fieldD? root "sample_rate" defaults.sampleRate
-  let ⟨hRate⟩ ← if h : 0 < sampleRate then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS config: sample_rate={sampleRate} must be positive"
-  let ⟨hHidden⟩ ← if h : 2 ∣ hiddenDim then pure (PLift.up h) else
-    throw s!"Invalid KittenTTS config: hidden_dim={hiddenDim} must be divisible by 2"
-  let ⟨hHiddenPos⟩ ← if h : 0 < hiddenDim then pure (PLift.up h) else
-    throw "Invalid KittenTTS config: hidden_dim must be positive"
+  let ⟨hHidden⟩ ← if h : 2 ∣ hiddenDim.val then pure (PLift.up h) else
+    throw s!"Invalid KittenTTS config: hidden_dim={hiddenDim.val} must be divisible by 2"
   let asrResDim ← fieldD? root "dim_in" defaults.asrResDim
   let maxConvDim ← fieldD? root "max_conv_dim" defaults.maxConvDim
-  let ⟨hMaxConv⟩ ← if h : 0 < maxConvDim then pure (PLift.up h) else
-    throw "Invalid KittenTTS config: max_conv_dim must be positive"
-  let ⟨hAsrRes⟩ ← if h : 0 < asrResDim then pure (PLift.up h) else
-    throw "Invalid KittenTTS config: dim_in must be positive"
   let ⟨hKernel⟩ ← if h : textEncoderKernelSize % 2 = 1 then pure (PLift.up h) else
     throw s!"Invalid KittenTTS config: text_encoder_kernel_size={textEncoderKernelSize} must be odd"
   let ⟨hDecoder⟩ ← if h : (if decoderOutDim == 0 then generator.upsampleInitialChannel else decoderOutDim) =
@@ -146,12 +133,7 @@ def loadFromJson (root : Json) (defaults : KittenTTSConfig := {}) : Except Strin
     plbert
     generator
     hiddenDimEven := hHidden
-    hiddenDimPos := hHiddenPos
-    asrResDimPos := hAsrRes
-    maxConvDimPos := hMaxConv
     textKernelOdd := hKernel
-    sampleRatePos := hRate
-    maxDurPos := hDur
     decoderMatchesGenerator := hDecoder
   }
 

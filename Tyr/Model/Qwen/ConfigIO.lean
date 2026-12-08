@@ -44,22 +44,20 @@ def parseJson (j : Json) (d : QwenConfig) (allowMRope : Bool := false) (deriveHe
   let hidden ← fieldD? j "hidden_size" d.hidden_size
   let heads ← fieldD? j "num_attention_heads" d.num_attention_heads
   let kvHeads ← fieldD? j "num_key_value_heads" d.num_key_value_heads
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ 0 < kvHeads ∧ kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Qwen config: num_key_value_heads={kvHeads} must be positive and divide num_attention_heads={heads}"
+  let ⟨hHeads⟩ ← if h : kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen config: num_key_value_heads={kvHeads.val} must divide num_attention_heads={heads.val}"
   let headDim ← match ← field? j "head_dim" with
     | some headDim => pure headDim
     | none =>
       if !deriveHeadDim then pure d.head_dim
-      else if heads ∣ hidden then pure (hidden / heads)
-      else throw s!"Invalid Qwen config: without head_dim, num_attention_heads={heads} must divide hidden_size={hidden}"
+      else if heads.val ∣ hidden then pure (hidden / heads.val)
+      else throw s!"Invalid Qwen config: without head_dim, num_attention_heads={heads.val} must divide hidden_size={hidden}"
   let ⟨hHeadDim⟩ ← if h : 0 < headDim ∧ 2 ∣ headDim then pure (PLift.up h) else
     throw s!"Invalid Qwen config: head_dim={headDim} must be positive and even"
   if let some layout := mrope then
     unless layout.sections.sum == headDim / 2 do
       throw s!"Invalid Qwen config: mrope_section {layout.sections} must sum to head_dim / 2 = {headDim / 2}"
   let vocab ← fieldD? j "vocab_size" d.vocab_size
-  let ⟨hVocab⟩ ← if h : 0 < vocab then pure (PLift.up h) else
-    throw "Invalid Qwen config: vocab_size must be positive"
   let theta ← fieldD? j "rope_theta" d.rope_theta
   let ⟨hTheta⟩ ← if h : 0 < theta then pure (PLift.up h) else
     throw s!"Invalid Qwen config: rope_theta={theta} must be positive"
@@ -73,13 +71,11 @@ def parseJson (j : Json) (d : QwenConfig) (allowMRope : Bool := false) (deriveHe
     num_hidden_layers := ← fieldD? j "num_hidden_layers" d.num_hidden_layers
     num_attention_heads := heads
     num_key_value_heads := kvHeads
-    half_head_dim := headDim / 2
+    half_head_dim := ⟨headDim / 2, by omega⟩
     rope_theta := theta
     rms_norm_eps := eps
     mrope := mrope
-    headsValid := hHeads
-    halfHeadDimPos := by omega
-    vocabPos := hVocab
+    kvHeadsDivide := hHeads
     ropeThetaPos := hTheta
     rmsNormEpsPos := hEps
   }

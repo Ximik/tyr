@@ -351,7 +351,7 @@ def forward {nPatches : Nat}
     (patchifiedPixels : Tensor { device := device, shape := #[nPatches, VisionConfig.patchDim cfg], dtype := dtype })
     (frames : Array (Nat × Nat))
     : IO (Tensor { device := device, shape := #[VisionConfig.mergedTokenCount cfg nPatches, cfg.out_hidden_size], dtype := dtype }) := do
-  let merge := cfg.spatial_merge_size
+  let merge := cfg.spatial_merge_size.val
   unless frames.foldl (fun n (h, w) => n + h * w) 0 == nPatches do
     throw <| IO.userError s!"frames {frames} do not cover the {nPatches} patches"
   let mut outs : Array (ShapePackedTensor dtype device) := #[]
@@ -452,7 +452,7 @@ def forwardText {batch seq : Nat}
     image and video tokens take the next frame of `images` and `videos`. -/
 private def ropeIndex (cfg : VLConfig) (ids : Array Nat) (images videos : Array (Nat × Nat)) :
     Except String (Array (Nat × Nat × Nat) × Int) := do
-  let merge := cfg.vision_config.spatial_merge_size
+  let merge := cfg.vision_config.spatial_merge_size.val
   let kind (id : Nat) : Nat :=
     if id == cfg.image_token_id.toNat then 1 else if id == cfg.video_token_id.toNat then 2 else 0
   let mut positions : Array (Nat × Nat × Nat) := Array.mkEmpty ids.size

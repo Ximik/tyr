@@ -66,7 +66,7 @@ def forwardCached {cfg : QwenConfig} {batch maxLen len n : Nat}
       LayerKVCaches (device := device) cfg dtype batch maxLen (len + n) :=
   let cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice cosAll 0 len n
   let sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 } := Tensor.slice sinAll 0 len n
-  let (hidden, caches) := QwenLayer.forwardCachedAll model.layers cfg.headsValid.2.2 embeds cos sin caches fits pad
+  let (hidden, caches) := QwenLayer.forwardCachedAll model.layers cfg.kvHeadsDivide embeds cos sin caches fits pad
   (model.norm.forward3d hidden, caches)
 
 /-- Initialize a Qwen3 model with random weights -/
@@ -105,7 +105,7 @@ def forwardWithHiddenStates {batch seq : Nat} (cfg : QwenConfig)
   let (finalH, hiddenStates) := model.layers.foldl
     (fun (acc : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } × Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })) layer =>
       let (h, states) := acc
-      let h' := layer.forward cfg.headsValid.2.2 h cos sin true
+      let h' := layer.forward cfg.kvHeadsDivide h cos sin true
       (h', states.push h'))
     (hidden, #[])
   -- Add final normalized state
@@ -126,7 +126,7 @@ def forwardWithHiddenStatesMasked {batch seq : Nat} (cfg : QwenConfig)
   let (finalH, hiddenStates) := model.layers.foldl
     (fun (acc : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } × Array (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })) layer =>
       let (h, states) := acc
-      let h' := layer.forwardMasked cfg.headsValid.2.2 h cos sin attn_mask true
+      let h' := layer.forwardMasked cfg.kvHeadsDivide h cos sin attn_mask true
       (h', states.push h'))
     (hidden, #[])
   -- Add final normalized state
@@ -147,7 +147,7 @@ def forward {batch seq : Nat} (cfg : QwenConfig)
   let hidden := Tensor.embedding input_ids model.embed_tokens
   -- Process each layer using fold
   let finalH := model.layers.foldl
-    (fun h layer => layer.forward cfg.headsValid.2.2 h cos sin true)
+    (fun h layer => layer.forward cfg.kvHeadsDivide h cos sin true)
     hidden
   -- Final normalization
   model.norm.forward3d finalH
@@ -164,7 +164,7 @@ def forwardMasked {batch seq : Nat} (cfg : QwenConfig)
   let hidden := Tensor.embedding input_ids model.embed_tokens
   -- Process each layer using fold
   let finalH := model.layers.foldl
-    (fun h layer => layer.forwardMasked cfg.headsValid.2.2 h cos sin attn_mask true)
+    (fun h layer => layer.forwardMasked cfg.kvHeadsDivide h cos sin attn_mask true)
     hidden
   -- Final normalization
   model.norm.forward3d finalH

@@ -528,7 +528,7 @@ private def causalDepthwiseConv {batch seq : Nat} (cfg : Config)
     (weight : Tensor { device := device, shape := #[Config.linearConvDim cfg, 1, cfg.linear_conv_kernel_dim], dtype := dtype })
     (bias : Tensor { device := device, shape := #[Config.linearConvDim cfg], dtype := dtype })
     : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, seq], dtype := dtype } :=
-  have hK := cfg.convKernelPos
+  have hK := cfg.linear_conv_kernel_dim.property
   if hv : Tensor.ConvValid seq cfg.linear_conv_kernel_dim 1 (cfg.linear_conv_kernel_dim - 1) 1 then
     let raw := Tensor.conv1dGroups x weight bias 1 (cfg.linear_conv_kernel_dim - 1) 1
       (Config.linearConvDim cfg) hv
@@ -585,14 +585,14 @@ def forward {batch seq : Nat}
     match state with
     | none => fullConv ()
     | some st =>
-      let kernel := cfg.linear_conv_kernel_dim
+      let kernel := cfg.linear_conv_kernel_dim.val
       let catIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel + seq], dtype := dtype } :=
         (Tensor.cat st.conv mixedQKVc 2).reshape #[batch, Config.linearConvDim cfg, kernel + seq]
       let convIn : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel + seq], dtype := dtype } :=
         Tensor.castLike m.conv1d_weight catIn
       let stNext : Tensor { device := device, shape := #[batch, Config.linearConvDim cfg, kernel], dtype := dtype } :=
         Tensor.slice catIn 2 seq kernel
-      have hK := cfg.convKernelPos
+      have hK := cfg.linear_conv_kernel_dim.property
       have hExtent : Shape.convLength (kernel + seq) kernel 1 0 1 = seq + 1 := by
         simp [Shape.convLength]; omega
       -- Window `j` of the `kernel` state slots and the block ends at slot
