@@ -62,7 +62,7 @@ def FullSize.value (sliding : Nat) : FullSize → Nat
 
 /-- Gemma 4 text model configuration. -/
 structure Gemma4Config where
-  vocab_size : Nat := 262144
+  vocab_size : PosNat := 262144
   hidden_size : Nat := 2560
   intermediate_size : Nat := 10240
   num_hidden_layers : Nat := 42
@@ -122,15 +122,15 @@ structure Gemma4Config where
   topKValid : top_k_experts ≤ num_experts := by decide
   moeValid : enable_moe_block = true → 0 < top_k_experts ∧ 0 < moe_intermediate_size := by decide
   /-- Per-layer inputs embed the same ids as the main embedding; checked when the config is built. -/
-  perLayerVocab : 0 < hidden_size_per_layer_input → vocab_size ≤ vocab_size_per_layer_input := by decide
+  perLayerVocab : 0 < hidden_size_per_layer_input → vocab_size.val ≤ vocab_size_per_layer_input := by decide
   /-- Only vision tokens may attend bidirectionally; checked when the config is built. -/
   bidirectionalSupported : use_bidirectional_attention = "" ∨ use_bidirectional_attention = "vision" := by decide
   /-- RoPE frequencies, RMSNorm and the logit softcap divide by these; checked when the config is built. -/
   floatsPos : 0 < sliding_rope_theta ∧ 0 < full_rope_theta ∧ 0 < rms_norm_eps := by native_decide
   softcapPos : final_logit_softcapping.all (0 < ·) = true := by native_decide
   /-- Pad and eos ids index the vocabulary; checked when the config is built. -/
-  tokenIdsInVocab : pad_token_id.all (·.toNat < vocab_size) = true ∧
-    eos_token_id.all (·.toNat < vocab_size) = true := by native_decide
+  tokenIdsInVocab : pad_token_id.all (·.toNat < vocab_size.val) = true ∧
+    eos_token_id.all (·.toNat < vocab_size.val) = true := by native_decide
   deriving Repr
 
 namespace Gemma4Config

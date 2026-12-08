@@ -112,8 +112,8 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
     throw "Invalid Gemma4 config: an enabled MoE block needs positive top_k_experts and moe_intermediate_size"
   let perLayerHidden ← fieldD? textCfg "hidden_size_per_layer_input" d.hidden_size_per_layer_input
   let perLayerVocab0 ← fieldD? textCfg "vocab_size_per_layer_input" d.vocab_size_per_layer_input
-  let perLayerVocab := if 0 < perLayerHidden ∧ perLayerVocab0 = 0 then vocab else perLayerVocab0
-  let ⟨hPerLayer⟩ ← if h : 0 < perLayerHidden → vocab ≤ perLayerVocab then pure (PLift.up h) else
+  let perLayerVocab := if 0 < perLayerHidden ∧ perLayerVocab0 = 0 then vocab.val else perLayerVocab0
+  let ⟨hPerLayer⟩ ← if h : 0 < perLayerHidden → vocab.val ≤ perLayerVocab then pure (PLift.up h) else
     throw s!"Invalid Gemma4 config: vocab_size_per_layer_input={perLayerVocab} must cover vocab_size={vocab}"
   let bidirectional ← match ← member? textCfg "use_bidirectional_attention" with
     | none | some .null => pure d.use_bidirectional_attention
@@ -136,7 +136,7 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
     | some .null => pure none
     | some _ => pure (some (← tokenIdFieldD? textCfg "pad_token_id" 0))
   let eos ← tokenIdsD? textCfg "eos_token_id" d.eos_token_id
-  let ⟨hIds⟩ ← if h : pad.all (·.toNat < vocab) = true ∧ eos.all (·.toNat < vocab) = true then pure (PLift.up h) else
+  let ⟨hIds⟩ ← if h : pad.all (·.toNat < vocab.val) = true ∧ eos.all (·.toNat < vocab.val) = true then pure (PLift.up h) else
     throw s!"Invalid Gemma4 config: pad and eos token ids must be below vocab_size={vocab}"
   let tie ← match ← field? j "tie_word_embeddings" with
     | some tie => pure tie

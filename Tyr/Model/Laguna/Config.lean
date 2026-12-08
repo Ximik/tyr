@@ -51,7 +51,7 @@ def defaultLayerTypes (numLayers : Nat) : Array LayerType :=
 /-- Laguna model configuration.
     Defaults match `poolside/Laguna-S-2.1-NVFP4` (118B-A8B). -/
 structure LagunaConfig where
-  vocab_size : Nat := 100352
+  vocab_size : PosNat := 100352
   hidden_size : Nat := 3072
   intermediate_size : Nat := 12288
   num_hidden_layers : Nat := 48
@@ -117,7 +117,7 @@ structure LagunaConfig where
       config is built. -/
   floatsPos : 0 < rms_norm_eps ∧ 0 < rope_theta_sliding ∧ 0 < rope_theta_full ∧ 0 < yarn_factor := by native_decide
   /-- Generation pads finished rows with, and embeds, eos ids; checked when the config is built. -/
-  eosInVocab : eos_token_ids.all (·.toNat < vocab_size) = true := by native_decide
+  eosInVocab : eos_token_ids.all (·.toNat < vocab_size.val) = true := by native_decide
   deriving Repr
 
 namespace LagunaConfig

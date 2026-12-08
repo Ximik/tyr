@@ -26,10 +26,10 @@ private def cfg : Config := { LagunaConfig.laguna_s_2_1 with
 /-- One checkpoint per case: native checkpoint metadata is cached by path. -/
 private def writeFixture (directory : System.FilePath) (mode : Nat)
     (computeDType : String := "BF16") : IO Unit := do
-  let headShape := if mode == 2 then #[cfg.vocab_size, cfg.hidden_size + 1]
-    else #[cfg.vocab_size, cfg.hidden_size]
+  let headShape := if mode == 2 then #[cfg.vocab_size.val, cfg.hidden_size + 1]
+    else #[cfg.vocab_size.val, cfg.hidden_size]
   let entries := #[
-    ("model.embed_tokens.weight", #[cfg.vocab_size, cfg.hidden_size], true),
+    ("model.embed_tokens.weight", #[cfg.vocab_size.val, cfg.hidden_size], true),
     ("model.norm.weight", #[cfg.hidden_size], false)] ++
     (if mode == 3 then #[] else #[("lm_head.weight", headShape, mode != 1)])
   let mut header : List (String × Lean.Json) := []

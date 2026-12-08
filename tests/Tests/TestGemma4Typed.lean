@@ -55,12 +55,12 @@ private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.i
     ⟨(Array.range c.num_hidden_layers).map layer, by simp⟩
   return {
     model := {
-      embed_tokens := weight #[c.vocab_size, c.hidden_size] 1.0 dtype
+      embed_tokens := weight #[c.vocab_size.val, c.hidden_size] 1.0 dtype
       embed_tokens_per_layer := some (weight #[c.vocab_size_per_layer_input, c.num_hidden_layers * c.hidden_size_per_layer_input] 1.2 dtype)
       per_layer_model_projection := some (weight #[c.num_hidden_layers * c.hidden_size_per_layer_input, c.hidden_size] 1.4 dtype)
       per_layer_projection_norm := some (norm c.hidden_size_per_layer_input dtype)
       layers, norm := norm c.hidden_size dtype }
-    lmHead := weight #[c.vocab_size, c.hidden_size] 1.6 dtype }
+    lmHead := weight #[c.vocab_size.val, c.hidden_size] 1.6 dtype }
 
 private def ids : Indices #[1, 7] cfg.vocab_size .CPU :=
   (Indices.ofFn fun i => (#v[2, 4, 7, 3, 9, 5, 11] : Vector (Fin 16) 7).get i).reshape #[1, 7]
@@ -343,9 +343,9 @@ private def writeTensorEntries (directory : System.FilePath)
 
 private def writeDTypeFixture (directory : System.FilePath) (c : Config)
     (mixedHead sharded : Bool) (badHeadShape : Bool := false) : IO Unit := do
-  let headShape := if badHeadShape then #[1] else #[c.vocab_size, c.hidden_size]
+  let headShape := if badHeadShape then #[1] else #[c.vocab_size.val, c.hidden_size]
   writeTensorEntries directory #[
-    ("model.language_model.embed_tokens.weight", #[c.vocab_size, c.hidden_size], true),
+    ("model.language_model.embed_tokens.weight", #[c.vocab_size.val, c.hidden_size], true),
     ("model.language_model.norm.weight", #[c.hidden_size], false),
     ("lm_head.weight", headShape, !mixedHead)] sharded
 
