@@ -11,7 +11,9 @@ reported and skipped. It also fails if `Tyr.lean` imports a `Tyr.Model` module
 or does not reach, through imports, every module of `Tyr.Core`, `Tyr.IO` and
 `Tyr.Lib` outside `Tyr.Core.FFI`; or if a constant declared in a module
 `Tyr.<layer>.<D>…` is named outside `Tyr.<D>` (`Tyr` for `Tyr.Core`) without
-being in the namespace of a type former declared in another module; or if a
+being in the namespace of a type former declared in another module (a name
+Lean reserves for a lemma it generates on demand, such as `f.congr_simp`, is
+not checked); or if a
 module under `Tyr/` outside `Tyr.Core.FFI` declares a constant whose name ends
 in `!`; or if a constant of a module under `Tyr/` uses a function that panics
 (`xs[i]!`, `Array.set!`, `String.toNat!`, `List.head!`, `Option.get!`, `panic!`
@@ -95,6 +97,8 @@ def misnamed (env : Environment) (modules : Array Name) : Array (Name × Name) :
   for (name, _) in env.constants.map₁.toList do
     let userName := (privateToUserName? name).getD name
     if userName.isInternalDetail then continue
+    -- Lean adds a reserved name (`f.congr_simp`, `f.eq_1`) to the module that first asks for it.
+    if isReservedName env name then continue
     let some idx := env.getModuleIdxFor? name | continue
     let module := env.header.moduleNames[idx.toNat]!
     if !modules.contains module then continue
