@@ -65,9 +65,11 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
         unless kind.all (fun k => k == "default" || k == "mrope") do
           throw s!"unsupported '{key}' = {scaling.compress}; this model implements plain RoPE"
   let ropeTheta := (← ropeField? textCfg "rope_theta").getD d.rope_theta
-  let mropeSection : Array Nat := (← ropeField? textCfg "mrope_section").getD d.mrope_section
-  unless mropeSection.size == 3 do
-    throw s!"Invalid Qwen3.5 config: mrope_section {mropeSection} must have three parts"
+  let mropeSection : Vector Nat 3 ← match (← ropeField? textCfg "mrope_section" : Option (Array Nat)) with
+    | none => pure d.mrope_section
+    | some sections =>
+      if h : sections.size = 3 then pure ⟨sections, h⟩ else
+        throw s!"Invalid Qwen3.5 config: mrope_section {sections} must have three parts"
   if let some (interleaved : Bool) ← ropeField? textCfg "mrope_interleaved" then
     unless interleaved do
       throw "unsupported 'mrope_interleaved' = false; this model implements interleaved multimodal RoPE"

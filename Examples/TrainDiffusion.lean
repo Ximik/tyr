@@ -282,44 +282,41 @@ structure Args where
   temperature : Float := 0.9
   deriving Repr
 
-def parseArgs (args : List String) : Args := Id.run do
-  let mut result : Args := {}
-  let mut i := 0
-  while i < args.length do
-    let arg := args[i]!
-    if arg == "--generate" || arg == "-g" then
-      result := { result with generateOnly := true }
-      -- Check if next arg is a path (doesn't start with -)
-      if i + 1 < args.length && !args[i+1]!.startsWith "-" then
-        result := { result with checkpointDir := args[i+1]! }
-        i := i + 1
-    else if arg == "--checkpoint" || arg == "-c" then
-      if i + 1 < args.length then
-        result := { result with checkpointDir := args[i+1]! }
-        i := i + 1
-    else if arg == "--prompt" || arg == "-p" then
-      if i + 1 < args.length then
-        result := { result with prompt := args[i+1]! }
-        i := i + 1
-    else if arg == "--blocks" || arg == "-n" then
-      if i + 1 < args.length then
-        result := { result with numBlocks := args[i+1]!.toNat?.getD 4 }
-        i := i + 1
-    else if arg == "--temperature" || arg == "-t" then
-      if i + 1 < args.length then
-        -- Simple float parsing
-        let s := args[i+1]!
-        let temp := if s.contains '.' then
-          let parts := s.splitOn "."
-          let intPart := parts[0]!.toNat?.getD 0
-          let fracPart := parts[1]!.toNat?.getD 0
-          let fracLen := parts[1]!.length
-          intPart.toFloat + fracPart.toFloat / (10.0 ^ fracLen.toFloat)
-        else s.toNat?.getD 1 |>.toFloat
-        result := { result with temperature := temp }
-        i := i + 1
-    i := i + 1
-  return result
+private def parseFloat? (s : String) : Option Float :=
+  match s.splitOn "." with
+  | [whole] => whole.toNat?.map (·.toFloat)
+  | [whole, frac] =>
+    match whole.toNat?, frac.toNat? with
+    | some w, some f => some (w.toFloat + f.toFloat / (10.0 ^ frac.length.toFloat))
+    | _, _ => none
+  | _ => none
+
+partial def parseArgs (args : List String) (acc : Args := {}) : Except String Args :=
+  match args with
+  | [] => pure acc
+  | flag :: rest =>
+    if flag == "--generate" || flag == "-g" then
+      -- An argument after the flag that is not itself a flag is the checkpoint path.
+      match rest with
+      | path :: rest' =>
+        if path.startsWith "-" then parseArgs rest { acc with generateOnly := true }
+        else parseArgs rest' { acc with generateOnly := true, checkpointDir := path }
+      | [] => pure { acc with generateOnly := true }
+    else
+      match rest with
+      | [] => throw s!"{flag}: missing value or unknown option"
+      | value :: rest' =>
+        if flag == "--checkpoint" || flag == "-c" then parseArgs rest' { acc with checkpointDir := value }
+        else if flag == "--prompt" || flag == "-p" then parseArgs rest' { acc with prompt := value }
+        else if flag == "--blocks" || flag == "-n" then
+          match value.toNat? with
+          | some n => parseArgs rest' { acc with numBlocks := n }
+          | none => throw s!"{flag}: '{value}' is not a number"
+        else if flag == "--temperature" || flag == "-t" then
+          match parseFloat? value with
+          | some t => parseArgs rest' { acc with temperature := t }
+          | none => throw s!"{flag}: '{value}' is not a number"
+        else throw s!"unknown option {flag}"
 
 def printUsage : IO Unit := do
   IO.println "Usage: TrainDiffusion [options]"
@@ -369,7 +366,7 @@ def main (args : List String) : IO Unit := do
     printUsage
     return
 
-  let parsedArgs := parseArgs args
+  let parsedArgs ← IO.ofExcept (parseArgs args)
 
   IO.println "Starting..."
   IO.println "=== Tyr Discrete Diffusion ==="

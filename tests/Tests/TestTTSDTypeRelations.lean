@@ -44,7 +44,7 @@ private def tinyConfig : Qwen3TTSConfig := {
     codecPadId := 0, codecBosId := 3, codecEosTokenId := 7,
     codecThinkId := 8, codecNoThinkId := 9, codecThinkBosId := 10, codecThinkEosId := 11 }
   speakerEncoderConfig := {
-    melDim := 4, encDim := 8, encChannels := #[4, 4, 4, 4, 12],
+    melDim := 4, encDim := 8, encChannels := #v[4, 4, 4, 4, 12],
     encAttentionChannels := 2, encRes2NetScale := 2, encSeChannels := 2 }
   ttsModelType := "base"
   imStartTokenId := 20, imEndTokenId := 21, ttsPadTokenId := 22, ttsBosTokenId := 23, ttsEosTokenId := 24 }

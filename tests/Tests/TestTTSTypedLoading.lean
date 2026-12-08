@@ -61,8 +61,8 @@ private def speakerEntries : Array (String × Array Nat) := Id.run do
 private def baseCfg : Qwen3TTSConfig := { cfg with
   ttsModelType := "base"
   speakerEncoderConfig := {
-    melDim := 4, encDim := 8, encChannels := #[4, 4, 4, 4, 12],
-    encKernelSizes := #[1, 1, 1, 1, 1], encDilations := #[1, 1, 1, 1, 1],
+    melDim := 4, encDim := 8, encChannels := #v[4, 4, 4, 4, 12],
+    encKernelSizes := #v[1, 1, 1, 1, 1], encDilations := #v[1, 1, 1, 1, 1],
     encRes2NetScale := 2, encSeChannels := 2, encAttentionChannels := 2 }
   speakerMatchesTalker := by decide
 }

@@ -1,4 +1,5 @@
 import Tyr.Model.Whisper
+import Examples.Whisper.Args
 
 open Tyr.Whisper
 open Tyr (TopK PosNat)
@@ -25,33 +26,6 @@ structure Args where
   noContext : Bool := false
   maxContextTokens : Option Nat := none
   chunkOverlapSec : Float := 2.0
-
-private def parseNatArg (name : String) (v : String) : IO Nat := do
-  match v.toNat? with
-  | some n => pure n
-  | none => throw <| IO.userError s!"Invalid {name}: {v}"
-
-private def parseFloatLit? (s : String) : Option Float :=
-  match s.splitOn "." with
-  | [whole] =>
-      whole.toNat?.map (·.toFloat)
-  | [whole, frac] =>
-      match whole.toNat?, frac.toNat? with
-      | some w, some f =>
-          let denom : Float := (Nat.pow 10 frac.length).toFloat
-          some (w.toFloat + f.toFloat / denom)
-      | _, _ => none
-  | _ => none
-
-private def parseFloatArg (name : String) (v : String) : IO Float := do
-  match parseFloatLit? v with
-  | some x => pure x
-  | none => throw <| IO.userError s!"Invalid {name}: {v}"
-
-private def parsePosNatArg (name : String) (v : String) : IO PosNat := do
-  match v.toNat? with
-  | some (n + 1) => pure ⟨n + 1, Nat.succ_pos n⟩
-  | _ => throw <| IO.userError s!"Invalid {name}: {v}; expected a positive count"
 
 private def toDecodeOptions (args : Args) : WhisperDecodeOptions :=
   {

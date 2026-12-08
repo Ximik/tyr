@@ -27,6 +27,12 @@ namespace Tyr.DType
 @[reducible] def isIntegral (dtype : DType) : _root_.Bool :=
   dtype.isUnsignedIntegral || dtype.isSignedIntegral
 
+/-- Whether every value of the dtype is an `Int64` value: Bool and the
+integral dtypes other than `UInt64`. -/
+@[reducible] def fitsInt64 : DType → _root_.Bool
+  | .UInt64 => false
+  | dtype => dtype.isIntegral || dtype.isBool
+
 @[reducible] def isFloat8 : DType → _root_.Bool
   | .Float8E4M3FN | .Float8E5M2 | .Float8E4M3FNUZ | .Float8E5M2FNUZ
   | .Float8E8M0FNU => true

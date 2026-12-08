@@ -29,11 +29,9 @@ private def tinyCfg : KittenTTSConfig :=
       typeVocabSize := 2
     }
     generator := {
-      resblockKernelSizes := #[3]
-      upsampleRates := #[2]
+      resblocks := #[{ kernel := 3, dilations := #v[1, 3, 5] }]
+      stages := #[{ rate := 2, kernel := 4 }]
       upsampleInitialChannel := 8
-      resblockDilationSizes := #[#[1, 3, 5]]
-      upsampleKernelSizes := #[4]
       genIstftNFft := 8
       genIstftHopSize := 2
       harmonicCount := 2

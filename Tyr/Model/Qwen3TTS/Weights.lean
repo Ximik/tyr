@@ -294,21 +294,21 @@ private def loadAttentiveStatisticsPoolingSharded (modelDir : String) (cast : Bo
 
 private def loadSpeakerEncoderSharded (modelDir : String) (cast : Bool) (cfg : SpeakerEncoderConfig)
     : IO (SpeakerEncoder (device := device) (dtype := dtype) cfg) := do
-  let c0 := cfg.encChannels.getD 0 512
-  let c1 := cfg.encChannels.getD 1 512
-  let c2 := cfg.encChannels.getD 2 512
-  let c3 := cfg.encChannels.getD 3 512
-  let c4 := cfg.encChannels.getD 4 1536
-  let k0 := cfg.encKernelSizes.getD 0 5
-  let k1 := cfg.encKernelSizes.getD 1 3
-  let k2 := cfg.encKernelSizes.getD 2 3
-  let k3 := cfg.encKernelSizes.getD 3 3
-  let k4 := cfg.encKernelSizes.getD 4 1
-  let d0 := cfg.encDilations.getD 0 1
-  let d1 := cfg.encDilations.getD 1 2
-  let d2 := cfg.encDilations.getD 2 3
-  let d3 := cfg.encDilations.getD 3 4
-  let d4 := cfg.encDilations.getD 4 1
+  let c0 := cfg.encChannels[0]
+  let c1 := cfg.encChannels[1]
+  let c2 := cfg.encChannels[2]
+  let c3 := cfg.encChannels[3]
+  let c4 := cfg.encChannels[4]
+  let k0 := cfg.encKernelSizes[0]
+  let k1 := cfg.encKernelSizes[1]
+  let k2 := cfg.encKernelSizes[2]
+  let k3 := cfg.encKernelSizes[3]
+  let k4 := cfg.encKernelSizes[4]
+  let d0 := cfg.encDilations[0]
+  let d1 := cfg.encDilations[1]
+  let d2 := cfg.encDilations[2]
+  let d3 := cfg.encDilations[3]
+  let d4 := cfg.encDilations[4]
   let mfaIn := c1 + c2 + c3
 
 
@@ -374,7 +374,7 @@ def loadSharded
     let scfg := cfg.speakerEncoderConfig
     let firstWeight ← (← SafeTensors.Source.open modelDir).load
       "speaker_encoder.blocks.0.conv.weight"
-      #[scfg.encChannels.getD 0 512, scfg.melDim, scfg.encKernelSizes.getD 0 5] targetDevice
+      #[scfg.encChannels[0], scfg.melDim, scfg.encKernelSizes[0]] targetDevice
     let speakerDType ← match dtype? with
       | some dtype => pure dtype
       | none => do

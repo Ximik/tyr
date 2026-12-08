@@ -62,9 +62,9 @@ def resampleLinear (audio : Array Float) (srcRate targetRate : Nat) : Array Floa
 def normalizeAudioTo16kFromWav (path : String) : IO (Array Float) := do
   let path ← expandHome path
   let (sr, wav) ← loadMonoPcm16Wav path
-  if sr == 16000 || sr == 0 then
+  if sr.val == 16000 then
     pure (normalizeFloatRange wav)
   else
-    pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr 16000))
+    pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr.val 16000))
 
 end Tyr.Audio

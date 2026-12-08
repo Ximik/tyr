@@ -136,6 +136,19 @@ its `Nat`. -/
 @[implemented_by toFinArrayUnsafe]
 opaque toFinArray {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) : Array (Fin n)
 
+/-- The indices as host values, one per element; a shape with elements needs
+`n` to be nonzero. The native conversion returns one value per element; another
+count aborts with a report. -/
+def toFinVector {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev)
+    (_bound : Shape.numel s ≠ 0 → n ≠ 0 := by first | exact fun _ => NeZero.ne _ | (intro _; omega)) :
+    Vector (Fin n) (Shape.numel s) :=
+  if hEmpty : Shape.numel s = 0 then (#v[] : Vector (Fin n) 0).cast hEmpty.symm
+  else
+    have : NeZero n := ⟨_bound hEmpty⟩
+    let values := toFinArray ix
+    if h : values.size = Shape.numel s then ⟨values, h⟩
+    else nativeInvariantFailure s!"{decl_name%}: {values.size} values for {Shape.numel s} elements"
+
 end Indices
 
 namespace Tensor

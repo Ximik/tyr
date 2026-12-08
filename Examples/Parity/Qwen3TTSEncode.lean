@@ -23,8 +23,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨dtypes, encoder⟩ ← SpeechTokenizer12HzEncoder.loadFromDir s!"{args.weights}/speech_tokenizer" device
   have : DType.RealFloating dtypes.compute.val := inferInstance
   let (rate, wave) ← Audio.loadMonoPcm16Wav request.audio
-  unless rate == 24000 do
-    throw <| IO.userError s!"{request.audio} is {rate} Hz; the speech tokenizer reads 24 kHz"
+  unless rate.val == 24000 do
+    throw <| IO.userError s!"{request.audio} is {rate.val} Hz; the speech tokenizer reads 24 kHz"
   let ⟨hs⟩ ← if h : 0 < wave.size then pure (PLift.up h) else throw <| IO.userError "empty audio"
   let ⟨hBooks⟩ ← if h : 1 ≤ encoder.semanticRVQ.codebooks.size ∧ 15 ≤ encoder.acousticRVQ.codebooks.size then
       pure (PLift.up h) else throw <| IO.userError "the encoder needs 1 semantic and 15 acoustic codebooks"

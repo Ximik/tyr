@@ -34,7 +34,6 @@ structure Gemma4VisionConfig where
   deriving Repr
 
 
-
 namespace Gemma4VisionConfig
 
 /-- Channels per attention head. -/

@@ -117,19 +117,29 @@ def bangOutsideFFI (env : Environment) (modules : Array Name) : Array (Name × N
     out := out.push (userName, module)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 
-/-- Functions that print a message and continue with a default value when their
-precondition fails. -/
-private def panicking : NameSet := NameSet.empty.insertMany #[
-  ``panic, ``panicCore, ``panicWithPos, ``panicWithPosWithDecl, ``GetElem?.getElem!,
-  ``Array.set!, ``Array.back!, ``List.head!,
-  ``List.tail!, ``List.getLast!, ``Option.get!, ``String.toNat!, ``String.toInt!]
+/-- The functions `panic!` expands to. -/
+private def panicPrimitives : NameSet := NameSet.empty.insertMany #[
+  ``panic, ``panicCore, ``panicWithPos, ``panicWithPosWithDecl]
 
-/-- Whether `type` runs only while elaborating: a value in one of Lean's
-elaboration monads. -/
-private def elaborationOnly (type : Expr) : Bool :=
+/-- Whether `name` is a panic primitive or a function outside `modules` named
+`…!`, Lean's suffix for a function that panics when its precondition fails. -/
+private def panics (env : Environment) (modules : Array Name) (name : Name) : Bool :=
+  panicPrimitives.contains name ||
+    match name with
+    | .str _ last => last.endsWith "!" &&
+        (env.getModuleIdxFor? name).any fun idx => !modules.contains env.header.moduleNames[idx.toNat]!
+    | _ => false
+
+private def elaborationMonads : NameSet := NameSet.empty.insertMany #[
+  ``Lean.Elab.Command.CommandElabM, ``Lean.Elab.Term.TermElabM, ``Lean.Meta.MetaM, ``Lean.CoreM, ``Lean.MacroM]
+
+/-- Whether `type` runs only while elaborating: it names one of Lean's
+elaboration monads, directly or through abbreviations. -/
+private partial def elaborationOnly (env : Environment) (type : Expr) : Bool :=
   type.getUsedConstants.any fun name =>
-    name == ``Lean.Elab.Command.CommandElabM || name == ``Lean.Elab.Term.TermElabM ||
-      name == ``Lean.Meta.MetaM || name == ``Lean.CoreM || name == ``Lean.MacroM
+    elaborationMonads.contains name ||
+      (getReducibilityStatusCore env name == .reducible &&
+        (env.find? name).any fun info => (info.value?).any (elaborationOnly env))
 
 /-- The declaration that `name` belongs to: `name` without the components Lean
 adds for auxiliary definitions, matches and proofs. -/
@@ -142,11 +152,14 @@ private partial def ownerOf (name : Name) : Name :=
   | .num p _ => ownerOf p
   | .anonymous => name
 
-/-- Lean's `deriving FromJson`/`ToJson` handlers emit their own `xs[i]!`. -/
+/-- Lean's `deriving FromJson`/`ToJson` handlers emit their own `xs[i]!`, in a
+function `fromJson`/`toJson` under the instance; a hand-written instance holds
+its code in the instance itself. -/
 private def derivedJson (name : Name) : Bool :=
-  name.components.any fun component =>
-    let s := component.toString
-    s.startsWith "instFromJson" || s.startsWith "instToJson"
+  match name.eraseMacroScopes with
+  | .str (.str _ inst) fn =>
+    (fn == "fromJson" && inst.startsWith "instFromJson") || (fn == "toJson" && inst.startsWith "instToJson")
+  | _ => false
 
 /-- Constants of the modules in `modules` that use a panicking function, with their module
 and the functions they use. -/
@@ -157,11 +170,11 @@ def panickingUses (env : Environment) (modules : Array Name) : Array (Name × Na
     let module := env.header.moduleNames[idx.toNat]!
     if !modules.contains module then continue
     let some value := info.value? (allowOpaque := true) | continue
-    let used := value.getUsedConstants.filter panicking.contains
+    let used := value.getUsedConstants.filter (panics env modules)
     if used.isEmpty then continue
-    let owner := ownerOf name
+    let owner := ownerOf name.eraseMacroScopes
     if derivedJson owner then continue
-    if (env.find? owner).any (elaborationOnly ·.type) then continue
+    if (env.find? owner).any (elaborationOnly env ·.type) then continue
     out := out.push ((privateToUserName? name).getD name, module, used)
   return out.qsort (fun a b => a.1.toString < b.1.toString)
 

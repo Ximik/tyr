@@ -120,7 +120,6 @@ structure LagunaConfig where
   eosInVocab : eos_token_ids.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
 
-
 namespace LagunaConfig
 
 /-- Laguna-S-2.1 default config (NVFP4 checkpoint values). -/
