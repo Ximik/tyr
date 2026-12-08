@@ -111,7 +111,7 @@ padded indices, also for RoPE, whose scores depend only on the difference of
 positions, which padding a row does not change. The models' `generate*` and
 `forcedLogits` take `pad : Option (Vector (Fin seq) batch)`.
 
-Model caches are `IndexedList`s over layers, the entry type chosen by the
+Model caches are `DVector`s over layers, the entry type chosen by the
 layer's kind: Laguna's `LagunaCache` (`Laguna/Model.lean`, sliding layers a ring
 of `min cap sliding_window` slots) and Gemma 4's `Gemma4Cache`
 (`Gemma4/Model.lean`, sliding rings of `sliding_window` slots, one entry per

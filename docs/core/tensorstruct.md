@@ -64,7 +64,7 @@ Generated schemas retain tensor metadata and distinguish parameter participation
 `TensorStructFlatten.flatten` lists the tensor leaves, each with its path of
 field names and container positions. `deriving TensorStructBuild` gives the
 converse for a type that determines its own structure (tensors, `Select`,
-`When`, `IndexedList` and structures of them, not `Array`, `List` or `Option`):
+`When`, `DVector` and structures of them, not `Array`, `List` or `Option`):
 `TensorStructBuild.build` constructs the value by asking for each leaf by
 path. A function from paths to names turns the pair into loading and saving a
 checkpoint under another naming scheme.
@@ -80,7 +80,7 @@ checkpoint under another naming scheme.
 | `Option α` | Traverses `some`; no zip |
 | `Select α β b` | Holds `α` or `β` as `b` says; two values of one type zip without a mismatch case |
 | `When α b` | `Select Unit α b`: an `α` when `b` holds, nothing otherwise |
-| `IndexedList α start count` | Element `i` has type `α i`; traversal and zip by position |
+| `DVector α`, `α : Fin n → Type` | Element `i` has type `α i`; traversal and zip by position |
 | `Static α` | Skipped by all tensor traversals |
 | `Frozen σ` | Wraps `Tensor σ`; ordinary traversal still visits it |
 

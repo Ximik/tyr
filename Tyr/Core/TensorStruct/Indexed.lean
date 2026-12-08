@@ -8,8 +8,8 @@ import Tyr.Core.TensorStruct.Schema
 `Select α β b` holds an `α` when `b` is `false` and a `β` when `b` is `true`.
 `When α b` is the case with nothing on `false`.
 
-`IndexedList α start count` holds `count` values; the value at position `i` has
-type `α i`.
+`DVector α` holds one value per position of `Fin n`; the value at position `i`
+has type `α i`.
 
 Two values of the same type have the same structure, so `zipWith` pairs their
 contents element for element.
@@ -118,142 +118,128 @@ def toOption (x : When α b) : Option α :=
 
 end When
 
-inductive IndexedList (α : Nat → Type) : (start count : Nat) → Type where
-  | nil {start : Nat} : IndexedList α start 0
-  | cons {start count : Nat} : α start → IndexedList α (start + 1) count → IndexedList α start (count + 1)
+/-- The values at positions `start, start + 1, …, n - 1`; the value at `i` has type `α i`. -/
+inductive DVector.From {n : Nat} (α : Fin n → Type) : Nat → Type where
+  | nil {start : Nat} (h : n ≤ start) : DVector.From α start
+  | cons {start : Nat} (h : start < n) : α ⟨start, h⟩ → DVector.From α (start + 1) → DVector.From α start
 
-namespace IndexedList
+/-- One value per position of `Fin n`; the value at `i` has type `α i`. -/
+abbrev DVector {n : Nat} (α : Fin n → Type) := DVector.From α 0
 
-variable {α β : Nat → Type}
+namespace DVector.From
 
-/-- Run `f start, f (start + 1), …` in order and collect the results. -/
-def ofFnM {m : Type → Type} [Monad m] (f : (i : Nat) → m (α i)) :
-    (start count : Nat) → m (IndexedList α start count)
-  | _, 0 => pure .nil
-  | start, count + 1 => do
-    let head ← f start
-    pure (.cons head (← ofFnM f (start + 1) count))
+variable {n : Nat} {α β : Fin n → Type}
 
-private def ofFnInAux {lo hi : Nat} (f : (i : Nat) → lo ≤ i ∧ i < hi → α i) :
-    (start count : Nat) → lo ≤ start → start + count ≤ hi → IndexedList α start count
-  | _, 0, _, _ => .nil
-  | start, count + 1, hlo, hhi =>
-    .cons (f start ⟨hlo, by omega⟩) (ofFnInAux f (start + 1) count (by omega) (by omega))
+/-- Run `f` at `start, start + 1, …` in order and collect the results. -/
+def ofFnM {m : Type → Type} [Monad m] (f : (i : Fin n) → m (α i)) (start : Nat) : m (From α start) :=
+  if h : start < n then do
+    let head ← f ⟨start, h⟩
+    pure (.cons h head (← ofFnM f (start + 1)))
+  else
+    pure (.nil (by omega))
+termination_by n - start
 
-/-- `f start, f (start + 1), …`, where `f` receives each position `i` with
-`start ≤ i < start + count`. -/
-def ofFnIn {start count : Nat} (f : (i : Nat) → start ≤ i ∧ i < start + count → α i) :
-    IndexedList α start count :=
-  ofFnInAux f start count (Nat.le_refl _) (Nat.le_refl _)
-
-def mapM {m : Type → Type} [Monad m] (f : (i : Nat) → α i → m (β i)) {start count : Nat} :
-    IndexedList α start count → m (IndexedList β start count)
-  | .nil => pure .nil
-  | .cons head tail => do
+def mapM {m : Type → Type} [Monad m] (f : (i : Fin n) → α i → m (β i)) {start : Nat} :
+    From α start → m (From β start)
+  | .nil h => pure (.nil h)
+  | .cons h head tail => do
     let head ← f _ head
-    pure (.cons head (← mapM f tail))
+    pure (.cons h head (← mapM f tail))
 
-def map (f : (i : Nat) → α i → β i) {start count : Nat} (xs : IndexedList α start count) :
-    IndexedList β start count :=
+def map (f : (i : Fin n) → α i → β i) {start : Nat} (xs : From α start) : From β start :=
   Id.run (xs.mapM fun i x => pure (f i x))
 
-def zipWith {γ : Nat → Type} (f : (i : Nat) → α i → β i → γ i) {start count : Nat} :
-    IndexedList α start count → IndexedList β start count → IndexedList γ start count
-  | .nil, .nil => .nil
-  | .cons x xs, .cons y ys => .cons (f _ x y) (zipWith f xs ys)
+def zipWith {γ : Fin n → Type} (f : (i : Fin n) → α i → β i → γ i) {start : Nat} :
+    From α start → From β start → From γ start
+  | .nil h, _ => .nil h
+  | .cons h x xs, .cons _ y ys => .cons h (f _ x y) (zipWith f xs ys)
+  | .cons h _ _, .nil h' => absurd h (by omega)
 
 /-- `zipWith` threading `s` through the pairs in order. Each element is an
 argument of `f`, not held by a pending action, so the only reference to an
-element of lists held once reaches `f` as the only reference. -/
-def zipWithAccum {σ : Type} {γ : Nat → Type} (f : (i : Nat) → σ → α i → β i → σ × γ i) (s : σ)
-    {start count : Nat} : IndexedList α start count → IndexedList β start count → σ × IndexedList γ start count
-  | .nil, .nil => (s, .nil)
-  | .cons x xs, .cons y ys =>
+element of vectors held once reaches `f` as the only reference. -/
+def zipWithAccum {σ : Type} {γ : Fin n → Type} (f : (i : Fin n) → σ → α i → β i → σ × γ i) (s : σ)
+    {start : Nat} : From α start → From β start → σ × From γ start
+  | .nil h, _ => (s, .nil h)
+  | .cons h x xs, .cons _ y ys =>
     let (s, head) := f _ s x y
     let (s, tail) := zipWithAccum f s xs ys
-    (s, .cons head tail)
+    (s, .cons h head tail)
+  | .cons h _ _, .nil h' => absurd h (by omega)
 
 /-- Fold in order; `f` receives each element's position. -/
-def foldlM {m : Type → Type} [Monad m] {γ : Type} (f : γ → (i : Nat) → α i → m γ) (init : γ)
-    {start count : Nat} : IndexedList α start count → m γ
-  | .nil => pure init
-  | .cons head tail => do foldlM f (← f init _ head) tail
+def foldlM {m : Type → Type} [Monad m] {γ : Type} (f : γ → (i : Fin n) → α i → m γ) (init : γ)
+    {start : Nat} : From α start → m γ
+  | .nil _ => pure init
+  | .cons _ head tail => do foldlM f (← f init _ head) tail
 
-private def foldlMInAux {m : Type → Type} [Monad m] {γ : Type} {lo hi : Nat}
-    (f : γ → (i : Nat) → lo ≤ i ∧ i < hi → α i → m γ) (init : γ) :
-    {start count : Nat} → lo ≤ start → start + count ≤ hi → IndexedList α start count → m γ
-  | _, _, _, _, .nil => pure init
-  | _, _, hlo, hhi, .cons head tail => do
-    foldlMInAux f (← f init _ ⟨hlo, by omega⟩ head) (by omega) (by omega) tail
-
-/-- Fold in order; `f` receives each element's position `i` with
-`start ≤ i < start + count`. -/
-def foldlMIn {m : Type → Type} [Monad m] {γ : Type} {start count : Nat}
-    (f : γ → (i : Nat) → start ≤ i ∧ i < start + count → α i → m γ) (init : γ)
-    (xs : IndexedList α start count) : m γ :=
-  foldlMInAux f init (Nat.le_refl _) (Nat.le_refl _) xs
-
-private def mapAccumInAux {σ : Type} {lo hi : Nat}
-    (f : (i : Nat) → lo ≤ i ∧ i < hi → σ → α i → σ × β i) (s : σ) :
-    {start count : Nat} → lo ≤ start → start + count ≤ hi → IndexedList α start count →
-      σ × IndexedList β start count
-  | _, _, _, _, .nil => (s, .nil)
-  | _, _, hlo, hhi, .cons x xs =>
-    let (s, head) := f _ ⟨hlo, by omega⟩ s x
-    let (s, tail) := mapAccumInAux f s (by omega) (by omega) xs
-    (s, .cons head tail)
-
-/-- `map` threading `s` through the elements in order; `f` receives each
-element's position `i` with `start ≤ i < start + count`. Each element is an
-argument of `f`, not held by a pending action, so the only reference to an
-element of a list held once reaches `f` as the only reference. -/
-def mapAccumIn {σ : Type} {start count : Nat}
-    (f : (i : Nat) → start ≤ i ∧ i < start + count → σ → α i → σ × β i) (s : σ)
-    (xs : IndexedList α start count) : σ × IndexedList β start count :=
-  mapAccumInAux f s (Nat.le_refl _) (Nat.le_refl _) xs
-
-def foldl {γ : Type} (f : γ → (i : Nat) → α i → γ) (init : γ) {start count : Nat}
-    (xs : IndexedList α start count) : γ :=
+def foldl {γ : Type} (f : γ → (i : Fin n) → α i → γ) (init : γ) {start : Nat} (xs : From α start) : γ :=
   Id.run (xs.foldlM (fun acc i x => pure (f acc i x)) init)
 
-/-- The element at offset `k`. -/
-def get {start count : Nat} : IndexedList α start count → (k : Nat) → k < count → α (start + k)
-  | .cons head _, 0, _ => head
-  | .cons _ tail, k + 1, h =>
-    (by omega : start + 1 + k = start + (k + 1)) ▸ tail.get k (by omega)
+/-- `map` threading `s` through the elements in order. Each element is an
+argument of `f`, not held by a pending action, so the only reference to an
+element of a vector held once reaches `f` as the only reference. -/
+def mapAccum {σ : Type} (f : (i : Fin n) → σ → α i → σ × β i) (s : σ) {start : Nat} :
+    From α start → σ × From β start
+  | .nil h => (s, .nil h)
+  | .cons h x xs =>
+    let (s, head) := f _ s x
+    let (s, tail) := mapAccum f s xs
+    (s, .cons h head tail)
 
-instance {start count : Nat} [∀ i, TensorStruct (α i)] : TensorStruct (IndexedList α start count) where
+/-- The element at `i`. -/
+def get {start : Nat} : From α start → (i : Fin n) → start ≤ i.val → α i
+  | .nil h, i, _ => absurd i.isLt (by omega)
+  | .cons h head tail, i, hi =>
+    if heq : start = i.val then (Fin.ext heq : (⟨start, h⟩ : Fin n) = i) ▸ head
+    else tail.get i (by omega)
+
+instance {start : Nat} [∀ i, TensorStruct (α i)] : TensorStruct (From α start) where
   map f xs := xs.map fun _ x => TensorStruct.map f x
   mapM f xs := xs.mapM fun _ x => TensorStruct.mapM f x
   fold f init xs := xs.foldl (fun acc _ x => TensorStruct.fold f acc x) init
 
-instance {P : StaticSpec → Prop} {start count : Nat} [∀ i, TensorStructFor P (α i)] :
-    TensorStructFor P (IndexedList α start count) where
+instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructFor P (α i)] :
+    TensorStructFor P (From α start) where
   map f xs := xs.map fun _ x => TensorStructFor.map f x
   mapM f xs := xs.mapM fun _ x => TensorStructFor.mapM f x
   fold f init xs := xs.foldl (fun acc _ x => TensorStructFor.fold f acc x) init
 
-instance {P : StaticSpec → Prop} {start count : Nat} [∀ i, TensorStructZip P (α i)] :
-    TensorStructZip P (IndexedList α start count) where
+instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructZip P (α i)] :
+    TensorStructZip P (From α start) where
   zipWith f xs ys := xs.zipWith (fun _ x y => TensorStructZip.zipWith f x y) ys
 
-instance {start count : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (IndexedList α start count) where
+instance {start : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (From α start) where
   describeLeaves xs path :=
-    xs.foldl (fun acc i x => acc ++ ToTensorStructSchema.describeLeaves x (path.pushIndex i)) #[]
+    xs.foldl (fun acc i x => acc ++ ToTensorStructSchema.describeLeaves x (path.pushIndex i.val)) #[]
 
-instance {start count : Nat} [∀ i, TensorStructFlatten (α i)] : TensorStructFlatten (IndexedList α start count) where
+instance {start : Nat} [∀ i, TensorStructFlatten (α i)] : TensorStructFlatten (From α start) where
   flattenAt xs path selection :=
-    xs.foldl (fun acc i x => acc ++ TensorStructFlatten.flattenAt x (path.pushIndex i) selection) #[]
+    xs.foldl (fun acc i x => acc ++ TensorStructFlatten.flattenAt x (path.pushIndex i.val) selection) #[]
   rebuildAt xs path selection leaves :=
-    xs.mapM fun i x => TensorStructFlatten.rebuildAt x (path.pushIndex i) selection leaves
+    xs.mapM fun i x => TensorStructFlatten.rebuildAt x (path.pushIndex i.val) selection leaves
 
-instance {start count : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (IndexedList α start count) where
-  buildAt leaf path := ofFnM (fun i => TensorStructBuild.buildAt leaf (path.pushIndex i)) start count
+instance {start : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (From α start) where
+  buildAt leaf path := ofFnM (fun i => TensorStructBuild.buildAt leaf (path.pushIndex i.val)) start
 
-instance {start count : Nat} [∀ i, TensorTreeCast (α i) (β i)] :
-    TensorTreeCast (IndexedList α start count) (IndexedList β start count) where
-  castAt path xs := xs.mapM fun i x => TensorTreeCast.castAt (TensorTreeCast.indexPath path i) x
+instance {start : Nat} [∀ i, TensorTreeCast (α i) (β i)] :
+    TensorTreeCast (From α start) (From β start) where
+  castAt path xs := xs.mapM fun i x => TensorTreeCast.castAt (TensorTreeCast.indexPath path i.val) x
 
-end IndexedList
+end DVector.From
+
+namespace DVector
+
+variable {n : Nat} {α : Fin n → Type}
+
+/-- Run `f` at every position in order and collect the results. -/
+def ofFnM {m : Type → Type} [Monad m] (f : (i : Fin n) → m (α i)) : m (DVector α) :=
+  From.ofFnM f 0
+
+/-- `f` at every position. -/
+def ofFn (f : (i : Fin n) → α i) : DVector α :=
+  Id.run (ofFnM fun i => pure (f i))
+
+end DVector
 
 end Tyr

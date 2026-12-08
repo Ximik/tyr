@@ -126,8 +126,8 @@ namespace LagunaConfig
 def laguna_s_2_1 : LagunaConfig := {}
 
 /-- Attention kind of layer `i`. -/
-def layerType (cfg : LagunaConfig) (i : Nat) : LayerType :=
-  cfg.layer_types.getD i .slidingAttention
+def layerType (cfg : LagunaConfig) (i : Fin cfg.num_hidden_layers) : LayerType :=
+  cfg.layer_types[i.val]'(by rw [cfg.layerTypesSize]; exact i.isLt)
 
 /-- Whether layer `i` uses the dense MLP (`mlp_only_layers`) instead of MoE. -/
 def isDenseMlpLayer (cfg : LagunaConfig) (i : Nat) : Bool :=
@@ -153,7 +153,7 @@ namespace Config
 
 def laguna_s_2_1 : Config := LagunaConfig.laguna_s_2_1
 
-def layerType (cfg : Config) (i : Nat) : LayerType := LagunaConfig.layerType cfg i
+def layerType (cfg : Config) (i : Fin cfg.num_hidden_layers) : LayerType := LagunaConfig.layerType cfg i
 
 def isDenseMlpLayer (cfg : Config) (i : Nat) : Bool := LagunaConfig.isDenseMlpLayer cfg i
 
@@ -168,7 +168,7 @@ theorem rotaryDimFull_le (cfg : Config) : 2 * cfg.half_rotary_dim_full ≤ cfg.h
 theorem rotaryDimSliding_le (cfg : Config) : 2 * cfg.half_rotary_dim_sliding ≤ cfg.head_dim := cfg.rotaryValid.2
 
 /-- Whether layer `i` uses full attention (otherwise sliding-window attention). -/
-def isFullAttentionLayer (cfg : Config) (i : Nat) : Bool :=
+def isFullAttentionLayer (cfg : Config) (i : Fin cfg.num_hidden_layers) : Bool :=
   match cfg.layerType i with
   | .fullAttention => true
   | .slidingAttention => false
@@ -178,17 +178,14 @@ def isMoELayer (cfg : Config) (i : Nat) : Bool :=
   cfg.isMoE && !cfg.isDenseMlpLayer i
 
 /-- Whether layer `i`'s routed experts are NVFP4-packed. -/
-def routedPacked (cfg : Config) (i : Nat) : Bool :=
-  if h : i < cfg.num_hidden_layers then cfg.routed_experts_packed[i] else false
+def routedPacked (cfg : Config) (i : Fin cfg.num_hidden_layers) : Bool :=
+  cfg.routed_experts_packed[i]
 
-theorem packedDims_of_routed {cfg : Config} {i : Nat} (h : cfg.routedPacked i = true) :
+theorem packedDims_of_routed {cfg : Config} {i : Fin cfg.num_hidden_layers} (h : cfg.routedPacked i = true) :
     32 ∣ cfg.hidden_size ∧ 32 ∣ cfg.moe_intermediate_size := by
   apply cfg.packedDims
-  unfold routedPacked at h
-  split at h
-  · simp only [Vector.any_eq_true]
-    exact ⟨_, by assumption, by simpa using h⟩
-  · contradiction
+  simp only [Vector.any_eq_true]
+  exact ⟨i.val, i.isLt, by simpa [routedPacked] using h⟩
 
 end Config
 
