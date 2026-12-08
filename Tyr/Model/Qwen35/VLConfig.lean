@@ -12,28 +12,24 @@ structure Qwen35VisionConfig where
   depth : Nat := 27
   hidden_size : Nat := 1152
   intermediate_size : Nat := 4304
-  num_heads : Nat := 16
+  num_heads : PosNat := 16
   /-- Half the per-head channel count (`hidden_size / num_heads / 2`). -/
   half_head_dim : Nat := 36
   in_channels : Nat := 3
   patch_size : Nat := 16
-  spatial_merge_size : Nat := 2
+  spatial_merge_size : PosNat := 2
   temporal_patch_size : Nat := 2
   out_hidden_size : Nat := 3584
   num_position_embeddings : Nat := 2304
   position_grid_side : Nat := 48
   rope_theta : Float := 10000.0
-  /-- Attention splits `hidden_size` into a nonzero number of equal heads of an even
-      size; checked when the config is built. -/
-  headsSplit : num_heads * (2 * half_head_dim) = hidden_size := by decide
-  headsPos : 0 < num_heads := by decide
-  /-- Patches merge in nonempty `spatial_merge_size²` groups; checked when the config is built. -/
-  mergePos : 0 < spatial_merge_size := by decide
+  /-- Attention splits `hidden_size` into equal heads of an even size; checked when the config
+      is built. -/
+  headsSplit : num_heads.val * (2 * half_head_dim) = hidden_size := by decide
   /-- The learned position table is a `position_grid_side²` grid; checked when the config is built. -/
   positionGridSquare : position_grid_side * position_grid_side = num_position_embeddings := by decide
   deriving Repr
 
-instance (cfg : Qwen35VisionConfig) : NeZero cfg.num_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 
 namespace Qwen35VisionConfig

@@ -53,17 +53,15 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
         throw s!"unsupported 'num_global_key_value_heads' = {n} with attention_k_eq_v = false; the reference ignores it there"
       if h : 0 < n then pure (.distinct ⟨n, h⟩) else
         throw "Invalid Gemma4 config: num_global_key_value_heads must be positive"
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ 0 < kvHeads then pure (PLift.up h) else
-    throw s!"Invalid Gemma4 config: num_attention_heads={heads} and num_key_value_heads={kvHeads} must be positive"
-  let ⟨hSliding⟩ ← if h : kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Gemma4 config: num_attention_heads ({heads}) must be divisible by num_key_value_heads ({kvHeads})"
-  let ⟨hFull⟩ ← if h : globalKVHeads.value kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Gemma4 config: num_attention_heads ({heads}) must be divisible by num_global_key_value_heads ({globalKVHeads.value kvHeads})"
+  let ⟨hSliding⟩ ← if h : kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Gemma4 config: num_attention_heads ({heads.val}) must be divisible by num_key_value_heads ({kvHeads.val})"
+  let ⟨hFull⟩ ← if h : globalKVHeads.value kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Gemma4 config: num_attention_heads ({heads.val}) must be divisible by num_global_key_value_heads ({globalKVHeads.value kvHeads.val})"
   let headDim ← match ← field? textCfg "head_dim" with
     | some headDim => pure headDim
     | none =>
-      if heads ∣ hidden then pure (hidden / heads)
-      else throw s!"Invalid Gemma4 config: without head_dim, num_attention_heads={heads} must divide hidden_size={hidden}"
+      if heads.val ∣ hidden then pure (hidden / heads.val)
+      else throw s!"Invalid Gemma4 config: without head_dim, num_attention_heads={heads.val} must divide hidden_size={hidden}"
   let ⟨hHeadDims⟩ ← if h : 0 < headDim ∧ 2 ∣ headDim then pure (PLift.up h) else
     throw s!"Invalid Gemma4 config: head_dim={headDim} must be positive and even"
   let globalHalfHeadDim : FullSize ← match ← field? textCfg "global_head_dim" with
@@ -83,8 +81,6 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
       fullRotaryDim ≤ fullHeadDim then pure (PLift.up h) else
     throw s!"Invalid Gemma4 config: full-layer rotary dim {fullRotaryDim} must be positive, even and at most {fullHeadDim}"
   let slidingWindow ← fieldD? textCfg "sliding_window" d.sliding_window
-  let ⟨hWindow⟩ ← if h : 0 < slidingWindow then pure (PLift.up h) else
-    throw "Invalid Gemma4 config: sliding_window must be positive"
   let numLayers ← fieldD? textCfg "num_hidden_layers" d.num_hidden_layers
   let layerTypes ← match ← field? textCfg "layer_types" with
     | some (names : Array String) => names.mapM layerType?
@@ -153,12 +149,12 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
     num_attention_heads := heads
     num_key_value_heads := kvHeads
     num_global_key_value_heads := globalKVHeads
-    half_head_dim := headDim / 2
+    half_head_dim := ⟨headDim / 2, by omega⟩
     global_half_head_dim := globalHalfHeadDim
     sliding_window := slidingWindow
     sliding_rope_theta := slidingTheta
     full_rope_theta := fullTheta
-    half_full_rotary_dim := fullRotaryDim / 2
+    half_full_rotary_dim := ⟨fullRotaryDim / 2, by omega⟩
     rms_norm_eps := eps
     attention_k_eq_v := kEqV
     use_bidirectional_attention := bidirectional
@@ -177,12 +173,10 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
     eos_token_id := eos
     slidingKVHeadsDivide := hSliding
     fullKVHeadsDivide := hFull
-    headsPos := hHeads
-    headDimPos := by omega
     fullRotaryValid := by
       obtain ⟨_, _, hLe⟩ := hRotary
-      exact ⟨by omega, by omega⟩
-    slidingWindowPos := hWindow
+      show fullRotaryDim / 2 ≤ globalHalfHeadDim.value (headDim / 2)
+      omega
     layerTypesValid := hLayers
     kvSharing := hSharing
     topKValid := hTopK

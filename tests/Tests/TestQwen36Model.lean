@@ -18,7 +18,6 @@ private def tinyCfg : Config := {
   linear_num_key_heads := 2
   linear_num_value_heads := 4
   linearKeyHeadsDivide := by decide
-  linearKeyHeadDimPos := by decide
   kvHeadsDivide := by decide
   layer_types := #[.linearAttention, .fullAttention]
   moe_intermediate_size := 8
@@ -27,7 +26,6 @@ private def tinyCfg : Config := {
   num_experts := 4
   half_rotary_dim := 1
   eos_token_id := none
-  headsPos := by decide
   rotaryValid := by decide
   layerTypesSize := by decide
   expertsValid := by decide, moeWidthPos := by decide

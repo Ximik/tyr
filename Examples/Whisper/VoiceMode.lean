@@ -28,7 +28,7 @@ structure Args where
   device? : Option String := none
   modelDir : String := "weights/whisper-base.en"
   language : String := "en"
-  maxNewTokens : Option Nat := some 128
+  maxNewTokens : Option PosNat := some 128
   /-- RMS threshold for speech detection (float amplitude, not int16). -/
   speechRmsThreshold : Float := 0.008
   /-- Seconds of sustained silence to end recording. -/
@@ -48,7 +48,7 @@ structure Args where
   /-- Play audio beep feedback. -/
   beeps : Bool := true
   /-- Whisper decode options. -/
-  beamSize : Nat := 1
+  beamSize : PosNat := 1
   noTimestamps : Bool := true
   noFallback : Bool := true
 
@@ -78,6 +78,11 @@ private def parseNatArg (name : String) (v : String) : IO Nat :=
   | some n => pure n
   | none => throw <| IO.userError s!"Invalid {name}: {v}"
 
+private def parsePosNatArg (name : String) (v : String) : IO PosNat :=
+  match v.toNat? with
+  | some (n + 1) => pure ⟨n + 1, Nat.succ_pos n⟩
+  | _ => throw <| IO.userError s!"Invalid {name}: {v}; expected a positive count"
+
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
   match xs with
   | [] => pure acc
@@ -89,7 +94,7 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--language" :: v :: rest =>
       parseArgsLoop rest { acc with language := v }
   | "--max-new-tokens" :: v :: rest =>
-      parseArgsLoop rest { acc with maxNewTokens := some (← parseNatArg "--max-new-tokens" v) }
+      parseArgsLoop rest { acc with maxNewTokens := some (← parsePosNatArg "--max-new-tokens" v) }
   | "--rms-threshold" :: v :: rest =>
       parseArgsLoop rest { acc with speechRmsThreshold := (← parseFloatArg "--rms-threshold" v) }
   | "--silence-duration" :: v :: rest =>
@@ -107,7 +112,7 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--no-beeps" :: rest =>
       parseArgsLoop rest { acc with beeps := false }
   | "--beam-size" :: v :: rest =>
-      parseArgsLoop rest { acc with beamSize := (← parseNatArg "--beam-size" v) }
+      parseArgsLoop rest { acc with beamSize := (← parsePosNatArg "--beam-size" v) }
   | "--max-no-speech-exits" :: v :: rest =>
       parseArgsLoop rest { acc with maxNoSpeechExits := (← parseNatArg "--max-no-speech-exits" v) }
   | "--help" :: _ => do
@@ -301,15 +306,9 @@ def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
   if argv.contains "--help" then return 0
 
-  let ⟨hBeam⟩ ← if h : 0 < args.beamSize then pure (PLift.up h) else
-    throw <| IO.userError "--beam-size must be positive"
-  let ⟨hMaxNew⟩ ← if h : ∀ n ∈ args.maxNewTokens, 0 < n then pure (PLift.up h) else
-    throw <| IO.userError "--max-new-tokens must be positive"
   let decodeOpts : WhisperDecodeOptions := {
     beamSize := args.beamSize
-    beamSizePos := hBeam
     maxNewTokens := args.maxNewTokens
-    maxNewTokensPos := hMaxNew
     noFallback := args.noFallback
   }
 

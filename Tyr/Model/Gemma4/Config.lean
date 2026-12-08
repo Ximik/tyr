@@ -66,21 +66,21 @@ structure Gemma4Config where
   hidden_size : Nat := 2560
   intermediate_size : Nat := 10240
   num_hidden_layers : Nat := 42
-  num_attention_heads : Nat := 8
-  num_key_value_heads : Nat := 2
+  num_attention_heads : PosNat := 8
+  num_key_value_heads : PosNat := 2
   /-- K/V heads of full-attention layers. -/
   num_global_key_value_heads : FullSize := .same
   /-- Half the sliding-layer head dimension; those heads have `2 * half_head_dim` channels. -/
-  half_head_dim : Nat := 128
+  half_head_dim : PosNat := 128
   /-- Half the full-layer head dimension. -/
   global_half_head_dim : FullSize := .distinct 256
 
-  sliding_window : Nat := 512
+  sliding_window : PosNat := 512
   sliding_rope_theta : Float := 10000.0
   full_rope_theta : Float := 1000000.0
   /-- Half the leading channels of each full-attention head that RoPE rotates
       (`full head dim * partial_rotary_factor / 2`). -/
-  half_full_rotary_dim : Nat := 64
+  half_full_rotary_dim : PosNat := 64
   rms_norm_eps : Float := 1e-6
 
   attention_k_eq_v : Bool := false
@@ -106,18 +106,12 @@ structure Gemma4Config where
   eos_token_id : Array UInt32 := #[1]
 
   /-- Query heads are whole multiples of the sliding-layer K/V heads; checked when the config is built. -/
-  slidingKVHeadsDivide : num_key_value_heads ∣ num_attention_heads := by decide
+  slidingKVHeadsDivide : num_key_value_heads.val ∣ num_attention_heads.val := by decide
   /-- Query heads are whole multiples of the full-layer K/V heads (`fullNumKVHeads`); checked when the config is built. -/
   fullKVHeadsDivide :
-    num_global_key_value_heads.value num_key_value_heads ∣ num_attention_heads := by decide
-  headsPos : 0 < num_attention_heads ∧ 0 < num_key_value_heads := by decide
-  /-- Sliding-layer heads are nonempty; checked when the config is built. -/
-  headDimPos : 0 < half_head_dim := by decide
-  /-- Full layers rotate a nonzero prefix of each head; checked when the config is built. -/
-  fullRotaryValid : 0 < half_full_rotary_dim ∧
-    half_full_rotary_dim ≤ global_half_head_dim.value half_head_dim := by decide
-  /-- Sliding layers attend over a nonempty window; checked when the config is built. -/
-  slidingWindowPos : 0 < sliding_window := by decide
+    num_global_key_value_heads.value num_key_value_heads.val ∣ num_attention_heads.val := by decide
+  /-- Full layers rotate a prefix of each head; checked when the config is built. -/
+  fullRotaryValid : half_full_rotary_dim.val ≤ global_half_head_dim.value half_head_dim.val := by decide
   /-- One attention kind per layer, the last one full; checked when the config is built. -/
   layerTypesValid : layer_types.size = num_hidden_layers ∧
     (num_hidden_layers = 0 ∨ layer_types.back? = some .fullAttention) := by simp [defaultLayerTypes]
@@ -139,7 +133,6 @@ structure Gemma4Config where
     eos_token_id.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
 
-instance (cfg : Gemma4Config) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
 
 namespace Gemma4Config
 
@@ -207,7 +200,6 @@ def gemma4_E2B : Gemma4Config :=
     fullKVHeadsDivide := by decide
     layerTypesValid := by decide
     kvSharing := by native_decide
-    headsPos := by decide
     topKValid := by decide
     moeValid := by decide
   }
@@ -281,7 +273,6 @@ def gemma4_31B : Gemma4Config :=
     fullKVHeadsDivide := by decide
     layerTypesValid := by decide
     kvSharing := by native_decide
-    headsPos := by decide
     topKValid := by decide
     moeValid := by decide
   }

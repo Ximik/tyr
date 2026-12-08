@@ -156,7 +156,7 @@ def correct {cfg : Config} {dtype : DType} [Compute dtype] (m : GPT (device := d
   let logits ← m.forward rope inputs hW
   match t with
   | .languageModeling =>
-    let pred := (((Tensor.argmax logits 2 (by simp) (by simp; exact cfg.vocabPos)).reshape #[B * width]).to .CPU).toFinArray
+    let pred := (((Tensor.argmax logits 2 (by simp) (by simp; exact cfg.vocabSize.property)).reshape #[B * width]).to .CPU).toFinArray
     let si := s.start[0]!
     let ei := s.stop[0]!
     pure ((List.range (ei - si)).all fun k => (pred[si - 1 + k]?.map (·.val)) == some rows[0]![si + k]!.toNat)

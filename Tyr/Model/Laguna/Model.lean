@@ -229,7 +229,7 @@ private def gateAndOut {batch seq numHeads : Nat}
 def forward {batch seq rotaryHalf numHeads : Nat} [NeZero numHeads]
     (cfg : Config)
     (m : LagunaAttention (device := device) (dtype := dtype) cfg numHeads)
-    (hkv : cfg.num_key_value_heads ∣ numHeads)
+    (hkv : cfg.num_key_value_heads.val ∣ numHeads)
     (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, cfg.hidden_size] })
     (cos : Tensor { device := device, shape := #[seq, rotaryHalf], dtype := .Float32 })
@@ -475,7 +475,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
     IO (LagunaCache (device := cacheDevice) (dtype := dtype) cfg batch cap 0) :=
-  have hw := cfg.slidingWindowPos
+  have hw := cfg.sliding_window.property
   IndexedList.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim (min cap cfg.sliding_window) cacheDevice dtype (by omega))
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap cacheDevice dtype h))

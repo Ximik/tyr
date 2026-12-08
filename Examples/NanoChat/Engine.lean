@@ -83,7 +83,7 @@ def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [D
   let ⟨hT⟩ ← if h : 0 < T then pure (PLift.up h) else throw <| IO.userError "empty prompt"
   let ⟨hCap⟩ ← if h : cap ≤ cfg.rotaryLen then pure (PLift.up h) else
     throw <| IO.userError s!"{T} prompt tokens and {maxTokens} new ones exceed the {cfg.rotaryLen} positions"
-  have hVocab := cfg.vocabPos
+  have hVocab := cfg.vocabSize.property
   let ids ← IO.ofExcept (Indices.ofArray? (prompt.map (·.toNat)) cfg.vocabSize)
   let idx := (ids.reshape #[1, T] (by simp [T])).to device
   let (logits, cache) ← m.prefill rope idx cap (by omega) hCap hT

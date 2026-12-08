@@ -51,23 +51,23 @@ structure Qwen35Config where
   hidden_size : Nat := 4096
   intermediate_size : Nat := 12288
   num_hidden_layers : Nat := 32
-  num_attention_heads : Nat := 16
-  num_key_value_heads : Nat := 4
+  num_attention_heads : PosNat := 16
+  num_key_value_heads : PosNat := 4
   head_dim : Nat := 256
 
   rope_theta : Float := 1000000.0
   /-- Half the leading channels of each head that RoPE rotates (`head_dim * partial_rotary_factor / 2`). -/
-  half_rotary_dim : Nat := 32
+  half_rotary_dim : PosNat := 32
   /-- Rotary frequency pair `j` of an image token uses its height position when
       `j % 3 = 1` and `j < 3 * mrope_section[1]`, its width position when `j % 3 = 2`
       and `j < 3 * mrope_section[2]`, else its temporal position. -/
   mrope_section : Array Nat := #[11, 11, 10]
   rms_norm_eps : Float := 1e-6
 
-  linear_conv_kernel_dim : Nat := 4
-  linear_key_head_dim : Nat := 128
+  linear_conv_kernel_dim : PosNat := 4
+  linear_key_head_dim : PosNat := 128
   linear_value_head_dim : Nat := 128
-  linear_num_key_heads : Nat := 16
+  linear_num_key_heads : PosNat := 16
   linear_num_value_heads : Nat := 32
 
   layer_types : Array LayerType := defaultLayerTypes num_hidden_layers 4
@@ -80,19 +80,13 @@ structure Qwen35Config where
   tie_word_embeddings : Bool := false
   eos_token_id : Option UInt32 := none
   /-- Linear-attention value heads are a whole multiple of key heads; checked when the config is built. -/
-  linearKeyHeadsDivide : linear_num_key_heads ∣ linear_num_value_heads := by decide
+  linearKeyHeadsDivide : linear_num_key_heads.val ∣ linear_num_value_heads := by decide
   /-- Query heads are a whole multiple of K/V heads; checked when the config is built. -/
-  kvHeadsDivide : num_key_value_heads ∣ num_attention_heads := by decide
-  headsPos : 0 < num_attention_heads ∧ 0 < num_key_value_heads ∧ 0 < linear_num_key_heads := by decide
-  /-- RoPE rotates a nonzero even prefix of each head; checked when the config is built. -/
-  rotaryValid : 0 < half_rotary_dim ∧ 2 * half_rotary_dim ≤ head_dim := by decide
+  kvHeadsDivide : num_key_value_heads.val ∣ num_attention_heads.val := by decide
+  /-- RoPE rotates an even prefix of each head; checked when the config is built. -/
+  rotaryValid : 2 * half_rotary_dim.val ≤ head_dim := by decide
   /-- One mixer kind per decoder layer; checked when the config is built. -/
   layerTypesSize : layer_types.size = num_hidden_layers := by simp
-  /-- The causal depthwise conv has a kernel; checked when the config is built. -/
-  convKernelPos : 0 < linear_conv_kernel_dim := by decide
-  /-- The depthwise conv has one group per channel, so its channel count is positive; checked
-      when the config is built. -/
-  linearKeyHeadDimPos : 0 < linear_key_head_dim := by decide
   /-- MoE routes each token to between one and `num_experts` experts; checked when the config is built. -/
   expertsValid : 0 < num_experts → 0 < num_experts_per_tok ∧ num_experts_per_tok ≤ num_experts := by decide
   /-- Routed experts have a hidden layer; checked when the config is built. -/
@@ -104,7 +98,6 @@ structure Qwen35Config where
   eosInVocab : eos_token_id.all (·.toNat < vocab_size) = true := by decide
   deriving Repr
 
-instance (cfg : Qwen35Config) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
 
 
 namespace Qwen35Config
@@ -198,22 +191,18 @@ def qwen35_0_8B : Qwen35Config := {
   (linearKeyDim cfg) * 2 + (linearValueDim cfg)
 
 theorem linearConvDim_pos (cfg : Qwen35Config) : 0 < linearConvDim cfg := by
-  have := Nat.mul_pos cfg.headsPos.2.2 cfg.linearKeyHeadDimPos
+  have := Nat.mul_pos cfg.linear_num_key_heads.property cfg.linear_key_head_dim.property
   simp only [linearConvDim, linearKeyDim]; omega
 
 instance (cfg : Qwen35Config) : NeZero cfg.linearConvDim := ⟨Nat.pos_iff_ne_zero.mp cfg.linearConvDim_pos⟩
 
 /-- Repeat factor to broadcast linear K/Q heads to V heads. -/
 def linearKVRepeat (cfg : Qwen35Config) : Nat :=
-  if cfg.linear_num_key_heads == 0 then 1 else cfg.linear_num_value_heads / cfg.linear_num_key_heads
+  cfg.linear_num_value_heads / cfg.linear_num_key_heads.val
 
 theorem linear_key_heads_mul_repeat (cfg : Qwen35Config) :
-    cfg.linear_num_key_heads * linearKVRepeat cfg = cfg.linear_num_value_heads := by
-  have h := cfg.linearKeyHeadsDivide
-  unfold linearKVRepeat
-  split
-  · simp_all [Nat.eq_zero_of_zero_dvd]
-  · exact Nat.mul_div_cancel' h
+    cfg.linear_num_key_heads.val * linearKVRepeat cfg = cfg.linear_num_value_heads :=
+  Nat.mul_div_cancel' cfg.linearKeyHeadsDivide
 
 /-- Whether this config uses MoE FFN blocks. -/
 def isMoE (cfg : Qwen35Config) : Bool :=
@@ -221,11 +210,11 @@ def isMoE (cfg : Qwen35Config) : Bool :=
 
 /-- Rotary dimension for partial RoPE. -/
 def rotaryDim (cfg : Qwen35Config) : Nat :=
-  2 * cfg.half_rotary_dim
+  2 * cfg.half_rotary_dim.val
 
 /-- Number of rotary frequencies. -/
 def rotaryHalfDim (cfg : Qwen35Config) : Nat :=
-  cfg.half_rotary_dim
+  cfg.half_rotary_dim.val
 
 end Qwen35Config
 
@@ -253,7 +242,7 @@ def rotaryDim (cfg : Config) : Nat := Qwen35Config.rotaryDim cfg
 
 def rotaryHalfDim (cfg : Config) : Nat := Qwen35Config.rotaryHalfDim cfg
 
-theorem rotaryDim_le (cfg : Config) : 2 * cfg.rotaryHalfDim ≤ cfg.head_dim := cfg.rotaryValid.2
+theorem rotaryDim_le (cfg : Config) : 2 * cfg.rotaryHalfDim ≤ cfg.head_dim := cfg.rotaryValid
 
 @[simp] def linearKeyDim (cfg : Config) : Nat := Qwen35Config.linearKeyDim cfg
 

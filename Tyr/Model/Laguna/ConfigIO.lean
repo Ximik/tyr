@@ -96,8 +96,8 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
   let ⟨hLayers⟩ ← if h : layerTypes.size = numLayers then pure (PLift.up h) else
     throw s!"Invalid Laguna config: layer_types has {layerTypes.size} entries for num_hidden_layers={numLayers}"
   -- Per-layer head counts, which must agree within each attention kind.
-  let mut numHeadsFull ← fieldD? j "num_attention_heads" d.num_attention_heads
-  let mut numHeadsSliding := d.num_attention_heads_sliding
+  let mut numHeadsFull ← fieldD? j "num_attention_heads" d.num_attention_heads.val
+  let mut numHeadsSliding := d.num_attention_heads_sliding.val
   if let some (perLayer : Array Nat) ← field? j "num_attention_heads_per_layer" then
     unless perLayer.size = numLayers do
       throw s!"Invalid Laguna config: num_attention_heads_per_layer has {perLayer.size} entries for {numLayers} layers"
@@ -108,15 +108,13 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
           throw s!"Invalid Laguna config: num_attention_heads_per_layer varies within {kind.toString} layers"
         if kind == .fullAttention then numHeadsFull := first else numHeadsSliding := first
   let kvHeads ← fieldD? j "num_key_value_heads" d.num_key_value_heads
-  let ⟨hHeads⟩ ← if h : 0 < numHeadsFull ∧ 0 < numHeadsSliding ∧ 0 < kvHeads then pure (PLift.up h) else
-    throw s!"Invalid Laguna config: head counts ({numHeadsFull}, {numHeadsSliding}, kv {kvHeads}) must be positive"
-  let ⟨hFull⟩ ← if h : kvHeads ∣ numHeadsFull then pure (PLift.up h) else
-    throw s!"Invalid Laguna config: num_attention_heads ({numHeadsFull}) must be divisible by num_key_value_heads ({kvHeads})"
-  let ⟨hSliding⟩ ← if h : kvHeads ∣ numHeadsSliding then pure (PLift.up h) else
-    throw s!"Invalid Laguna config: sliding-layer heads ({numHeadsSliding}) must be divisible by num_key_value_heads ({kvHeads})"
+  let ⟨hHeads⟩ ← if h : 0 < numHeadsFull ∧ 0 < numHeadsSliding then pure (PLift.up h) else
+    throw s!"Invalid Laguna config: head counts ({numHeadsFull}, {numHeadsSliding}) must be positive"
+  let ⟨hFull⟩ ← if h : kvHeads.val ∣ numHeadsFull then pure (PLift.up h) else
+    throw s!"Invalid Laguna config: num_attention_heads ({numHeadsFull}) must be divisible by num_key_value_heads ({kvHeads.val})"
+  let ⟨hSliding⟩ ← if h : kvHeads.val ∣ numHeadsSliding then pure (PLift.up h) else
+    throw s!"Invalid Laguna config: sliding-layer heads ({numHeadsSliding}) must be divisible by num_key_value_heads ({kvHeads.val})"
   let slidingWindow ← fieldD? j "sliding_window" d.sliding_window
-  let ⟨hWindow⟩ ← if h : 0 < slidingWindow then pure (PLift.up h) else
-    throw "Invalid Laguna config: sliding_window must be positive"
   let headDim ← fieldD? j "head_dim" d.head_dim
   let fullFactor := (← ropeField? j "full_attention" "partial_rotary_factor").getD
     (d.rotaryDimFull.toFloat / d.head_dim.toFloat)
@@ -139,8 +137,6 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
     throw "Invalid Laguna config: moe_intermediate_size must be positive when num_experts is"
   let yarnContext := (← ropeField? j "full_attention" "original_max_position_embeddings").getD
     d.yarn_original_max_position_embeddings
-  let ⟨hYarnContext⟩ ← if h : 0 < yarnContext then pure (PLift.up h) else
-    throw "Invalid Laguna config: original_max_position_embeddings must be positive"
   let eps ← fieldD? j "rms_norm_eps" d.rms_norm_eps
   let thetaSliding := (← ropeField? j "sliding_attention" "rope_theta").getD d.rope_theta_sliding
   let thetaFull ← match ← ropeField? j "full_attention" "rope_theta" with
@@ -161,16 +157,16 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
     hidden_size := ← fieldD? j "hidden_size" d.hidden_size
     intermediate_size := ← fieldD? j "intermediate_size" d.intermediate_size
     num_hidden_layers := numLayers
-    num_attention_heads := numHeadsFull
-    num_attention_heads_sliding := numHeadsSliding
+    num_attention_heads := ⟨numHeadsFull, hHeads.1⟩
+    num_attention_heads_sliding := ⟨numHeadsSliding, hHeads.2⟩
     num_key_value_heads := kvHeads
     head_dim := headDim
     rms_norm_eps := eps
     sliding_window := slidingWindow
     rope_theta_sliding := thetaSliding
-    half_rotary_dim_sliding := rotarySliding / 2
+    half_rotary_dim_sliding := ⟨rotarySliding / 2, by omega⟩
     rope_theta_full := thetaFull
-    half_rotary_dim_full := rotaryFull / 2
+    half_rotary_dim_full := ⟨rotaryFull / 2, by omega⟩
     yarn_factor := yarnFactor
     yarn_original_max_position_embeddings := yarnContext
     yarn_beta_fast := (← ropeField? j "full_attention" "beta_fast").getD d.yarn_beta_fast
@@ -186,16 +182,13 @@ def Config.parseJson (j : Json) (d : Config := Config.laguna_s_2_1) : Except Str
     mlp_only_layers := mlpOnly
     layer_types := layerTypes
     eos_token_ids := eos
-    slidingWindowPos := hWindow
     kvHeadsDivideFull := hFull
     kvHeadsDivideSliding := hSliding
-    headsPos := hHeads
-    rotaryValid := by obtain ⟨_, _, _, _, _, _⟩ := hRotary; omega
+    rotaryValid := by obtain ⟨_, _, _, _, _, _⟩ := hRotary; exact ⟨by show 2 * (rotaryFull / 2) ≤ headDim; omega, by show 2 * (rotarySliding / 2) ≤ headDim; omega⟩
     layerTypesSize := hLayers
     mlpOnlyLayersValid := hMlpOnly
     expertsValid := hExperts
     moeWidthPos := hMoeWidth
-    yarnContextPos := hYarnContext
     floatsPos := hFloats
     eosInVocab := hEos
   }

@@ -81,10 +81,8 @@ private def lagunaTiny : Config := { LagunaConfig.laguna_s_2_1 with
   shared_expert_intermediate_size := 64
   mlp_only_layers := #[0]
   layer_types := #[.fullAttention, .slidingAttention, .slidingAttention, .slidingAttention]
-  slidingWindowPos := by decide
   kvHeadsDivideFull := by decide
   kvHeadsDivideSliding := by decide
-  headsPos := by decide
   layerTypesSize := by decide
   mlpOnlyLayersValid := by decide
   routed_experts_packed := Vector.replicate _ true
@@ -365,7 +363,7 @@ Return numeric violations and undetected other-history controls separately;
 the caller reports every layer before asserting their aggregate counts. -/
 private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat} [NeZero numHeads]
     (cfg : Config) (lbl : String) (attention : LagunaAttention (device := device) cfg numHeads .BFloat16)
-    (hkv : cfg.num_key_value_heads ∣ numHeads) (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
+    (hkv : cfg.num_key_value_heads.val ∣ numHeads) (hrot : 2 * rotaryHalf ≤ cfg.head_dim)
     (inputs : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 })
     (cos sin : Tensor { shape := #[20, rotaryHalf], dtype := .Float32, device := device }) (window : Option Nat)
     (fresh : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap 0 .BFloat16) : IO (Nat × Nat) := do
@@ -423,7 +421,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
   let ids ← IO.ofExcept (Indices.ofTensor? (mkIds baseIds device) _)
   let tables := precomputeRotaryTables cfg 20 device
   let inputs0 : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := model.embedTokens ids
-  have hw := cfg.slidingWindowPos
+  have hw := cfg.sliding_window.property
   let (_, violations, undetected) ← model.model.layers.foldlM (fun (inputs, violations, undetected) layerIdx layer => do
     let normalized : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } :=
       ((Tensor.rmsNorm inputs cfg.rms_norm_eps *
@@ -440,7 +438,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
         let sin : Tensor { shape := #[20, cfg.half_rotary_dim_sliding], dtype := .Float32, device := device } := sliceRotaryRows tables.slidingSin 0 20
         runBf16AttentionCacheParity (rotaryHalf := cfg.half_rotary_dim_sliding) cfg
           s!"{lbl} layer {layerIdx} sliding" attention cfg.kvHeadsDivideSliding cfg.rotaryDimSliding_le normalized cos sin (some cfg.sliding_window)
-          (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim (min 20 cfg.sliding_window) device .BFloat16 (by omega))
+          (← KVCache.allocIO 1 cfg.num_key_value_heads cfg.head_dim (min 20 cfg.sliding_window.val) device .BFloat16 (by omega))
     pure (layer.forward cfg inputs tables, violations + count, undetected + missed)) (inputs0, 0, 0)
   check (undetected == 0) s!"(a) [{lbl}] every attention layer's output depends on its cached history"
   check (violations == 0) s!"(a) [{lbl}] every attention cache output satisfies the BF16 mixed bound ({violations} violations)"

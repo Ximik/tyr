@@ -24,13 +24,10 @@ structure Config where
   vocab_size : Nat
   block_size : Nat  -- max sequence length
   n_embd : Nat      -- embedding dimension
-  n_head : Nat      -- number of attention heads
+  n_head : PosNat   -- number of attention heads
   n_layer : Nat     -- number of transformer blocks
   dropout : Float := 0.0
-  headsPos : 0 < n_head := by decide
   deriving Repr
-
-instance (cfg : Config) : NeZero cfg.n_head := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 /-- Tiny config for quick testing on Shakespeare (65 char vocab) -/
 def Config.tiny_shakespeare : Config :=

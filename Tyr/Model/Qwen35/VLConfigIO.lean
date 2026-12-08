@@ -16,12 +16,12 @@ private def parseVisionConfig (j : Json) (d : VisionConfig := {}) : Except Strin
   requireOneOf j "hidden_act" ["gelu_pytorch_tanh"]
   let hidden_size ← fieldD? j "hidden_size" d.hidden_size
   let num_heads ← fieldD? j "num_heads" d.num_heads
-  let ⟨hHeads⟩ ← if h : 0 < num_heads ∧ num_heads ∣ hidden_size then pure (PLift.up h) else
-    throw s!"Invalid Qwen3.5 vision config: num_heads ({num_heads}) must be positive and divide hidden_size ({hidden_size})"
-  let ⟨hEven⟩ ← if h : 2 ∣ hidden_size / num_heads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3.5 vision config: head dim {hidden_size / num_heads} must be even for rotary embeddings"
-  unless (hidden_size / num_heads) % 4 == 0 do
-    throw s!"Invalid Qwen3.5 vision config: head dim {hidden_size / num_heads} must split into height and width rotary halves"
+  let ⟨hHeads⟩ ← if h : num_heads.val ∣ hidden_size then pure (PLift.up h) else
+    throw s!"Invalid Qwen3.5 vision config: num_heads ({num_heads.val}) must divide hidden_size ({hidden_size})"
+  let ⟨hEven⟩ ← if h : 2 ∣ hidden_size / num_heads.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3.5 vision config: head dim {hidden_size / num_heads.val} must be even for rotary embeddings"
+  unless (hidden_size / num_heads.val) % 4 == 0 do
+    throw s!"Invalid Qwen3.5 vision config: head dim {hidden_size / num_heads.val} must split into height and width rotary halves"
   let rope ← objectField? j "rope_parameters"
   let ropeType : String ← match rope with
     | some params => fieldD? params "rope_type" "axial"
@@ -38,8 +38,6 @@ private def parseVisionConfig (j : Json) (d : VisionConfig := {}) : Except Strin
   let ⟨hSquare⟩ ← if h : side * side = numPositions ∧ 0 < side then pure (PLift.up h) else
     throw s!"Invalid Qwen3.5 vision config: num_position_embeddings={numPositions} must be a positive square"
   let spatial_merge_size ← fieldD? j "spatial_merge_size" d.spatial_merge_size
-  let ⟨hMerge⟩ ← if h : 0 < spatial_merge_size then pure (PLift.up h) else
-    throw "Invalid Qwen3.5 vision config: spatial_merge_size must be positive"
   pure {
     depth := ← fieldD? j "depth" d.depth
     hidden_size
@@ -53,10 +51,8 @@ private def parseVisionConfig (j : Json) (d : VisionConfig := {}) : Except Strin
     num_position_embeddings := numPositions
     position_grid_side := side
     rope_theta := ropeTheta
-    half_head_dim := hidden_size / num_heads / 2
-    headsSplit := by rw [Nat.mul_div_cancel' hEven, Nat.mul_div_cancel' hHeads.2]
-    headsPos := hHeads.1
-    mergePos := hMerge
+    half_head_dim := hidden_size / num_heads.val / 2
+    headsSplit := by rw [Nat.mul_div_cancel' hEven, Nat.mul_div_cancel' hHeads]
     positionGridSquare := hSquare.1
   }
 

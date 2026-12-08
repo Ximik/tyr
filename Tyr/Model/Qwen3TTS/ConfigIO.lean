@@ -43,8 +43,8 @@ private def parseCodePredictorConfig (j : Json) (d : TalkerCodePredictorConfig :
   requirePlainRope j
   let heads ← fieldD? j "num_attention_heads" d.numAttentionHeads
   let kvHeads ← fieldD? j "num_key_value_heads" d.numKeyValueHeads
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ 0 < kvHeads ∧ kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3-TTS code predictor config: num_key_value_heads={kvHeads} must be positive and divide num_attention_heads={heads}"
+  let ⟨hHeads⟩ ← if h : kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3-TTS code predictor config: num_key_value_heads={kvHeads.val} must divide num_attention_heads={heads.val}"
   let headDim ← fieldD? j "head_dim" d.headDim
   let ⟨hHeadDim⟩ ← if h : 0 < headDim ∧ 2 ∣ headDim then pure (PLift.up h) else
     throw s!"Invalid Qwen3-TTS code predictor config: head_dim={headDim} must be positive and even"
@@ -61,11 +61,10 @@ private def parseCodePredictorConfig (j : Json) (d : TalkerCodePredictorConfig :
     numHiddenLayers := ← fieldD? j "num_hidden_layers" d.numHiddenLayers
     numAttentionHeads := heads
     numKeyValueHeads := kvHeads
-    halfHeadDim := headDim / 2
+    halfHeadDim := ⟨headDim / 2, by omega⟩
     rmsNormEps
     ropeTheta
-    headsValid := hHeads
-    halfHeadDimPos := by omega
+    kvHeadsDivide := hHeads
     ropeThetaPos := hTheta
     rmsNormEpsPos := hEps
   }
@@ -81,8 +80,8 @@ private def parseTalkerConfig (j : Json) (d : TalkerConfig := {}) : Except Strin
     throw s!"Invalid Qwen3-TTS talker config: num_code_groups={numCodeGroups} must exceed 1"
   let heads ← fieldD? j "num_attention_heads" d.numAttentionHeads
   let kvHeads ← fieldD? j "num_key_value_heads" d.numKeyValueHeads
-  let ⟨hHeads⟩ ← if h : 0 < heads ∧ 0 < kvHeads ∧ kvHeads ∣ heads then pure (PLift.up h) else
-    throw s!"Invalid Qwen3-TTS talker config: num_key_value_heads={kvHeads} must be positive and divide num_attention_heads={heads}"
+  let ⟨hHeads⟩ ← if h : kvHeads.val ∣ heads.val then pure (PLift.up h) else
+    throw s!"Invalid Qwen3-TTS talker config: num_key_value_heads={kvHeads.val} must divide num_attention_heads={heads.val}"
   let headDim ← fieldD? j "head_dim" d.headDim
   let ⟨hHeadDim⟩ ← if h : 0 < headDim ∧ 2 ∣ headDim then pure (PLift.up h) else
     throw s!"Invalid Qwen3-TTS talker config: head_dim={headDim} must be positive and even"
@@ -120,7 +119,7 @@ private def parseTalkerConfig (j : Json) (d : TalkerConfig := {}) : Except Strin
     numHiddenLayers := ← fieldD? j "num_hidden_layers" d.numHiddenLayers
     numAttentionHeads := heads
     numKeyValueHeads := kvHeads
-    halfHeadDim := headDim / 2
+    halfHeadDim := ⟨headDim / 2, by omega⟩
     rmsNormEps
     ropeTheta
     numCodeGroups
@@ -129,8 +128,7 @@ private def parseTalkerConfig (j : Json) (d : TalkerConfig := {}) : Except Strin
     codecEosTokenId, codecThinkId, codecNoThinkId, codecThinkBosId, codecThinkEosId, codecPadId, codecBosId
     codecLanguageId
     residualCodeGroups := hGroups
-    headsValid := hHeads
-    halfHeadDimPos := by omega
+    kvHeadsDivide := hHeads
     ropeThetaPos := hTheta
     rmsNormEpsPos := hEps
     codecIdsInVocab := hCodec
@@ -165,15 +163,12 @@ private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}
   let ⟨hScale⟩ ← if h : 2 ≤ encRes2NetScale ∧ encRes2NetScale ∣ encChannels.getD 0 512 then pure (PLift.up h) else
     throw s!"Invalid speaker encoder config: enc_res2net_scale={encRes2NetScale} must be at least 2 and divide enc_channels[0]"
   let sampleRate ← fieldD? j "sample_rate" d.sampleRate
-  let ⟨hRate⟩ ← if h : 0 < sampleRate then pure (PLift.up h) else
-    throw "Invalid speaker encoder config: sample_rate must be positive"
   let melDim ← fieldD? j "mel_dim" d.melDim
   let encDim ← fieldD? j "enc_dim" d.encDim
   let encAttentionChannels ← fieldD? j "enc_attention_channels" d.encAttentionChannels
   let encSeChannels ← fieldD? j "enc_se_channels" d.encSeChannels
-  let ⟨hChannels⟩ ← if h : 0 < melDim ∧ 0 < encDim ∧ 0 < encChannels.getD 0 512 ∧
-      0 < encChannels.getD 1 512 ∧ 0 < encAttentionChannels ∧ 0 < encSeChannels then pure (PLift.up h) else
-    throw s!"Invalid speaker encoder config: mel_dim={melDim}, enc_dim={encDim}, enc_channels={encChannels}, enc_attention_channels={encAttentionChannels} and enc_se_channels={encSeChannels} must be positive"
+  let ⟨hChannels⟩ ← if h : 0 < encChannels.getD 0 512 ∧ 0 < encChannels.getD 1 512 then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: enc_channels={encChannels} must be positive"
   pure {
     melDim
     encDim
@@ -189,7 +184,6 @@ private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}
     blockArrays := hArrays
     res2NetScale := hScale
     mfaChannels := hMfa
-    sampleRatePos := hRate
     channelsPos := hChannels
   }
 

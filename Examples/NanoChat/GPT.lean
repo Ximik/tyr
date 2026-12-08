@@ -28,16 +28,15 @@ inductive Window where
 
 structure Config where
   sequenceLen : Nat := 2048
-  vocabSize : Nat := 32768
+  vocabSize : PosNat := 32768
   nLayer : Nat := 12
   nHead : Nat := 6
-  nKvHead : Nat := 6
+  nKvHead : PosNat := 6
   /-- Each head has `2 * halfHeadDim` channels. -/
   halfHeadDim : Nat := 64
   /-- Tiled across the layers; the last layer is always `long`. -/
   windowPattern : Array Window := #[.short, .short, .short, .long]
-  vocabPos : 0 < vocabSize := by decide
-  headsValid : 0 < nKvHead ∧ nKvHead ∣ nHead := by decide
+  kvHeadsDivide : nKvHead.val ∣ nHead := by decide
   patternNonempty : 0 < windowPattern.size := by decide
   /-- The smear gate reads the first 24 channels of the embedding. -/
   smearChannels : 24 ≤ nHead * (2 * halfHeadDim) := by decide
@@ -91,9 +90,10 @@ def windowPatternString (pattern : Array Window) : String :=
 relies on checked. -/
 def make? (sequenceLen vocabSize nLayer nHead nKvHead nEmbd : Nat) (windowPattern : Array Window) :
     Except String Config := do
-  let ⟨vocabPos⟩ ← if h : 0 < vocabSize then pure (PLift.up h) else
-    throw "vocab_size must be positive"
-  let ⟨headsValid⟩ ← if h : 0 < nKvHead ∧ nKvHead ∣ nHead then pure (PLift.up h) else
+  let some vocabSize := (if h : 0 < vocabSize then some ⟨vocabSize, h⟩ else none : Option PosNat)
+    | throw "vocab_size must be positive"
+  let ⟨nKvHead, kvHeadsDivide⟩ ← if h : 0 < nKvHead ∧ nKvHead ∣ nHead then
+      pure (⟨⟨nKvHead, h.1⟩, h.2⟩ : (k : PosNat) ×' k.val ∣ nHead) else
     throw s!"n_kv_head {nKvHead} must be positive and divide n_head {nHead}"
   let ⟨patternNonempty⟩ ← if h : 0 < windowPattern.size then pure (PLift.up h) else
     throw "window_pattern must be nonempty"
@@ -103,7 +103,7 @@ def make? (sequenceLen vocabSize nLayer nHead nKvHead nEmbd : Nat) (windowPatter
   let ⟨smearChannels⟩ ← if h : 24 ≤ nHead * (2 * halfHeadDim) then pure (PLift.up h) else
     throw s!"n_embd {nEmbd} must be at least 24"
   pure { sequenceLen, vocabSize, nLayer, nHead, nKvHead, halfHeadDim, windowPattern,
-         vocabPos, headsValid, patternNonempty, smearChannels }
+         kvHeadsDivide, patternNonempty, smearChannels }
 
 /-- The `model_config` object of a nanochat checkpoint's metadata. -/
 def ofJson? (j : Lean.Json) : Except String Config := do
@@ -321,7 +321,7 @@ def attend {batch seq : Nat} {cfg : Config} {dtype : DType} [DType.RealFloating 
     (q : Tensor ⟨#[batch, cfg.nHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩)
     (k v : Tensor ⟨#[batch, cfg.nKvHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩)
     (window : Nat) : Tensor ⟨#[batch, cfg.nHead, seq, 2 * cfg.halfHeadDim], dtype, device⟩ :=
-  have heads : cfg.nKvHead ∣ cfg.nHead := cfg.headsValid.2
+  have heads : cfg.nKvHead.val ∣ cfg.nHead := cfg.kvHeadsDivide
   if window < seq then
     -- `Tensor.attentionWindow` admits `window` keys, including the query's own.
     Tensor.attentionWindow q k v (window + 1) heads
@@ -535,7 +535,7 @@ def GPT.decode {batch cap len : Nat} {cfg : Config} {dtype : DType} [Compute dty
   let idx := idx.widen cfg.vocab_le_paddedVocab
   let x := m.embed idx
   let x0 := smear m x cache.prev
-  have heads : cfg.nKvHead ∣ cfg.nHead := cfg.headsValid.2
+  have heads : cfg.nKvHead.val ∣ cfg.nHead := cfg.kvHeadsDivide
   let (logits, layers) := runCached m idx x0 rot cache.layers fun i layerCache q k v =>
     let layerCache := layerCache.append k v (by omega)
     let n := min (len + 1) (cfg.window i + 1)

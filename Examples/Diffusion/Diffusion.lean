@@ -23,24 +23,18 @@ open TensorStruct
 
 /-- Diffusion model configuration -/
 structure Config where
-  seq_len : Nat := 256         -- sequence length for generation
-  vocab_size : Nat := 128      -- ASCII vocab (0-127), where 0 = [MASK]
+  seq_len : PosNat := 256         -- sequence length for generation
+  vocab_size : PosNat := 128      -- ASCII vocab (0-127), where 0 = [MASK]
   mask_token_id : Fin vocab_size := by exact ⟨0, by decide⟩     -- NUL character as mask token
   n_layer : Nat := 4           -- transformer blocks (smaller for testing)
-  n_head : Nat := 4            -- attention heads
+  n_head : PosNat := 4            -- attention heads
   half_head_dim : Nat := 32    -- half the per-head dimension (smaller for testing)
-  diffusion_steps : Nat := 64  -- timesteps for diffusion (smaller for testing)
+  diffusion_steps : PosNat := 64  -- timesteps for diffusion (smaller for testing)
   context_len : Nat := 16      -- prefix tokens never masked
-  /-- Sampling reads a maximum over `vocab_size` and decodes at least one of
-      `seq_len` positions per step; the context prefix fits the sequence. -/
-  vocabPos : 0 < vocab_size := by decide
-  seqPos : 0 < seq_len := by decide
-  stepsPos : 0 < diffusion_steps := by decide
-  contextFits : context_len ≤ seq_len := by decide
-  headsPos : 0 < n_head := by decide
+  /-- The context prefix fits the sequence. -/
+  contextFits : context_len ≤ seq_len.val := by decide
   deriving Repr
 
-instance (cfg : Config) : NeZero cfg.n_head := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 /-- Embedding dimension: `n_head` heads of `headDim` channels -/
 def Config.n_embd (cfg : Config) : Nat := cfg.n_head * (2 * cfg.half_head_dim)
@@ -68,9 +62,8 @@ structure DiffusionParams (cfg : Config) where
 
 /-- Initialize diffusion model parameters -/
 def DiffusionParams.init (cfg : Config) : IO (DiffusionParams cfg) := do
-  if cfg.n_head == 0 || cfg.half_head_dim == 0 || cfg.seq_len == 0 || cfg.diffusion_steps == 0 ||
-      cfg.context_len > cfg.seq_len then
-    throw <| IO.userError "Invalid diffusion dimensions, rotary head width or context"
+  if cfg.half_head_dim == 0 then
+    throw <| IO.userError "Invalid diffusion rotary head width"
   let scale := 1.0 / Float.sqrt cfg.n_embd.toFloat
 
   -- Token and time embeddings
@@ -242,7 +235,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     -- During training: t=T-1 means high masking, t=0 means low masking
     -- During sampling: we start fully masked, so use t=T-1 and decrease
     let tVal := cfg.diffusion_steps - 1 - step
-    let t := Indices.full #[batch] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
+    let t := Indices.full #[batch] (⟨tVal, by have := cfg.diffusion_steps.property; omega⟩ : Fin cfg.diffusion_steps)
 
     -- Predict tokens
     let logits := forward params x t rotaryCache
@@ -252,7 +245,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
     let probs := Tensor.softmax scaledLogits  -- [batch, seq, vocab]
 
     -- Get max probability and predicted token per position
-    let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocabPos  -- along vocab dim
+    let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocab_size.property  -- along vocab dim
 
     if h : step < 3 ∧ 0 < batch * cfg.seq_len then
       -- Debug: show first few predicted tokens and their confidences
@@ -273,7 +266,7 @@ def sampleConfidence {cfg : Config} {batch : Nat}
       -- Fallback: decode top-1 most confident masked position using scatter
       let negInf := Tensor.full #[batch, cfg.seq_len] (-1e10 : Float)
       let maskedConf := Tensor.whereSelect maskedPositions confidences negInf
-      let (_, topkIdx) := Tensor.topKLast2d maskedConf 1 cfg.seqPos  -- [batch, 1]
+      let (_, topkIdx) := Tensor.topKLast2d maskedConf 1 cfg.seq_len.property  -- [batch, 1]
       let topkIdxLong := topkIdx
       let oneHot := Tensor.zeros #[batch, cfg.seq_len]
       let onesK := Tensor.ones #[batch, 1]
@@ -326,7 +319,7 @@ def sampleTopK {cfg : Config} {batch : Nat}
 
     -- Create timestep tensor: start at T-1 (fully masked) and decrease toward 0
     let tVal := cfg.diffusion_steps - 1 - step
-    let t := Indices.full #[batch] (⟨tVal, by have := cfg.stepsPos; omega⟩ : Fin cfg.diffusion_steps)
+    let t := Indices.full #[batch] (⟨tVal, by have := cfg.diffusion_steps.property; omega⟩ : Fin cfg.diffusion_steps)
 
     -- Predict tokens
     let logits := forward params x t rotaryCache
@@ -336,7 +329,7 @@ def sampleTopK {cfg : Config} {batch : Nat}
     let probs := Tensor.softmax scaledLogits
 
     -- Get max probability and predicted token per position
-    let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocabPos
+    let (confidences, predictedTokens) := Tensor.maxLast3d probs cfg.vocab_size.property
 
     -- Mask out already-decoded positions (set confidence to -inf)
     let negInf := Tensor.full #[batch, cfg.seq_len] (-1e10)
