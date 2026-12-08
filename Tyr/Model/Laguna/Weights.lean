@@ -213,11 +213,12 @@ def plan (cfg : Config) (dtype : DType) :
       model := { embed_tokens := embed, layers := ← layers, norm := freezeStored (← norm) }
       lmHead, tieWordEmbeddings }
 
-/-- `load`, with the executor's report. -/
-def loadWithReport (path : String) (cfg : Config := Config.laguna_s_2_1)
+/-- Load a Laguna model from a SafeTensors file or a directory of shards. The
+model dtype is the stored dtype of the token embedding. -/
+def load (path : String) (cfg : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
     (log : Handlers := {})
-    : IO ((Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) × SafeTensors.Report) := do
+    : IO (Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do
   log.onInfo s!"Loading LagunaForCausalLM from {path}..."
   let src ← Source.open path
   let some embed := src.find? (nameCandidates "model.embed_tokens.weight")
@@ -227,15 +228,7 @@ def loadWithReport (path : String) (cfg : Config := Config.laguna_s_2_1)
   let (model, report) ← SafeTensors.execute src device (plan cfg spec.dtype) (log := log)
   if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
   log.onInfo s!"Loaded LagunaForCausalLM weights: {report.summary}"
-  pure (⟨⟨spec.dtype, floating.down.valid⟩, model⟩, report)
-
-/-- Load a Laguna model from a SafeTensors file or a directory of shards. The
-model dtype is the stored dtype of the token embedding. -/
-def load (path : String) (cfg : Config := Config.laguna_s_2_1)
-    (device : Device := Device.CPU)
-    (log : Handlers := {})
-    : IO (Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) :=
-  return (← loadWithReport path cfg device log).1
+  pure ⟨⟨spec.dtype, floating.down.valid⟩, model⟩
 
 end LagunaForCausalLM
 
