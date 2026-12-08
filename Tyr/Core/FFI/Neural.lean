@@ -10,6 +10,16 @@ inductive GatedActivation where
   | geluTanh
   deriving Repr, DecidableEq
 
+/-- How `RawTensor.interpolate` computes a resized axis. -/
+inductive InterpolateMode where
+  | nearest
+  | linear
+  | bilinear
+  | bicubic
+  | trilinear
+  | area
+  deriving Repr, DecidableEq
+
 namespace RawTensor
 
 @[extern "lean_torch_gated_experts"] opaque gatedExperts!
@@ -121,7 +131,7 @@ namespace RawTensor
 @[extern "lean_torch_avg_pool2d"] opaque avgPool2d
     (input : @& RawTensor) (kernel stride padding : Array Nat) : RawTensor
 @[extern "lean_torch_interpolate"] opaque interpolate (input : @& RawTensor)
-    (size : Array Nat) (mode : String) (alignCorners : Bool) : RawTensor
+    (size : Array Nat) (mode : InterpolateMode) (alignCorners : Bool) : RawTensor
 @[extern "lean_torch_istft_1d"] opaque istft (input : @& RawTensor)
     (nFft hopLength winLength : @& Nat) (window : @& RawTensor)
     (center normalized : Bool) (length : @& Nat) : RawTensor

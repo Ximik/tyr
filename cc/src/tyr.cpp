@@ -1110,28 +1110,6 @@ lean_object* lean_torch_avg_pool2d(
   }
   options.padding(padding_);
 
-  // libtorch rejects a pooling whose output is empty ("Output size is too
-  // small") and an input with an empty non-batch axis; the empty result is
-  // returned here.
-  if (input_.dim() >= 3 && kernel_size_.size() == 2 && padding_.size() == 2 &&
-      (stride_.empty() || stride_.size() == 2)) {
-    auto sizes = input_.sizes().vec();
-    const auto& step = stride_.empty() ? kernel_size_ : stride_;
-    bool valid = true;
-    for (size_t i = 0; i < 2; ++i) {
-      valid = valid && kernel_size_[i] > 0 && step[i] > 0 && padding_[i] >= 0 &&
-        padding_[i] <= kernel_size_[i] / 2;
-    }
-    for (size_t i = 0; valid && i < 2; ++i) {
-      auto& extent = sizes[sizes.size() - 2 + i];
-      int64_t span = extent + 2 * padding_[i];
-      extent = span < kernel_size_[i] ? 0 : (span - kernel_size_[i]) / step[i] + 1;
-    }
-    if (valid && c10::multiply_integers(sizes) == 0) {
-      return giveTensor(torch::empty(sizes, input_.options()));
-    }
-  }
-
   auto output_ = torch::nn::functional::avg_pool2d(input_, options);
   return giveTensor(output_);
 }
@@ -3121,37 +3099,27 @@ lean_object* lean_torch_scatter_2d(
 
 // Interpolate to target size
 lean_object* lean_torch_interpolate(b_lean_obj_arg input,
-    lean_obj_arg size, lean_obj_arg mode, uint8_t align_corners) {
+    lean_obj_arg size, uint8_t mode, uint8_t align_corners) {
   OwnedLeanObject size_owner(size, lean_dec);
-  OwnedLeanObject mode_owner(mode, lean_dec);
   auto input_ = borrowTensor(input);
   auto size_ = getShape(size); size_owner.reset();
-  auto mode_str = std::string(lean_string_cstr(mode));
-  mode_owner.reset();
 
   torch::nn::functional::InterpolateFuncOptions options;
   options.size(size_);
 
-  if (mode_str == "nearest") options.mode(torch::kNearest);
-  else if (mode_str == "linear") options.mode(torch::kLinear);
-  else if (mode_str == "bilinear") options.mode(torch::kBilinear);
-  else if (mode_str == "bicubic") options.mode(torch::kBicubic);
-  else if (mode_str == "trilinear") options.mode(torch::kTrilinear);
-  else if (mode_str == "area") options.mode(torch::kArea);
-  else options.mode(torch::kNearest);
-
-  if (mode_str != "nearest" && mode_str != "area") {
-    options.align_corners(align_corners != 0);
-  }
-
-  // libtorch rejects an empty input or output size ("Input and output sizes
-  // should be greater than 0"); an empty output is returned here.
-  if (input_.dim() >= 2 && input_.dim() - 2 == static_cast<int64_t>(size_.size())) {
-    std::vector<int64_t> sizes{input_.size(0), input_.size(1)};
-    sizes.insert(sizes.end(), size_.begin(), size_.end());
-    if (c10::multiply_integers(sizes) == 0) {
-      return giveTensor(torch::empty(sizes, input_.options()));
-    }
+  // libtorch accepts align_corners only with the interpolating modes.
+  switch (static_cast<tyr::lean::InterpolateMode>(mode)) {
+    case tyr::lean::InterpolateMode::nearest: options.mode(torch::kNearest); break;
+    case tyr::lean::InterpolateMode::area: options.mode(torch::kArea); break;
+    case tyr::lean::InterpolateMode::linear:
+      options.mode(torch::kLinear); options.align_corners(align_corners != 0); break;
+    case tyr::lean::InterpolateMode::bilinear:
+      options.mode(torch::kBilinear); options.align_corners(align_corners != 0); break;
+    case tyr::lean::InterpolateMode::bicubic:
+      options.mode(torch::kBicubic); options.align_corners(align_corners != 0); break;
+    case tyr::lean::InterpolateMode::trilinear:
+      options.mode(torch::kTrilinear); options.align_corners(align_corners != 0); break;
+    default: TORCH_CHECK(false, "interpolate: unknown mode");
   }
 
   auto result_ = torch::nn::functional::interpolate(input_, options);
