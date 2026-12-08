@@ -1,0 +1,36 @@
+# Guarantees
+
+What an operation's type guarantees and where each condition is checked. `lake exe CheckLayers` checks only the ban on panicking functions; the rest is held by review.
+
+## Meaning
+- A type admits exactly the inputs with a meaningful result. What libtorch accepts or rejects is not an argument.
+- A requirement serves the meaning of the operation, not the convenience of its implementation.
+- NaN and ±inf are values: propagated, never failures.
+- A scalar converted to the tensor's element type (fill value, clamp bound, exponent) is IEEE-rounded; out of range gives ±inf.
+- No stand-in for a missing kernel: no kernel of our own, no computing in another dtype and casting back, no placeholder.
+
+## Where a condition is checked
+Once, where it becomes known; after that the fact lives in the value's type.
+
+| Known | Checked by | Violation |
+| --- | --- | --- |
+| before the run: shape, axis, dtype, size | the type | compile error |
+| on entry from outside: config, file, tokenizer | the entry point | error at entry |
+| from computed values: singular matrix, factorization that does not converge | `foo?` | error value |
+| never: no kernel, out of memory, a vector longer than the machine can address | — | abort with a report, never a bare signal |
+
+## Facts in types
+A fact the code knows about a value is stated in the value's type.
+- A producer states in its result type what it guarantees; a consumer requires in its parameter types what it needs. Neither checks again.
+- Two ways to state a fact:
+  - the value carries its proof: `Fin n` (a number below `n`), `Vector α n` (an array of length `n`), a structure with a proof field;
+  - an abstract type whose private constructor lets only its module create values, each keeping the invariant: `Indices s n dev` (indices below `n`).
+- A check exists only where the fact cannot be known in advance: where outside data enters.
+- A check or a fallback value for a case that cannot occur means the fact was dropped on the way; carry it instead.
+- No function that crashes when its precondition fails (`xs[i]!`, `head!`, `panic!`, …): an access carries its proof or returns an error.
+
+## Changing a fact without copying
+Converting a container to a type with a different fact (`Array (Fin n)` to `Array (Fin (n + 1))`) runs as `unsafeCast` instead of a copy: proofs do not exist at run time. Correct only when no code can tell the cast from the copy: same memory layout, and every reader gives the same answer on both. Example of a difference: a hash table rebuilt by insertion may iterate in another order than the one the cast keeps.
+
+- **A fact Lean proves** (`State.widen` in the BPE trainer): a real definition, run as the cast through `@[implemented_by]`. If the layout stops fitting the cast, the definition stops compiling.
+- **A fact kept by a private constructor** (`Indices.toFinArray`): `opaque`, run as the cast. A definition would need a fallback for a value not below `n`, which is a default the rules forbid. Lean knows only the type, so facts such as the result's length are checked at run time.

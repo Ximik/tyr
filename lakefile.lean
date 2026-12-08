@@ -235,7 +235,7 @@ lean_exe RunDistributedValues where
   srcDir := "tests"
   supportInterpreter := true
 
-/-- Fail on an import from a later layer under `Tyr/` (`docs/architecture.md`). -/
+/-- Fail on an import from a later layer under `Tyr/` (`docs/layout.md`). -/
 lean_exe CheckLayers where
   root := `Tools.CheckLayers
 
