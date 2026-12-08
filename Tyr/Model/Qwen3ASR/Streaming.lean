@@ -281,11 +281,12 @@ private def findSingleContiguousAudioSpanStart
     Id.run do
       let mut spans : Array (Nat × Nat) := #[]
       let mut i : Nat := 0
-      while i < promptIds.size do
-        if promptIds.getD i 0 == audioTokenId then
+      while hi : i < promptIds.size do
+        if promptIds[i] == audioTokenId then
           let start := i
           let mut j := i
-          while j < promptIds.size && promptIds.getD j 0 == audioTokenId do
+          while hj : j < promptIds.size do
+            if promptIds[j] != audioTokenId then break
             j := j + 1
           spans := spans.push (start, j - start)
           i := j
