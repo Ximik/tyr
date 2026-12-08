@@ -35,12 +35,12 @@ namespace Tyr.Laguna.NVFP4
 
 variable {device : Device}
 /-- E2M1 magnitude table indexed by the low 3 bits of a nibble. -/
-private def e2m1Magnitudes : Array Float :=
-  #[0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+private def e2m1Magnitudes : Vector Float 8 :=
+  #v[0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
 
 /-- Decode one E2M1 nibble (bits 0-2 magnitude index, bit 3 sign). -/
 private def e2m1Value (nibble : Nat) : Float :=
-  let mag := e2m1Magnitudes.getD (nibble % 8) 0.0
+  let mag := e2m1Magnitudes[nibble % 8]'(Nat.mod_lt _ (by decide))
   if nibble >= 8 then -mag else mag
 
 /-- F32 lookup table for the LOW nibble (element `2i`) of each byte. -/

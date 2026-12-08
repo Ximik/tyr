@@ -144,7 +144,7 @@ private def roundTrip {α : Type} [TensorStruct α] (value : α) (dir : String) 
   let tok : Tyr.Tokenizer.ByteLevelBPETokenizer := {
     vocabSize := 16, idToToken := Array.replicate 16 "a", tokenToId := {}, charToId := {},
     merges := {}, specialTokens := {},
-    idToSpecial := {}, specialList := #[], unkToken := none, padToken := 0, nfc := false }
+    idToSpecial := {}, specialList := #[], unkToken := none, padToken := some 0, nfc := false }
   let pre : Audio.LogMelConfig := {
     featureSize := 4, hopLength := 64, nFft := 64,
     nSamples := 2048, nbMaxFrames := 32, chunkLength := 0 }

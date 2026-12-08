@@ -81,7 +81,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let support ← dtype.val.acquireConstantSupport device
   let _ := support.down
 
-  let features ← Audio.logMelFeatures pre (← Audio.normalizeAudioTo16kFromWav request.audio)
+  let ⟨hPre⟩ ← if h : pre.FixedLength then pure (PLift.up h) else
+    throw <| IO.userError "the preprocessor config does not give a fixed number of feature frames"
+  let features ← Audio.logMelFeatures pre (← Audio.normalizeAudioTo16kFromWav request.audio) hPre
   let frames := Audio.LogMelConfig.expectedFrames pre
   let mel : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.numMelBins, frames] } :=
     (Tensor.reshape features.inputFeatures #[1, cfg.numMelBins, frames] (by simp [hMel, frames])).to device

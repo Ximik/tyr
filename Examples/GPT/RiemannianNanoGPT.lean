@@ -93,7 +93,9 @@ def decode (tokens : Array Int64) : String :=
 
 /-- Synthetic Shakespeare-sized token stream. -/
 def mkShakespeareLikeStream (cfg : PrototypeConfig) : IO (Tokens (device := .CPU) #[cfg.streamTokens] cfg.modelConfig.vocab_size) := do
-  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens]
+  let ⟨hVocab⟩ ← if h : 0 < cfg.modelConfig.vocab_size then pure (PLift.up h) else
+    throw <| IO.userError "vocab_size must be positive"
+  Indices.randint cfg.modelConfig.vocab_size #[cfg.streamTokens] (_pos := hVocab)
 
 private def validateConfig (cfg : PrototypeConfig) : IO Unit := do
   let needed := cfg.trainConfig.batchSize * (cfg.trainConfig.blockSize + 1)
@@ -119,6 +121,8 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
   let (x, y) ←
     Examples.GPT.Train.getBatch
       stream cfg.trainConfig.batchSize cfg.trainConfig.blockSize cfg.trainConfig.device
+  let ⟨hTokens⟩ ← if h : 0 < cfg.trainConfig.batchSize * cfg.trainConfig.blockSize then pure (PLift.up h) else
+    throw <| IO.userError "a training step needs a nonempty batch"
   let step ←
     match cfg.pullbackMetric.mode with
     | .exact =>
@@ -126,6 +130,7 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         lr
         cfg.trainConfig.gradClip
     | .sampledFisher =>
@@ -133,6 +138,7 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         cfg.pullbackMetric.fisherProbeCount
         lr
         cfg.trainConfig.gradClip
@@ -290,6 +296,8 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
     (y : Tokens (device := device) #[batch, seq] modelCfg.vocab_size)
     (lr : Float)
     : IO (GPTParams (device := device) modelCfg × Tyr.Optim.RiemannianTreeSGD.StepDiagnostics × Float) := do
+  let ⟨hTokens⟩ ← if h : 0 < batch * seq then pure (PLift.up h) else
+    throw <| IO.userError "a training step needs a nonempty batch"
   let step ←
     match pullbackMetric.mode with
     | .exact =>
@@ -297,6 +305,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         lr
         trainCfg.gradClip
     | .sampledFisher =>
@@ -304,6 +313,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
         params
         (fun p => GPT.forward p x true)
         y
+        hTokens
         pullbackMetric.fisherProbeCount
         lr
         trainCfg.gradClip
@@ -466,7 +476,9 @@ def main (args : List String) : IO UInt32 := do
   else
     IO.println "Shakespeare data not found, using random tokens for testing..."
     let numTokens : Nat := 10000
-    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens]
+    let ⟨hVocab⟩ ← if h : 0 < modelCfg.vocab_size then pure (PLift.up h) else
+      throw <| IO.userError "vocab_size must be positive"
+    let tokens ← Indices.randint modelCfg.vocab_size #[numTokens] (_pos := hVocab)
     runTraining modelCfg trainCfg pullbackMetric tokens
 
   IO.println ""

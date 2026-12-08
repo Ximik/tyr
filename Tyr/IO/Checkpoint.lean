@@ -47,16 +47,17 @@ private structure MetadataV2 where
   optimCount : Nat
   deriving Lean.ToJson, Lean.FromJson
 
-private def newPrivateDir (parent : System.FilePath) : IO System.FilePath := do
+/-- A fresh directory under `parent`, as its name and its path. -/
+private def newPrivateDir (parent : System.FilePath) : IO (String × System.FilePath) := do
   IO.FS.createDirAll parent
   let nonce ← IO.rand 0 18446744073709551615
-  let path := parent / s!"snapshot-{← IO.monoMsNow}-{nonce}"
+  let name := s!"snapshot-{← IO.monoMsNow}-{nonce}"
   -- mkdir is exclusive: a collision fails without touching existing data.
-  IO.FS.createDir path
-  pure path
+  IO.FS.createDir (parent / name)
+  pure (name, parent / name)
 
 private def writeFileAtomic (path : System.FilePath) (content : String) : IO Unit := do
-  let scratch ← newPrivateDir (path.parent.getD ".")
+  let (_, scratch) ← newPrivateDir (path.parent.getD ".")
   try
     let temporary := scratch / "pending"
     IO.FS.writeFile temporary content
@@ -137,10 +138,10 @@ snapshots remain readable by concurrent loaders. This gives atomic visibility,
 not a power-loss durability guarantee; old snapshots can be pruned offline. -/
 def publishSnapshot (dir : String) (pointer : String)
     (write : String → IO Unit) : IO Unit := do
-  let snapshot ← newPrivateDir ((System.FilePath.mk dir) / ".snapshots")
+  let (name, snapshot) ← newPrivateDir ((System.FilePath.mk dir) / ".snapshots")
   try
     write snapshot.toString
-    writeFileAtomic ((System.FilePath.mk dir) / pointer) (snapshot.fileName.getD "")
+    writeFileAtomic ((System.FilePath.mk dir) / pointer) name
   catch e =>
     IO.FS.removeDirAll snapshot
     throw e

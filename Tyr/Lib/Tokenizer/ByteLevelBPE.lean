@@ -28,7 +28,7 @@ structure ByteLevelBPETokenizer where
   idToSpecial : Std.HashMap UInt32 String
   specialList : Array String
   unkToken : Option UInt32
-  padToken : UInt32
+  padToken : Option UInt32
   /-- Whether text is put in Unicode Normalization Form C before splitting. -/
   nfc : Bool
 
@@ -151,16 +151,10 @@ def load (dir : String) : IO ByteLevelBPETokenizer := do
     | none => none
 
   -- pad token: prefer config "pad_token" / "pad_token_id" if present, else <|endoftext|>
-  let padToken : UInt32 :=
+  let padToken : Option UInt32 :=
     match (cfgJson.getObjVal? "pad_token_id" >>= (·.getNat?)).toOption with
-    | some id => id.toUInt32
-    | none =>
-      match specialTokens.get? "<|endoftext|>" with
-      | some id => id
-      | none =>
-        match tokenToId.get? "<|endoftext|>" with
-        | some id => id
-        | none => 0
+    | some id => some id.toUInt32
+    | none => specialTokens.get? "<|endoftext|>" <|> tokenToId.get? "<|endoftext|>"
 
   -- Build merges
   let merges ← IO.ofExcept (MergeTable.ofJson tokenToId mergesJson)

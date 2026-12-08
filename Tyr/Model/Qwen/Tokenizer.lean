@@ -17,22 +17,16 @@ def chatTemplate (prompt : String) : String :=
 def ttsAssistantText (text : String) : String :=
   "<|im_start|>assistant\n" ++ text ++ "<|im_end|>\n<|im_start|>assistant\n"
 
-/-- Encode a prompt using the Qwen3 chat template and produce tokens + attention mask. -/
-def encodePrompt (tok : ByteLevelBPETokenizer) (prompt : String) (maxLen : Nat := 512)
-    : Array UInt32 × Array UInt32 := Id.run do
-  let text := chatTemplate prompt
-  let tokens := tok.encodeText text
-  let max := maxLen
-  let trimmed := if tokens.size > max then tokens.extract 0 max else tokens
-  let mut outTokens : Array UInt32 := Array.mkEmpty max
-  let mut mask : Array UInt32 := Array.mkEmpty max
-  for i in [:max] do
-    if h : i < trimmed.size then
-      outTokens := outTokens.push (trimmed[i]'h)
-      mask := mask.push (1 : UInt32)
-    else
-      outTokens := outTokens.push tok.padToken
-      mask := mask.push (0 : UInt32)
-  (outTokens, mask)
+/-- The first `maxLen` tokens of the prompt in the Qwen3 chat template, filled to
+`maxLen` with the pad token, and their attention mask; fails when a shorter
+prompt needs a pad token the tokenizer lacks. -/
+def encodePrompt? (tok : ByteLevelBPETokenizer) (prompt : String) (maxLen : Nat := 512)
+    : Except String (Array UInt32 × Array UInt32) := do
+  let tokens := (tok.encodeText (chatTemplate prompt)).take maxLen
+  let fill := maxLen - tokens.size
+  if fill = 0 then return (tokens, Array.replicate tokens.size 1)
+  let some pad := tok.padToken
+    | throw s!"the tokenizer has no pad token to fill a prompt of {tokens.size} tokens to {maxLen}"
+  pure (tokens ++ Array.replicate fill pad, Array.replicate tokens.size 1 ++ Array.replicate fill 0)
 
 end Tyr.Qwen.Tokenizer

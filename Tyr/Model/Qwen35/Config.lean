@@ -47,7 +47,7 @@ def defaultLayerTypes (numLayers interval : Nat) : Array LayerType :=
     Dense checkpoints use `num_experts = 0`.
     MoE checkpoints set `num_experts > 0`. -/
 structure Qwen35Config where
-  vocab_size : Nat := 248320
+  vocab_size : PosNat := 248320
   hidden_size : Nat := 4096
   intermediate_size : Nat := 12288
   num_hidden_layers : Nat := 32
@@ -95,7 +95,7 @@ structure Qwen35Config where
   ropeThetaPos : 0 < rope_theta := by native_decide
   rmsNormEpsPos : 0 < rms_norm_eps := by native_decide
   /-- Generation stops on and embeds the eos token; checked when the config is built. -/
-  eosInVocab : eos_token_id.all (·.toNat < vocab_size) = true := by decide
+  eosInVocab : eos_token_id.all (·.toNat < vocab_size.val) = true := by decide
   deriving Repr
 
 

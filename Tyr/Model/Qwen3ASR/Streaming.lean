@@ -281,11 +281,12 @@ private def findSingleContiguousAudioSpanStart
     Id.run do
       let mut spans : Array (Nat × Nat) := #[]
       let mut i : Nat := 0
-      while i < promptIds.size do
-        if promptIds.getD i 0 == audioTokenId then
+      while hi : i < promptIds.size do
+        if promptIds[i] == audioTokenId then
           let start := i
           let mut j := i
-          while j < promptIds.size && promptIds.getD j 0 == audioTokenId do
+          while hj : j < promptIds.size do
+            if promptIds[j] != audioTokenId then break
             j := j + 1
           spans := spans.push (start, j - start)
           i := j
@@ -905,7 +906,7 @@ def decodeStreamingChunkWithModelStateCached
             ac.validFeatureLen <= validFrames
           if !canReuse then
             let audioRaw : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength frames, cfg.thinkerConfig.audioConfig.outputDim] } :=
-              model.thinker.encodeAudioVarLen ((Tensor.reshape inputFeaturesDev #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel]))) #[validFrames]
+              model.thinker.encodeAudioVarLen ((Tensor.reshape inputFeaturesDev #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel]))) #v[validFrames]
             let audioProj : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength frames, cfg.thinkerConfig.textConfig.hiddenSize] } :=
               model.thinker.projectAudio audioRaw
             let audioValid : Tensor { dtype := dtype, device := device, shape := #[1, audioLen, cfg.thinkerConfig.textConfig.hiddenSize] } := Tensor.slice audioProj 1 0 audioLen (_bounds := by simpa [audioLen] using Nat.min_le_right audioLenRaw audioLenCap)
@@ -969,7 +970,7 @@ def decodeStreamingChunkWithModelStateCached
               let tailInput : Tensor { device := device, shape := #[1, preprocessor.featureSize, tailFrames], dtype := .Float32 } :=
                 Tensor.slice inputFeaturesDev 2 reuseFeatureLen tailFrames
               let tailAudioRaw : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength tailFrames, cfg.thinkerConfig.audioConfig.outputDim] } :=
-                model.thinker.encodeAudioVarLen ((Tensor.reshape tailInput #[1, cfg.thinkerConfig.audioConfig.numMelBins, tailFrames] (by simp [hMel]))) #[tailFeatureLen]
+                model.thinker.encodeAudioVarLen ((Tensor.reshape tailInput #[1, cfg.thinkerConfig.audioConfig.numMelBins, tailFrames] (by simp [hMel]))) #v[tailFeatureLen]
               let tailAudioProj : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength tailFrames, cfg.thinkerConfig.textConfig.hiddenSize] } :=
                 model.thinker.projectAudio tailAudioRaw
               let tailAudioLenRaw := AudioEncoderConfig.featExtractOutputLength tailFeatureLen
@@ -1009,7 +1010,7 @@ def decodeStreamingChunkWithModelStateCached
               pure (audioValid, nextAudioCache)
         | none =>
           let audioRaw : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength frames, cfg.thinkerConfig.audioConfig.outputDim] } :=
-            model.thinker.encodeAudioVarLen ((Tensor.reshape inputFeaturesDev #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel]))) #[validFrames]
+            model.thinker.encodeAudioVarLen ((Tensor.reshape inputFeaturesDev #[1, cfg.thinkerConfig.audioConfig.numMelBins, frames] (by simp [hMel]))) #v[validFrames]
           let audioProj : Tensor { dtype := dtype, device := device, shape := #[1, AudioEncoderConfig.featExtractOutputLength frames, cfg.thinkerConfig.textConfig.hiddenSize] } :=
             model.thinker.projectAudio audioRaw
           let audioValid : Tensor { dtype := dtype, device := device, shape := #[1, audioLen, cfg.thinkerConfig.textConfig.hiddenSize] } := Tensor.slice audioProj 1 0 audioLen (_bounds := by simpa [audioLen] using Nat.min_le_right audioLenRaw audioLenCap)

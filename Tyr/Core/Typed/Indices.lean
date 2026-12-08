@@ -27,10 +27,12 @@ def arange (n : Nat) : Indices #[n] n .CPU :=
 def ofFn {k n : Nat} (f : Fin k → Fin n) : Indices #[k] n .CPU :=
   ⟨Tensor.fromInt64ArrayShaped (Array.ofFn fun i => (f i).val.toInt64) #[k] (by simp)⟩
 
-/-- Uniform samples in `Fin n`; fails when `n` is 0 or exceeds the storage range. -/
-def randint (n : Nat) (shape : Shape) (device : Device := .CPU) : IO (Indices shape n device) := do
-  if n = 0 ∨ n > storageMax then
-    throw <| IO.userError s!"randint needs 0 < n ≤ {storageMax}, got {n}"
+/-- Uniform samples in `Fin n`; fails when `n` exceeds the storage range. -/
+def randint (n : Nat) (shape : Shape) (device : Device := .CPU)
+    (_pos : 0 < n := by first | exact Nat.pos_of_ne_zero (NeZero.ne _) | decide | omega) :
+    IO (Indices shape n device) := do
+  if n > storageMax then
+    throw <| IO.userError s!"randint needs n ≤ {storageMax}, got {n}"
   pure ⟨← Tensor.randint 0 n.toInt64 shape device⟩
 
 /-- `i` at every position of `shape`. -/

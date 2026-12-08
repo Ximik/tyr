@@ -99,7 +99,7 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
   let ⟨hMoeWidth⟩ ← if h : 0 < numExperts → 0 < moeWidth then pure (PLift.up h) else
     throw "Invalid Qwen3.5 config: moe_intermediate_size must be positive when num_experts is"
   let eos := (← tokenIdField? textCfg "eos_token_id") <|> d.eos_token_id
-  let ⟨hEos⟩ ← if h : eos.all (·.toNat < vocab) = true then pure (PLift.up h) else
+  let ⟨hEos⟩ ← if h : eos.all (·.toNat < vocab.val) = true then pure (PLift.up h) else
     throw s!"Invalid Qwen3.5 config: eos_token_id must be below vocab_size={vocab}"
   let tie ← match ← field? j "tie_word_embeddings" with
     | some tie => pure tie
