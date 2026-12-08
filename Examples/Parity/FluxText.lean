@@ -30,7 +30,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let dir := args.weights.toString
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load s!"{dir}/tokenizer"
-  let (ownIds, ownMask) := Tyr.Qwen.Tokenizer.encodePrompt tok request.prompt maxSeqLen
+  let (ownIds, ownMask) ← IO.ofExcept (Tyr.Qwen.Tokenizer.encodePrompt? tok request.prompt maxSeqLen)
   let ids ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.input_ids.map (·.toInt64)) #[1, maxSeqLen])
   let mask ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.attention_mask.map (·.toInt64)) #[1, maxSeqLen])
   let cfg ← Qwen3.Config.loadFromPretrainedDir s!"{dir}/text_encoder"

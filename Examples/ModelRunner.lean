@@ -52,6 +52,11 @@ def loadPrompts (promptFile : Option String) (defaultPrompt : String) : IO (Arra
 
 /-! ## Tensor batching -/
 
+def requirePadToken (padToken : Option UInt32) : IO UInt64 :=
+  match padToken with
+  | some id => pure id.toUInt64
+  | none => throw <| IO.userError "the tokenizer has no pad token"
+
 def buildBatchInputWithEncoder
     (vocab : Nat)
     (padToken : UInt64)

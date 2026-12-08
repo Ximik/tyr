@@ -141,7 +141,7 @@ private def runTextBatches [DType.RealFloating dtype]
   let eos := eosFromCfg cfg
   let buildBatch chunk := do
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder cfg.vocab_size tok.padToken.toUInt64 chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
+      buildBatchInputWithEncoder cfg.vocab_size (← requirePadToken tok.padToken) chunk (fun p => pure (encodePromptToIds tok args.enableThinking p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.vocab_size device) : IO (Array String) :=
     decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)
@@ -167,7 +167,7 @@ private def runMultimodalBatches [DType.RealFloating dtype]
   let buildBatch chunk := do
     let enc := encodePromptToIdsMultimodal tok args.enableThinking cfg imageTokenCount videoTokenCount
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
-      buildBatchInputWithEncoder cfg.text_config.vocab_size tok.padToken.toUInt64 chunk (fun p => pure (enc p))
+      buildBatchInputWithEncoder cfg.text_config.vocab_size (← requirePadToken tok.padToken) chunk (fun p => pure (enc p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
   let decodeBatch (promptLens : Array Nat) {b os : Nat} (ids : Indices #[b, os] cfg.text_config.vocab_size device) : IO (Array String) :=
     decodeGeneratedBatch promptLens ids (fun xs => Tyr.Qwen35.Tokenizer.decodeText tok xs)

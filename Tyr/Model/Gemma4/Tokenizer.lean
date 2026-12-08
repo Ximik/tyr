@@ -26,7 +26,7 @@ structure GemmaTokenizer where
   idToSpecial : Std.HashMap UInt32 String
   specialList : Array String
   unkToken : Option UInt32
-  padToken : UInt32
+  padToken : Option UInt32
   bosToken : Option UInt32
   eosToken : Option UInt32
 
@@ -116,13 +116,10 @@ def loadTokenizer (dir : String) : IO GemmaTokenizer := do
     | some s => specialTokens.get? s <|> tokenToId.get? s
     | none => none
 
-  let padToken : UInt32 :=
+  let padToken : Option UInt32 :=
     match (cfgJson.getObjVal? "pad_token_id" >>= (·.getNat?)).toOption with
-    | some id => id.toUInt32
-    | none =>
-      match specialTokens.get? "<pad>" with
-      | some id => id
-      | none => 0
+    | some id => some id.toUInt32
+    | none => specialTokens.get? "<pad>"
 
   let bosToken : Option UInt32 :=
     match (cfgJson.getObjVal? "bos_token_id" >>= (·.getNat?)).toOption with

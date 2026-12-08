@@ -164,7 +164,7 @@ private def mkAsciiStreamingTokenizer : Tyr.Tokenizer.ByteLevelBPETokenizer := I
     idToSpecial
     specialList := #[asrTag, timestampTag]
     unkToken := none
-    padToken := 0
+    padToken := some 0
     nfc := false
   }
 
