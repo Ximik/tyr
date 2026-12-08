@@ -232,7 +232,7 @@ def encodeAudio {batch frames : Nat}
 def encodeAudioVarLen {batch frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     : Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.audioConfig.outputDim] } :=
   m.audioTower.forwardVarLenInference inputFeatures featureLens
 
@@ -250,7 +250,7 @@ def encodeAudioIO {batch frames : Nat}
 def encodeAudioVarLenIO {batch frames : Nat}
     (m : Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.audioConfig.numMelBins, frames] })
-    (featureLens : Array Nat)
+    (featureLens : Vector Nat batch)
     (training : Bool)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, AudioEncoderConfig.featExtractOutputLength frames, cfg.audioConfig.outputDim] }) :=
   m.audioTower.forwardVarLenIO inputFeatures featureLens training
@@ -302,7 +302,7 @@ private def buildInputsEmbeds {batch seq frames : Nat}
       match featureAttentionMask with
       | some fm =>
         let featureLens ← featureLengthsFromFeatureMask cfg fm
-        let audioFeatures := projectAudio m (← encodeAudioVarLenIO m feats featureLens.toArray training)
+        let audioFeatures := projectAudio m (← encodeAudioVarLenIO m feats featureLens training)
         let validMask ← audioValidMaskFromFeatureMask cfg (audioSeq := AudioEncoderConfig.featExtractOutputLength frames) fm
         pure (featureLens.map AudioEncoderConfig.featExtractOutputLength,
           Tensor.maskedSelect audioFeatures (validMask.to audioFeatures.device))

@@ -60,7 +60,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     let valid := (Tensor.sumAll row.featureMask).itemInt.toInt.toNat
     mels := mels.push (RawTensor.slice (Tensor.toTensor row.features) 2 0 valid)
     let features := Tensor.reshape row.features #[1, cfg.thinkerConfig.audioConfig.numMelBins, row.frames] (by simp [hMel])
-    let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO features #[valid] false)
+    let encoded ← part device "encoder" (model.thinker.encodeAudioVarLenIO features #v[valid] false)
     let audioTokens := AudioEncoderConfig.featExtractOutputLength valid
     encoders := encoders.push <| RawTensor.reshape!
       (RawTensor.slice (Tensor.toTensor (Tensor.castDType encoded .Float32)) 1 0 audioTokens)

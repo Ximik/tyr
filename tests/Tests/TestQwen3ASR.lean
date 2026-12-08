@@ -1100,8 +1100,8 @@ def testQwen3ASRAudioEncoderFeatureDType : IO Unit := do
       let mel := features.castDType featureDType
       let expectedInput := mel.castDType modelDType
       -- Full and partial convolution chunks, output padding, and an empty sample.
-      let audio := encoder.forwardVarLen mel #[25, 13, 0]
-      let expected := encoder.forwardVarLen expectedInput #[25, 13, 0]
+      let audio := encoder.forwardVarLen mel #v[25, 13, 0]
+      let expected := encoder.forwardVarLen expectedInput #v[25, 13, 0]
       LeanTest.assertEqual audio.runtimeShape #[3, 4, cfg.outputDim] "Varlen encoder output shape"
       LeanTest.assertEqual audio.actualSpec.dtype encoder.conv2d1Weight.actualSpec.dtype "Varlen output uses model dtype"
       LeanTest.assertTrue (audio.device == encoder.conv2d1Weight.device) "Varlen output uses model device"
@@ -1120,7 +1120,7 @@ def testQwen3ASRAudioEncoderFeatureDType : IO Unit := do
       LeanTest.assertEqual (Tensor.item (Tensor.maxAll (Tensor.abs (Tensor.sub (Tensor.toFloat32 dense) (Tensor.toFloat32 denseExpected))))) 0.0
         "Dense path also aligns features and positional embeddings"
     let noBatch : Tensor { shape := #[0, cfg.numMelBins, 32], dtype := .Float32, device := .CPU } := Tensor.zeros #[0, cfg.numMelBins, 32]
-    let empty := encoder.forwardVarLen noBatch #[]
+    let empty := encoder.forwardVarLen noBatch #v[]
     LeanTest.assertEqual empty.runtimeShape #[0, 4, cfg.outputDim] "Empty batch has the declared shape"
     LeanTest.assertEqual empty.actualSpec.dtype encoder.conv2d1Weight.actualSpec.dtype "Empty batch keeps model dtype"
 
@@ -1165,7 +1165,7 @@ def testQwen3ASRVarLenAudioEncoderChunkedPath : IO Unit := do
   let batch : Nat := 2
   let frames : Nat := 96
   let mel ← Tensor.randn #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames]
-  let featureLens : Array Nat := #[80, 56]
+  let featureLens : Vector Nat batch := #v[80, 56]
   let before ← Data.valueUpdateCopies
   let audio := model.thinker.encodeAudioVarLen mel featureLens
   let s := Tensor.item (Tensor.sumAll audio)
