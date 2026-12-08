@@ -1,3 +1,4 @@
+import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 import Tyr.Core.FFI.AppleAudioInput
@@ -5,6 +6,7 @@ import Tyr.Core.FFI.AppleAudioInput
 namespace Examples.Qwen3ASR
 
 open Tyr.Qwen3ASR
+open Examples.ModelRunner (WeightsArgs)
 
 inductive UseCase where
   | generic
@@ -19,9 +21,7 @@ private def UseCase.toString : UseCase → String
 
 structure Args where
   device? : Option String := none
-  source : String := "weights/qwen3-asr-0.6b"
-  revision : String := "main"
-  cacheDir : String := "~/.cache/huggingface/tyr-models"
+  weights : WeightsArgs := {}
   language : Option String := none
   context : String := ""
   maxNewTokens : Nat := 128
@@ -74,13 +74,11 @@ private def parseFloatArg (name : String) (v : String) : IO Float :=
   | none => throw <| IO.userError s!"Invalid {name}: {v}"
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
-  | "--source" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--model-dir" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest => parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest => parseArgsLoop rest { acc with cacheDir := v }
   | "--language" :: v :: rest => parseArgsLoop rest { acc with language := some v }
   | "--context" :: v :: rest => parseArgsLoop rest { acc with context := v }
   | "--max-new-tokens" :: v :: rest =>
@@ -116,10 +114,7 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--help" :: _ =>
       IO.println "Usage: lake exe Qwen3ASRLiveMic [options]"
       IO.println "  --device <name>          cpu, mps, cuda or cuda:<n> (required)"
-      IO.println "  --source <path-or-repo>  Local model dir or HF repo id"
-      IO.println "  --model-dir <path>       Alias for --source (backward compatible)"
-      IO.println "  --revision <rev>         HF revision/branch/tag (default: main)"
-      IO.println "  --cache-dir <path>       Local cache for downloaded files"
+      for line in WeightsArgs.help do IO.println line
       IO.println "  --language <name>        Optional forced language"
       IO.println "  --context <text>         Optional system context"
       IO.println "  --max-new-tokens <n>     Greedy decode max new tokens"
@@ -266,12 +261,7 @@ def runMain (argv : List String) : IO UInt32 := do
       (args.silenceSec <= 0.0 || args.minSpeechSec <= 0.0 || args.speechRmsThreshold < 0.0) then
     throw <| IO.userError "conversation mode requires silence-sec > 0, min-speech-sec > 0, speech-rms-threshold >= 0"
 
-  let modelDir ← Pretrained.resolvePretrainedDir args.source {
-    revision := args.revision
-    cacheDir := args.cacheDir
-    includeTokenizer := true
-    includePreprocessor := true
-  }
+  let modelDir ← args.weights.resolve
   IO.println s!"Resolved model dir: {modelDir}"
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir

@@ -21,6 +21,9 @@ def baseDir : IO System.FilePath := do
 
 def dataDir (base : System.FilePath) : System.FilePath := base / "base_data_climbmix"
 
+/-- The lock of the datasets NanoChat downloads. -/
+def dataLock : System.FilePath := "data.lock.json"
+
 inductive Split where
   | train
   | val

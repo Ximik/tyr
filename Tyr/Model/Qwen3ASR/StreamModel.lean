@@ -52,17 +52,10 @@ private def toSamples (sec : Float) : Nat :=
   let n := (sec * 16000.0).round.toUInt64.toNat
   if n == 0 then 1 else n
 
+/-- Load the checkpoint in `modelDir` with its tokenizer and preprocessor. -/
 def loadFromPretrained
-    (source : String)
-    (device : Device)
-    (revision : String := "main")
-    (cacheDir : String := Hub.defaultCacheDir) : IO StreamModel := do
-  let modelDir ← Pretrained.resolvePretrainedDir source {
-    revision := revision
-    cacheDir := cacheDir
-    includeTokenizer := true
-    includePreprocessor := true
-  }
+    (modelDir : String)
+    (device : Device) : IO StreamModel := do
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
   let preprocessor ← Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)

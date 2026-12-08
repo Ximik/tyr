@@ -5,7 +5,7 @@ open Tyr
 open Tyr.KittenTTS
 
 private def usage : String :=
-  "Usage: lake exe KittenTTSPretrained <device> <model_dir_or_repo> <phonemes> <voice> <out_audio> [speed]"
+  "Usage: lake exe KittenTTSPretrained <device> <model_dir> <phonemes> <voice> <out_audio> [speed]"
 
 private def parseFloatLit? (s : String) : Option Float :=
   match s.splitOn "." with

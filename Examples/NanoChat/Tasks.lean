@@ -6,10 +6,11 @@
   and checked when a task is loaded. Each task is shuffled with seed 42 by
   `TaskClass.shuffle`, whose order differs from upstream's numpy permutation.
 -/
-import Tyr.IO.HuggingFace
+import Tyr.Lib.Data.HubDataset
 import Tyr.Lib.Data.Task
 import Tyr.Lib.Data.TaskClass
 import Examples.NanoChat.Execution
+import Examples.NanoChat.Data
 
 namespace Examples.NanoChat.Tasks
 
@@ -192,7 +193,7 @@ def reward (e : Example) (reply : String) : IO Float := do
 /-- The rows of a hub dataset split, parsed, in file order. -/
 def loadRows (base : System.FilePath) (repoId subset split : String) (ofRow? : Json → Except String Example) :
     IO (Dataset Example) := do
-  let rows ← HuggingFace.loadHubDataset base repoId subset split
+  let rows ← Tyr.Data.HubDataset.load base repoId subset split Data.dataLock
   let examples ← rows.mapIdxM fun i row => match ofRow? row with
     | .ok e => pure e
     | .error err => throw <| IO.userError s!"{repoId} {subset}/{split} row {i}: {err}"

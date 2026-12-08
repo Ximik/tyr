@@ -1,4 +1,4 @@
-"""nanochat's tasks at the manifest's commit over the case's rows, written as
+"""nanochat's tasks at the lock's commit over the case's rows, written as
 the hub's parquet export with a manifest so that `load_hub_dataset` reads
 them without downloading: each task's rows in its shuffled order, their
 `render_conversation` ids and mask, `render_for_completion` ids, and

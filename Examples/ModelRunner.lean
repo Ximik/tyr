@@ -6,7 +6,7 @@
 -/
 import Tyr.Core.Typed.Indices
 import Tyr.Core.Torch
-import Tyr.IO.Hub
+import Tyr.IO.Fetch
 import Tyr.Lib.Inference.Generation
 import Tyr.Core.TensorStruct
 
@@ -23,6 +23,46 @@ def parseNatArg (name : String) (v : String) : IO Nat := do
   match v.toNat? with
   | some n => pure n
   | none => throw <| IO.userError s!"Invalid {name}: {v}"
+
+/-! ## Model directory -/
+
+/-- The flags that name a model directory: `--model-dir`, a directory used as
+it is, or `--weights`, a key of the lock fetched and verified first into
+`--weights-dir`, by default `output/cache/weights/<key>`. -/
+structure WeightsArgs where
+  modelDir : Option String := none
+  key : Option String := none
+  weightsDir : Option String := none
+  lock : String := "weights.lock.json"
+  deriving Repr
+
+/-- One weights flag at the head of `xs`, and the rest. -/
+def WeightsArgs.parse? : List String → WeightsArgs → Option (List String × WeightsArgs)
+  | "--model-dir" :: v :: rest, w => some (rest, { w with modelDir := some v })
+  | "--weights" :: v :: rest, w => some (rest, { w with key := some v })
+  | "--lock" :: v :: rest, w => some (rest, { w with lock := v })
+  | "--weights-dir" :: v :: rest, w => some (rest, { w with weightsDir := some v })
+  | _, _ => none
+
+/-- The source the flags name: `--model-dir`, or `--weights` with an optional `--weights-dir`. -/
+def WeightsArgs.source (w : WeightsArgs) : IO Fetch.Source :=
+  match w.modelDir, w.key, w.weightsDir with
+  | some dir, none, none => pure (.dir dir)
+  | none, some key, dir => pure (.locked w.lock key (dir.getD s!"output/cache/weights/{key}"))
+  | none, none, some _ => throw <| IO.userError "--weights-dir needs --weights <lock key>"
+  | some _, _, _ => throw <| IO.userError "give either --model-dir or --weights, not both"
+  | none, none, none => throw <| IO.userError "missing --model-dir <dir> or --weights <lock key>"
+
+/-- The model directory the flags name, fetching a locked entry first. -/
+def WeightsArgs.resolve (w : WeightsArgs) : IO String := do
+  return (← (← w.source).resolve { onInfo := IO.println }).toString
+
+/-- Help lines for the weights flags. -/
+def WeightsArgs.help : Array String := #[
+  "  --model-dir <dir>            Local model directory, used as it is",
+  "  --weights <key>              Entry of the lock, fetched and verified",
+  "  --lock <file>                Lock file (default: weights.lock.json)",
+  "  --weights-dir <dir>          Where --weights is fetched (default: output/cache/weights/<key>)"]
 
 /-! ## Device display -/
 

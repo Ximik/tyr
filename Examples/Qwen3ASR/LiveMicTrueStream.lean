@@ -1,15 +1,15 @@
+import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR.StreamModel
 import Tyr.Core.FFI.AppleAudioInput
 
 namespace Examples.Qwen3ASR
 
 open Tyr.Qwen3ASR
+open Examples.ModelRunner (WeightsArgs)
 
 structure Args where
   device? : Option String := none
-  source : String := "weights/qwen3-asr-0.6b"
-  revision : String := "main"
-  cacheDir : String := "~/.cache/huggingface/tyr-models"
+  weights : WeightsArgs := {}
   language : Option String := none
   context : String := ""
   maxNewTokens : Nat := 128
@@ -41,13 +41,11 @@ private def parseFloatArg (name : String) (v : String) : IO Float :=
   | none => throw <| IO.userError s!"Invalid {name}: {v}"
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
-  | "--source" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--model-dir" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest => parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest => parseArgsLoop rest { acc with cacheDir := v }
   | "--language" :: v :: rest => parseArgsLoop rest { acc with language := some v }
   | "--context" :: v :: rest => parseArgsLoop rest { acc with context := v }
   | "--max-new-tokens" :: v :: rest =>
@@ -63,10 +61,7 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--help" :: _ =>
       IO.println "Usage: lake exe Qwen3ASRLiveMicTrueStream [options]"
       IO.println "  --device <name>          cpu, mps, cuda or cuda:<n> (required)"
-      IO.println "  --source <path-or-repo>  Local model dir or HF repo id"
-      IO.println "  --model-dir <path>       Alias for --source (backward compatible)"
-      IO.println "  --revision <rev>         HF revision/branch/tag (default: main)"
-      IO.println "  --cache-dir <path>       Local cache for downloaded files"
+      for line in WeightsArgs.help do IO.println line
       IO.println "  --language <name>        Optional forced language"
       IO.println "  --context <text>         Optional system context"
       IO.println "  --max-new-tokens <n>     Greedy decode max new tokens"
@@ -91,7 +86,7 @@ def runMain (argv : List String) : IO UInt32 := do
 
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let device ← Tyr.Device.acquireNamed deviceName
-  let sm ← loadFromPretrained args.source device args.revision args.cacheDir
+  let sm ← loadFromPretrained (← args.weights.resolve) device
   IO.println s!"Resolved model dir: {sm.modelDir}"
   let sileroPath ←
     match args.sileroVADPath with

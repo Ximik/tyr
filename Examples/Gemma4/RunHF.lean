@@ -4,7 +4,6 @@
   Text and image-conditioned generation demo for Gemma 4 models resolved by
   local path or HuggingFace repo id.
 -/
-import Tyr.IO.Hub
 import Tyr.Model.Gemma4.Config
 import Tyr.Model.Gemma4.ConfigIO
 import Tyr.Model.Gemma4.Model
@@ -27,9 +26,7 @@ open Examples.ModelRunner
 namespace Examples.Gemma4
 
 structure Args where
-  source : String := "google/gemma-4-E4B"
-  revision : String := "main"
-  cacheDir : String := Hub.defaultCacheDir
+  weights : WeightsArgs := {}
   device? : Option String := none
   prompt : String := "Give a concise definition of a dependent type."
   promptFile : Option String := none
@@ -43,11 +40,10 @@ structure Args where
   showHelp : Bool := false
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
-  | "--source" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest => parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest => parseArgsLoop rest { acc with cacheDir := v }
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
   | "--prompt" :: v :: rest => parseArgsLoop rest { acc with prompt := v }
   | "--prompt-file" :: v :: rest => parseArgsLoop rest { acc with promptFile := some v }
@@ -66,9 +62,7 @@ private def parseArgs (xs : List String) : IO Args :=
 
 private def printHelp : IO Unit := do
   IO.println "Usage: lake exe Gemma4RunHF [options]"
-  IO.println "  --source <path-or-repo>      Local model dir or HF repo id (default: google/gemma-4-E4B)"
-  IO.println "  --revision <rev>             HF revision/branch/tag (default: main)"
-  IO.println "  --cache-dir <path>           Local cache for downloaded files"
+  for line in WeightsArgs.help do IO.println line
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
@@ -208,11 +202,7 @@ def runMain (argv : List String) : IO UInt32 := do
   if hasImages && !args.multimodal then
     IO.println "Info: enabling multimodal mode because --image was provided."
 
-  let modelDir ← Hub.resolvePretrainedDir args.source {
-    revision := args.revision
-    cacheDir := args.cacheDir
-    includeTokenizer := true
-  }
+  let modelDir ← args.weights.resolve
   IO.println s!"Model directory: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 

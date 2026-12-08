@@ -1,4 +1,4 @@
-"""nanochat's `evaluate_core` at the manifest's commit with `lib/nanochat.py`'s
+"""nanochat's `evaluate_core` at the lock's commit with `lib/nanochat.py`'s
 model, a tokenizer trained on the case's text, and an eval bundle of the
 case's generated tasks (multiple choice, schema and language modeling, with
 and without few-shot examples). The reference's shuffle of each task and its

@@ -1,4 +1,4 @@
-"""nanochat's `scripts/chat_rl.py` at the manifest's commit, from
+"""nanochat's `scripts/chat_rl.py` at the lock's commit, from
 `lib/nanochat.py`'s model saved as an SFT checkpoint, on generated GSM8K rows
 in the hub's parquet layout. The reference's `Engine.generate_batch` returns
 completions drawn by the test (random tokens, half of them ending in the

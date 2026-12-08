@@ -12,6 +12,7 @@ import Tests.TestCheckpointPersistence
 import Tests.TestFFIBoundary
 import Tests.TestParquetRecovery
 import Tests.TestArchive
+import Tests.TestArchive
 import Tests.TestResampleOwnership
 import Tests.TestTorchRecovery
 import Tests.TestSelectionContracts
@@ -76,7 +77,6 @@ import Tests.TestQwen35Multimodal
 import Tests.TestQwen35Pretrained
 import Tests.TestQwen36Model
 import Tests.TestQwen36Pretrained
-import Tests.TestQwen25OmniPretrained
 import Tests.TestSafeTensorsRecord
 
 

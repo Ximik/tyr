@@ -37,12 +37,11 @@ import Tyr.Lib.Data
 import Tyr.Lib.Data.Loader
 import Tyr.Lib.Tokenizer
 
--- HuggingFace Hub utilities
-import Tyr.IO.Hub
-
--- HTTP downloads and archives
+-- Downloads: HTTP, archives, the hub, locked files
 import Tyr.IO.Http
 import Tyr.IO.Archive
+import Tyr.IO.HuggingFace
+import Tyr.IO.Fetch
 
 -- Shared model utilities and generation infrastructure
 import Tyr.Lib.Inference.Generation
