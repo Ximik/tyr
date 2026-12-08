@@ -149,16 +149,10 @@ private theorem Document.lengthFrom_of_ge {n : Nat} (docs : Array (Document n)) 
   rw [List.drop_eq_nil_of_le (by simpa using h)]
   rfl
 
-private theorem Document.lengthFrom_le {n : Nat} (docs : Array (Document n)) (d : Nat) :
-    lengthFrom docs d ≤ lengthFrom docs 0 := by
-  unfold lengthFrom
-  conv => rhs; rw [List.drop_zero, ← List.take_append_drop d docs.toList]
-  rw [List.map_append, List.sum_append]
-  omega
-
 /-- Document boundaries over a stream of `n` tokens. The documents cover the
 stream; the stream presents them in `stream` order, and `cursor` is a
-document that starts at or before `currentPos`. -/
+document that starts at stream position `cursorStart`, at or before
+`currentPos`. -/
 structure BOSFinder (n : Nat) where
   private mk ::
   bosToken : UInt64
@@ -170,7 +164,9 @@ structure BOSFinder (n : Nat) where
   streamCovers : Document.lengthFrom stream 0 = n
   currentPos : Fin (n + 1)
   cursor : Nat
-  cursorBefore : n - Document.lengthFrom stream cursor ≤ currentPos.val
+  cursorStart : Nat
+  cursorAt : cursorStart + Document.lengthFrom stream cursor = n
+  cursorBefore : cursorStart ≤ currentPos.val
   deriving Repr
 
 /-- Documents start at each BOS position; tokens before the first BOS form a
@@ -191,38 +187,62 @@ def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, 
       inSource := by have := start.isLt; have := stop.isLt; omega }
   if h : Document.lengthFrom documents 0 = n then
     return { bosToken, documents, covers := h, stream := documents, streamCovers := h,
-             currentPos := 0, cursor := 0, cursorBefore := by simp [h] }
+             currentPos := 0, cursor := 0, cursorStart := 0, cursorAt := by simp [h],
+             cursorBefore := Nat.zero_le _ }
   else
-    throw <| IO.userError "BOS positions are not strictly increasing"
+    throw <| IO.userError "BOS positions are out of order"
 
-/-- The stream positions `[pos, pos + need)` as source positions, walking the
-documents from `d`; the document where the walk stopped. -/
-private def BOSFinder.positions {n : Nat} (stream : Array (Document n))
-    (covers : Document.lengthFrom stream 0 = n) (d pos need : Nat)
-    (before : n - Document.lengthFrom stream d ≤ pos) (fits : pos + need ≤ n) :
-    Vector (Fin n) need × { d' : Nat // n - Document.lengthFrom stream d' ≤ pos + need } :=
-  if hneed : need = 0 then (hneed ▸ #v[], ⟨d, by omega⟩)
+/-- The tokens at stream positions `[pos, pos + need)` after those at source
+positions `[runStart, runStart + runLen)`, walking the documents from `d`,
+which starts at stream position `base`; the document where the walk stopped
+and its stream position. Documents adjacent in the source are read as one
+slice. -/
+private def BOSFinder.gather {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, device := device })
+    (stream : Array (Document n)) (d base pos need runStart runLen : Nat)
+    (hbase : base + Document.lengthFrom stream d = n) (before : base ≤ pos) (fits : pos + need ≤ n)
+    (hrun : runStart + runLen ≤ n) :
+    Tensor { shape := #[runLen + need], dtype := .Int64, device := device } ×
+      { c : Nat × Nat // c.2 + Document.lengthFrom stream c.1 = n ∧ c.2 ≤ pos + need } :=
+  if hneed : need = 0 then
+    let run : Tensor { shape := #[runLen], dtype := .Int64, device := device } := tokens.slice 0 runStart runLen
+    ((show runLen = runLen + need by omega) ▸ run, ⟨(d, base), hbase, by omega⟩)
   else if hd : d < stream.size then
     let doc := stream[d]
     have hlen : Document.lengthFrom stream d = doc.length + Document.lengthFrom stream (d + 1) :=
       Document.lengthFrom_of_lt stream hd
-    have hle : Document.lengthFrom stream d ≤ n := by
-      have := Document.lengthFrom_le stream d; omega
-    let offset := pos - (n - Document.lengthFrom stream d)
-    have hoffset : offset = pos - (n - Document.lengthFrom stream d) := rfl
+    let offset := pos - base
+    have hoffset : offset = pos - base := rfl
     if hskip : doc.length ≤ offset then
-      positions stream covers (d + 1) pos need (by omega) fits
+      gather tokens stream (d + 1) (base + doc.length) pos need runStart runLen (by omega) (by omega) fits hrun
     else
       let taken := min need (doc.length - offset)
       have htakenDef : taken = min need (doc.length - offset) := rfl
       have hdoc := doc.inSource
-      let chunk : Vector (Fin n) taken :=
-        Vector.ofFn fun j => ⟨doc.start + offset + j.val, by have := j.isLt; omega⟩
-      if htaken : taken = need then
-        (htaken ▸ chunk, ⟨d, by omega⟩)
+      let source := doc.start + offset
+      have hsource : source = doc.start + offset := rfl
+      -- The rest of the walk after the run `[start, start + len)`, which ends with this document's tokens.
+      let rest (start len : Nat) (h : start + len ≤ n) :
+          Tensor { shape := #[len + (need - taken)], dtype := .Int64, device := device } ×
+            { c : Nat × Nat // c.2 + Document.lengthFrom stream c.1 = n ∧ c.2 ≤ pos + need } :=
+        if htaken : taken = need then
+          let run : Tensor { shape := #[len], dtype := .Int64, device := device } := tokens.slice 0 start len
+          ((show len = len + (need - taken) by omega) ▸ run, ⟨(d, base), hbase, by omega⟩)
+        else
+          let (out, c) := gather tokens stream (d + 1) (base + doc.length) (pos + taken) (need - taken) start len
+            (by omega) (by omega) (by omega) h
+          (out, ⟨c.val, c.property.1, by have := c.property.2; omega⟩)
+      if hempty : runLen = 0 then
+        let (out, c) := rest source taken (by omega)
+        ((show taken + (need - taken) = runLen + need by omega) ▸ out, c)
+      else if hadjacent : source = runStart + runLen then
+        let (out, c) := rest runStart (runLen + taken) (by omega)
+        ((show runLen + taken + (need - taken) = runLen + need by omega) ▸ out, c)
       else
-        let (rest, d') := positions stream covers (d + 1) (pos + taken) (need - taken) (by omega) (by omega)
-        ((chunk ++ rest).cast (by omega), ⟨d'.val, by have := d'.property; omega⟩)
+        let (out, c) := rest source taken (by omega)
+        let run : Tensor { shape := #[runLen], dtype := .Int64, device := device } := tokens.slice 0 runStart runLen
+        let joined : Tensor { shape := #[runLen + (taken + (need - taken))], dtype := .Int64, device := device } :=
+          Tensor.cat run out 0
+        ((show runLen + (taken + (need - taken)) = runLen + need by omega) ▸ joined, c)
   else by
     have := Document.lengthFrom_of_ge stream (Nat.le_of_not_lt hd)
     exact absurd fits (by omega)
@@ -235,11 +255,13 @@ def BOSFinder.take {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := 
     : IO (Tensor { shape := #[min count (n - finder.currentPos.val)], dtype := .Int64, device := device } × BOSFinder n) := do
   have hPos := finder.currentPos.isLt
   let need := min count (n - finder.currentPos.val)
-  let (positions, ⟨cursor, cursorBefore⟩) := BOSFinder.positions finder.stream finder.streamCovers
-    finder.cursor finder.currentPos.val need finder.cursorBefore (by omega)
-  let indices := (Indices.ofFn fun i => positions[i]).to device
-  return (Tensor.indexSelect tokens indices,
-    { finder with currentPos := ⟨finder.currentPos.val + need, by omega⟩, cursor, cursorBefore })
+  let (out, ⟨(cursor, cursorStart), cursorAt, cursorBefore⟩) := BOSFinder.gather tokens finder.stream
+    finder.cursor finder.cursorStart finder.currentPos.val need 0 0 finder.cursorAt finder.cursorBefore
+    (by omega) (Nat.zero_le _)
+  have hshape : 0 + min count (n - finder.currentPos.val) = min count (n - finder.currentPos.val) := Nat.zero_add _
+  return (hshape ▸ out,
+    { finder with currentPos := ⟨finder.currentPos.val + need, by omega⟩, cursor, cursorStart,
+                  cursorAt := cursorAt, cursorBefore := cursorBefore })
 
 def BOSFinder.getBatch {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := #[n], dtype := .Int64, device := device })
     (batchSize seqLen : Nat)
@@ -253,7 +275,8 @@ def BOSFinder.getBatch {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape
 
 /-- The same stream from position `pos`. -/
 def BOSFinder.seek {n : Nat} (finder : BOSFinder n) (pos : Fin (n + 1)) : BOSFinder n :=
-  { finder with currentPos := pos, cursor := 0, cursorBefore := by simp [finder.streamCovers] }
+  { finder with currentPos := pos, cursor := 0, cursorStart := 0,
+                cursorAt := by simp [finder.streamCovers], cursorBefore := Nat.zero_le _ }
 
 def BOSFinder.reset {n : Nat} (finder : BOSFinder n) : BOSFinder n :=
   finder.seek 0
@@ -279,7 +302,7 @@ def BOSFinder.shuffle {n : Nat} (finder : BOSFinder n) (seed : UInt64) : BOSFind
     simpa using ((hperm.toArray.toList).map (·.length)).sum_nat
   have streamCovers : Document.lengthFrom order.toArray 0 = n := samePieces.trans finder.covers
   { finder with stream := order.toArray, streamCovers, currentPos := 0, cursor := 0,
-                cursorBefore := by simp [streamCovers] }
+                cursorStart := 0, cursorAt := by simp [streamCovers], cursorBefore := Nat.zero_le _ }
 
 /-! ## Data Shard -/
 
