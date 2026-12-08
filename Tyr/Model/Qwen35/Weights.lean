@@ -232,6 +232,20 @@ def modelDType (src : Source) (dtype? : Option RealFloatingDType) : IO RealFloat
   let floating ← IO.ofExcept spec.dtype.realFloating?
   return ⟨spec.dtype, floating.down.valid⟩
 
+/-- `load`, with the executor's report. -/
+def loadWithReport (path : String) (cfg : Config := Config.qwen35_9B)
+    (device : Device := Device.CPU)
+    (log : Handlers := {})
+    (dtype? : Option RealFloatingDType := none)
+    : IO ((Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) × SafeTensors.Report) := do
+  log.onInfo s!"Loading Qwen35ForCausalLM from {path}..."
+  let src ← Source.open path
+  let dtype ← modelDType src dtype?
+  let (model, report) ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
+  if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
+  log.onInfo s!"Loaded Qwen35ForCausalLM weights: {report.summary}"
+  pure (⟨dtype, model⟩, report)
+
 /-- Load Qwen3.5 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
@@ -239,14 +253,8 @@ def load (path : String) (cfg : Config := Config.qwen35_9B)
     (device : Device := Device.CPU)
     (log : Handlers := {})
     (dtype? : Option RealFloatingDType := none)
-    : IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) := do
-  log.onInfo s!"Loading Qwen35ForCausalLM from {path}..."
-  let src ← Source.open path
-  let dtype ← modelDType src dtype?
-  let (model, report) ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
-  if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
-  log.onInfo s!"Loaded Qwen35ForCausalLM weights: {report.summary}"
-  pure ⟨dtype, model⟩
+    : IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) :=
+  return (← loadWithReport path cfg device log dtype?).1
 
 end Qwen35ForCausalLM
 

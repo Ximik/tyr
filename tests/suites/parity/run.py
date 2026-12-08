@@ -204,7 +204,13 @@ def report(result: dict) -> str:
     them, value-update copies."""
     def part(name: str, stats: dict) -> str:
         text = f"{name} {stats['seconds']:.1f}s"
-        return text + (f" {stats['copies']} copies" if "copies" in stats else "")
+        text += f" {stats['copies']} copies" if "copies" in stats else ""
+        if "stored_bytes" in stats:
+            gib = lambda key: stats[key] / 2**30
+            text += (f" (stored {gib('stored_bytes'):.1f} GiB: viewed {gib('view_bytes'):.1f},"
+                     f" unaligned {gib('unaligned_bytes'):.1f}, moved {gib('moved_bytes'):.1f};"
+                     f" read {stats['read_seconds']:.1f}s, steps {stats['step_seconds']:.1f}s)")
+        return text
     words = []
     for stage, seconds in result.get("seconds", {}).items():
         words.append(f"{stage} {seconds}s")

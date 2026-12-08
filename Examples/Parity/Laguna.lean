@@ -16,7 +16,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
   let cfg ← Config.loadFromPretrainedDir weights
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
-  let ⟨dtype, model⟩ ← part device "load" (LagunaForCausalLM.load weights cfg device)
+  let ⟨dtype, model⟩ ← loadPart device (LagunaForCausalLM.loadWithReport weights cfg device)
   unless DType.ofString? inputs.request.dtype == some dtype.val do
     throw <| IO.userError s!"the checkpoint loads as {dtype.val}; the request asks for '{inputs.request.dtype}'"
   have : DType.RealFloating dtype.val := inferInstance

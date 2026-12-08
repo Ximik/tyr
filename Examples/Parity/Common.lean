@@ -11,6 +11,7 @@
 -/
 import Tyr.Core.Torch
 import Tyr.IO.SafeTensors.File
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Core.Typed.Inplace
 
 namespace Examples.Parity
@@ -56,6 +57,10 @@ structure PartStats where
 
 initialize partStats : IO.Ref (Array PartStats) ← IO.mkRef #[]
 
+/-- The loader's report, written into the part `load`. -/
+initialize loadReport : IO.Ref (Option Tyr.SafeTensors.Report) ← IO.mkRef none
+
+
 /-- `act`, its wall time and its value-update copies recorded as the part
 `name`. On CUDA the device is synchronized before and after, so work `act`
 queues counts in `act`. -/
@@ -75,6 +80,12 @@ def part (device : Device) (name : String) (act : IO α) : IO α := do
     copies := { count := copiesAfter.count - copiesBefore.count, bytes := copiesAfter.bytes - copiesBefore.bytes } })
   return result
 
+/-- `act`, a load returning the executor's report, as the part `load`. -/
+def loadPart (device : Device) (act : IO (α × Tyr.SafeTensors.Report)) : IO α := do
+  let (value, report) ← part device "load" act
+  loadReport.set (some report)
+  return value
+
 /-- Parse the command line, run `body` on the acquired device and the parsed
 request, and write its output. -/
 def run (argv : List String) (body : Args → Device → Json → IO Output) : IO UInt32 := do
@@ -91,8 +102,14 @@ def run (argv : List String) (body : Args → Device → Json → IO Output) : I
     IO.FS.writeFile (args.out / "result.json") output.json.compress
     unless output.tensors.isEmpty do
       RawTensor.saveSafeTensors (args.out / "tensors.safetensors").toString output.tensors
-  let parts := (← partStats.get).map fun p => (p.name, Json.mkObj [
-    ("seconds", toJson p.seconds), ("copies", toJson p.copies.count), ("copy_bytes", toJson p.copies.bytes)])
+  let report ← loadReport.get
+  let parts := (← partStats.get).map fun p => (p.name, Json.mkObj ([
+    ("seconds", toJson p.seconds), ("copies", toJson p.copies.count), ("copy_bytes", toJson p.copies.bytes)] ++
+    match p.name, report with
+    | "load", some r => [("stored_bytes", toJson r.storedBytes), ("view_bytes", toJson r.viewBytes),
+        ("unaligned_bytes", toJson r.unalignedBytes), ("moved_bytes", toJson r.movedBytes),
+        ("read_seconds", toJson (r.readNanos.toFloat / 1e9)), ("step_seconds", toJson (r.stepNanos.toFloat / 1e9))]
+    | _, _ => []))
   IO.FS.writeFile (args.out / "stats.json") (Json.mkObj parts.toList).compress
   return 0
 

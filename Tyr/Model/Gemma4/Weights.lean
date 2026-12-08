@@ -258,13 +258,11 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
       lmHead
       tieWordEmbeddings := cfg.tie_word_embeddings }
 
-/-- Load Gemma 4 model from a SafeTensors file or a directory of shards. The
-model dtype is `dtype?`, every weight of that dtype cast to it once here, or
-else the stored dtype of the embeddings, which every such weight must have. -/
-def load (path : String) (cfg : Config := Config.gemma4_E4B)
+/-- `load`, with the executor's report. -/
+def loadWithReport (path : String) (cfg : Config := Config.gemma4_E4B)
     (log : Handlers := {}) (device : Device := .CPU)
     (dtype? : Option RealFloatingDType := none)
-    : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) := do
+    : IO ((Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) × SafeTensors.Report) := do
   log.onInfo s!"Loading Gemma4ForCausalLM from {path}..."
   let src ← Source.open path
   let dtype ← match dtype? with
@@ -278,7 +276,16 @@ def load (path : String) (cfg : Config := Config.gemma4_E4B)
       pure ⟨spec.dtype, floating.down.valid⟩
   let (model, report) ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
   log.onInfo s!"Loaded Gemma4ForCausalLM weights: {report.summary}"
-  pure ⟨dtype, model⟩
+  pure (⟨dtype, model⟩, report)
+
+/-- Load Gemma 4 model from a SafeTensors file or a directory of shards. The
+model dtype is `dtype?`, every weight of that dtype cast to it once here, or
+else the stored dtype of the embeddings, which every such weight must have. -/
+def load (path : String) (cfg : Config := Config.gemma4_E4B)
+    (log : Handlers := {}) (device : Device := .CPU)
+    (dtype? : Option RealFloatingDType := none)
+    : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) :=
+  return (← loadWithReport path cfg log device dtype?).1
 
 end Gemma4ForCausalLM
 
