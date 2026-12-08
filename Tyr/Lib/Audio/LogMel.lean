@@ -121,10 +121,21 @@ private def buildFeatureAttentionMask
         out := out.push v
       out
 
+/-- `cfg` yields features of a fixed length: its sample count fits the STFT,
+whose frames without the last are the configured, positive frame count. -/
+def LogMelConfig.FixedLength (cfg : LogMelConfig) : Prop :=
+  Tensor.StftValid cfg.expectedSampleCount cfg.nFft.val cfg.hopLength.val cfg.nFft.val true ∧
+  Tensor.stftFrames cfg.expectedSampleCount cfg.nFft.val cfg.hopLength.val true - 1 = cfg.expectedFrames ∧
+  0 < cfg.expectedFrames
+
+instance (cfg : LogMelConfig) : Decidable cfg.FixedLength := by
+  unfold LogMelConfig.FixedLength; infer_instance
+
 /-- Features of `wave` truncated or padded to `cfg.expectedSampleCount` samples. -/
 def logMelFeatures
     (cfg : LogMelConfig)
     (wave : Array Float)
+    (valid : cfg.FixedLength := by decide)
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let targetSamples := LogMelConfig.expectedSampleCount cfg
   let expectedFrames := LogMelConfig.expectedFrames cfg
@@ -132,8 +143,6 @@ def logMelFeatures
   let hop := cfg.hopLength.val
   let melBins := cfg.featureSize.val
   have melPos : 0 < melBins := cfg.featureSize.property
-  if targetSamples == 0 then
-    throw <| IO.userError "Preprocessor config has n_samples=0"
 
   let prepared0 := (wave.take targetSamples).rightpad targetSamples cfg.paddingValue
   let validLenNat := min wave.size targetSamples
@@ -153,8 +162,7 @@ def logMelFeatures
       pure (wav0 + noise * cfg.dither)
 
   let window : Tensor { device := .CPU, shape := #[nFft], dtype := .Float32 } := Tensor.hannWindow nFft
-  let ⟨hStft⟩ ← if h : Tensor.StftValid targetSamples nFft hop nFft true then pure (PLift.up h) else
-    throw <| IO.userError s!"STFT parameters n_fft={nFft} hop_length={hop} do not fit {targetSamples} samples"
+  have hStft : Tensor.StftValid targetSamples nFft hop nFft true := valid.1
   let stftDyn := Tensor.stft wav nFft hop window true false hStft
   let freqBins := nFft / 2 + 1
   let stftFrames := Tensor.stftFrames targetSamples nFft hop true
@@ -162,11 +170,8 @@ def logMelFeatures
   if stftDyn.runtimeShape != #[freqBins, stftFrames, packed] then
     throw <| IO.userError s!"Unexpected STFT shape {stftDyn.runtimeShape}, expected {#[freqBins, stftFrames, packed]}"
 
-  let ⟨hFrames⟩ ← if h : stftFrames - 1 = expectedFrames then pure (PLift.up h) else
-    throw <| IO.userError
-      s!"STFT frames mismatch: got={stftFrames - 1}, expected={expectedFrames} (stft_frames={stftFrames})"
-  let ⟨framesPos⟩ ← if h : 0 < expectedFrames then pure (PLift.up h) else
-    throw <| IO.userError "Preprocessor config yields no feature frames"
+  have hFrames : stftFrames - 1 = expectedFrames := valid.2.1
+  have framesPos : 0 < expectedFrames := valid.2.2
 
   let stftVals : Vector Float (freqBins * stftFrames * 2) :=
     stftDyn.toFloatVector.cast (by simp +zetaDelta [Shape.numel, Nat.mul_assoc])
@@ -334,6 +339,7 @@ def logMelFeaturesDynamic
 def wavLogMelFeatures
     (cfg : LogMelConfig)
     (path : String)
+    (valid : cfg.FixedLength := by decide)
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let (sr, wav) ← loadMonoPcm16Wav path
   let wavTarget ←
@@ -341,6 +347,6 @@ def wavLogMelFeatures
       pure wav
     else
       Data.resampleSoxrHQ wav sr.val cfg.samplingRate.val
-  logMelFeatures cfg wavTarget
+  logMelFeatures cfg wavTarget valid
 
 end Tyr.Audio
