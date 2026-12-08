@@ -579,10 +579,6 @@ lean_object* lean_torch_uniform_like(lean_obj_arg shape, b_lean_obj_arg referenc
   }
   auto ref = borrowTensor(reference);
   const auto dtype = ref.scalar_type();
-  if (dtype != torch::kFloat16 && dtype != torch::kBFloat16 &&
-      dtype != torch::kFloat32 && dtype != torch::kFloat64) {
-    return tyr::ioErrorResult("uniformLike", "supports Float16, BFloat16, Float32 and Float64");
-  }
   auto sample = torch::empty(dims, torch::TensorOptions().dtype(dtype)).uniform_(lo, hi);
   if (!ref.device().is_cpu()) sample = sample.to(ref.device());
   return lean_io_result_mk_ok(giveTensor(sample));

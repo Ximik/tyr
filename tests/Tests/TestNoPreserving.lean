@@ -47,7 +47,9 @@ example : (DType.realFloating? .Float32).isOk = true := by decide
 example : (DType.realFloating? .Float64).isOk = true := by decide
 example : (DType.realFloating? .Int64).isOk = false := by decide
 example : (DType.realFloating? .Complex64).isOk = false := by decide
-example : (DType.realFloating? .Float8E4M3FN).isOk = false := by decide
+example : (DType.realFloating? .Float8E4M3FN).isOk = true := by decide
+example : (DType.realFloating? .Float8E8M0FNU).isOk = false := by decide
+example : (DType.realFloating? .Float4E2M1FNX2).isOk = false := by decide
 
 example {σ : StaticSpec} [DType.RealFloating σ.dtype] (x y : Tensor σ) : Tensor σ :=
   Tensor.maximum x y
@@ -67,7 +69,8 @@ example (selected : RealFloatingDType) {s : Shape} {device : Device}
 example : (RealFloatingDType.ofDType? .BFloat16).isOk = true := by decide
 example : (RealFloatingDType.ofDType? .Int32).isOk = false := by decide
 example : (RealFloatingDType.ofDType? .Complex64).isOk = false := by decide
-example : (RealFloatingDType.ofDType? .Float8E4M3FN).isOk = false := by decide
+example : (RealFloatingDType.ofDType? .Float8E4M3FN).isOk = true := by decide
+example : (RealFloatingDType.ofDType? .Float8E8M0FNU).isOk = false := by decide
 example : True := by
   fail_if_success have _ : RealFloatingDType := ⟨.Int32, rfl⟩
   trivial

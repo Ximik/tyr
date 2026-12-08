@@ -33,7 +33,7 @@ example (_x : Tensor ⟨#[2, 2], .Complex64, .CPU⟩) : True := by
   fail_if_success have _ := Tensor.matrixLog? _x
   trivial
 
-example (_x : Tensor ⟨#[2, 2], .Float8E4M3FN, .CPU⟩) : True := by
+example (_x : Tensor ⟨#[2, 2], .Float8E8M0FNU, .CPU⟩) : True := by
   fail_if_success have _ := Tensor.matrixLog? _x
   trivial
 

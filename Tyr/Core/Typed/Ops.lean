@@ -74,7 +74,7 @@ def randn (shape : Shape) (requiresGrad : Bool := false)
 /-- Fresh uniform samples with the reference shape, floating dtype and actual
 placement. Supports f16, bf16, f32 and f64; invalid bounds/dtypes return IO errors.
 The result starts without gradient tracking, matching the random factories. -/
-def uniformLike {σ : StaticSpec} (reference : Tensor σ) (lo : Float := 0.0)
+def uniformLike {σ : StaticSpec} [DType.RealFloating σ.dtype] (reference : Tensor σ) (lo : Float := 0.0)
     (hi : Float := 1.0) : IO (Tensor σ) := do
   let raw ← RawTensor.uniformLike reference.shape reference.raw lo hi
   pure (Tensor.ofRaw! raw)
@@ -132,7 +132,7 @@ def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d
   RawTensor.maxRowNorm! t.raw
 
 /-- Apply dropout while retaining shape, dtype and device. -/
-def dropout {σ : StaticSpec} (t : Tensor σ) (p : Float) (training : Bool := true) :
+def dropout {σ : StaticSpec} [DType.RealFloating σ.dtype] (t : Tensor σ) (p : Float) (training : Bool := true) :
     IO (Tensor σ) := do
   let raw ← RawTensor.dropout t.raw p training
   pure (Tensor.ofRaw! raw)
@@ -867,7 +867,7 @@ def randint (low high : Int64) (shape : Shape) (device : Device := .CPU) :
   pure (Tensor.ofRaw! raw)
 
 /-- Uniform samples in `[0, 1)`. -/
-def rand (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) :
+def rand (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] :
     IO (Tensor { device, shape, dtype }) := do
   let support ← dtype.acquireConstantSupport device
   let _ := support.down

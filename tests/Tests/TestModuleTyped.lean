@@ -38,27 +38,31 @@ def testPureModuleForward : IO Unit := do
   LeanTest.assertEqual (Tensor.item (Tensor.sumAll pureOutput)) 32.0
     "Each output is the sum of three unit products plus a unit bias"
 
+private def checkUniformLike (dtype : DType) [DType.RealFloating dtype] : IO Unit := do
+  let support ← dtype.acquireConstantSupport .CPU
+  let _ := support.down
+  let reference : Tensor ⟨#[2, 3], dtype, .CPU⟩ := Tensor.zerosFor _
+  let sample ← Tensor.uniformLike reference (-0.25) 0.5
+  let values := sample.raw.getValues
+  for i in [:values.size] do
+    LeanTest.assertTrue (values[i]!.isFinite && values[i]! >= -0.25 && values[i]! <= 0.5)
+      s!"Uniform sample must retain valid {dtype} values and range"
+
+example (_x : Tensor ⟨#[2, 3], .Int64, .CPU⟩) : True := by
+  fail_if_success have _ := Tensor.uniformLike _x
+  trivial
+
 @[test]
 def testUniformLikeDTypeAndErrors : IO Unit := do
-  for dtype in #[DType.Float16, .BFloat16, .Float32, .Float64] do
-    let support ← dtype.acquireConstantSupport .CPU
-    let _ := support.down
-    let reference : Tensor ⟨#[2, 3], dtype, .CPU⟩ := Tensor.zerosFor _
-    let sample ← Tensor.uniformLike reference (-0.25) 0.5
-    let values := sample.raw.getValues
-    for i in [:values.size] do
-      LeanTest.assertTrue (values[i]!.isFinite && values[i]! >= -0.25 && values[i]! <= 0.5)
-        s!"Uniform sample must retain valid {dtype} values and range"
+  checkUniformLike .Float16
+  checkUniformLike .BFloat16
+  checkUniformLike .Float32
+  checkUniformLike .Float64
   let reference := Tensor.zeros #[2, 3]
   let badBounds ← try
     let _ ← Tensor.uniformLike reference 1.0 (-1.0)
     pure false
   catch _ => pure true
   LeanTest.assertTrue badBounds "Reversed uniform bounds must return an IO error"
-  let badDtype ← try
-    let _ ← Tensor.uniformLike (Tensor.fullInt #[2, 3] 0)
-    pure false
-  catch _ => pure true
-  LeanTest.assertTrue badDtype "Integral uniform initialization must return an IO error"
 
 end Tests.ModuleTyped

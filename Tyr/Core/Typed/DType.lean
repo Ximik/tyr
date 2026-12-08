@@ -45,10 +45,12 @@ kernels for this dtype. In particular Float8 and packed Float4 are shell types. 
   | .Float16 | .BFloat16 | .Float32 | .Float64 | .Float4E2M1FNX2 => true
   | _ => dtype.isFloat8
 
-/-- Standard real floating dtypes, excluding complex and shell formats. This
+/-- Real floating dtypes whose element is one signed number: excludes complex
+dtypes, packed Float4 and the unsigned exponent-only `Float8E8M0FNU`. This
 domain does not imply that a particular backend implements every operation. -/
 @[reducible] def isRealFloating : DType → _root_.Bool
-  | .Float16 | .BFloat16 | .Float32 | .Float64 => true
+  | .Float16 | .BFloat16 | .Float32 | .Float64
+  | .Float8E4M3FN | .Float8E5M2 | .Float8E4M3FNUZ | .Float8E5M2FNUZ => true
   | _ => false
 
 /-- Erased evidence that a dtype belongs to the standard real floating domain. -/
@@ -59,6 +61,10 @@ instance : RealFloating .Float16 := ⟨rfl⟩
 instance : RealFloating .BFloat16 := ⟨rfl⟩
 instance : RealFloating .Float32 := ⟨rfl⟩
 instance : RealFloating .Float64 := ⟨rfl⟩
+instance : RealFloating .Float8E4M3FN := ⟨rfl⟩
+instance : RealFloating .Float8E5M2 := ⟨rfl⟩
+instance : RealFloating .Float8E4M3FNUZ := ⟨rfl⟩
+instance : RealFloating .Float8E5M2FNUZ := ⟨rfl⟩
 
 /-- Validate a runtime-selected dtype before using real floating algorithms. -/
 def realFloating? (dtype : DType) : Except String (PLift (RealFloating dtype)) :=
