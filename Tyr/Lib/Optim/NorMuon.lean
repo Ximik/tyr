@@ -91,9 +91,9 @@ def updateMomentum {σ : StaticSpec} [DType.RealFloating σ.dtype] (orthGrad : T
     This scales the learning rate for tall matrices (more rows than columns),
     following nanochat/modded-nanogpt's approach. -/
 def aspectRatioScale (shape : Shape) : Float :=
-  if shape.size >= 2 then
-    let height := shape[shape.size - 2]!.toFloat
-    let width := shape[shape.size - 1]!.toFloat
+  if h : shape.size >= 2 then
+    let height := shape[shape.size - 2].toFloat
+    let width := shape[shape.size - 1].toFloat
     if height > width then
       Float.sqrt (height / width)
     else

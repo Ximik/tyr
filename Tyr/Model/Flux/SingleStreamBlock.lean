@@ -67,7 +67,7 @@ def init (hidden_size num_heads head_dim mlp_hidden : Nat)
     pe: RoPE embeddings
     mod: [batch, 3, hidden_size] - shift/scale/gate modulation
     Returns: [batch, seq, hidden_size] -/
-def forward {batch seq hidden_size num_heads half mlp_hidden : Nat}
+def forward {batch seq hidden_size num_heads half mlp_hidden : Nat} [NeZero num_heads]
     (block : SingleStreamBlock (device := device) (dtype := dtype) hidden_size num_heads (2 * half) mlp_hidden)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, hidden_size] })
     (pe : Tensor { device := device, shape := #[batch, 1, seq, half, 2, 2], dtype := .Float32 })  -- Shape depends on RoPE implementation

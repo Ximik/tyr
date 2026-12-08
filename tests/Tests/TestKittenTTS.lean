@@ -40,6 +40,17 @@ private def tinyCfg : KittenTTSConfig :=
     }
   }
 
+@[test] def testKittenTTSResizeToNoFrames : IO Unit := do
+  let x : Tensor ⟨#[1, 2, 5], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 5]
+  LeanTest.assertEqual (resizeTensor x 0 .linear).runtimeShape #[1, 2, 0]
+  let empty : Tensor ⟨#[1, 2, 0], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 0]
+  LeanTest.assertEqual (resizeTensor empty 0 .nearest).runtimeShape #[1, 2, 0]
+
+example (_x : Tensor ⟨#[1, 2, 0], .Float32, .CPU⟩) : True := by
+  fail_if_success
+    have _ := resizeTensor _x 3 .linear
+  trivial
+
 @[test]
 def testKittenTTSInitAndForward : IO Unit := do
   let cfg := tinyCfg

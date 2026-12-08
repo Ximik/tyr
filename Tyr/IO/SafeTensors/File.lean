@@ -31,11 +31,12 @@ structure SafeTensorsHandle where
   entries : Std.HashMap String Entry
 
 private def readU64LE? (bytes : ByteArray) (offset : Nat) : Option UInt64 :=
-  if offset + 8 > bytes.size then
+  if h : offset + 8 > bytes.size then
     none
   else
-    some <| (List.range 8).foldl
-      (fun acc i => acc ||| (bytes[offset + i]!.toUInt64 <<< (8 * i).toUInt64)) 0
+    some <| (List.finRange 8).foldl
+      (fun acc i => acc |||
+        ((bytes[offset + i.val]'(by have := i.isLt; omega)).toUInt64 <<< (8 * i.val).toUInt64)) 0
 
 private def readBytes (handle : IO.FS.Handle) (count : Nat) : IO ByteArray := do
   let mut bytes := ByteArray.empty

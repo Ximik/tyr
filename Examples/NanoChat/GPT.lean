@@ -43,6 +43,8 @@ structure Config where
   smearChannels : 24 ≤ nHead * (2 * halfHeadDim) := by decide
   deriving Repr
 
+instance (cfg : Config) : NeZero cfg.nHead := ⟨fun h => by have := cfg.smearChannels; simp [h] at this⟩
+
 namespace Config
 
 def headDim (cfg : Config) : Nat := 2 * cfg.halfHeadDim

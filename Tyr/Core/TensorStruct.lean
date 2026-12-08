@@ -19,14 +19,16 @@ written once and reused across many models.
 
 ## Major Components
 
-- `TensorStruct`: typeclass with four core operations over tensor leaves:
-  `map`, `mapM`, `zipWith`, and `fold`.
+- `TensorStruct`: typeclass with three core operations over tensor leaves:
+  `map`, `mapM`, and `fold`.
 - `TensorStructFor P`: the same traversals with evidence that every visited
   leaf satisfies `P`; `FloatingTensorStruct` supplies real floating arithmetic.
+- `TensorStructZip P`: `zipWith`, combining two trees leaf by leaf. Only types
+  that fix their structure have it, so two values always have matching leaves.
 - `Static α`: marks non-tensor metadata that should be skipped during traversal.
 - `Frozen σ`: marks tensor fields that should remain in the structure but are typically
   treated as non-trainable.
-- `Vector α n` (core): instances for length-indexed containers, so `zipWith` cannot mismatch.
+- `Vector α n` (core): instances for length-indexed containers, including `zipWith`.
 - `TensorStruct` utilities: `count`, `grads`, `zeroGrads`, `detach`,
   `requiresGrad`, `makeLeafParams`, `scale`, `add`, `sub`.
 - `TensorStruct.castTo`: explicit conversion to a destination tensor-tree type
@@ -38,7 +40,7 @@ At a high level:
 
 - `map` applies a pure tensor-to-tensor transform at every tensor leaf.
 - `mapM` is the monadic form, useful for device moves and IO-backed transforms.
-- `zipWith` combines two structures with the same shape-of-structure.
+- `zipWith` (`TensorStructZip`) combines two structures with the same shape-of-structure.
 - `fold` reduces all tensor leaves into a summary value.
 
 Wrapper behavior:
@@ -111,27 +113,20 @@ def numScalars [TensorStruct α] (x : α) : Nat :=
 ```lean
 open Tyr
 
-def averageParams [FloatingTensorStruct α] (a b : α) : α :=
+def averageParams [FloatingTensorStruct α] [FloatingTensorStructZip α] (a b : α) : α :=
   TensorStruct.scale (TensorStruct.add a b) 0.5
 ```
 
-### 5) Prefer `Vector` for type-safe `zipWith`
+### 5) Combine leaf by leaf through `Vector`
 
 ```lean
 open Tyr
 
-def blendVec {n : Nat} [FloatingTensorStruct α] (a b : Vector α n) : Vector α n :=
+def blendVec {n : Nat} [FloatingTensorStructZip α] (a b : Vector α n) : Vector α n :=
   FloatingTensorStruct.zipWith (fun a b => Tensor.add a b) a b
 ```
 
-Unlike `Array`/`List`, `Vector α n` encodes length in the type, so mismatched zip sizes
-are rejected by typing instead of failing at runtime.
-
-## Safety Notes
-
-`TensorStruct` instances for `Array` and `List` perform runtime length checks in `zipWith`.
-If lengths differ, they panic. Use `Vector α n` when you want static guarantees that a zip
-cannot mismatch.
+`Array` and `List` have no `zipWith`: their length is not in the type.
 
 ## Scope
 
@@ -194,8 +189,6 @@ class TensorStruct (α : Type) where
   map : (∀ {σ}, Tensor σ → Tensor σ) → α → α
   -- Monadic map (e.g., for initialization with IO)
   mapM {m : Type → Type} [Monad m] : (∀ {σ}, Tensor σ → m (Tensor σ)) → α → m α
-  -- Zip two containers with a function
-  zipWith : (∀ {σ}, Tensor σ → Tensor σ → Tensor σ) → α → α → α
   -- Fold over tensors
   fold {β : Type} : (∀ {σ}, Tensor σ → β → β) → β → α → β
 
@@ -206,8 +199,14 @@ class TensorStructFor (P : StaticSpec → Prop) (α : Type) where
   map : (∀ {σ}, P σ → Tensor σ → Tensor σ) → α → α
   mapM {m : Type → Type} [Monad m] :
     (∀ {σ}, P σ → Tensor σ → m (Tensor σ)) → α → m α
-  zipWith : (∀ {σ}, P σ → Tensor σ → Tensor σ → Tensor σ) → α → α → α
   fold {β : Type} : (∀ {σ}, P σ → Tensor σ → β → β) → β → α → β
+
+/-- Combine two tensor trees of the same structure leaf by leaf, every leaf
+satisfying `P`. Only trees whose structure the type fixes have an instance:
+`Array`, `List`, `ShapePackedTensor` and `SomeDTypeTensor` have none, because two
+values of those types can differ in length, shape or dtype. -/
+class TensorStructZip (P : StaticSpec → Prop) (α : Type) where
+  zipWith : (∀ {σ}, P σ → Tensor σ → Tensor σ → Tensor σ) → α → α → α
 
 /-- Package arbitrary leaf predicates for instance search, independently of
 whether the predicate itself is declared as a typeclass. -/
@@ -218,6 +217,10 @@ class TensorStructFor.Fact (proposition : Prop) : Prop where
 Frozen leaves participate, while Static metadata remains outside the constraint. -/
 abbrev FloatingTensorStruct (α : Type) :=
   TensorStructFor (fun σ => DType.RealFloating σ.dtype) α
+
+/-- Tensor trees of standard real floating leaves that can be combined leaf by leaf. -/
+abbrev FloatingTensorStructZip (α : Type) :=
+  TensorStructZip (fun σ => DType.RealFloating σ.dtype) α
 
 instance {dtype : DType} [proof : DType.RealFloating dtype] :
     TensorStructFor.Fact (DType.RealFloating dtype) := ⟨proof⟩
@@ -235,10 +238,10 @@ def mapM {m : Type → Type} [Monad m] [FloatingTensorStruct α]
   TensorStructFor.mapM (P := fun σ => DType.RealFloating σ.dtype)
     (fun {σ} proof tensor => @f σ proof tensor)
 
-def zipWith [FloatingTensorStruct α]
+def zipWith [FloatingTensorStructZip α]
     (f : ∀ {σ}, [DType.RealFloating σ.dtype] → Tensor σ → Tensor σ → Tensor σ) :
     α → α → α :=
-  TensorStructFor.zipWith (P := fun σ => DType.RealFloating σ.dtype)
+  TensorStructZip.zipWith (P := fun σ => DType.RealFloating σ.dtype)
     (fun {σ} proof lhs rhs => @f σ proof lhs rhs)
 
 def fold [FloatingTensorStruct α]
@@ -251,7 +254,6 @@ end FloatingTensorStruct
 instance {σ : StaticSpec} : TensorStruct (Tensor σ) where
   map f tensor := f tensor
   mapM f tensor := f tensor
-  zipWith f lhs rhs := f lhs rhs
   fold f init tensor := f tensor init
 
 /-- A heterogeneous shape carrier whose leaves retain their dtype and concrete device. -/
@@ -261,85 +263,37 @@ abbrev ShapePackedTensor (dtype : DType) (device : Device) :=
 instance {dtype : DType} {device : Device} : TensorStruct (ShapePackedTensor dtype device) where
   map f x := ⟨x.1, f x.2⟩
   mapM f x := do pure ⟨x.1, ← f x.2⟩
-  zipWith f x y :=
-    letI : Inhabited (ShapePackedTensor dtype device) := ⟨x⟩
-    if h : y.1 = x.1 then ⟨x.1, f x.2 (h ▸ y.2)⟩
-    else panic! s!"TensorStruct shape mismatch: {x.1} vs {y.1}"
   fold f initial x := f x.2 initial
 
-/-- Existential dtypes remain exact during traversals. Zipping requires actual
-equality of the hidden indices before the two leaves can share an operation. -/
+/-- Existential dtypes remain exact during traversals. -/
 instance {shape : Shape} {device : Device} : TensorStruct (SomeDTypeTensor shape device) where
   map f x := ⟨x.1, f x.2⟩
   mapM f x := do pure ⟨x.1, ← f x.2⟩
-  zipWith f x y :=
-    letI : Inhabited (SomeDTypeTensor shape device) := ⟨x⟩
-    if h : y.1 = x.1 then ⟨x.1, f x.2 (h ▸ y.2)⟩
-    else panic! s!"TensorStruct dtype mismatch: {x.1} vs {y.1}"
   fold f initial x := f x.2 initial
 
-/-!
-## Container Instances
-
-### Type Safety Note
-
-For containers like Array and List, `zipWith` requires matching sizes at runtime
-since these types don't encode length in the type. If sizes mismatch, it panics.
-
-**For type-safe `zipWith` operations, use `Vector α n` instead.**
-Vector carries its length in the type, so `zipWith` is statically guaranteed to work.
-
-Example migration:
-```lean
--- Instead of: Array (BlockParams n_embd)
--- Use:        Vector (BlockParams n_embd) numBlocks
-```
-
-This trades some flexibility for compile-time guarantees.
--/
+/-! ## Container Instances -/
 
 /-- Product trees preserve independent leaf positions, including equal values. -/
 instance [TensorStruct α] [TensorStruct β] : TensorStruct (α × β) where
   map f value := (TensorStruct.map f value.1, TensorStruct.map f value.2)
   mapM f value := do
     pure (← TensorStruct.mapM f value.1, ← TensorStruct.mapM f value.2)
-  zipWith f lhs rhs :=
-    (TensorStruct.zipWith f lhs.1 rhs.1, TensorStruct.zipWith f lhs.2 rhs.2)
   fold f initial value :=
     TensorStruct.fold f (TensorStruct.fold f initial value.1) value.2
 
-/-- TensorStruct instance for Array.
-    **Warning**: `zipWith` panics if arrays have different sizes.
-    For type-safe zipWith, use `Vector α n` instead. -/
 instance {α : Type} [TensorStruct α] : TensorStruct (Array α) where
   map f arr := arr.map (TensorStruct.map f)
   mapM f arr := arr.mapM (TensorStruct.mapM f)
-  zipWith f arr1 arr2 :=
-    if arr1.size == arr2.size then
-      Array.zipWith (TensorStruct.zipWith f) arr1 arr2
-    else
-      panic! "TensorStruct.zipWith: Array size mismatch (use Vector for type safety)"
   fold f init arr := arr.foldl (fun acc x => TensorStruct.fold f acc x) init
 
-/-- TensorStruct instance for List.
-    **Warning**: `zipWith` panics if lists have different lengths.
-    For type-safe zipWith, use `Vector α n` instead. -/
 instance {α : Type} [TensorStruct α] : TensorStruct (List α) where
   map f l := l.map (TensorStruct.map f)
   mapM f l := l.mapM (TensorStruct.mapM f)
-  zipWith f l1 l2 :=
-    if l1.length == l2.length then
-      List.zipWith (TensorStruct.zipWith f) l1 l2
-    else
-      panic! "TensorStruct.zipWith: List length mismatch (use Vector for type safety)"
   fold f init l := l.foldl (fun acc x => TensorStruct.fold f acc x) init
 
-/-- TensorStruct instance for Vector - `zipWith` is always type-safe!
-    Length is encoded in the type, so no runtime check is needed. -/
 instance {n : Nat} {α : Type} [TensorStruct α] : TensorStruct (Vector α n) where
   map f v := v.map (TensorStruct.map f)
   mapM f v := v.mapM (TensorStruct.mapM f)
-  zipWith f v1 v2 := Vector.zipWith (TensorStruct.zipWith f) v1 v2
   fold f init v := v.foldl (fun acc x => TensorStruct.fold f acc x) init
 
 instance {α : Type} [TensorStruct α] : TensorStruct (Option α) where
@@ -347,9 +301,6 @@ instance {α : Type} [TensorStruct α] : TensorStruct (Option α) where
   mapM f opt := match opt with
     | some x => do let x' ← TensorStruct.mapM f x; return some x'
     | none => return none
-  zipWith f opt1 opt2 := match opt1, opt2 with
-    | some x, some y => some (TensorStruct.zipWith f x y)
-    | _, _ => none
   fold f init opt := match opt with
     | some x => TensorStruct.fold f init x
     | none => init
@@ -358,14 +309,12 @@ instance {α : Type} [TensorStruct α] : TensorStruct (Option α) where
 instance {α : Type} : TensorStruct (Static α) where
   map _ s := s
   mapM _ s := pure s
-  zipWith _ s _ := s
   fold _ init _ := init
 
 /-- Frozen tensors are traversed (for forward pass) but can be filtered out for gradients -/
 instance {σ : StaticSpec} : TensorStruct (Frozen σ) where
   map f fr := { tensor := TensorStruct.map f fr.tensor }
   mapM f fr := do pure { tensor := ← TensorStruct.mapM f fr.tensor }
-  zipWith f fr1 fr2 := { tensor := TensorStruct.zipWith f fr1.tensor fr2.tensor }
   fold f init fr := TensorStruct.fold f init fr.tensor
 
 /-! ## TensorStruct Instances for Basic Types
@@ -377,49 +326,41 @@ This allows structures with mixed tensor and non-tensor fields to derive TensorS
 instance : TensorStruct Unit where
   map _ u := u
   mapM _ u := pure u
-  zipWith _ u _ := u
   fold _ init _ := init
 
 instance : TensorStruct Bool where
   map _ b := b
   mapM _ b := pure b
-  zipWith _ b _ := b
   fold _ init _ := init
 
 instance : TensorStruct Float where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : TensorStruct UInt8 where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : TensorStruct UInt64 where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : TensorStruct Nat where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : TensorStruct Int where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 instance : TensorStruct String where
   map _ s := s
   mapM _ s := pure s
-  zipWith _ s _ := s
   fold _ init _ := init
 
 /-! ## Capability-aware traversals
@@ -433,7 +374,6 @@ instance {P : StaticSpec → Prop} {σ : StaticSpec} [proof : TensorStructFor.Fa
     TensorStructFor P (Tensor σ) where
   map f tensor := f proof.out tensor
   mapM f tensor := f proof.out tensor
-  zipWith f lhs rhs := f proof.out lhs rhs
   fold f initial tensor := f proof.out tensor initial
 
 instance {P : StaticSpec → Prop} {dtype : DType} {device : Device}
@@ -441,10 +381,6 @@ instance {P : StaticSpec → Prop} {dtype : DType} {device : Device}
     TensorStructFor P (ShapePackedTensor dtype device) where
   map f tensor := ⟨tensor.1, f (proof tensor.1).out tensor.2⟩
   mapM f tensor := do pure ⟨tensor.1, ← f (proof tensor.1).out tensor.2⟩
-  zipWith f lhs rhs :=
-    letI : Inhabited (ShapePackedTensor dtype device) := ⟨lhs⟩
-    if h : rhs.1 = lhs.1 then ⟨lhs.1, f (proof lhs.1).out lhs.2 (h ▸ rhs.2)⟩
-    else panic! s!"TensorStructFor shape mismatch: {lhs.1} vs {rhs.1}"
   fold f initial tensor := f (proof tensor.1).out tensor.2 initial
 
 instance {P : StaticSpec → Prop} {shape : Shape} {device : Device}
@@ -452,10 +388,6 @@ instance {P : StaticSpec → Prop} {shape : Shape} {device : Device}
     TensorStructFor P (SomeDTypeTensor shape device) where
   map f tensor := ⟨tensor.1, f (proof tensor.1).out tensor.2⟩
   mapM f tensor := do pure ⟨tensor.1, ← f (proof tensor.1).out tensor.2⟩
-  zipWith f lhs rhs :=
-    letI : Inhabited (SomeDTypeTensor shape device) := ⟨lhs⟩
-    if h : rhs.1 = lhs.1 then ⟨lhs.1, f (proof lhs.1).out lhs.2 (h ▸ rhs.2)⟩
-    else panic! s!"TensorStructFor dtype mismatch: {lhs.1} vs {rhs.1}"
   fold f initial tensor := f (proof tensor.1).out tensor.2 initial
 
 instance {P : StaticSpec → Prop} [TensorStructFor P α] [TensorStructFor P β] :
@@ -463,32 +395,23 @@ instance {P : StaticSpec → Prop} [TensorStructFor P α] [TensorStructFor P β]
   map f value := (TensorStructFor.map f value.1, TensorStructFor.map f value.2)
   mapM f value := do
     pure (← TensorStructFor.mapM f value.1, ← TensorStructFor.mapM f value.2)
-  zipWith f lhs rhs :=
-    (TensorStructFor.zipWith f lhs.1 rhs.1, TensorStructFor.zipWith f lhs.2 rhs.2)
   fold f initial value :=
     TensorStructFor.fold f (TensorStructFor.fold f initial value.1) value.2
 
 instance {P : StaticSpec → Prop} [TensorStructFor P α] : TensorStructFor P (Array α) where
   map f values := values.map (TensorStructFor.map f)
   mapM f values := values.mapM (TensorStructFor.mapM f)
-  zipWith f lhs rhs :=
-    if lhs.size == rhs.size then Array.zipWith (TensorStructFor.zipWith f) lhs rhs
-    else panic! "TensorStructFor.zipWith: Array size mismatch (use Vector for type safety)"
   fold f initial values := values.foldl (fun acc value => TensorStructFor.fold f acc value) initial
 
 instance {P : StaticSpec → Prop} [TensorStructFor P α] : TensorStructFor P (List α) where
   map f values := values.map (TensorStructFor.map f)
   mapM f values := values.mapM (TensorStructFor.mapM f)
-  zipWith f lhs rhs :=
-    if lhs.length == rhs.length then List.zipWith (TensorStructFor.zipWith f) lhs rhs
-    else panic! "TensorStructFor.zipWith: List length mismatch (use Vector for type safety)"
   fold f initial values := values.foldl (fun acc value => TensorStructFor.fold f acc value) initial
 
 instance {P : StaticSpec → Prop} {n : Nat} [TensorStructFor P α] :
     TensorStructFor P (Vector α n) where
   map f values := values.map (TensorStructFor.map f)
   mapM f values := values.mapM (TensorStructFor.mapM f)
-  zipWith f lhs rhs := Vector.zipWith (TensorStructFor.zipWith f) lhs rhs
   fold f initial values := values.foldl
     (fun acc value => TensorStructFor.fold f acc value) initial
 
@@ -497,9 +420,6 @@ instance {P : StaticSpec → Prop} [TensorStructFor P α] : TensorStructFor P (O
   mapM f value := match value with
     | some value => do pure (some (← TensorStructFor.mapM f value))
     | none => pure none
-  zipWith f lhs rhs := match lhs, rhs with
-    | some lhs, some rhs => some (TensorStructFor.zipWith f lhs rhs)
-    | _, _ => none
   fold f initial value := match value with
     | some value => TensorStructFor.fold f initial value
     | none => initial
@@ -508,13 +428,11 @@ instance {P : StaticSpec → Prop} {σ : StaticSpec} [TensorStructFor.Fact (P σ
     TensorStructFor P (Frozen σ) where
   map f value := ⟨TensorStructFor.map f value.tensor⟩
   mapM f value := do pure ⟨← TensorStructFor.mapM f value.tensor⟩
-  zipWith f lhs rhs := ⟨TensorStructFor.zipWith f lhs.tensor rhs.tensor⟩
   fold f initial value := TensorStructFor.fold f initial value.tensor
 
 @[reducible] private def metadataTraversal (P : StaticSpec → Prop) (α : Type) : TensorStructFor P α where
   map _ value := value
   mapM _ value := pure value
-  zipWith _ lhs _ := lhs
   fold _ initial _ := initial
 
 instance {P : StaticSpec → Prop} : TensorStructFor P (Static α) := metadataTraversal P _
@@ -526,6 +444,36 @@ instance {P : StaticSpec → Prop} : TensorStructFor P UInt64 := metadataTravers
 instance {P : StaticSpec → Prop} : TensorStructFor P Nat := metadataTraversal P _
 instance {P : StaticSpec → Prop} : TensorStructFor P Int := metadataTraversal P _
 instance {P : StaticSpec → Prop} : TensorStructFor P String := metadataTraversal P _
+
+/-! ## Leafwise combination -/
+
+instance {P : StaticSpec → Prop} {σ : StaticSpec} [proof : TensorStructFor.Fact (P σ)] :
+    TensorStructZip P (Tensor σ) where
+  zipWith f lhs rhs := f proof.out lhs rhs
+
+instance {P : StaticSpec → Prop} [TensorStructZip P α] [TensorStructZip P β] :
+    TensorStructZip P (α × β) where
+  zipWith f lhs rhs := (TensorStructZip.zipWith f lhs.1 rhs.1, TensorStructZip.zipWith f lhs.2 rhs.2)
+
+instance {P : StaticSpec → Prop} {n : Nat} [TensorStructZip P α] : TensorStructZip P (Vector α n) where
+  zipWith f lhs rhs := Vector.zipWith (TensorStructZip.zipWith f) lhs rhs
+
+instance {P : StaticSpec → Prop} {σ : StaticSpec} [TensorStructFor.Fact (P σ)] :
+    TensorStructZip P (Frozen σ) where
+  zipWith f lhs rhs := ⟨TensorStructZip.zipWith f lhs.tensor rhs.tensor⟩
+
+@[reducible] private def metadataZip (P : StaticSpec → Prop) (α : Type) : TensorStructZip P α where
+  zipWith _ lhs _ := lhs
+
+instance {P : StaticSpec → Prop} : TensorStructZip P (Static α) := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P Unit := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P Bool := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P Float := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P UInt8 := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P UInt64 := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P Nat := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P Int := metadataZip P _
+instance {P : StaticSpec → Prop} : TensorStructZip P String := metadataZip P _
 
 /-! ## TensorStruct Utility Methods
 
@@ -611,11 +559,11 @@ def scale [FloatingTensorStruct α] (model : α) (s : Float) : α :=
   FloatingTensorStruct.map (fun t => Tensor.mulScalar t s) model
 
 /-- Element-wise addition of two structures -/
-def add [FloatingTensorStruct α] (a b : α) : α :=
+def add [FloatingTensorStructZip α] (a b : α) : α :=
   FloatingTensorStruct.zipWith (fun lhs rhs => Tensor.add lhs rhs) a b
 
 /-- Element-wise subtraction of two structures -/
-def sub [FloatingTensorStruct α] (a b : α) : α :=
+def sub [FloatingTensorStructZip α] (a b : α) : α :=
   FloatingTensorStruct.zipWith (fun lhs rhs => Tensor.sub lhs rhs) a b
 
 /-- Check if all tensors in the structure satisfy a predicate -/

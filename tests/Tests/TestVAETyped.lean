@@ -54,6 +54,10 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
   LeanTest.assertEqual odd.runtimeShape #[1, 1, 2, 3]
   close odd ((Tensor.fromFloatArray #[4, 6, 4, 4, 6, 4]).reshape #[1, 1, 2, 3])
 
+@[test] def testVAEUpsampleEmptyImage : IO Unit := do
+  let x : Tensor ⟨#[1, 1, 0, 3], .Float32, .CPU⟩ := Tensor.ones #[1, 1, 0, 3]
+  LeanTest.assertEqual (upsample2 x).runtimeShape #[1, 1, 0, 6]
+
 @[test] def testVAEAttentionAndResidualDTypes : IO Unit := do
   let attn ← AttnBlock.init 32
   let block ← ResnetBlock.init 32 64

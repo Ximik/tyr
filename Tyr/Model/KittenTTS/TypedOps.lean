@@ -28,20 +28,31 @@ def leakyRelu {s : Shape} (x : Tensor { shape := s, dtype := .Float32, device :=
   Tensor.ofRaw! (RawTensor.leakyRelu x.raw slope)
 def floorTensor {s : Shape} (x : Tensor { shape := s, dtype := .Float32, device := device }) : Tensor { shape := s, dtype := .Float32, device := device } := Tensor.ofRaw! (RawTensor.floor x.raw)
 def atan2Tensor {s : Shape} (y x : Tensor { shape := s, dtype := .Float32, device := device }) : Tensor { shape := s, dtype := .Float32, device := device } := Tensor.ofRaw! (RawTensor.atan2 y.raw x.raw)
-def cumsumTensor {s : Shape} (x : Tensor { shape := s, dtype := .Float32, device := device }) (dim : Nat) : Tensor { shape := s, dtype := .Float32, device := device } := Tensor.ofRaw! (RawTensor.cumsum x.raw dim)
+def cumsumTensor {s : Shape} (x : Tensor { shape := s, dtype := .Float32, device := device }) (dim : Nat)
+    (_axis : dim < s.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) :
+    Tensor { shape := s, dtype := .Float32, device := device } := Tensor.ofRaw! (RawTensor.cumsum x.raw dim)
+
+/-- How a 1-D resize reads between input frames. -/
+inductive ResizeMode where
+  | nearest
+  | linear
+
+def ResizeMode.name : ResizeMode → String
+  | .nearest => "nearest"
+  | .linear => "linear"
 
 def resizeTensor {batch channels frames : Nat} (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
-    (outFrames : Nat) (mode : String) : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
-  Tensor.ofRaw! (RawTensor.interpolate x.raw #[outFrames] mode false)
+    (outFrames : Nat) (mode : ResizeMode)
+    (_nonempty : outFrames = 0 ∨ 0 < frames := by omega) : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
+  Tensor.ofRaw! (RawTensor.interpolate x.raw #[outFrames] mode.name false)
 
-def istftTensor {s : Shape} (input : Tensor { shape := s, dtype := .Float32, device := device }) (nFft hopLength winLength : Nat)
-    (window : Tensor { shape := #[winLength], dtype := .Float32, device := device }) (center normalized : Bool) (length : Nat) :
+/-- Inverse of a one-sided STFT whose real and imaginary parts are packed in the last axis. -/
+def istftTensor (nFft hopLength winLength : Nat) {frames : Nat}
+    (input : Tensor { shape := #[nFft / 2 + 1, frames, 2], dtype := .Float32, device := device })
+    (window : Tensor { shape := #[winLength], dtype := .Float32, device := device }) (center normalized : Bool) (length : Nat)
+    (_valid : 0 < hopLength ∧ 0 < winLength ∧ winLength ≤ nFft := by
+      first | exact of_decide_eq_true rfl | (refine ⟨?_, ?_, ?_⟩ <;> omega)) :
     Tensor { shape := #[length], dtype := .Float32, device := device } :=
   Tensor.ofRaw! (RawTensor.istft input.raw nFft hopLength winLength window.raw center normalized length)
-
-def stftTensor {n winLength : Nat} {out : Shape} (input : Tensor { shape := #[n], dtype := .Float32, device := device })
-    (nFft hopLength : Nat) (window : Tensor { shape := #[winLength], dtype := .Float32, device := device })
-    (center normalized : Bool) : Tensor { shape := out, dtype := .Float32, device := device } :=
-  Tensor.ofRaw! (RawTensor.stft input.raw nFft hopLength winLength window.raw center normalized)
 
 end Tyr.KittenTTS

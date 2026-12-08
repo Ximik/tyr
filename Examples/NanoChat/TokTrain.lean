@@ -23,7 +23,7 @@ def documents (base : System.FilePath) (a : Tokenizer.TrainArgs) : IO (Array Str
   for path in files do
     let groups := (← Data.Parquet.getParquetMetadata path).numRowGroups
     for g in [:groups] do
-      let batch := (← Data.Parquet.readRowGroup path g).documents
+      let batch := (← Data.Parquet.readRowGroup path g "text").documents
       docs := docs ++ batch
       chars := batch.foldl (fun c d => c + min d.length a.docCap) chars
       if chars > a.maxChars then return docs

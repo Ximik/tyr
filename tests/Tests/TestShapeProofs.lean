@@ -330,7 +330,7 @@ def sliceInScope {b s : Nat} (x : DTensor #[b, s] .Float32) (start : Nat) : Opti
 def topKGeneric {r c : Nat} (x : DTensor #[r, c + 3] .Float32) :=
   Tensor.topKLast2d x 3
 
-def qrTall {m n : Nat} (x : DTensor #[m + n, n] .Float32) :=
+def qrTall {m n : Nat} [NeZero n] (x : DTensor #[m + n, n] .Float32) :=
   Tensor.qrReduced x
 
 set_option linter.unusedVariables false in

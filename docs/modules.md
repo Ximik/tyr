@@ -46,7 +46,7 @@ structure RMSNorm (dim : UInt64) (dtype : DType := .Float32)
 
 `Tyr/Core/TensorStruct/Derive.lean` registers two deriving handlers (`Derive.lean`):
 
-- `deriving TensorStruct` — generates field-wise `map` / `mapM` / `zipWith` / `fold` for a structure. Every field type must already have a `TensorStruct` instance; `Tyr/Core/TensorStruct.lean` provides them for `Tensor σ`, `Option α`, `Array α`, `List α`, `Vector α n`, `Static α`, `Frozen σ` and pairs `α × β`. Parametric structures (shape or type parameters) are supported.
+- `deriving TensorStruct` — generates field-wise `map` / `mapM` / `fold` for a structure, and `zipWith` (`TensorStructZip`) for any leaf predicate whose field types all have one. Every field type must already have a `TensorStruct` instance; `Tyr/Core/TensorStruct.lean` provides them for `Tensor σ`, `Option α`, `Array α`, `List α`, `Vector α n`, `Static α`, `Frozen σ` and pairs `α × β`. Parametric structures (shape or type parameters) are supported.
 - `deriving Model` — one-shot derivation of `TensorStruct` + `ToTensorStructSchema` + `TensorStructFlatten` (`Derive.lean`; `Model` is a marker class at `Tyr/Core/TensorStruct.lean`, the two schema handlers come from `Tyr/Core/TensorStruct/Schema.lean`). Use it when the structure should also serialize/flatten, e.g. for checkpointing.
 
 ### Tyr/Lib/Optim/Modular: normed modules and budgets
@@ -242,7 +242,7 @@ def PolicyNet.forward {batch obsDim hidden actionDim : UInt64}
   (Linear.forward2d net.policyHead h, Linear.forward2d net.valueHead h)
 ```
 
-With `deriving TensorStruct`, generic tree operations (`TensorStruct.map` for detach/scale, `mapM` for initialization, `zipWith` for gradient accumulation, `fold` for counting) work on `PolicyNet` without further boilerplate. Larger models nest freely — `Examples/GPT/GPT.lean` derives `TensorStruct` for a `GPTParams` structure containing an `Array` of block structures.
+With `deriving TensorStruct`, generic tree operations (`TensorStruct.map` for detach/scale, `mapM` for initialization, `FloatingTensorStruct.zipWith` for gradient accumulation, `fold` for counting) work on `PolicyNet` without further boilerplate. Larger models nest freely — `Examples/GPT/GPT.lean` derives `TensorStruct` for a `GPTParams` structure containing a `Vector` of block structures.
 
 ### Modular norms and LR budgets
 

@@ -318,29 +318,31 @@ private def buildInputsEmbeds {batch seq frames : Nat}
           ⟨batch * audioSeq * cfg.textConfig.hiddenSize, Tensor.reshape audioFeatures #[batch * audioSeq * cfg.textConfig.hiddenSize]⟩)
 
     let expectedRows := batch
-    if expectedAudioLens.size != expectedRows then
+    if hExpected : expectedAudioLens.size ≠ expectedRows then
       throw <| IO.userError
         s!"audio expected-length row mismatch: expected {expectedRows}, got {expectedAudioLens.size}"
-    if placeholderLens.size != expectedRows then
+    else if hPlaceholder : placeholderLens.size ≠ expectedRows then
       throw <| IO.userError
         s!"audio placeholder row mismatch: expected {expectedRows}, got {placeholderLens.size}"
-    for i in [:expectedRows] do
-      let got := placeholderLens[i]!
-      let expected := expectedAudioLens[i]!
-      if got = expected then
-        pure ()
-      else if got = 0 && expected > 0 then
-        throw <| IO.userError
-          s!"audio placeholder mismatch at batch {i}: expected {expected}, got 0 (silent audio-drop)"
-      else if got < expected then
-        throw <| IO.userError
-          s!"audio placeholder mismatch at batch {i}: expected {expected}, got {got} (too few placeholders)"
-      else
-        throw <| IO.userError
-          s!"audio placeholder mismatch at batch {i}: expected {expected}, got {got} (too many placeholders)"
+    else
+      for h : i in [:expectedRows] do
+        have : i < expectedRows := h.upper
+        let got := placeholderLens[i]'(by omega)
+        let expected := expectedAudioLens[i]'(by omega)
+        if got = expected then
+          pure ()
+        else if got = 0 && expected > 0 then
+          throw <| IO.userError
+            s!"audio placeholder mismatch at batch {i}: expected {expected}, got 0 (silent audio-drop)"
+        else if got < expected then
+          throw <| IO.userError
+            s!"audio placeholder mismatch at batch {i}: expected {expected}, got {got} (too few placeholders)"
+        else
+          throw <| IO.userError
+            s!"audio placeholder mismatch at batch {i}: expected {expected}, got {got} (too many placeholders)"
 
-    let placeholderMask := getPlaceholderMask cfg inputIds
-    pure (Tensor.maskedScatter inputsEmbeds0 placeholderMask source.2)
+      let placeholderMask := getPlaceholderMask cfg inputIds
+      IO.ofExcept (Tensor.maskedScatter? inputsEmbeds0 placeholderMask source.2)
 
 /-- The per-row RoPE deltas of the reference `get_rope_index`, from attention masks. -/
 def ropeDeltas {batch seq : Nat}

@@ -37,11 +37,6 @@ private def linear2d {tokens in_dim out_dim : Nat}
     : Tensor { device := device, shape := #[tokens, out_dim], dtype := dtype } :=
   addBias2d (Tensor.linear x w) b
 
-private def countMask2d {batch seq : Nat} (mask : Tensor { device := device, shape := #[batch, seq], dtype := .Bool }) : IO Nat := do
-  let row : Tensor { device := device, shape := #[batch], dtype := .Int64 } := Tensor.reshape (Tensor.sumDim (mask.toInt64) 1 false) #[batch]
-  let counts := Tensor.toUInt64Array row
-  pure (counts.foldl (· + ·.toNat) 0)
-
 /-- Row and column of each patch of an `h × w` grid, in `merge × merge` block order. -/
 private def blockOrderRowsCols (h w merge : Nat) : Array (Nat × Nat) :=
   let blocksW := w / merge
@@ -332,19 +327,19 @@ private def interpolatedPositions (cfg : VisionConfig)
   let taps := (blockOrderRowsCols h w cfg.spatial_merge_size).map fun (row, col) =>
     let ((r0, r1), (wr0, wr1)) := axisTaps row h side
     let ((c0, c1), (wc0, wc1)) := axisTaps col w side
-    #[(r0 * side + c0, wr0 * wc0), (r0 * side + c1, wr0 * wc1), (r1 * side + c0, wr1 * wc0), (r1 * side + c1, wr1 * wc1)]
-  let term (k : Nat) : IO (Tensor { device := device, shape := #[h * w, cfg.hidden_size], dtype := dtype }) := do
-    let positions := taps.map fun t => t[k]!.1
+    #v[(r0 * side + c0, wr0 * wc0), (r0 * side + c1, wr0 * wc1), (r1 * side + c0, wr1 * wc0), (r1 * side + c1, wr1 * wc1)]
+  let term (k : Fin 4) : IO (Tensor { device := device, shape := #[h * w, cfg.hidden_size], dtype := dtype }) := do
+    let positions := taps.map fun t => t[k].1
     let index ← IO.ofExcept (Indices.ofArray? positions cfg.num_position_embeddings)
     let ⟨hSize⟩ ← if hs : positions.size = h * w then pure (PLift.up hs) else
       throw <| IO.userError s!"{positions.size} interpolation taps for a {h}×{w} grid"
     let index := (index.reshape #[h * w] (by simp [hSize])).to device
-    let weight ← floatTable (taps.map fun t => t[k]!.2) (h * w) 1 device
+    let weight ← floatTable (taps.map fun t => t[k].2) (h * w) 1 device
     let weight : Tensor { device := device, shape := #[h * w, cfg.hidden_size], dtype := dtype } :=
       (Tensor.broadcastTo weight #[h * w, cfg.hidden_size]).castDType dtype
     pure (Tensor.mul (Tensor.embedding1d index table) weight)
   let mut out ← term 0
-  for k in [1:4] do
+  for k in [(1 : Fin 4), 2, 3] do
     out := Tensor.add out (← term k)
   pure out
 
@@ -432,16 +427,15 @@ private def scatterFeaturesIntoToken {batch seq hidden featTokens featDim vocab 
     : IO (Tensor { device := device, shape := #[batch, seq, hidden], dtype := dtype }) := do
 
   let tokenMask2d : Tensor { device := device, shape := #[batch, seq], dtype := .Bool } := Tensor.eqScalar inputIds.toTensor (Int64.ofNat tokenId.toNat)
-  let nTokens ← countMask2d tokenMask2d
-  if nTokens != featTokens then
-    throw <| IO.userError
-      s!"placeholder token count mismatch for token={tokenId}: ids={nTokens} features={featTokens}"
 
   let tokenMask : Tensor { device := device, shape := #[batch, seq, hidden], dtype := .Bool } :=
     Tensor.broadcastTo (Tensor.reshape tokenMask2d #[batch, seq, 1]) #[batch, seq, hidden]
   let flat := Tensor.reshape features #[featTokens * featDim]
   if h : featureDType = dtype then
-    pure (Tensor.maskedScatter inputsEmbeds tokenMask (h ▸ flat))
+    match Tensor.maskedScatter? inputsEmbeds tokenMask (h ▸ flat) with
+    | .ok embeds => pure embeds
+    | .error message =>
+      throw (IO.userError s!"placeholder tokens {tokenId} do not match {featTokens} feature rows: {message}")
   else
     throw <| IO.userError s!"Qwen35 feature dtype {featureDType} differs from text dtype {dtype}"
 
@@ -501,8 +495,8 @@ private def mropeTables (cfg : Config) (positions : Array (Nat × Nat × Nat)) (
   let half := Config.rotaryHalfDim cfg
   let theta := cfg.rope_theta.toFloat32
   let sections := cfg.mrope_section
-  let invFreq := (Array.range half).map fun j =>
-    1.0 / Float32.pow theta ((2 * j).toFloat32 / (2 * half).toFloat32)
+  let invFreq := Vector.ofFn (n := half) fun j =>
+    1.0 / Float32.pow theta ((2 * j.val).toFloat32 / (2 * half).toFloat32)
   let mut args : Array Float32 := Array.mkEmpty (rows * half)
   for r in [:rows] do
     let (t, h, w) ← match positions[r]? with
@@ -511,12 +505,13 @@ private def mropeTables (cfg : Config) (positions : Array (Nat × Nat × Nat)) (
         let p := (r : Int) + delta
         if p < 0 then throw <| IO.userError s!"negative multimodal position {p}"
         pure (p.toNat, p.toNat, p.toNat)
-    for j in [:half] do
+    for hm : j in [:half] do
+      have hj : j < half := hm.upper
       let position :=
         if j % 3 == 1 && j < 3 * sections.getD 1 0 then h
         else if j % 3 == 2 && j < 3 * sections.getD 2 0 then w
         else t
-      args := args.push (position.toFloat32 * invFreq[j]!)
+      args := args.push (position.toFloat32 * invFreq[j])
   let cos ← IO.ofExcept (Tensor.fromFloatArrayAs? (args.map (·.cos.toFloat)) #[rows, half])
   let sin ← IO.ofExcept (Tensor.fromFloatArrayAs? (args.map (·.sin.toFloat)) #[rows, half])
   pure (cos.to device, sin.to device)

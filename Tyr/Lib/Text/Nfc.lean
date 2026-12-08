@@ -19,15 +19,39 @@ private def hex (s : String) : Nat :=
 private def entries (table : String) : Array String :=
   (table.splitOn ";").toArray
 
+private def words (entry : String) : List String :=
+  (entry.splitOn " ").filter (!·.isEmpty)
+
 private def fields (entry : String) : Array Nat :=
-  ((entry.splitOn " ").filter (!·.isEmpty)).toArray.map hex
+  (words entry).toArray.map hex
+
+private structure ClassRun where
+  start : Nat
+  stop : Nat
+  combiningClass : Nat
+
+private def ClassRun.parse? (entry : String) : Option ClassRun :=
+  match words entry with
+  | [start, stop, cls] => some { start := hex start, stop := hex stop, combiningClass := hex cls }
+  | _ => none
+
+private structure Composition where
+  first : Nat
+  second : Nat
+  composite : Nat
+
+private def Composition.parse? (entry : String) : Option Composition :=
+  match words entry with
+  | [first, second, composite] =>
+    some { first := hex first, second := hex second, composite := hex composite }
+  | _ => none
 
 private def classTable : Std.HashMap Nat Nat := Id.run do
   let mut out : Std.HashMap Nat Nat := {}
   for entry in entries combiningClasses do
-    let f := fields entry
-    for cp in [f[0]!:f[1]! + 1] do
-      out := out.insert cp f[2]!
+    if let some run := ClassRun.parse? entry then
+      for cp in [run.start:run.stop + 1] do
+        out := out.insert cp run.combiningClass
   out
 
 private def decompositionTable : Std.HashMap Nat (Array Nat) := Id.run do
@@ -41,8 +65,8 @@ private def decompositionTable : Std.HashMap Nat (Array Nat) := Id.run do
 private def compositionTable : Std.HashMap (Nat × Nat) Nat := Id.run do
   let mut out : Std.HashMap (Nat × Nat) Nat := {}
   for entry in entries compositions do
-    let f := fields entry
-    out := out.insert (f[0]!, f[1]!) f[2]!
+    if let some c := Composition.parse? entry then
+      out := out.insert (c.first, c.second) c.composite
   out
 
 private def sBase : Nat := 0xAC00
@@ -70,15 +94,18 @@ private def decompose (cp : Nat) (out : Array Nat) : Array Nat :=
 
 /-- Stable sort of each run of nonzero combining class by class. -/
 private def reorder (cps : Array Nat) : Array Nat := Id.run do
-  let mut out := cps
-  for i in [1:out.size] do
-    let c := combiningClass out[i]!
+  let mut out : Vector Nat cps.size := ⟨cps, rfl⟩
+  for h : i in [1:cps.size] do
+    let c := combiningClass (out[i]'h.upper)
     if c != 0 then
       let mut j := i
-      while 0 < j && combiningClass out[j - 1]! > c do
-        out := out.swapIfInBounds j (j - 1)
-        j := j - 1
-  out
+      while hj : 0 < j ∧ j < cps.size do
+        if combiningClass out[j - 1] > c then
+          out := out.swap j (j - 1)
+          j := j - 1
+        else
+          break
+  out.toArray
 
 private def composePair (a b : Nat) : Option Nat :=
   if lBase ≤ a && a < lBase + lCount && vBase ≤ b && b < vBase + vCount then
@@ -91,23 +118,27 @@ private def composePair (a b : Nat) : Option Nat :=
 private def compose (cps : Array Nat) : Array Nat := Id.run do
   let mut out : Array Nat := #[]
   let mut starter : Option Nat := none
+  -- Characters after `starter`, which is not yet in `out`.
+  let mut tail : Array Nat := #[]
   -- Combining class of the last character appended after the starter.
   let mut lastClass : Nat := 0
   for cp in cps do
     let c := combiningClass cp
     if let some s := starter then
-      let unblocked := out.size == s + 1 || (lastClass != 0 && lastClass < c)
+      let unblocked := tail.isEmpty || (lastClass != 0 && lastClass < c)
       if unblocked then
-        if let some composite := composePair out[s]! cp then
-          out := out.set! s composite
+        if let some composite := composePair s cp then
+          starter := some composite
           continue
     if c == 0 then
-      starter := some out.size
+      out := (match starter with | some s => out.push s | none => out) ++ tail
+      starter := some cp
+      tail := #[]
       lastClass := 0
     else
       lastClass := c
-    out := out.push cp
-  out
+      tail := tail.push cp
+  (match starter with | some s => out.push s | none => out) ++ tail
 
 def normalize (text : String) : String :=
   -- No character below U+0300 decomposes into or composes with another.

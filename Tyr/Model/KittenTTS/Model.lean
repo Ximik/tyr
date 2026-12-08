@@ -77,13 +77,14 @@ private def cfToSeq {batch channels seq : Nat}
 private def repeatNearest1d {batch channels frames scale : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
     : Tensor { shape := #[batch, channels, frames * scale], dtype := .Float32, device := device } :=
-  resizeTensor x (frames * scale) "nearest"
+  resizeTensor x (frames * scale) .nearest
+    (by rcases Nat.eq_zero_or_pos frames with h | h <;> simp [h])
 
 private def resize1d {batch channels inFrames outFrames : Nat}
     (x : Tensor { shape := #[batch, channels, inFrames], dtype := .Float32, device := device })
-    (mode : String := "linear")
+    (mode : ResizeMode := .linear) (nonempty : outFrames = 0 ∨ 0 < inFrames)
     : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
-  resizeTensor x outFrames mode
+  resizeTensor x outFrames mode nonempty
 
 private def layerNormCF {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
@@ -194,7 +195,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weight, bias }
 
-def forward {batch frames inC outC kernel stride padding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : Conv1dParams (device := device) inC outC kernel stride padding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvValid frames kernel stride padding dilation := by conv_valid)
@@ -256,7 +257,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weightV, weightG, bias }
 
-def forward {batch frames inC outC kernel stride padding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : WNConv1dParams (device := device) inC outC kernel stride padding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvValid frames kernel stride padding dilation := by conv_valid)
@@ -293,7 +294,7 @@ def init (inC outC kernel : Nat)
   let bias ← initBias (device := device) #[outC]
   pure { weightV, weightG, bias }
 
-def forward {batch frames inC outC kernel stride padding outputPadding dilation : Nat}
+def forward {batch frames inC outC kernel stride padding outputPadding dilation : Nat} [NeZero inC] [NeZero outC]
     (m : WNConvTranspose1dParams (device := device) inC outC kernel stride padding outputPadding dilation)
     (x : Tensor { shape := #[batch, inC, frames], dtype := .Float32, device := device })
     (valid : Tensor.ConvTransposeValid frames kernel stride padding outputPadding dilation :=
@@ -793,9 +794,6 @@ instance {inC outC : Nat} : TensorStruct (Shortcut (device := device) inC outC) 
   mapM f
     | .identity h => pure (.identity h)
     | .conv c => do pure (.conv (← TensorStruct.mapM f c))
-  zipWith f lhs rhs := match lhs, rhs with
-    | .conv x, .conv y => .conv (TensorStruct.zipWith f x y)
-    | lhs, _ => lhs
   fold f init
     | .identity _ => init
     | .conv c => TensorStruct.fold f init c
@@ -806,7 +804,7 @@ def init (inC outC : Nat) (device : Device := .CPU) : IO (Shortcut (device := de
   if h : inC = outC then pure (.identity h)
   else return .conv (← WNConv1dParams.init (device := device) inC outC 1 1 0 1)
 
-def forward {frames inC outC : Nat}
+def forward {frames inC outC : Nat} [NeZero inC] [NeZero outC]
     (m : Shortcut (device := device) inC outC)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (hf : 0 < frames)
@@ -835,7 +833,7 @@ def init (inC outC styleDim : Nat) (device : Device := .CPU) : IO (AdainResBlk1d
   let shortcut ← Shortcut.init (device := device) inC outC
   pure { conv1, conv2, norm1, norm2, shortcut }
 
-def forward {frames inC outC styleDim : Nat}
+def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
     (m : AdainResBlk1dSame (device := device) inC outC styleDim)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -874,7 +872,7 @@ def init (inC outC styleDim : Nat) (device : Device := .CPU) : IO (AdainResBlk1d
   let shortcut ← Shortcut.init (device := device) inC outC
   pure { pool, conv1, conv2, norm1, norm2, shortcut }
 
-def forward {frames inC outC styleDim : Nat}
+def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
     (m : AdainResBlk1dUp (device := device) inC outC styleDim)
     (x : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1111,7 +1109,7 @@ def init (styleDim channels kernel dilation : Nat) (device : Device := .CPU) :
     alpha2 := Tensor.ones #[1, channels, 1] (device := device)
   }
 
-def forward {frames styleDim channels kernel dilation : Nat}
+def forward {frames styleDim channels kernel dilation : Nat} [NeZero channels]
     (m : GenResUnit (device := device) styleDim channels kernel dilation)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1147,7 +1145,7 @@ def init (styleDim channels kernel d0 d1 d2 : Nat) (device : Device := .CPU) :
     u2 := ← GenResUnit.init (device := device) styleDim channels kernel d2
   }
 
-def forward {frames styleDim channels kernel d0 d1 d2 : Nat}
+def forward {frames styleDim channels kernel d0 d1 d2 : Nat} [NeZero channels]
     (m : GeneratorAdaINResBlock (device := device) styleDim channels kernel d0 d1 d2)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1184,13 +1182,6 @@ def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ
   | _, .last hj b => do pure (.last hj (← TensorStruct.mapM f b))
   | _, .cons hj b r => do pure (.cons hj (← TensorStruct.mapM f b) (← mapM f r))
 
-def zipWith (f : ∀ {σ}, Tensor σ → Tensor σ → Tensor σ) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j →
-      StageResBlocks (device := device) g styleDim channels j → StageResBlocks (device := device) g styleDim channels j
-  | _, .last hj a, .last _ b => .last hj (TensorStruct.zipWith f a b)
-  | _, .cons hj a ra, .cons _ b rb => .cons hj (TensorStruct.zipWith f a b) (zipWith f ra rb)
-  | _, lhs, _ => lhs
-
 def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
     {j : Nat} → StageResBlocks (device := device) g styleDim channels j → β
   | _, .last _ b => TensorStruct.fold f init b
@@ -1199,7 +1190,6 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
 instance {j : Nat} : TensorStruct (StageResBlocks (device := device) g styleDim channels j) where
   map f x := map f x
   mapM f x := mapM f x
-  zipWith f x y := zipWith f x y
   fold f init x := fold f init x
 
 def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CPU) :
@@ -1213,7 +1203,7 @@ def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CP
       pure (.last hj blk)
 termination_by j => g.resblockKernelSizes.size - j
 
-private def accumulate {frames : Nat}
+private def accumulate {frames : Nat} [NeZero channels]
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
     (hf : 0 < frames)
@@ -1225,7 +1215,7 @@ private def accumulate {frames : Nat}
     accumulate x style hf (acc + b.forward x style hf (g.resblocksValid.2 _ hj) (g.resDilations_pos hj)) (count + 1) r
 
 /-- Mean of the block outputs, summed left to right. -/
-def forwardMean {frames j : Nat}
+def forwardMean {frames j : Nat} [NeZero channels]
     (blocks : StageResBlocks (device := device) g styleDim channels j)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
@@ -1281,12 +1271,12 @@ def forward {baseFrames : Nat}
   let radInit : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := radBase + phaseNoise
 
   let radCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := seqToCF radInit
-  let radDownCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } := resize1d (outFrames := baseFrames) radCF "linear"
+  let radDownCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } := resize1d (outFrames := baseFrames) radCF .linear (.inr _hWave)
   let radDown : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := cfToSeq radDownCF
   let phaseBase : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := Tensor.mulScalar (cumsumTensor radDown 1) 6.283185307179586
   let phaseScaledCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } :=
     seqToCF phaseBase * (GeneratorConfig.sourceUpsample cfg.generator).toFloat
-  let phaseUpCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := resize1d (outFrames := waveFrames) phaseScaledCF "linear"
+  let phaseUpCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := resize1d (outFrames := waveFrames) phaseScaledCF .linear (.inr hb)
   let sines : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := Tensor.sin (cfToSeq phaseUpCF)
   let sineWaves : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := sines * sineAmp
 
@@ -1372,6 +1362,10 @@ def forward {i baseFrames : Nat}
     (style : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device })
     : Tensor { shape := #[1, GeneratorConfig.stageOutChannels cfg.generator i, GeneratorConfig.stageOutFrames cfg.generator baseFrames i], dtype := .Float32, device := device } ×
       GeneratorStageDebugOutput (device := device) :=
+  have : NeZero (GeneratorConfig.stageOutChannels cfg.generator i) :=
+    ⟨Nat.pos_iff_ne_zero.mp (cfg.generator.stageOutChannels_pos hi)⟩
+  have : NeZero (GeneratorConfig.stageInChannels cfg.generator i) :=
+    ⟨Nat.pos_iff_ne_zero.mp (cfg.generator.stageInChannels_pos (Nat.le_of_lt hi))⟩
   let outC := GeneratorConfig.stageOutChannels cfg.generator i
   let outFrames := GeneratorConfig.stageOutFrames cfg.generator baseFrames i
   have hOut : 0 < outFrames := cfg.generator.stageOutFrames_pos hb i
@@ -1420,13 +1414,6 @@ def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ
   | _, .last h s => do pure (.last h (← TensorStruct.mapM f s))
   | _, .cons h s r => do pure (.cons h (← TensorStruct.mapM f s) (← mapM f r))
 
-def zipWith (f : ∀ {σ}, Tensor σ → Tensor σ → Tensor σ) :
-    {i : Nat} → GeneratorStages (device := device) cfg i → GeneratorStages (device := device) cfg i →
-      GeneratorStages (device := device) cfg i
-  | _, .last h a, .last _ b => .last h (TensorStruct.zipWith f a b)
-  | _, .cons h a ra, .cons _ b rb => .cons h (TensorStruct.zipWith f a b) (zipWith f ra rb)
-  | _, lhs, _ => lhs
-
 def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
     {i : Nat} → GeneratorStages (device := device) cfg i → β
   | _, .last _ s => TensorStruct.fold f init s
@@ -1435,7 +1422,6 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
 instance {i : Nat} : TensorStruct (GeneratorStages (device := device) cfg i) where
   map f x := map f x
   mapM f x := mapM f x
-  zipWith f x y := zipWith f x y
   fold f init x := fold f init x
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) :
@@ -1478,20 +1464,28 @@ structure Generator (cfg : KittenTTSConfig) where
 
 namespace Generator
 
+private theorem stftValid_waveSamples (cfg : GeneratorConfig) {baseFrames : Nat}
+    (hPad : cfg.genIstftNFft / 2 < cfg.waveSamples baseFrames) :
+    Tensor.StftValid (cfg.waveSamples baseFrames) cfg.genIstftNFft cfg.genIstftHopSize cfg.genIstftNFft true :=
+  ⟨cfg.istftValid.1, cfg.istftValid.2.1, Nat.le_refl _, by simpa using hPad⟩
+
+private theorem stftFrames_waveSamples (cfg : GeneratorConfig) (baseFrames : Nat) :
+    Tensor.stftFrames (cfg.waveSamples baseFrames) cfg.genIstftNFft cfg.genIstftHopSize true =
+      cfg.harFrames baseFrames := by
+  obtain ⟨hHop, _, ⟨half, hHalf⟩⟩ := cfg.istftValid
+  unfold Tensor.stftFrames GeneratorConfig.harFrames GeneratorConfig.waveSamples GeneratorConfig.sourceUpsample
+  simp only [if_true, hHalf, Nat.mul_div_cancel_left _ (by decide : 0 < 2), Nat.add_sub_cancel]
+  rw [← Nat.mul_assoc, Nat.mul_div_cancel _ hHop, Nat.mul_comm]
+
 private def buildHarFeatures {baseFrames : Nat}
     (m : Generator (device := device) cfg)
     (harmonic : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device })
+    (hPad : cfg.generator.genIstftNFft / 2 < GeneratorConfig.waveSamples cfg.generator baseFrames)
     : Tensor { shape := #[1, GeneratorConfig.stftFeatureChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
   let window : Tensor { shape := #[cfg.generator.genIstftNFft], dtype := .Float32, device := device } := m.window.to harmonic.device
   let stftDyn : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames, 2], dtype := .Float32, device := device } :=
-    stftTensor
-      (n := GeneratorConfig.waveSamples cfg.generator baseFrames)
-      harmonic
-      cfg.generator.genIstftNFft
-      cfg.generator.genIstftHopSize
-      window
-      true
-      false
+    (Tensor.stft harmonic cfg.generator.genIstftNFft cfg.generator.genIstftHopSize window true false
+      (stftValid_waveSamples cfg.generator hPad)).reshape _ (by rw [stftFrames_waveSamples]; rfl)
   let packed : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames, 2], dtype := .Float32, device := device } :=
     Tensor.reshape stftDyn #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames, 2]
   let re3 : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames, 1], dtype := .Float32, device := device } :=
@@ -1527,6 +1521,10 @@ def debugForward {baseFrames : Nat}
     (f0Curve : Tensor { shape := #[1, 1, baseFrames], dtype := .Float32, device := device })
     (hb : 0 < baseFrames)
     : IO (GeneratorDebugOutput (device := device)) := do
+  let ⟨hPad⟩ ← if h : cfg.generator.genIstftNFft / 2 < GeneratorConfig.waveSamples cfg.generator baseFrames then
+      pure (PLift.up h)
+    else
+      throw <| IO.userError s!"KittenTTS generator: {baseFrames} frames give fewer samples than the STFT reflect-pads ({cfg.generator.genIstftNFft / 2})"
   let f0Up : Tensor { shape := #[1, 1, GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
     repeatNearest1d (scale := GeneratorConfig.sourceUpsample cfg.generator) f0Curve
   let f0Seq : Tensor { shape := #[1, GeneratorConfig.waveSamples cfg.generator baseFrames, 1], dtype := .Float32, device := device } := cfToSeq f0Up
@@ -1534,7 +1532,7 @@ def debugForward {baseFrames : Nat}
   let har1d : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
     Tensor.reshape harSource #[GeneratorConfig.waveSamples cfg.generator baseFrames]
   let har : Tensor { shape := #[1, GeneratorConfig.stftFeatureChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
-    buildHarFeatures m har1d
+    buildHarFeatures m har1d hPad
 
   let x0 : Tensor { shape := #[1, GeneratorConfig.stageInChannels cfg.generator 0, GeneratorConfig.stageInFrames cfg.generator baseFrames 0], dtype := .Float32, device := device } :=
     x.reshape _ (by
@@ -1564,15 +1562,9 @@ def debugForward {baseFrames : Nat}
   let window : Tensor { shape := #[cfg.generator.genIstftNFft], dtype := .Float32, device := device } := m.window.to post.device
   let audio1d : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
     Tensor.reshape
-      (istftTensor
-        packed
-        cfg.generator.genIstftNFft
-        cfg.generator.genIstftHopSize
-        cfg.generator.genIstftNFft
-        window
-        true
-        false
-        (GeneratorConfig.waveSamples cfg.generator baseFrames))
+      (istftTensor cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
+        packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
+        ⟨cfg.generator.istftValid.1, cfg.generator.istftValid.2.1, Nat.le_refl _⟩)
       #[GeneratorConfig.waveSamples cfg.generator baseFrames]
   pure {
     harSource := Tensor.packShape harSource

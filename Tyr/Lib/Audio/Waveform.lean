@@ -32,7 +32,7 @@ def normalizeFloatRange (audio : Array Float) : Array Float :=
 
 /-- Linear-interpolation resampling from `srcRate` to `targetRate`. -/
 def resampleLinear (audio : Array Float) (srcRate targetRate : Nat) : Array Float :=
-  if audio.isEmpty || srcRate == targetRate || srcRate == 0 || targetRate == 0 then
+  if hTrivial : audio.size = 0 ∨ srcRate = targetRate ∨ srcRate = 0 ∨ targetRate = 0 then
     audio
   else
     let inSize := audio.size
@@ -48,11 +48,12 @@ def resampleLinear (audio : Array Float) (srcRate targetRate : Nat) : Array Floa
           let srcNum := i * srcNat
           let idx0 := srcNum / dstNat
           let rem := srcNum % dstNat
-          let i0 := if idx0 < inSize then idx0 else inSize - 1
-          let i1 := if i0 + 1 < inSize then i0 + 1 else i0
+          let i0 : Fin audio.size :=
+            if h : idx0 < audio.size then ⟨idx0, h⟩ else ⟨audio.size - 1, by omega⟩
+          let i1 : Fin audio.size := if h : i0.val + 1 < audio.size then ⟨i0.val + 1, h⟩ else i0
           let w := rem.toFloat / targetRate.toFloat
-          let v0 := audio[i0]!
-          let v1 := audio[i1]!
+          let v0 := audio[i0]
+          let v1 := audio[i1]
           out := out.push ((1.0 - w) * v0 + w * v1)
         out
 

@@ -17,7 +17,7 @@ structure Indices (s : Shape) (n : Nat) (dev : Device) where
 namespace Indices
 
 /-- The largest index the storage holds. -/
-private def storageMax : Nat := 9223372036854775807
+private def storageMax : Nat := Int64.maxValue.toInt.toNat
 
 /-- `0, 1, …, n - 1`. -/
 def arange (n : Nat) : Indices #[n] n .CPU :=
@@ -85,7 +85,7 @@ def catVector {s : Shape} {n k : Nat} {dev : Device} (parts : Vector (Indices s 
 def slice {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim start len : Nat)
     (_axis : dim < s.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ s[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Indices (s.set! dim len) n dev :=
+    Indices (s.setIfInBounds dim len) n dev :=
   ⟨Tensor.slice ix.storage dim start len _axis _bounds⟩
 
 def transpose {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim0 dim1 : Nat)
@@ -141,7 +141,7 @@ end Indices
 namespace Tensor
 
 /-- Positions of the maximum along a valid nonempty axis of an ordered tensor. -/
-def argmax {s : Shape} {d : DType} {dev : Device} [DType.Ordered d]
+def argmax {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] [DType.NonBool d]
     (t : Tensor ⟨s, d, dev⟩) (dim : Nat)
     (axis : dim < s.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range"))
     (_nonempty : 0 < s[dim]'axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
@@ -149,7 +149,7 @@ def argmax {s : Shape} {d : DType} {dev : Device} [DType.Ordered d]
   ⟨Tensor.ofRaw! (RawTensor.argmax! t.raw dim)⟩
 
 /-- The maximum along a nonempty last axis of an ordered tensor, and its position. -/
-def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered d]
+def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered d] [DType.NonBool d]
     (input : Tensor ⟨#[batch, seq, vocab], d, dev⟩)
     (_nonempty : 0 < vocab := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[batch, seq], d, dev⟩ × Indices #[batch, seq] vocab dev :=
@@ -157,7 +157,7 @@ def maxLast3d {batch seq vocab : Nat} {d : DType} {dev : Device} [DType.Ordered 
   (Tensor.ofRaw! values, ⟨Tensor.ofRaw! indices⟩)
 
 /-- The largest `k` entries of ordered rows with sufficient width, and their columns. -/
-def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d]
+def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d] [DType.NonBool d]
     (input : Tensor ⟨#[rows, cols], d, dev⟩) (k : Nat)
     (_range : k ≤ cols := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[rows, k], d, dev⟩ × Indices #[rows, k] cols dev :=

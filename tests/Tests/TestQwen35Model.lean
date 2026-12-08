@@ -41,7 +41,7 @@ private def tinyMoeCfg : Config := {
   shared_expert_intermediate_size := 16
   num_experts_per_tok := 2
   num_experts := 4
-  expertsValid := by decide
+  expertsValid := by decide, moeWidthPos := by decide
 }
 
 private def tinyBatchedEosCfg : Config := {
@@ -309,7 +309,7 @@ def testQwen35BFloat16ExpertsFloat32Routing : IO Unit := do
     num_experts := 2
     num_experts_per_tok := 2
     moe_intermediate_size := 1
-    expertsValid := by decide
+    expertsValid := by decide, moeWidthPos := by decide
   }
   -- Both experts compute SiLU(1). Float32 routing weights sum to one,
   -- so weighting must preserve that value rather than sum unweighted experts.

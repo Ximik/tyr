@@ -19,6 +19,8 @@ def loadFromJson (root : Json) (defaults : WhisperConfig := {}) : Except String 
   let ⟨hMel⟩ ← if h : 0 < numMelBins then pure (PLift.up h) else
     throw "Invalid Whisper config: num_mel_bins must be positive"
   let dModel ← fieldD? root "d_model" defaults.dModel
+  let ⟨hModel⟩ ← if h : 0 < dModel then pure (PLift.up h) else
+    throw "Invalid Whisper config: d_model must be positive"
   let encoderAttentionHeads ← fieldD? root "encoder_attention_heads" defaults.encoderAttentionHeads
   let decoderAttentionHeads ← fieldD? root "decoder_attention_heads" defaults.decoderAttentionHeads
   let ⟨hEnc⟩ ← if h : 0 < encoderAttentionHeads ∧ encoderAttentionHeads ∣ dModel then pure (PLift.up h) else
@@ -70,6 +72,7 @@ def loadFromJson (root : Json) (defaults : WhisperConfig := {}) : Except String 
     numMelBinsPos := hMel
     encoderHeadsDivide := hEnc.2
     decoderHeadsDivide := hDec.2
+    dModelPos := hModel
     encoderHeadsPos := hEnc.1
     decoderHeadsPos := hDec.1
     maxTargetPositionsPos := hTarget

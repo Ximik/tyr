@@ -32,6 +32,9 @@ private def parseAudioConfig (j : Json) (d : AudioEncoderConfig := {}) : Except 
       pure (PLift.up h)
     else
       throw s!"Invalid Qwen3-ASR audio config: unsupported activation_function=\"{activationFunction}\"; this model implements gelu, relu and silu"
+  let downsampleHiddenSize ← fieldD? j "downsample_hidden_size" d.downsampleHiddenSize
+  let ⟨hDownsample⟩ ← if h : 0 < downsampleHiddenSize then pure (PLift.up h) else
+    throw "Invalid Qwen3-ASR audio config: downsample_hidden_size must be positive"
   pure {
     numMelBins
     encoderLayers := ← fieldD? j "encoder_layers" d.encoderLayers
@@ -43,12 +46,13 @@ private def parseAudioConfig (j : Json) (d : AudioEncoderConfig := {}) : Except 
     nWindow
     outputDim := ← fieldD? j "output_dim" d.outputDim
     nWindowInfer
-    downsampleHiddenSize := ← fieldD? j "downsample_hidden_size" d.downsampleHiddenSize
+    downsampleHiddenSize
     numMelBinsPos := hMel
     headsDivide := hHeads
     dModelEven := hEven
     windowValid := hWindow
     activationSupported := hAct
+    downsampleHiddenSizePos := hDownsample
   }
 
 /-- Text decoder through the shared Qwen parser, which checks the same facts and

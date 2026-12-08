@@ -101,7 +101,7 @@ private theorem causalConvValid {inLen kernel stride dilation : Nat}
     Tensor.ConvValid (inLen + paddingTotal kernel stride dilation + extraPaddingForCausalConv inLen kernel stride dilation)
       kernel stride 0 dilation := by
   obtain ⟨hkern, hs, hd, hk⟩ := hp
-  refine ⟨hs, hd, hkern, ?_⟩
+  refine ⟨by omega, hs, hd, hkern, ?_⟩
   have hq1 := Nat.ceilDiv_pos hx hs
   have hceil : Nat.ceilDiv inLen stride = (inLen + stride - 1) / stride := by
     rfl
@@ -397,7 +397,7 @@ def numAcousticCodeGroups (m : (SpeechTokenizer12HzEncoder (device := device) (d
 def numCodeGroups (m : (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes))) : Nat :=
   numSemanticCodeGroups m + numAcousticCodeGroups m
 
-private def causalConvConstant {batch inC outC inLen outLen kernel : Nat}
+private def causalConvConstant {batch inC outC inLen outLen kernel : Nat} [NeZero outC] [NeZero inC]
     (x : Tensor { shape := #[batch, inC, inLen], dtype := dtypes.compute.val, device := device })
     (weight : Tensor { shape := #[outC, inC, kernel], dtype := dtypes.compute.val, device := device })
     (bias : Option (Tensor { shape := #[outC], dtype := dtypes.compute.val, device := device }))
@@ -419,7 +419,7 @@ private def causalConvConstant {batch inC outC inLen outLen kernel : Nat}
   | some b => addBias3d y0 b
   | none => y0
 
-private def causalConvReplicate {batch inC outC inLen outLen kernel : Nat}
+private def causalConvReplicate {batch inC outC inLen outLen kernel : Nat} [NeZero inC] [NeZero outC]
     (x : Tensor { shape := #[batch, inC, inLen], dtype := dtypes.compute.val, device := device })
     (weight : Tensor { shape := #[outC, inC, kernel], dtype := dtypes.compute.val, device := device })
     (bias : Option (Tensor { shape := #[outC], dtype := dtypes.compute.val, device := device }))
@@ -447,7 +447,7 @@ private def causalConvReplicate {batch inC outC inLen outLen kernel : Nat}
   | some b => addBias3d y0 b
   | none => y0
 
-private def forwardResBlock {batch frames inC hiddenC : Nat}
+private def forwardResBlock {batch frames inC hiddenC : Nat} [NeZero inC] [NeZero hiddenC]
     (blk : EncoderResBlock (device := device) (dtypes := dtypes) inC hiddenC)
     (x : Tensor { shape := #[batch, inC, frames], dtype := dtypes.compute.val, device := device })
     (hf : 0 < frames) : Tensor { shape := #[batch, inC, frames], dtype := dtypes.compute.val, device := device } :=

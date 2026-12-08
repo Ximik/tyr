@@ -21,7 +21,7 @@ private def cfg : Config := { LagunaConfig.laguna_s_2_1 with
   eos_token_ids := #[2]
   kvHeadsDivideFull := by decide, kvHeadsDivideSliding := by decide, headsPos := by decide
   rotaryValid := by decide, layerTypesSize := by decide, mlpOnlyLayersValid := by decide
-  expertsValid := by decide, packedDims := by intro h; simp at h, eosInVocab := by native_decide }
+  expertsValid := by decide, moeWidthPos := by decide, packedDims := by intro h; simp at h, eosInVocab := by native_decide }
 
 /-- One checkpoint per case: native checkpoint metadata is cached by path. -/
 private def writeFixture (directory : System.FilePath) (mode : Nat)

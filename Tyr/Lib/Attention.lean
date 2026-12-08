@@ -81,7 +81,7 @@ private def transposeFromAttention {batch n_head seq head_dim : Nat} {d : DType}
   Tensor.joinHeads x
 
 /-- Scaled dot-product attention with GQA; output shares the query spec. -/
-private def sdpaGQA {batch n_head n_kv_head seq head_dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+private def sdpaGQA {batch n_head n_kv_head seq head_dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero n_head]
     (hkv : n_kv_head ∣ n_head)
     (query : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩)
     (key : Tensor ⟨#[batch, n_kv_head, seq, head_dim], d, dev⟩)
@@ -91,7 +91,7 @@ private def sdpaGQA {batch n_head n_kv_head seq head_dim : Nat} {d : DType} {dev
   Tensor.attentionGQA query key value isCausal (hkv := hkv)
 
 /-- SDPA with GQA and a [batch, seq] padding mask of any dtype. -/
-private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d]
+private def sdpaGQAMask {batch n_head n_kv_head seq head_dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d] [NeZero n_head]
     (hkv : n_kv_head ∣ n_head)
     (query : Tensor ⟨#[batch, n_head, seq, head_dim], d, dev⟩)
     (key : Tensor ⟨#[batch, n_kv_head, seq, head_dim], d, dev⟩)
@@ -113,7 +113,7 @@ private def applyHeadNorm {batch seq n_heads head_dim : Nat}
 
 /-- Projects `x`, applies the optional head norms and the rotary embedding
     `cos`/`sin` to queries and keys, attends, and projects back. -/
-def forward {batch seq hidden_size num_heads num_kv_heads half : Nat}
+def forward {batch seq hidden_size num_heads num_kv_heads half : Nat} [NeZero num_heads]
     (attn : GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads (2 * half) dtype)
     (hkv : num_kv_heads ∣ num_heads)
     (x : Tensor { device := device, shape := #[batch, seq, hidden_size], dtype := dtype })
@@ -162,7 +162,7 @@ def forward {batch seq hidden_size num_heads num_kv_heads half : Nat}
 /-- `forward` for a block of `n` positions `[len, len + n)` after the `len`
 positions in `cache`: `cos`/`sin` are the rotary rows of the block, and its
 keys and values are written into `cache`. -/
-def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat}
+def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat} [NeZero num_heads]
     (attn : GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads (2 * half) dtype)
     (hkv : num_kv_heads ∣ num_heads)
     (x : Tensor { device := device, shape := #[batch, n, hidden_size], dtype := dtype })
@@ -189,7 +189,7 @@ def forwardCached {batch n hidden_size num_heads num_kv_heads half cap len : Nat
   (Tensor.linear3d out attn.o_proj, cache)
 
 /-- `forward` with a [batch, seq] padding mask. -/
-def forwardMasked {batch seq hidden_size num_heads num_kv_heads half : Nat}
+def forwardMasked {batch seq hidden_size num_heads num_kv_heads half : Nat} [NeZero num_heads]
     {maskDtype : DType}
     (attn : GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads (2 * half) dtype)
     (hkv : num_kv_heads ∣ num_heads)

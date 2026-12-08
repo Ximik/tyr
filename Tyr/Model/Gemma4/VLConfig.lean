@@ -35,7 +35,11 @@ structure Gemma4VisionConfig where
   patchPoolPos : 0 < patch_size ∧ 0 < pooling_kernel_size := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   floatsPos : 0 < rms_norm_eps ∧ 0 < rope_theta := by native_decide
+  /-- Attention has heads; checked when the config is built. -/
+  headsPos : 0 < num_attention_heads := by decide
   deriving Repr
+
+instance (cfg : Gemma4VisionConfig) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 
 namespace Gemma4VisionConfig

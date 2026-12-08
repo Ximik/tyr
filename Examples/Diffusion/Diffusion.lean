@@ -37,7 +37,10 @@ structure Config where
   seqPos : 0 < seq_len := by decide
   stepsPos : 0 < diffusion_steps := by decide
   contextFits : context_len ≤ seq_len := by decide
+  headsPos : 0 < n_head := by decide
   deriving Repr
+
+instance (cfg : Config) : NeZero cfg.n_head := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos⟩
 
 /-- Embedding dimension: `n_head` heads of `headDim` channels -/
 def Config.n_embd (cfg : Config) : Nat := cfg.n_head * (2 * cfg.half_head_dim)
@@ -89,7 +92,7 @@ def DiffusionParams.init (cfg : Config) : IO (DiffusionParams cfg) := do
   }
 
 /-- Bidirectional attention forward pass (is_causal=false) -/
-def bidirectionalAttentionForward {batch seq n_head half : Nat}
+def bidirectionalAttentionForward {batch seq n_head half : Nat} [NeZero n_head]
     (params : AttentionParams n_head half n_head)
     (x : Activation #[batch, seq, n_head * (2 * half)])
     (rotaryCache : RotaryCache seq half)
@@ -140,7 +143,7 @@ def mlpForward {batch seq n_embd : Nat}
   Tensor.linear3d h params.c_proj             -- Project back
 
 /-- Block forward pass (pre-norm with bidirectional attention) -/
-def blockForward {batch seq n_head half : Nat}
+def blockForward {batch seq n_head half : Nat} [NeZero n_head]
     (params : BlockParams n_head half n_head)
     (x : Activation #[batch, seq, n_head * (2 * half)])
     (rotaryCache : RotaryCache seq half)

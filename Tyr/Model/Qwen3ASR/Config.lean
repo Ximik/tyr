@@ -34,8 +34,15 @@ structure AudioEncoderConfig where
   windowValid : 0 < nWindow ∧ 0 < nWindowInfer ∧ 2 * nWindow ∣ nWindowInfer := by decide
   activationSupported :
     activationFunction = "gelu" ∨ activationFunction = "relu" ∨ activationFunction = "silu" := by decide
+  /-- The downsampling convolutions have channels; checked when the config is built. -/
+  downsampleHiddenSizePos : 0 < downsampleHiddenSize := by decide
   deriving Repr
 
+instance (cfg : AudioEncoderConfig) : NeZero cfg.numMelBins := ⟨Nat.pos_iff_ne_zero.mp cfg.numMelBinsPos⟩
+instance (cfg : AudioEncoderConfig) : NeZero cfg.encoderAttentionHeads :=
+  ⟨Nat.pos_iff_ne_zero.mp cfg.headsDivide.1⟩
+instance (cfg : AudioEncoderConfig) : NeZero cfg.downsampleHiddenSize :=
+  ⟨Nat.pos_iff_ne_zero.mp cfg.downsampleHiddenSizePos⟩
 
 namespace AudioEncoderConfig
 
@@ -109,6 +116,8 @@ structure TextConfig where
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
   deriving Repr
+
+instance (cfg : TextConfig) : NeZero cfg.numAttentionHeads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
 
 namespace TextConfig
 

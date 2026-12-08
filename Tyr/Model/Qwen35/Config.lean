@@ -32,7 +32,6 @@ end LayerType
 instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, the rest linear attention. -/
@@ -96,12 +95,16 @@ structure Qwen35Config where
   linearKeyHeadDimPos : 0 < linear_key_head_dim := by decide
   /-- MoE routes each token to between one and `num_experts` experts; checked when the config is built. -/
   expertsValid : 0 < num_experts → 0 < num_experts_per_tok ∧ num_experts_per_tok ≤ num_experts := by decide
+  /-- Routed experts have a hidden layer; checked when the config is built. -/
+  moeWidthPos : 0 < num_experts → 0 < moe_intermediate_size := by decide
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   ropeThetaPos : 0 < rope_theta := by native_decide
   rmsNormEpsPos : 0 < rms_norm_eps := by native_decide
   /-- Generation stops on and embeds the eos token; checked when the config is built. -/
   eosInVocab : eos_token_id.all (·.toNat < vocab_size) = true := by decide
   deriving Repr
+
+instance (cfg : Qwen35Config) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
 
 
 namespace Qwen35Config
@@ -198,6 +201,8 @@ theorem linearConvDim_pos (cfg : Qwen35Config) : 0 < linearConvDim cfg := by
   have := Nat.mul_pos cfg.headsPos.2.2 cfg.linearKeyHeadDimPos
   simp only [linearConvDim, linearKeyDim]; omega
 
+instance (cfg : Qwen35Config) : NeZero cfg.linearConvDim := ⟨Nat.pos_iff_ne_zero.mp cfg.linearConvDim_pos⟩
+
 /-- Repeat factor to broadcast linear K/Q heads to V heads. -/
 def linearKVRepeat (cfg : Qwen35Config) : Nat :=
   if cfg.linear_num_key_heads == 0 then 1 else cfg.linear_num_value_heads / cfg.linear_num_key_heads
@@ -255,6 +260,9 @@ theorem rotaryDim_le (cfg : Config) : 2 * cfg.rotaryHalfDim ≤ cfg.head_dim := 
 @[simp] def linearValueDim (cfg : Config) : Nat := Qwen35Config.linearValueDim cfg
 
 @[simp] def linearConvDim (cfg : Config) : Nat := Qwen35Config.linearConvDim cfg
+
+instance (cfg : Config) : NeZero (Config.linearConvDim cfg) :=
+  ⟨Nat.pos_iff_ne_zero.mp (Qwen35Config.linearConvDim_pos cfg)⟩
 
 def linearKVRepeat (cfg : Config) : Nat := Qwen35Config.linearKVRepeat cfg
 

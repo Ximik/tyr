@@ -272,11 +272,7 @@ private def loadLayer (src : Source) (cfg : Config) (layerIdx : Nat) (cast : Boo
       some <$> loadPerLayerInputBlock src cfg layerIdx cast
     else
       pure none
-  let moe ←
-    if Config.isMoE cfg then
-      some <$> loadMoeBranch src cfg layerIdx cast
-    else
-      pure none
+  let moe ← When.build (Config.isMoE cfg) (loadMoeBranch src cfg layerIdx cast)
   let layerScalar ← loadParameter src s!"{p}.layer_scalar" #[1]
   pure {
     layerIdx := layerIdx

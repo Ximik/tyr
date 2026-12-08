@@ -18,6 +18,8 @@ namespace PosNat
 
 instance : OfNat PosNat (n + 1) := ⟨⟨n + 1, Nat.succ_pos n⟩⟩
 
+instance (p : PosNat) : NeZero p.val := ⟨Nat.pos_iff_ne_zero.mp p.property⟩
+
 instance : OfNat (Option PosNat) (n + 1) := ⟨some ⟨n + 1, Nat.succ_pos n⟩⟩
 
 instance : Lean.ToJson PosNat := ⟨fun n => Lean.toJson n.val⟩

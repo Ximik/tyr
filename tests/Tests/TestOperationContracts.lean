@@ -1,5 +1,6 @@
 import LeanTest
 import Tyr.Core.Typed.Neural
+import Tyr.Core.Typed.Indices
 
 namespace Tests.OperationContracts
 
@@ -33,6 +34,86 @@ example (x : Tensor ⟨#[2], .Int64, .CPU⟩) (y : Tensor ⟨#[2], .Float32, .CP
     (condition : Tensor ⟨#[2], .Bool, .CPU⟩) : Tensor ⟨#[2], .Float32, .CPU⟩ :=
   Tensor.whereSelect condition x y
 
+
+-- Sizes the operation has no meaning for.
+example (_q : Tensor ⟨#[1, 2, 3, 4], .Float32, .CPU⟩) (_q0 : Tensor ⟨#[1, 0, 3, 4], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.attention _q _q _q
+  fail_if_success have _ := Tensor.attention _q0 _q0 _q0
+  fail_if_success have _ := Tensor.attentionGQA (kvHeads := 0) _q0 _q0 _q0
+  trivial
+
+example (_x : Tensor ⟨#[1, 2, 5], .Float32, .CPU⟩) (_w : Tensor ⟨#[3, 2, 2], .Float32, .CPU⟩)
+    (_w0 : Tensor ⟨#[0, 2, 2], .Float32, .CPU⟩) (_x0 : Tensor ⟨#[1, 2, 0], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.conv1d _x _w
+  fail_if_success have _ := Tensor.conv1d _x _w0
+  fail_if_success have _ := Tensor.conv1d _x0 _w 1 1
+  trivial
+
+example : True := by
+  have _ := Tensor.arangeFrom 3 5
+  fail_if_success have _ := Tensor.arangeFrom 5 3
+  trivial
+
+example (_m : Tensor ⟨#[2, 2], .Float32, .CPU⟩) (_m0 : Tensor ⟨#[0, 0], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.matrixLog? _m
+  fail_if_success have _ := Tensor.matrixLog? _m0
+  have _ := Tensor.qrReduced _m
+  fail_if_success have _ := Tensor.qrReduced _m0
+  trivial
+
+example (_logits : Tensor ⟨#[2], .Float32, .CPU⟩) (_scalar : Tensor ⟨#[], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.topKFilter _logits 1
+  fail_if_success have _ := Tensor.topKFilter _scalar 1
+  have _ := Tensor.topPFilter _logits 0.9
+  fail_if_success have _ := Tensor.topPFilter _scalar 0.9
+  trivial
+
+-- Dtypes the operation has no meaning for.
+example (_values : Tensor ⟨#[2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[2], .Int64, .CPU⟩)
+    (_bools : Tensor ⟨#[2], .Bool, .CPU⟩) (_mask : Tensor ⟨#[2], .Bool, .CPU⟩) : True := by
+  have _ := Tensor.allclose _values _values
+  fail_if_success have _ := Tensor.allclose _ints _ints
+  fail_if_success have _ := Tensor.allclose _bools _bools
+  have _ := Tensor.maskedFill _values _mask 1.0
+  fail_if_success have _ := Tensor.maskedFill _ints _mask 1.0
+  have _ := Tensor.abs _ints
+  fail_if_success have _ := Tensor.abs _bools
+  have _ := Tensor.topKFilter _values 1
+  fail_if_success have _ := Tensor.topKFilter _ints 1
+  trivial
+
+example (_values : Tensor ⟨#[2, 3], .Float32, .CPU⟩) (_bools : Tensor ⟨#[2, 3], .Bool, .CPU⟩) : True := by
+  have _ := Tensor.argmax _values 1
+  fail_if_success have _ := Tensor.argmax _bools 1
+  have _ := Tensor.topKLast2d _values 2
+  fail_if_success have _ := Tensor.topKLast2d _bools 2
+  trivial
+
+example (_int : Tensor ⟨#[], .Int64, .CPU⟩) (_float : Tensor ⟨#[], .Float32, .CPU⟩)
+    (_complex : Tensor ⟨#[2], .Complex64, .CPU⟩) (_values : Tensor ⟨#[2], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.itemInt _int
+  fail_if_success have _ := Tensor.itemInt _float
+  have _ := Tensor.ltScalar _values 0.5
+  fail_if_success have _ := Tensor.ltScalar _complex 0.5
+  trivial
+
+example (_ints : Tensor ⟨#[2, 2], .Int64, .CPU⟩) (_m : Tensor ⟨#[2, 2], .Float32, .CPU⟩)
+    (_x : Tensor ⟨#[1, 1, 2], .Float32, .CPU⟩) (_xi : Tensor ⟨#[1, 1, 2], .Int64, .CPU⟩)
+    (_w : Tensor ⟨#[2], .Float32, .CPU⟩) (_wi : Tensor ⟨#[2], .Int64, .CPU⟩) : True := by
+  have _ := Tensor.matrixExp _m
+  fail_if_success have _ := Tensor.matrixExp _ints
+  have _ := Tensor.qrComplete _m
+  fail_if_success have _ := Tensor.qrComplete _ints
+  have _ := Tensor.layerNorm _x _w _w
+  fail_if_success have _ := Tensor.layerNorm _xi _wi _wi
+  trivial
+
+example (_x : Tensor ⟨#[2, 3], .Float32, .CPU⟩) (_w : Tensor ⟨#[3], .Float32, .CPU⟩)
+    (_wrong : Tensor ⟨#[5], .Float32, .CPU⟩) : True := by
+  have _ := Tensor.rmsNormPreserving _x _w
+  fail_if_success have _ := Tensor.rmsNormPreserving _x _wrong
+  trivial
+
 @[test] def testWherePromotesOperands : IO Unit := do
   let x := (Tensor.fromInt64Array #[1, 2])
   let y := (Tensor.fromFloatArray #[9.5, 8.5])
@@ -52,6 +133,7 @@ example (_empty : Tensor ⟨#[0], .Float32, .CPU⟩) (_complex : Tensor ⟨#[2],
   let x := Tensor.ones #[2]
   expectError (Tensor.catMany? #[x.packShape, x.packShape] 9 #[4]) "axis"
   expectError (Tensor.catMany? (d := .Float32) (dev := .CPU) #[] 0 #[0]) "at least one"
+  expectError (Tensor.catMany? #[x.packShape, x.packShape] 0 #[5]) "Expected shape"
   let concatenated ← IO.ofExcept (Tensor.catMany? #[x.packShape, x.packShape] 0 #[4])
   LeanTest.assertEqual (concatenated.toFloatArray) #[1, 1, 1, 1]
   let summed := Tensor.sumDim x 0

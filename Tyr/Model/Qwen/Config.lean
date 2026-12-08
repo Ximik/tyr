@@ -53,6 +53,8 @@ structure QwenConfig where
   rmsNormEpsPos : 0 < rms_norm_eps := by native_decide
   deriving Repr
 
+instance (cfg : QwenConfig) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsValid.1⟩
+
 namespace QwenConfig
 
 /-- Channels per attention head. -/

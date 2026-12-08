@@ -29,7 +29,8 @@ private def weight (s : Shape) (offset : Float := 0.0) (dtype : DType := .Float3
 private def norm (n : Nat) (dtype : DType := .Float32) : Gemma4RMSNorm (device := .CPU) n :=
   { weight := ⟨dtype, (Tensor.ones #[n]).castDType dtype⟩ }
 
-private def textModel (c : Config) (dtype : DType := .Float32) : Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
+private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.isMoE c = false := by decide) :
+    Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
   let layer (i : Nat) : Gemma4Layer c dtype := {
     layerIdx := i, layerType := Config.layerTypeAt c i
     self_attn := {
@@ -45,6 +46,7 @@ private def textModel (c : Config) (dtype : DType := .Float32) : Gemma4ForCausal
     input_layernorm := norm c.hidden_size dtype, post_attention_layernorm := norm c.hidden_size dtype
     pre_feedforward_layernorm := norm c.hidden_size dtype, post_feedforward_layernorm := norm c.hidden_size dtype
     layer_scalar := (Tensor.ones #[1]).castDType dtype
+    moe := by rw [dense]; exact .ofFalse ()
     per_layer_input := some {
       per_layer_input_gate := weight #[c.hidden_size_per_layer_input, c.hidden_size] 0.8 dtype
       per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype
@@ -70,6 +72,12 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
   for i in [:a.size] do
     LeanTest.assertTrue (a[i]!.isFinite && b[i]!.isFinite && (a[i]! - b[i]!).abs <= tol)
       s!"tensor mismatch at {i}: {a[i]!} vs {b[i]!}, tolerance {tol}"
+
+@[test] def testGemma4AvgPoolWindowLargerThanImage : IO Unit := do
+  let x : Tensor ⟨#[1, 2, 3, 5], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 3, 5]
+  LeanTest.assertEqual (avgPool2d x 4).runtimeShape #[1, 2, 0, 1]
+  let empty : Tensor ⟨#[0, 2, 4, 4], .Float32, .CPU⟩ := Tensor.ones #[0, 2, 4, 4]
+  LeanTest.assertEqual (avgPool2d empty 2).runtimeShape #[0, 2, 2, 2]
 
 @[test] def testGemma4SharedCacheAndPerLayerInputs : IO Unit := do
   let m := textModel cfg
@@ -284,7 +292,7 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
     LeanTest.assertEqual out.runtimeShape #[1, 7, 16]
     for value in (out.toFloatArray) do LeanTest.assertTrue value.isFinite
     let wrong := features.slice 0 0 3
-    Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "placeholder token count mismatch")
+    Tests.assertThrows (m.forwardWithImageFeatures vlCfg prompt wrong) (some "do not match 3 feature rows")
     let generated ← m.generate vlCfg prompt 2 .greedy #[] (some ⟨4, features⟩)
     LeanTest.assertEqual generated.1 9
     LeanTest.assertEqual generated.2.toTensor.actualSpec.dtype .Int64

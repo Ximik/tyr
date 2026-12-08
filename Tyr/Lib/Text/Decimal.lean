@@ -29,37 +29,39 @@ def ratioToFloat (n d : Nat) : Option Float :=
 def intToFloat (i : Int) : Option Float :=
   (ratioToFloat i.natAbs 1).map fun x => if i < 0 then -x else x
 
+private def digitCount (n : Nat) : Nat := (toString n).length
+
 /-- The exact decimal digits of a finite nonzero Float's magnitude, and the
 position of the decimal point: the value is `0.digits * 10^point`. -/
-private def exactDigits (x : Float) : String × Int :=
+private def exactDigits (x : Float) : Nat × Int :=
   let bits := x.toBits
   let expField := ((bits >>> 52) &&& 0x7FF).toNat
   let frac := (bits &&& 0xFFFFFFFFFFFFF).toNat
   let (m, e) : Nat × Int := if expField == 0 then (frac, -1074) else (frac + 2 ^ 52, (expField : Int) - 1075)
   if e ≥ 0 then
-    let digits := toString (m * 2 ^ e.toNat)
-    (digits, digits.length)
+    let digits := m * 2 ^ e.toNat
+    (digits, digitCount digits)
   else
     let k := (-e).toNat
-    let digits := toString (m * 5 ^ k)
-    (digits, (digits.length : Int) - k)
+    let digits := m * 5 ^ k
+    (digits, (digitCount digits : Int) - k)
 
 /-- `digits` rounded to `p` digits, halves to even. -/
-private def roundDigits (digits : String) (point : Int) (p : Nat) : String × Int :=
-  if digits.length ≤ p then (digits, point) else
-  let keep := (digits.take p).toString.toNat!
-  let restStr := (digits.drop p).toString
-  let first := restStr.front.toNat - '0'.toNat
-  let tailNonzero := (restStr.drop 1).any (· != '0')
+private def roundDigits (digits : Nat) (point : Int) (p : Nat) : Nat × Int :=
+  let len := digitCount digits
+  if len ≤ p then (digits, point) else
+  let scale := 10 ^ (len - p - 1)
+  let keep := digits / (scale * 10)
+  let rest := digits % (scale * 10)
+  let first := rest / scale
+  let tailNonzero := rest % scale != 0
   let up := first > 5 || (first == 5 && (tailNonzero || keep % 2 == 1))
   let keep := if up then keep + 1 else keep
-  let s := toString keep
-  if s.length > p then ((s.take p).toString, point + 1) else (s, point)
+  if digitCount keep > p then (keep / 10, point + 1) else (keep, point)
 
-private def parsesTo (digits : String) (point : Int) (x : Float) : Bool :=
-  let m := digits.toNat!
-  let e : Int := point - digits.length
-  let y := if e ≥ 0 then Float.ofScientific m false e.toNat else Float.ofScientific m true e.natAbs
+private def parsesTo (digits : Nat) (point : Int) (x : Float) : Bool :=
+  let e : Int := point - digitCount digits
+  let y := if e ≥ 0 then Float.ofScientific digits false e.toNat else Float.ofScientific digits true e.natAbs
   y.toBits == x.abs.toBits
 
 /-- The shortest digits that read back as `x` (`x` finite), in fixed notation
@@ -76,7 +78,7 @@ def floatRepr (x : Float) : String := Id.run do
       best := (d, e)
       break
   let (d, e) := best
-  let d := String.ofList (d.toList.reverse.dropWhile (· == '0')).reverse
+  let d := String.ofList ((toString d).toList.reverse.dropWhile (· == '0')).reverse
   let d := if d.isEmpty then "0" else d
   if -4 < e && e ≤ 16 then
     if e ≤ 0 then return sign ++ "0." ++ "".pushn '0' e.natAbs ++ d

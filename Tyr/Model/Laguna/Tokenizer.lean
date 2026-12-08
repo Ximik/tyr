@@ -94,8 +94,8 @@ def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
   let mut idToToken : Array String := Array.replicate (maxId + 1) ""
   for (tok, id) in tokenToId.toList do
     let idx := id.toNat
-    if idx < idToToken.size then
-      idToToken := idToToken.set! idx tok
+    if h : idx < idToToken.size then
+      idToToken := idToToken.set idx tok
 
   -- Build char->id map for single-character (byte-level) tokens
   let mut charToId : Std.HashMap Char UInt32 := {}
@@ -133,14 +133,12 @@ def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
     let (leftStr, rightStr) ←
       match entry with
       | .str mergeStr =>
-        let parts := mergeStr.splitOn " "
-        if parts.length >= 2 then
-          pure (parts[0]!, parts[1]!)
-        else
-          throw (IO.userError s!"Invalid merge entry: {mergeStr}")
+        match mergeStr.splitOn " " with
+        | l :: r :: _ => pure (l, r)
+        | _ => throw (IO.userError s!"Invalid merge entry: {mergeStr}")
       | .arr arr =>
-        if arr.size >= 2 then
-          match arr[0]!.getStr?.toOption, arr[1]!.getStr?.toOption with
+        if h : arr.size >= 2 then
+          match arr[0].getStr?.toOption, arr[1].getStr?.toOption with
           | some l, some r => pure (l, r)
           | _, _ => throw (IO.userError "Invalid merge entry: non-string pair")
         else
@@ -181,13 +179,8 @@ private def matchAdded (chars : Array Char) (i : Nat) (added : Array String)
   for s in added do
     let pat := s.toList
     let len := pat.length
-    if i + len <= chars.size then
-      let mut ok := true
-      for j in [:len] do
-        if chars[i + j]! != pat[j]! then
-          ok := false
-      if ok then
-        return some (s, len)
+    if i + len <= chars.size && (chars.extract i (i + len)).toList == pat then
+      return some (s, len)
   none
 
 /-- Split text into segments, preserving added tokens as atomic segments. -/
@@ -197,7 +190,7 @@ private def splitWithAdded (text : String) (added : Array String)
   let mut out : Array (Bool × String) := #[]
   let mut buf : Array Char := #[]
   let mut i : Nat := 0
-  while i < chars.size do
+  while h : i < chars.size do
     match matchAdded chars i added with
     | some (tok, len) =>
       if !buf.isEmpty then
@@ -206,7 +199,7 @@ private def splitWithAdded (text : String) (added : Array String)
       out := out.push (true, tok)
       i := i + len
     | none =>
-      buf := buf.push chars[i]!
+      buf := buf.push chars[i]
       i := i + 1
   if !buf.isEmpty then
     out := out.push (false, String.ofList buf.toList)
@@ -219,17 +212,17 @@ private def splitWithAdded (text : String) (added : Array String)
   run stays as its own segment. -/
 
 /-- Is `i` the start of a newline unit (`\n` or `\r\n`)? -/
-private def isNewlineUnitStart (chars : Array Char) (i : Nat) : Bool :=
-  chars[i]! == '\n' ||
-  (chars[i]! == '\r' && i + 1 < chars.size && chars[i + 1]! == '\n')
+private def isNewlineUnitStart (chars : Array Char) (i : Nat) (h : i < chars.size) : Bool :=
+  chars[i] == '\n' || (chars[i] == '\r' && chars[i + 1]? == some '\n')
 
 /-- End (exclusive) of the maximal newline run starting at `i`. -/
 private def newlineRunEnd (chars : Array Char) (i : Nat) : Nat := Id.run do
   let mut j := i
-  while j < chars.size do
-    if chars[j]! == '\n' then
+  while h : j < chars.size do
+    let c := chars[j]
+    if c == '\n' then
       j := j + 1
-    else if chars[j]! == '\r' && j + 1 < chars.size && chars[j + 1]! == '\n' then
+    else if c == '\r' && chars[j + 1]? == some '\n' then
       j := j + 2
     else
       break
@@ -240,8 +233,8 @@ private def splitNewlineMerged (chars : Array Char) : Array String := Id.run do
   let mut out : Array String := #[]
   let mut segStart : Nat := 0
   let mut i : Nat := 0
-  while i < chars.size do
-    if isNewlineUnitStart chars i then
+  while h : i < chars.size do
+    if isNewlineUnitStart chars i h then
       let runEnd := newlineRunEnd chars i
       if i > segStart then
         out := out.push (Tyr.Tokenizer.WordSplit.sliceChars chars segStart i)
@@ -271,35 +264,24 @@ private def pretokenize (text : String) : Array String := Id.run do
 private def findBestMerge (tok : LagunaTokenizer) (tokens : Array UInt32)
     : Option (Nat × UInt32) := Id.run do
   if tokens.size < 2 then return none
-  let mut bestIdx : Option Nat := none
+  let mut best : Option (Nat × UInt32) := none
   let mut bestRank : Nat := tok.mergePriority.size + 1
-  for i in [:tokens.size - 1] do
-    let left := tokens[i]!
-    let right := tokens[i + 1]!
+  for h : i in [:tokens.size - 1] do
+    have : i < tokens.size - 1 := h.upper
+    let left := tokens[i]
+    let right := tokens[i + 1]
     match tok.mergePriority.get? (left, right) with
     | some rank =>
       if rank < bestRank then
         bestRank := rank
-        bestIdx := some i
+        best := some (i, tok.mergeLookup.getD (left, right) left)
     | none => pure ()
-  match bestIdx with
-  | none => return none
-  | some idx =>
-    let left := tokens[idx]!
-    let right := tokens[idx + 1]!
-    let result := tok.mergeLookup.getD (left, right) left
-    return some (idx, result)
+  return best
 
 private def applyMerge (tokens : Array UInt32) (idx : Nat) (mergeResult : UInt32)
-    : Array UInt32 := Id.run do
-  if idx + 1 >= tokens.size then return tokens
-  let mut newTokens := Array.mkEmpty (tokens.size - 1)
-  for i in [:idx] do
-    newTokens := newTokens.push tokens[i]!
-  newTokens := newTokens.push mergeResult
-  for i in [idx + 2:tokens.size] do
-    newTokens := newTokens.push tokens[i]!
-  newTokens
+    : Array UInt32 :=
+  if idx + 1 >= tokens.size then tokens
+  else (tokens.extract 0 idx).push mergeResult ++ tokens.extract (idx + 2) tokens.size
 
 /-- BPE-encode a single pretokenized piece (byte-level). -/
 private def encodePiece (tok : LagunaTokenizer) (piece : String) : Array UInt32 := Id.run do

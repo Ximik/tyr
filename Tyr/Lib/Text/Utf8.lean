@@ -24,8 +24,8 @@ private def leadInfo (lead : UInt8) : Option (UInt8 × UInt8 × Nat) :=
 def decodeLossy (bytes : ByteArray) : String := Id.run do
   let mut out : String := ""
   let mut i := 0
-  while i < bytes.size do
-    let lead := bytes[i]!
+  while h : i < bytes.size do
+    let lead := bytes[i]
     match leadInfo lead with
     | none =>
       out := out.push '�'
@@ -40,11 +40,14 @@ def decodeLossy (bytes : ByteArray) : String := Id.run do
       for k in [:count] do
         if ok then
           let (a, b) := if k == 0 then (lo, hi) else ((0x80 : UInt8), (0xBF : UInt8))
-          if j < bytes.size && a ≤ bytes[j]! && bytes[j]! ≤ b then
-            code := code * 64 + (bytes[j]!.toNat % 64)
-            j := j + 1
-          else
-            ok := false
+          match bytes[j]? with
+          | some byte =>
+            if a ≤ byte && byte ≤ b then
+              code := code * 64 + (byte.toNat % 64)
+              j := j + 1
+            else
+              ok := false
+          | none => ok := false
       out := out.push (if ok then Char.ofNat code else '�')
       i := j
   out

@@ -29,7 +29,7 @@ def ofFused {experts hidden inter : Nat} {dtype : DType}
 /-- Token `t` through experts `ids[t, j]`, weighted by `weights[t, j]` and summed
 over `j` in Float32; the result in the experts' dtype. -/
 def forward {experts hidden inter tokens k : Nat} {dtype wd : DType}
-    [DType.RealFloating dtype] [DType.RealFloating wd]
+    [DType.RealFloating dtype] [DType.RealFloating wd] [NeZero inter]
     (m : GatedExperts experts hidden inter dtype device) (activation : GatedActivation)
     (x : Tensor ⟨#[tokens, hidden], dtype, device⟩)
     (ids : Indices #[tokens, k] experts device) (weights : Tensor ⟨#[tokens, k], wd, device⟩) :

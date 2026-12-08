@@ -236,6 +236,8 @@ private def routed {tokens layer : Nat}
       have dims := Config.packedDims_of_routed hPacked
       routedPacked cfg pe (Nat.dvd_trans (by decide) dims.1) (Nat.dvd_trans (by decide) dims.2) x topIdx weights
   | false, .ofFalse de =>
+    have : NeZero cfg.moe_intermediate_size :=
+      ⟨Nat.pos_iff_ne_zero.mp (cfg.moeWidthPos (of_decide_eq_true hMoE))⟩
     Experts.GatedExperts.forward ⟨de.gateProj, de.upProj, de.downProj⟩ .silu x topIdx weights
 
 /-- MoE forward over a 2D `[tokens, hidden]` batch: `moe_routed_scaling_factor ·

@@ -32,7 +32,6 @@ end LayerType
 instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
-  zipWith _ x _ := x
   fold _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, and so is the last layer. -/
@@ -139,6 +138,8 @@ structure Gemma4Config where
   tokenIdsInVocab : pad_token_id.all (·.toNat < vocab_size) = true ∧
     eos_token_id.all (·.toNat < vocab_size) = true := by native_decide
   deriving Repr
+
+instance (cfg : Gemma4Config) : NeZero cfg.num_attention_heads := ⟨Nat.pos_iff_ne_zero.mp cfg.headsPos.1⟩
 
 namespace Gemma4Config
 

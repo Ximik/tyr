@@ -24,67 +24,64 @@ def sliceChars (chars : Array Char) (lo hi : Nat) : String :=
    ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
   Alternatives are tried in pattern order (leftmost-first semantics). -/
 
+/-- The first position from `j` at which `p` fails or `chars` ends. -/
+private def scanWhile (chars : Array Char) (p : Char → Bool) (j : Nat) : Nat :=
+  if h : j < chars.size then
+    if p chars[j] then scanWhile chars p (j + 1) else j
+  else j
+termination_by chars.size - j
+
 /-- Match contraction `(?i:'s|'t|'re|'ve|'m|'ll|'d)` (ASCII case fold). -/
 private def matchContraction (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
-  if chars[i]! != '\'' then return none
+  let some c := chars[i]? | return none
+  if c != '\'' then return none
   let opts := #["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"]
   for opt in opts do
     let pat := opt.toList
     let len := pat.length
     if i + len <= chars.size then
-      let mut ok := true
-      for j in [:len] do
-        if chars[i + j]!.toLower != pat[j]!.toLower then
-          ok := false
-      if ok then
+      if (chars.extract i (i + len)).toList.map Char.toLower == pat.map Char.toLower then
         return some len
   none
 
 /-- Match `[^\r\n\p{L}\p{N}]?\p{L}+`. -/
-private def matchWord (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
-  let c := chars[i]!
-  if Text.Unicode.isLetter c then
-    let mut j := i
-    while j < chars.size && Text.Unicode.isLetter chars[j]! do
-      j := j + 1
-    return some (j - i)
-  else if !isCRLF c && !Text.Unicode.isLetter c && !Text.Unicode.isNumber c then
-    if i + 1 < chars.size && Text.Unicode.isLetter chars[i + 1]! then
-      let mut j := i + 1
-      while j < chars.size && Text.Unicode.isLetter chars[j]! do
-        j := j + 1
-      return some (j - i)
-    else
-      return none
-  else
-    return none
+private def matchWord (chars : Array Char) (i : Nat) : Option Nat :=
+  if h : i < chars.size then
+    let c := chars[i]
+    if Text.Unicode.isLetter c then
+      some (scanWhile chars Text.Unicode.isLetter i - i)
+    else if !isCRLF c && !Text.Unicode.isLetter c && !Text.Unicode.isNumber c then
+      if h1 : i + 1 < chars.size then
+        if Text.Unicode.isLetter chars[i + 1] then
+          some (scanWhile chars Text.Unicode.isLetter (i + 1) - i)
+        else none
+      else none
+    else none
+  else none
+
+private def isPunct (c : Char) : Bool :=
+  !Text.Unicode.isWhitespace c && !Text.Unicode.isLetter c && !Text.Unicode.isNumber c
 
 /-- Match ` ?[^\s\p{L}\p{N}]+[\r\n]*`. -/
-private def matchPunct (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
-  let mut j := i
-  if chars[j]! == ' ' then
-    j := j + 1
-  if j >= chars.size then
-    return none
-  else if Text.Unicode.isWhitespace chars[j]! || Text.Unicode.isLetter chars[j]! || Text.Unicode.isNumber chars[j]! then
-    return none
-  else
-    while j < chars.size && !Text.Unicode.isWhitespace chars[j]! && !Text.Unicode.isLetter chars[j]! && !Text.Unicode.isNumber chars[j]! do
-      j := j + 1
-    while j < chars.size && isCRLF chars[j]! do
-      j := j + 1
-    return some (j - i)
+private def matchPunct (chars : Array Char) (i : Nat) : Option Nat :=
+  if h : i < chars.size then
+    let j := if chars[i] == ' ' then i + 1 else i
+    if h1 : j < chars.size then
+      if !isPunct chars[j] then none
+      else
+        let j := scanWhile chars isCRLF (scanWhile chars isPunct j)
+        some (j - i)
+    else none
+  else none
 
 /-- Match `\s*[\r\n]+` (longest ws prefix ending right after its last newline). -/
 private def matchWhitespaceNewline (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
   let mut j := i
   let mut lastNewline : Option Nat := none
-  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
-    if isCRLF chars[j]! then
+  while h : j < chars.size do
+    let c := chars[j]
+    if !Text.Unicode.isWhitespace c then break
+    if isCRLF c then
       lastNewline := some j
     j := j + 1
   match lastNewline with
@@ -94,36 +91,31 @@ private def matchWhitespaceNewline (chars : Array Char) (i : Nat) : Option Nat :
 /-- Match `\s+(?!\S)`: longest whitespace run whose end is *not* followed by a
     non-whitespace char (regex backtracking semantics: a run not reaching the
     end of input leaves its last whitespace char for the next match). -/
-private def matchWhitespaceEnd (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
-  if !Text.Unicode.isWhitespace chars[i]! then
-    return none
-  let mut j := i
-  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
-    j := j + 1
-  let run := j - i
-  if j == chars.size then
-    return some run
-  else if run >= 2 then
-    return some (run - 1)
-  else
-    return none
+private def matchWhitespaceEnd (chars : Array Char) (i : Nat) : Option Nat :=
+  if h : i < chars.size then
+    if !Text.Unicode.isWhitespace chars[i] then none
+    else
+      let j := scanWhile chars Text.Unicode.isWhitespace i
+      let run := j - i
+      if j == chars.size then some run
+      else if run >= 2 then some (run - 1)
+      else none
+  else none
 
 /-- Match `\s+`. -/
-private def matchWhitespace (chars : Array Char) (i : Nat) : Option Nat := Id.run do
-  if i >= chars.size then return none
-  if !Text.Unicode.isWhitespace chars[i]! then
-    return none
-  let mut j := i
-  while j < chars.size && Text.Unicode.isWhitespace chars[j]! do
-    j := j + 1
-  return some (j - i)
+private def matchWhitespace (chars : Array Char) (i : Nat) : Option Nat :=
+  if h : i < chars.size then
+    if !Text.Unicode.isWhitespace chars[i] then none
+    else some (scanWhile chars Text.Unicode.isWhitespace i - i)
+  else none
 
 /-- Match `\p{N}{1,maxDigits}`. -/
 private def matchDigits (chars : Array Char) (i : Nat) (maxDigits : Tyr.PosNat) : Option Nat := Id.run do
   let mut j := i
-  while j < chars.size && j - i < maxDigits.val && Text.Unicode.isNumber chars[j]! do
-    j := j + 1
+  while h : j < chars.size do
+    if j - i < maxDigits.val && Text.Unicode.isNumber chars[j] then
+      j := j + 1
+    else break
   if j == i then none else some (j - i)
 
 /-- Split `chars` from `start` by the pattern above, each match its own piece. -/

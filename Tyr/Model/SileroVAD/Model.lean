@@ -57,35 +57,26 @@ private def loadWeight (path name : String) (shape : Shape) (device : Device := 
   catch error =>
     throw <| IO.userError s!"SileroVAD tensor '{name}': {error}"
 
-private partial def reflectIndex (n : Int) (i : Int) : Int :=
-  if n <= 1 then
-    0
-  else if i < 0 then
-    reflectIndex n (-i)
-  else if i >= n then
-    reflectIndex n ((2 * n - 2) - i)
+private def reflectIndex (n : Nat) (hn : 1 < n) (i : Nat) : Fin n :=
+  if h : i % (2 * n - 2) < n then
+    ⟨i % (2 * n - 2), h⟩
   else
-    i
+    ⟨2 * n - 2 - i % (2 * n - 2), by omega⟩
 
 /-- Right-side reflect padding equivalent to `F.pad(x, (0, pad), mode="reflect")`. -/
 def reflectPadRight (xs : Array Float) (pad : Nat) : Array Float :=
   if pad == 0 then
     xs
+  else if h0 : xs.size = 0 then
+    Array.replicate pad 0.0
+  else if h1 : xs.size = 1 then
+    xs ++ Array.replicate pad xs[0]
   else
-    let n := xs.size
-    if n == 0 then
-      Array.replicate pad 0.0
-    else if n == 1 then
-      xs ++ Array.replicate pad xs[0]!
-    else
-      Id.run do
-        let mut out := xs
-        let nI : Int := Int.ofNat n
-        for k in [:pad] do
-          let srcI : Int := Int.ofNat (n + k)
-          let idxI := reflectIndex nI srcI
-          out := out.push (xs[Int.toNat idxI]!)
-        out
+    Id.run do
+      let mut out := xs
+      for k in [:pad] do
+        out := out.push xs[reflectIndex xs.size (by omega) (xs.size + k)]
+      out
 
 /-- LSTM state for one-stream Silero-VAD inference (`batch=1`). -/
 structure VADLstmState where

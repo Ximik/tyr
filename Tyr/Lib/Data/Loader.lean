@@ -125,6 +125,7 @@ def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String)
 
 /-- Document boundaries over a stream of `n` tokens. -/
 structure BOSFinder (n : Nat) where
+  private mk ::
   bosToken : UInt64
   bosPositions : Array (Fin n)
   currentPos : Fin (n + 1)
@@ -165,20 +166,26 @@ def BOSFinder.take {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := 
       { finder with currentPos := endPos })
   -- Binary search avoids rescanning every earlier document for each batch.
   let mut lo := 0
+  -- The stream start of document `lo`.
+  let mut loStart := 0
   let mut hi := finder.orderedEnds.size
-  while lo < hi do
+  while h : lo < hi ∧ hi ≤ finder.orderedEnds.size do
     let mid := (lo + hi) / 2
-    if finder.orderedEnds[mid]! <= finder.currentPos.val then lo := mid + 1 else hi := mid
+    if finder.orderedEnds[mid] <= finder.currentPos.val then
+      lo := mid + 1
+      loStart := finder.orderedEnds[mid]
+    else hi := mid
   let mut doc := lo
+  let mut docStart := loStart
   let mut pos := finder.currentPos.val
   let mut chunks : Array (Sigma fun shape => Tensor { shape := shape, dtype := .Int64, device := device }) := #[]
   while pos < endPos.val do
     let some ⟨(start, docLen), hSpan⟩ := finder.orderedDocs[doc]? | break
-    let docStart := if doc == 0 then 0 else finder.orderedEnds[doc - 1]!
     let offset := min (pos - docStart) docLen
     let len := min (endPos.val - pos) (docLen - offset)
     chunks := chunks.push (Tensor.packShape (tokens.slice 0 (start + offset) len))
     pos := pos + len
+    docStart := docStart + docLen
     doc := doc + 1
   -- Concatenating the document slices yields exactly `count` tokens.
   let chunk ← match Tensor.catMany? chunks 0 #[count] with
@@ -206,16 +213,14 @@ private def lcgNext (state : UInt64) : UInt64 :=
 
 private def fisherYatesShuffle (arr : Array Nat) (seed : UInt64) : Array Nat := Id.run do
   if arr.size <= 1 then return arr
-  let mut result := arr
+  let mut result : Vector Nat arr.size := ⟨arr, rfl⟩
   let mut state := seed
-  for i in [:(arr.size - 1)] do
+  for h : i in [:(arr.size - 1)] do
     state := lcgNext state
-    let range := arr.size - i
-    let j := i + (state % range.toUInt64).toNat
-    let tmp := result[i]!
-    result := result.set! i result[j]!
-    result := result.set! j tmp
-  return result
+    have hi : i < arr.size - 1 := h.upper
+    have hj := Nat.mod_lt state.toNat (show arr.size - i > 0 by omega)
+    result := result.swap i (i + state.toNat % (arr.size - i)) (by omega) (by omega)
+  return result.toArray
 
 def BOSFinder.shuffle {n : Nat} (finder : BOSFinder n) (seed : UInt64) : BOSFinder n :=
   Id.run do
@@ -272,12 +277,11 @@ def parseFinewebHeader? {n : Nat} (tokens : Tensor { shape := #[n], dtype := .In
 
   let hdr6 : Tensor { shape := #[6], dtype := .Int64, device := device } := tokens.slice 0 0 6
   let vals := hdr6.toUInt64Array
-  if vals.size < 6 then
-    return none
+  let ⟨hVals⟩ ← if h : 6 ≤ vals.size then pure (PLift.up h) else return none
 
-  let magic := decodeLEU32FromU16Words vals[0]! vals[1]!
-  let version := decodeLEU32FromU16Words vals[2]! vals[3]!
-  let tokenCount := (decodeLEU32FromU16Words vals[4]! vals[5]!).toNat
+  let magic := decodeLEU32FromU16Words vals[0] vals[1]
+  let version := decodeLEU32FromU16Words vals[2] vals[3]
+  let tokenCount := (decodeLEU32FromU16Words vals[4] vals[5]).toNat
   return some { magic, version, tokenCount }
 
 /-- Split a tensor loaded from .bin into payload tokens, parsing fineweb header when present. -/
@@ -374,12 +378,14 @@ def BatchIterator.next (iter : BatchIterator) (batchSize seqLen : Nat)
 /-! ## Distributed Data Generator -/
 
 structure DistributedDataGenerator where
+  private mk ::
   iterator : BatchIterator
   config : Config
   globalStep : Nat
   rank : Nat
   worldSize : Nat
   trainPaths : Array String
+  trainPaths_size_pos : 0 < trainPaths.size
   trainPathIdx : Nat
   deriving Repr
 
@@ -407,10 +413,13 @@ private def streamSeed (config : Config) (rank : Nat) (pathIdx : Nat) : Option U
 def DistributedDataGenerator.initForRank (config : Config) (rank worldSize : Nat)
     : IO DistributedDataGenerator := do
   let trainPaths ← resolveShardPaths config.dataPath .train
+  let ⟨trainPaths_size_pos⟩ ← if h : 0 < trainPaths.size then pure (PLift.up h) else
+    throw <| IO.userError s!"Could not resolve shard path: {config.dataPath}"
   let trainPathIdx := 0
-  let ⟨_, shard⟩ ← DataShard.load trainPaths[trainPathIdx]! rank worldSize config.bosToken
+  let ⟨_, shard⟩ ← DataShard.load trainPaths[trainPathIdx] rank worldSize config.bosToken
   let iterator := BatchIterator.new shard (streamSeed config rank trainPathIdx)
-  return { iterator, config, globalStep := 0, rank, worldSize, trainPaths, trainPathIdx }
+  return { iterator, config, globalStep := 0, rank, worldSize, trainPaths, trainPaths_size_pos,
+           trainPathIdx }
 
 /-- Initialize a synchronous loader using the active distributed rank. -/
 def DistributedDataGenerator.init (config : Config) : IO DistributedDataGenerator := do
@@ -433,9 +442,9 @@ def DistributedDataGenerator.restoreCursor (gen : DistributedDataGenerator) (cur
       cursor.bosToken != gen.config.bosToken || cursor.rank != gen.rank ||
       cursor.worldSize != gen.worldSize || cursor.trainPaths != gen.trainPaths then
     throw <| IO.userError "Data cursor stream mismatch (version, seed, rank, world size, BOS policy or files)"
-  if cursor.trainPathIdx >= gen.trainPaths.size then
+  let ⟨hIdx⟩ ← if h : cursor.trainPathIdx < gen.trainPaths.size then pure (PLift.up h) else
     throw <| IO.userError "Data cursor shard index out of bounds"
-  let ⟨n, shard⟩ ← DataShard.load gen.trainPaths[cursor.trainPathIdx]! gen.rank gen.worldSize gen.config.bosToken
+  let ⟨n, shard⟩ ← DataShard.load gen.trainPaths[cursor.trainPathIdx] gen.rank gen.worldSize gen.config.bosToken
   let ⟨hPosition⟩ ← if h : n = cursor.shardLength ∧ cursor.position ≤ n then pure (PLift.up h) else
     throw <| IO.userError "Data cursor shard length or position mismatch"
   let iterator := BatchIterator.new shard
@@ -472,7 +481,7 @@ def DistributedDataGenerator.nextTokens (gen : DistributedDataGenerator) (count 
     if emptyFiles > gen.trainPaths.size then
       throw <| IO.userError "Training corpus has no tokens for this rank"
     let nextIdx := (gen.trainPathIdx + 1) % gen.trainPaths.size
-    let nextPath := gen.trainPaths[nextIdx]!
+    let nextPath := gen.trainPaths[nextIdx]'(Nat.mod_lt _ gen.trainPaths_size_pos)
     let epoch := gen.iterator.epoch + (if nextIdx == 0 then 1 else 0)
     let ⟨_, shard⟩ ← DataShard.load nextPath gen.rank gen.worldSize gen.config.bosToken
     let iterator := BatchIterator.new shard
@@ -533,44 +542,46 @@ def DocumentStream.new (files : Array String) (rank : Nat) (world chunk : PosNat
     resumeAfter
     pending := #[] }
 
+/-- The next batch of documents read from `s.file` on, after `emptyPasses`
+    passes over all files found none. -/
+private partial def DocumentStream.read (s : DocumentStream) (emptyPasses : Nat) :
+    IO (Array String × DocumentPosition × DocumentStream) := do
+  let mut s := s
+  let mut emptyPasses := emptyPasses
+  if s.file ≥ s.files.size then
+    if emptyPasses > 0 then
+      throw <| IO.userError s!"rank {s.rank} of {s.world.val} has no row group with documents"
+    emptyPasses := emptyPasses + 1
+    s := { s with file := 0, rowGroup := none, firstPass := false, epoch := s.epoch + 1 }
+  let some path := s.files[s.file]? | throw <| IO.userError "no parquet files"
+  let numRowGroups := (← Data.Parquet.getParquetMetadata path).numRowGroups
+  let start ← match s.rowGroup, s.resumeAfter with
+    | some r, _ => pure r
+    | none, some r =>
+      if s.firstPass && r.file == s.file then
+        s := { s with resumeAfter := none }
+        pure ((r.rowGroup / s.world.val + 1) * s.world.val + s.rank)
+      else pure s.rank
+    | none, none => pure s.rank
+  if start ≥ numRowGroups then
+    return ← DocumentStream.read { s with file := s.file + 1, rowGroup := none } emptyPasses
+  let docs := (← Data.Parquet.readRowGroup path start "text").documents
+  let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
+  let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
+    (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)
+  s := { s with rowGroup := some (start + s.world.val), pending := chunks }
+  if h : 0 < s.pending.size then
+    let (docs, pos) := s.pending[0]
+    return (docs, pos, { s with pending := s.pending.extract 1 s.pending.size })
+  DocumentStream.read s emptyPasses
+
 /-- The next batch of documents. Throws if no file has a row group for this rank. -/
-partial def DocumentStream.next (s : DocumentStream) :
+def DocumentStream.next (s : DocumentStream) :
     IO (Array String × DocumentPosition × DocumentStream) := do
   if h : 0 < s.pending.size then
     let (docs, pos) := s.pending[0]
     return (docs, pos, { s with pending := s.pending.extract 1 s.pending.size })
-  if s.files.isEmpty then throw <| IO.userError "no parquet files"
-  let mut s := s
-  let mut emptyPasses := 0
-  repeat
-    if s.file ≥ s.files.size then
-      if emptyPasses > 0 then
-        throw <| IO.userError s!"rank {s.rank} of {s.world.val} has no row group with documents"
-      emptyPasses := emptyPasses + 1
-      s := { s with file := 0, rowGroup := none, firstPass := false, epoch := s.epoch + 1 }
-    let path := s.files[s.file]!
-    let numRowGroups := (← Data.Parquet.getParquetMetadata path).numRowGroups
-    let start ← match s.rowGroup, s.resumeAfter with
-      | some r, _ => pure r
-      | none, some r =>
-        if s.firstPass && r.file == s.file then
-          s := { s with resumeAfter := none }
-          pure ((r.rowGroup / s.world.val + 1) * s.world.val + s.rank)
-        else pure s.rank
-      | none, none => pure s.rank
-    if start ≥ numRowGroups then
-      s := { s with file := s.file + 1, rowGroup := none }
-      continue
-    let docs := (← Data.Parquet.readRowGroup path start).documents
-    let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
-    let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
-      (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)
-    s := { s with rowGroup := some (start + s.world.val), pending := chunks }
-    if h : 0 < s.pending.size then
-      emptyPasses := 0
-      let (docs, pos) := s.pending[0]
-      return (docs, pos, { s with pending := s.pending.extract 1 s.pending.size })
-  unreachable!
+  s.read 0
 
 /-! ## Best-fit rows
 
@@ -588,33 +599,33 @@ structure BestFit where
   /-- The position of the last batch of documents read. -/
   position : DocumentPosition := { file := 0, rowGroup := 0, epoch := 1 }
 
-private def BestFit.refill (b : BestFit) : IO BestFit := do
-  let mut b := b
-  while b.buffer.size < b.bufferSize.val do
-    let (docs, pos, stream) ← b.stream.next
-    b := { b with stream, position := pos,
-                  buffer := b.buffer ++ docs.map fun d => #[b.bos] ++ b.encode d }
-  pure b
+private partial def BestFit.refill (b : BestFit) :
+    IO { b : BestFit // b.bufferSize.val ≤ b.buffer.size } := do
+  if h : b.bufferSize.val ≤ b.buffer.size then return ⟨b, h⟩
+  let (docs, pos, stream) ← b.stream.next
+  BestFit.refill { b with stream, position := pos,
+                          buffer := b.buffer ++ docs.map fun d => #[b.bos] ++ b.encode d }
 
 /-- One row of `capacity` tokens. -/
 def BestFit.row (b : BestFit) (capacity : Nat) : IO (Array UInt32 × BestFit) := do
   let mut b := b
   let mut row : Array UInt32 := Array.mkEmpty capacity
   while row.size < capacity do
-    b ← b.refill
+    let ⟨cur, hFull⟩ ← b.refill
+    have hNonempty : 0 < cur.buffer.size := Nat.lt_of_lt_of_le cur.bufferSize.property hFull
     let remaining := capacity - row.size
-    let mut best : Option Nat := none
+    let mut best : Option (Fin cur.buffer.size) := none
     let mut bestLen := 0
-    let mut shortest := 0
-    for h : i in [:b.buffer.size] do
-      let len := b.buffer[i].size
+    let mut shortest : Fin cur.buffer.size := ⟨0, hNonempty⟩
+    for h : i in [:cur.buffer.size] do
+      let len := cur.buffer[i].size
       if len ≤ remaining && len > bestLen then
-        best := some i
+        best := some ⟨i, h.upper⟩
         bestLen := len
-      if len < b.buffer[shortest]!.size then shortest := i
+      if len < cur.buffer[shortest].size then shortest := ⟨i, h.upper⟩
     let i := best.getD shortest
-    row := row ++ b.buffer[i]!.extract 0 remaining
-    b := { b with buffer := b.buffer.eraseIdxIfInBounds i }
+    row := row ++ cur.buffer[i].extract 0 remaining
+    b := { cur with buffer := cur.buffer.eraseIdx i }
   pure (row, b)
 
 /-- `rows` rows of `capacity` tokens and the position to resume after. -/

@@ -134,14 +134,14 @@ def dropout {σ : StaticSpec} (t : Tensor σ) (p : Float) (training : Bool := tr
   pure (Tensor.ofRaw! raw)
 
 /-- Matrix exponential with a checked dtype/device-preserving result. -/
-def matrixExp {n : Nat} {d : DType} {dev : Device}
+def matrixExp {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.matrixExp t.raw)
 
 /-- Real matrix logarithm. Whether it exists depends on the values, so there is
-no plain variant: non-finite input, a matrix with no real logarithm, and a
-defective or ill-conditioned matrix are returned as errors. -/
-def matrixLog? {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+no plain variant: a matrix with no real logarithm and a defective or
+ill-conditioned matrix are returned as errors. A non-finite input gives NaN. -/
+def matrixLog? {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero n]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Except String (Tensor ⟨#[n, n], d, dev⟩) := do
   pure (Tensor.ofRaw! (← RawTensor.matrixLog? t.raw))
 
@@ -166,7 +166,7 @@ def eyeFor {n : Nat} (d : DType) (dev : Device := .CPU)
 
 /-- Complete QR decomposition: `Q` is m×m orthogonal and `R` is m×n upper
     triangular, retaining dtype and device. -/
-def qrComplete {m n : Nat} {d : DType} {dev : Device}
+def qrComplete {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, m], d, dev⟩ × Tensor ⟨#[m, n], d, dev⟩ :=
   let (q, r) := RawTensor.qr t.raw
   (Tensor.ofRaw! q, Tensor.ofRaw! r)
@@ -175,7 +175,7 @@ def qrComplete {m n : Nat} {d : DType} {dev : Device}
     with orthonormal columns and `R` is n×n upper triangular. The shape contract
     is a precondition on the libtorch reduced factorization; wide inputs do not
     typecheck at concrete dimensions. -/
-def qrReduced {m n : Nat} {d : DType} {dev : Device}
+def qrReduced {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d] [NeZero n]
     (t : Tensor ⟨#[m, n], d, dev⟩) (_tall : n ≤ m := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[m, n], d, dev⟩ × Tensor ⟨#[n, n], d, dev⟩ :=
   let (q, r) := RawTensor.qrReduced t.raw
@@ -347,7 +347,7 @@ def clampMin {σ : StaticSpec} {result : DType}
 def relu {σ : StaticSpec} [DType.Relu σ.dtype] (t : Tensor σ) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.relu! t.raw)
 
-def abs {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType σ.dtype.absResult) :=
+def abs {σ : StaticSpec} [DType.NonBool σ.dtype] (t : Tensor σ) : Tensor (σ.withDType σ.dtype.absResult) :=
   Tensor.ofRaw! (RawTensor.abs! t.raw)
 
 /-! ## Dtype-preserving unary math
@@ -553,7 +553,7 @@ def reshape {σ : StaticSpec} (t : Tensor σ) (shape' : Shape)
 def slice {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (start len : Nat)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ σ.shape[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
-    Tensor (σ.withShape (σ.shape.set! dim len)) :=
+    Tensor (σ.withShape (σ.shape.setIfInBounds dim len)) :=
   Tensor.ofRaw! (RawTensor.slice t.raw dim start len)
 
 def permute {σ : StaticSpec} (t : Tensor σ) (permutation : Array Nat)
@@ -642,11 +642,15 @@ def fromInt64ArrayAs? (arr : Array Int64) (shape : Shape) : Except String (Tenso
   else .error s!"expected {Shape.numel shape} values for shape {shape}, got {arr.size}"
 
 /-- Top-k filter over logits (entries outside the top k become -inf), spec-preserving. -/
-def topKFilter {σ : StaticSpec} (logits : Tensor σ) (k : Nat) : Tensor σ :=
+def topKFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (k : Nat)
+    (_rank : 0 < σ.shape.size := by
+      first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.topKFilter logits.raw k)
 
 /-- Top-p (nucleus) filter over logits, spec-preserving. -/
-def topPFilter {σ : StaticSpec} (logits : Tensor σ) (p : Float) : Tensor σ :=
+def topPFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (p : Float)
+    (_rank : 0 < σ.shape.size := by
+      first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.topPFilter logits.raw p)
 
 /-- Elementwise equality with a scalar: Bool tensor of the same shape. -/
@@ -655,7 +659,8 @@ def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩)
   Tensor.ofRaw! (RawTensor.eqScalar t.raw scalar)
 
 /-- Extract an Int64 scalar. -/
-def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩) : Int64 :=
+def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩)
+    (_integral : (d.isIntegral || d.isBool) = true := by first | rfl | decide) : Int64 :=
   RawTensor.itemInt t.raw
 
 def whereSelect {s : Shape} {l r result : DType} {dev : Device}
@@ -680,7 +685,7 @@ def logicalOr {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
   logicalNot (logicalAnd (logicalNot a) (logicalNot b))
 
 /-- All-close predicate over two tensors of the same spec. -/
-def allclose {σ : StaticSpec} (a b : Tensor σ) (rtol : Float := 1e-05) (atol : Float := 1e-08) :
+def allclose {σ : StaticSpec} [DType.FloatingOrComplex σ.dtype] (a b : Tensor σ) (rtol : Float := 1e-05) (atol : Float := 1e-08) :
     Bool :=
   RawTensor.allclose a.raw b.raw rtol atol
 
@@ -737,7 +742,7 @@ def affine3d {batch seq inDim outDim : Nat} {d : DType} {dev : Device} [DType.Fl
   Tensor.ofRaw! (RawTensor.affine3d! x.raw weight.raw bias.raw)
 
 /-- Fused layer normalization over the last dimension, preserving the spec. -/
-def layerNorm {batch seq n : Nat} {d : DType} {dev : Device}
+def layerNorm {batch seq n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
     (x : Tensor ⟨#[batch, seq, n], d, dev⟩)
     (weight : Tensor ⟨#[n], d, dev⟩)
     (bias : Tensor ⟨#[n], d, dev⟩) (eps : Float := 1e-5) :
@@ -766,10 +771,12 @@ abbrev TopK := Option PosNat
 namespace TopK
 
 /-- The `k` largest logits, or all of them for `none`. -/
-def filter {σ : StaticSpec} (topK : TopK) (logits : Tensor σ) : Tensor σ :=
+def filter {σ : StaticSpec} [DType.RealFloating σ.dtype] (topK : TopK) (logits : Tensor σ)
+    (rank : 0 < σ.shape.size := by
+      first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
   match topK with
   | none => logits
-  | some k => logits.topKFilter k.val
+  | some k => logits.topKFilter k.val rank
 
 end TopK
 
@@ -791,10 +798,10 @@ end Tyr
 
 namespace Tyr.Tensor
 
-/-- Positive stride, dilation and kernel, with the dilated window fitting the
-padded input, as native convolution requires. -/
+/-- Positive length, stride, dilation and kernel, with the dilated window fitting
+the padded input. -/
 def ConvValid (length kernel stride padding dilation : Nat) : Prop :=
-  0 < stride ∧ 0 < dilation ∧ 0 < kernel ∧ dilation * (kernel - 1) + 1 ≤ length + 2 * padding
+  0 < length ∧ 0 < stride ∧ 0 < dilation ∧ 0 < kernel ∧ dilation * (kernel - 1) + 1 ≤ length + 2 * padding
 
 instance (length kernel stride padding dilation : Nat) :
     Decidable (ConvValid length kernel stride padding dilation) := by
@@ -804,11 +811,11 @@ instance (length kernel stride padding dilation : Nat) :
 macro "conv_valid" : tactic => `(tactic| first
   | exact of_decide_eq_true rfl
   | assumption
-  | (refine ⟨?_, ?_, ?_, ?_⟩ <;> omega))
+  | (refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> omega))
 
 /-- One-dimensional convolution without bias. -/
 def conv1d {batch inChannels outChannels length kernel : Nat}
-    {d : DType} {dev : Device} [DType.FloatingOrComplex d]
+    {d : DType} {dev : Device} [DType.FloatingOrComplex d] [NeZero inChannels] [NeZero outChannels]
     (input : Tensor ⟨#[batch, inChannels, length], d, dev⟩)
     (weight : Tensor ⟨#[outChannels, inChannels, kernel], d, dev⟩)
     (stride : Nat := 1) (padding : Nat := 0) (dilation : Nat := 1)

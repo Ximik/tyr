@@ -30,7 +30,7 @@ private def tinyCfg : Config := {
   headsPos := by decide
   rotaryValid := by decide
   layerTypesSize := by decide
-  expertsValid := by decide
+  expertsValid := by decide, moeWidthPos := by decide
   eosInVocab := by decide
 }
 

@@ -167,15 +167,22 @@ private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}
   let sampleRate ← fieldD? j "sample_rate" d.sampleRate
   let ⟨hRate⟩ ← if h : 0 < sampleRate then pure (PLift.up h) else
     throw "Invalid speaker encoder config: sample_rate must be positive"
+  let melDim ← fieldD? j "mel_dim" d.melDim
+  let encDim ← fieldD? j "enc_dim" d.encDim
+  let encAttentionChannels ← fieldD? j "enc_attention_channels" d.encAttentionChannels
+  let encSeChannels ← fieldD? j "enc_se_channels" d.encSeChannels
+  let ⟨hChannels⟩ ← if h : 0 < melDim ∧ 0 < encDim ∧ 0 < encChannels.getD 0 512 ∧
+      0 < encChannels.getD 1 512 ∧ 0 < encAttentionChannels ∧ 0 < encSeChannels then pure (PLift.up h) else
+    throw s!"Invalid speaker encoder config: mel_dim={melDim}, enc_dim={encDim}, enc_channels={encChannels}, enc_attention_channels={encAttentionChannels} and enc_se_channels={encSeChannels} must be positive"
   pure {
-    melDim := ← fieldD? j "mel_dim" d.melDim
-    encDim := ← fieldD? j "enc_dim" d.encDim
+    melDim
+    encDim
     encChannels
     encKernelSizes
     encDilations
-    encAttentionChannels := ← fieldD? j "enc_attention_channels" d.encAttentionChannels
+    encAttentionChannels
     encRes2NetScale
-    encSeChannels := ← fieldD? j "enc_se_channels" d.encSeChannels
+    encSeChannels
     sampleRate
     sameConvs := hPadding
     residualChannels := hResidual
@@ -183,6 +190,7 @@ private def parseSpeakerEncoderConfig (j : Json) (d : SpeakerEncoderConfig := {}
     res2NetScale := hScale
     mfaChannels := hMfa
     sampleRatePos := hRate
+    channelsPos := hChannels
   }
 
 namespace Qwen3TTSConfig

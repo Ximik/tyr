@@ -117,9 +117,10 @@ instance staticManifold {α : Type} : DifferentiableManifold (Static α) where
   flat := id
   exp x _ := x  -- Static values don't move
 
-/-- TensorStruct types form Euclidean spaces (product manifold).
-    tangent = cotangent = primal type, using TensorStruct.zipWith for operations. -/
-instance tensorStructEuclidean [s : TensorStruct α] [Tyr.FloatingTensorStruct α] : EuclideanSpace α where
+/-- Tensor trees that combine leaf by leaf form Euclidean spaces (product manifold),
+    with tangent = cotangent = primal type. -/
+instance tensorStructEuclidean [s : TensorStruct α] [Tyr.FloatingTensorStruct α]
+    [Tyr.FloatingTensorStructZip α] : EuclideanSpace α where
   zeroAt x := TensorStruct.map Tyr.Tensor.zerosLike x
   add := Tyr.FloatingTensorStruct.zipWith (fun a b => Tyr.Tensor.add a b)
   smul scalar m := Tyr.FloatingTensorStruct.map (fun t => Tyr.Tensor.mulScalar t scalar) m

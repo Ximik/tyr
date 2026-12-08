@@ -68,7 +68,7 @@ def projectKV {batch kvSeq : Nat}
 
 /-- Run attention where K/V are already projected and transposed.
     `keyStates` / `valueStates` layout: `[batch, nHeads, kvSeq, headDim]`. -/
-def forwardWithProjectedKV {batch qSeq kvSeq : Nat}
+def forwardWithProjectedKV {batch qSeq kvSeq : Nat} [NeZero nHeads]
     (m : WhisperAttention (device := device) (dtype := dtype) dModel nHeads) (hdiv : nHeads ∣ dModel)
     (queryStates : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, dModel] })
     (keyStates : Tensor { dtype := dtype, device := device, shape := #[batch, nHeads, kvSeq, dModel / nHeads] })
@@ -85,7 +85,7 @@ def forwardWithProjectedKV {batch qSeq kvSeq : Nat}
   let out : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, dModel] } := Tensor.reshape out #[batch, qSeq, dModel] (by head_split)
   Tensor.affine3d out m.outProjWeight m.outProjBias
 
-def forwardCross {batch qSeq kvSeq : Nat}
+def forwardCross {batch qSeq kvSeq : Nat} [NeZero nHeads]
     (m : WhisperAttention (device := device) (dtype := dtype) dModel nHeads) (hdiv : nHeads ∣ dModel)
     (queryStates : Tensor { dtype := dtype, device := device, shape := #[batch, qSeq, dModel] })
     (keyValueStates : Tensor { dtype := dtype, device := device, shape := #[batch, kvSeq, dModel] })
@@ -94,7 +94,7 @@ def forwardCross {batch qSeq kvSeq : Nat}
   let (kh, vh) := projectKV m hdiv keyValueStates
   forwardWithProjectedKV m hdiv queryStates kh vh isCausal
 
-def forwardSelf {batch seq : Nat}
+def forwardSelf {batch seq : Nat} [NeZero nHeads]
     (m : WhisperAttention (device := device) (dtype := dtype) dModel nHeads) (hdiv : nHeads ∣ dModel)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, dModel] })
     (isCausal : Bool := false)
@@ -103,7 +103,7 @@ def forwardSelf {batch seq : Nat}
 
 /-- `forwardSelf` with causal attention for a block of `n` positions after the
 `len` positions in `cache`, whose keys and values it extends. -/
-def forwardSelfCached {batch n cap len : Nat}
+def forwardSelfCached {batch n cap len : Nat} [NeZero nHeads]
     (m : WhisperAttention (device := device) (dtype := dtype) dModel nHeads) (hdiv : nHeads ∣ dModel)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, n, dModel] })
     (cache : KVCache (device := device) batch nHeads (dModel / nHeads) cap len dtype)
