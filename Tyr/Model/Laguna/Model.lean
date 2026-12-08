@@ -598,7 +598,7 @@ private def decodeLoopCached {batch : Nat}
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
-  let nextTokRaw ← sampleFromLogits lastLogits.toFloat32 strategy
+  let nextTokRaw ← sampleFromLogits lastLogits.toFloat32 strategy cfg.vocab_size.property
   let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
     if eosTokenIds.isEmpty then
       finished

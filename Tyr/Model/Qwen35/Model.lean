@@ -926,7 +926,7 @@ private def decodeLoopCached {batch maxLen : Nat}    (cfg : Config)
   let ⟨hr⟩ ← if h : remaining ≠ 0 then pure (PLift.up h) else
     return ⟨curSeq, curIds⟩
 
-  let nextTokRaw ← sampleFromLogits lastLogits.toFloat32 strategy
+  let nextTokRaw ← sampleFromLogits lastLogits.toFloat32 strategy cfg.vocab_size.property
   let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
     if eosTokenIds.isEmpty then
       finished
@@ -979,7 +979,7 @@ private def decodeLoopUncached {batch : Nat}
   let last3 : Tensor { device := device, shape := #[batch, 1, cfg.vocab_size], dtype := dtype } := Tensor.slice logits 1 lastPos 1
   let last2 : Tensor { device := device, shape := #[batch, cfg.vocab_size], dtype := dtype } := Tensor.reshape last3 #[batch, cfg.vocab_size]
 
-  let nextTokRaw ← sampleFromLogits last2.toFloat32 strategy
+  let nextTokRaw ← sampleFromLogits last2.toFloat32 strategy cfg.vocab_size.property
   let finished' : Tensor { device := device, shape := #[batch], dtype := .Bool } :=
     if eosTokenIds.isEmpty then
       finished
