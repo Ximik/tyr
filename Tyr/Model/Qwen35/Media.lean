@@ -14,11 +14,8 @@ open Tyr
 open Tyr.Qwen35
 
 private def parsePatchified {patchDim : Nat} (dyn : RawTensor) : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, patchDim], dtype := .Float32 })) := do
-  let shp := RawTensor.runtimeShape dyn
-  if shp.size != 2 then
-    throw <| IO.userError s!"Expected patchified tensor rank 2, got shape={shp}"
-  let nPatches := shp.getD 0 0
-  let gotPatchDim := shp.getD 1 0
+  let #[nPatches, gotPatchDim] := RawTensor.runtimeShape dyn
+    | throw <| IO.userError s!"Expected patchified tensor rank 2, got shape={RawTensor.runtimeShape dyn}"
   if gotPatchDim != patchDim then
     throw <| IO.userError
       s!"Patch dim mismatch: expected {patchDim}, got {gotPatchDim}"
