@@ -155,7 +155,7 @@ def testSafeTensorsIntrospectionIndexValidationErrors : IO Unit := do
     "{\"weight_map\":{\"embed.weight\":\"missing-shard-does-not-exist.safetensors\"}}"
   Tests.assertThrows
     (SafeTensors.introspect missingShardDir)
-    (some "referenced shard does not exist")
+    (some "does not exist")
 
   let missingTensorDir ← writeIndexDir
     "index_missing_tensor"
@@ -165,7 +165,7 @@ def testSafeTensorsIntrospectionIndexValidationErrors : IO Unit := do
     s!"{missingTensorDir}/part1.safetensors"
   Tests.assertThrows
     (SafeTensors.introspect missingTensorDir)
-    (some "tensor 'proj.bias' not found in shard 'part1.safetensors'")
+    (some "'proj.bias' is not in 'part1.safetensors', where the index puts it")
 
 @[test]
 def testSafeTensorsIntrospectionIndexPathSafety : IO Unit := do

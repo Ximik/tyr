@@ -100,12 +100,13 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
     header := header ++ [(name, Json.mkObj [
       ("dtype", toJson (if entryBF16 then "BF16" else "F32")),
       ("shape", toJson shape), ("data_offsets", toJson #[start, data.size])])]
-    index := index ++ [(name, toJson "model.safetensors")]
+    index := index ++ [(name, toJson "model-00001-of-00001.safetensors")]
   let bytes := (Json.mkObj header).compress.toUTF8
   let mut namePrefix := ByteArray.empty
   for i in [:8] do
     namePrefix := namePrefix.push ((bytes.size >>> (i * 8)).toUInt8)
-  IO.FS.writeBinFile (dir / "model.safetensors") (namePrefix ++ bytes ++ data)
+  IO.FS.writeBinFile (dir / (if sharded then "model-00001-of-00001.safetensors" else "model.safetensors"))
+    (namePrefix ++ bytes ++ data)
   if sharded then
     IO.FS.writeFile (dir / "model.safetensors.index.json")
       (Json.mkObj [("weight_map", Json.mkObj index)]).compress

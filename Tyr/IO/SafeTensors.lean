@@ -1,6 +1,8 @@
 import Tyr.IO.SafeTensors.File
 import Tyr.IO.SafeTensors.Schema
 import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Plan
+import Tyr.IO.SafeTensors.Execute
 
 /-!
 # Tyr.IO.SafeTensors
@@ -10,10 +12,11 @@ It combines checkpoint loading with runtime schema and metadata support.
 
 ## Major Components
 
-- `Tyr.IO.SafeTensors.File`: header parsing and writing, and per-file and
-  per-directory header caches.
+- `Tyr.IO.SafeTensors.File`: header parsing and validation, and writing.
 - `Tyr.IO.SafeTensors.Source`: a checkpoint (one file or a shard directory) and
   its loaders, checked against the header before any bytes are read.
+- `Tyr.IO.SafeTensors.Plan`: loaders as plans declared against the header.
+- `Tyr.IO.SafeTensors.Execute`: the one executor of plans.
 - `Tyr.IO.SafeTensors.Schema`: runtime schema parsing and typed metadata surface.
 
 ## Scope

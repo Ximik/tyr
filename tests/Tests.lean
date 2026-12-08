@@ -12,7 +12,6 @@ import Tests.TestCheckpointPersistence
 import Tests.TestFFIBoundary
 import Tests.TestParquetRecovery
 import Tests.TestArchive
-import Tests.TestArchive
 import Tests.TestResampleOwnership
 import Tests.TestTorchRecovery
 import Tests.TestSelectionContracts
@@ -24,6 +23,7 @@ import Tests.TestShapeProofs
 import Tests.TestExactDType
 import Tests.TestExactDTypeContracts
 import Tests.TestSafeTensorsSource
+import Tests.TestSafeTensorsPlan
 import Tests.TestTensorTreeCast
 import Tests.TestTensorStructDeriveCast
 import Tests.TestLagunaDTypes

@@ -6,7 +6,7 @@
   - introspect single-file or sharded-directory layouts
   - support HuggingFace `model.safetensors.index.json` when present
 -/
-import Tyr.IO.SafeTensors.File
+import Tyr.IO.SafeTensors.Source
 import Tyr.Core.Typed.Tensor
 
 namespace Tyr.SafeTensors
@@ -43,20 +43,19 @@ def Schema.find? (schema : Schema) (tensorName : String) : Option TensorSchema :
 private def sortedByName (tensors : Array TensorSchema) : Array TensorSchema :=
   tensors.qsort (fun a b => a.name < b.name)
 
-private def schemasOf (tensors : Std.HashMap String Stored) : Array TensorSchema :=
-  sortedByName <| tensors.toArray.map fun (name, stored) =>
-    { name, dtype := stored.entry.dtype, shape := stored.entry.shape, sourceFile := stored.file }
-
 /-- Introspect the tensor schema of a `.safetensors` file or a Hugging Face model
-    directory (see `openModelDir`). -/
+    directory (see `Source.open`). -/
 def introspect (source : String) : IO Schema := do
   let sourcePath : System.FilePath := ⟨source⟩
   if !(← sourcePath.pathExists) then
     throw <| IO.userError s!"SafeTensors source does not exist: {source}"
-  if ← sourcePath.isDir then
-    return { source, sourceIsDirectory := true, tensors := schemasOf (← openModelDir source) }
-  if sourcePath.extension != some "safetensors" then
+  let isDir ← sourcePath.isDir
+  if !isDir && sourcePath.extension != some "safetensors" then
     throw <| IO.userError s!"SafeTensors file must use '.safetensors' extension: {source}"
-  return { source, sourceIsDirectory := false, tensors := schemasOf (storedIn (← readHeader source)) }
+  let src ← Source.open source
+  let tensors := src.tensors.toArray.map fun (name, stored) =>
+    { name, dtype := stored.dtype, shape := stored.shape,
+      sourceFile := if isDir then (((src.files[stored.file]?).bind (System.FilePath.fileName ⟨·⟩)).getD "") else "" }
+  return { source, sourceIsDirectory := isDir, tensors := sortedByName tensors }
 
 end Tyr.SafeTensors

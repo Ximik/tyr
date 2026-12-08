@@ -482,7 +482,7 @@ private def loadDecoderFromCheckpoint
   }
 
 private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO LoadedCheckpointWeights := do
-  let src := SafeTensors.Source.ofHandle (← SafeTensors.openHandle path)
+  let src ← SafeTensors.Source.open path
   log.onInfo "Loading ALBERT backbone..."
   let bert ← KokoroCheckpoint.WeightsBert.load src "bert"
   log.onInfo "Loading ALBERT projection..."

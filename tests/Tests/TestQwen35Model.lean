@@ -539,12 +539,12 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
       ("dtype", Lean.toJson (if storedBF16 then "BF16" else "F32")),
       ("shape", Lean.toJson shape),
       ("data_offsets", Lean.toJson #[start, bytes.size])])]
-    index := index ++ [(name, Lean.toJson "model.safetensors")]
+    index := index ++ [(name, Lean.toJson "model-00001-of-00001.safetensors")]
   let json := (Lean.Json.mkObj header).compress.toUTF8
   let mut length := ByteArray.empty
   for i in [:8] do
     length := length.push ((json.size >>> (i * 8)).toUInt8)
-  IO.FS.writeBinFile (dir / "model.safetensors") (length ++ json ++ bytes)
+  IO.FS.writeBinFile (dir / "model-00001-of-00001.safetensors") (length ++ json ++ bytes)
   if sharded then
     IO.FS.writeFile (dir / "model.safetensors.index.json")
       (Lean.Json.mkObj [("weight_map", Lean.Json.mkObj index)]).compress
@@ -556,7 +556,7 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
         for optionalWeights in #[false, true] do
           IO.FS.withTempDir fun dir => do
             writeQwen35Fixture dir cfg bf16 sharded optionalWeights
-            let model ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model.safetensors").toString) cfg
+            let model ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) cfg
             let selectedDType := model.1
             let model := TensorStruct.detach model.2
             let support ← selectedDType.val.acquireConstantSupport .CPU
@@ -584,7 +584,7 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
     IO.FS.withTempDir fun dir => do
       writeQwen35Fixture dir tinyDenseCfg true sharded true
         (some ("model.norm.weight", false))
-      let ⟨dtype, model⟩ ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model.safetensors").toString) tinyDenseCfg
+      let ⟨dtype, model⟩ ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg
       let support ← dtype.val.acquireConstantSupport .CPU
       let _ := support.down
       LeanTest.assertEqual dtype.val DType.BFloat16
@@ -602,7 +602,7 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
       writeQwen35Fixture dir tinyDenseCfg true sharded true
         (some ("model.layers.1.self_attn.q_proj.weight", false))
       Tests.assertThrows (do
-        discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model.safetensors").toString) tinyDenseCfg)
+        discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg)
         (some "Expected dtype")
 
 @[test] def testQwen35LoaderRejectsMalformedOptionalWeights : IO Unit := do
@@ -615,5 +615,5 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
           (if isScale then none else some name)
           (if isScale then #[(name, #[1])] else #[])
         Tests.assertThrows (do
-          discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model.safetensors").toString) tinyDenseCfg)
+          discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg)
           (some "shape")

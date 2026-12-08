@@ -99,7 +99,7 @@ other `.safetensors` files in it are never read. -/
     (Tensor.fromFloatArray #[1]).saveSafeTensor (dir / "model-1.safetensors").toString "a"
     (Tensor.fromFloatArray #[2]).saveSafeTensor (dir / "model-2.safetensors").toString "b"
     (Tensor.fromFloatArray #[3]).saveSafeTensor (dir / "reference.safetensors").toString "c"
-    Tests.assertThrows (Source.open dir.toString) (some "No model.safetensors.index.json")
+    Tests.assertThrows (Source.open dir.toString) (some "has neither model.safetensors.index.json nor model.safetensors")
     writeIndex dir [("a", "model-1.safetensors"), ("b", "model-2.safetensors")]
     let src ← Source.open dir.toString
     LeanTest.assertEqual ((← src.loadAs "a" ⟨#[1], .Float32⟩).toFloatArray) #[1]
@@ -114,7 +114,7 @@ other `.safetensors` files in it are never read. -/
   IO.FS.withTempDir fun dir => do
     (Tensor.fromFloatArray #[1]).saveSafeTensor (dir / "model-1.safetensors").toString "a"
     writeIndex dir [("b", "model-1.safetensors")]
-    Tests.assertThrows (Source.open dir.toString) (some "not found in shard")
+    Tests.assertThrows (Source.open dir.toString) (some "where the index puts it")
 
 @[test] def testSourceCandidateNames : IO Unit :=
     IO.FS.withTempDir fun dir => do
