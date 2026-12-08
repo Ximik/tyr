@@ -8,6 +8,7 @@
 import Tyr.Lib.Data.Loader
 import Tyr.Lib.Tokenizer
 import Tyr.IO.Path
+import Tyr.IO.Parquet
 
 namespace Examples.NanoChat.Data
 
@@ -39,7 +40,7 @@ of `world`: documents in batches of 128 encoded with BOS first, a buffer of
 1000 documents. -/
 def loader (base : System.FilePath) (tok : Tokenizer.BPETokenizer) (split : Split) (rank : Nat) (world : PosNat)
     (resumeAfter : Option DocumentPosition := none) : IO BestFit := do
-  let files := splitFiles (← Data.Parquet.listParquetFiles (dataDir base).toString) split
+  let files := splitFiles (← Tyr.Parquet.listFiles (dataDir base)) split
   if files.isEmpty then
     throw <| IO.userError s!"no {reprStr split} parquet files in {dataDir base}"
   let some bos := tok.specialId? "<|bos|>" | throw <| IO.userError "the tokenizer has no <|bos|>"

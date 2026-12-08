@@ -1,4 +1,4 @@
-namespace Tyr.Data.Parquet
+namespace Tyr.Parquet
 
 /-! ## Parquet FFI Declarations
 
@@ -24,11 +24,6 @@ structure RowGroupData where
   numDocs : Nat
   deriving Repr
 
-/-- List all parquet files in a directory.
-    Returns sorted list of file paths. -/
-@[extern "lean_parquet_list_files"]
-opaque listParquetFiles (dirPath : @& String) : IO (Array String)
-
 /-- Get metadata for a parquet file -/
 @[extern "lean_parquet_get_metadata"]
 opaque getParquetMetadata (filePath : @& String) : IO ParquetMetadata
@@ -38,10 +33,6 @@ opaque getParquetMetadata (filePath : @& String) : IO ParquetMetadata
 @[extern "lean_parquet_read_row_group"]
 opaque readRowGroup (filePath : @& String) (rowGroupIdx : @& Nat) (textColumn : @& String)
     : IO RowGroupData
-
-/-- Check if a file exists -/
-@[extern "lean_parquet_file_exists"]
-opaque parquetFileExists (filePath : @& String) : IO Bool
 
 /-- Read all rows from a parquet file as JSON strings.
     Returns an array where each element is a JSON object string for one row.
@@ -54,4 +45,4 @@ opaque readParquetAsJson (filePath : @& String) : IO (Array String)
 @[extern "lean_parquet_read_row_group_as_json"]
 opaque readRowGroupAsJson (filePath : @& String) (rowGroupIdx : @& Nat) : IO (Array String)
 
-end Tyr.Data.Parquet
+end Tyr.Parquet

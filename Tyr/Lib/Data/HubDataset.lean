@@ -39,7 +39,7 @@ def files (base : System.FilePath) (repoId subset split : String)
 
 /-- The rows of a parquet file as JSON objects. -/
 def readParquetToJson (filePath : String) : IO (Array Lean.Json) := do
-  (← Tyr.Data.Parquet.readParquetAsJson filePath).mapM fun row => IO.ofExcept (Lean.Json.parse row)
+  (← Tyr.Parquet.readParquetAsJson filePath).mapM fun row => IO.ofExcept (Lean.Json.parse row)
 
 /-- The rows of split `split` of subset `subset` of the hub dataset `repoId`
 (`files`), file by file. -/

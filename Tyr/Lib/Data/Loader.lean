@@ -619,7 +619,7 @@ private partial def DocumentStream.read (s : DocumentStream) (emptyPasses : Nat)
     emptyPasses := emptyPasses + 1
     s := { s with file := 0, rowGroup := none, firstPass := false, epoch := s.epoch + 1 }
   let some path := s.files[s.file]? | throw <| IO.userError "no parquet files"
-  let numRowGroups := (← Data.Parquet.getParquetMetadata path).numRowGroups
+  let numRowGroups := (← Tyr.Parquet.getParquetMetadata path).numRowGroups
   let start ← match s.rowGroup, s.resumeAfter with
     | some r, _ => pure r
     | none, some r =>
@@ -630,7 +630,7 @@ private partial def DocumentStream.read (s : DocumentStream) (emptyPasses : Nat)
     | none, none => pure s.rank
   if start ≥ numRowGroups then
     return ← DocumentStream.read { s with file := s.file + 1, rowGroup := none } emptyPasses
-  let docs := (← Data.Parquet.readRowGroup path start "text").documents
+  let docs := (← Tyr.Parquet.readRowGroup path start "text").documents
   let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
   let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
     (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)
