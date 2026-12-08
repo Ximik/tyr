@@ -75,8 +75,13 @@ def streamFromTalkerInputs {seq : Nat}
       pure none
 
   let onFrame : Nat → Indices #[1, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device → IO Unit := fun step frame => do
-    let rowVals := (frame.toFinArray).map (·.val.toUInt64)
-    let firstTok := rowVals.getD 0 cfg.talkerConfig.codecEosTokenId.toUInt64
+    let codes : Vector (Fin cfg.talkerConfig.codeBound) cfg.talkerConfig.numCodeGroups :=
+      ((frame.reshape #[cfg.talkerConfig.numCodeGroups] (by simp)).toFinVector
+        (fun _ => by
+          have := cfg.talkerConfig.codecIdsInVocab.1
+          simp only [TalkerConfig.codeBound]; omega)).cast (by simp)
+    let rowVals := codes.toArray.map (·.val.toUInt64)
+    let firstTok := (codes[0]'(by have := cfg.talkerConfig.residualCodeGroups; omega)).val.toUInt64
     if firstTok != cfg.talkerConfig.codecEosTokenId.toUInt64 then
       codeRowsRef.modify (fun rows => rows.push rowVals)
       callbacks.onCodeFrame step rowVals
