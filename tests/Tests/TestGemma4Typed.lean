@@ -31,8 +31,8 @@ private def norm (n : Nat) (dtype : DType := .Float32) : Gemma4RMSNorm (device :
 
 private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.isMoE c = false := by decide) :
     Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
-  let layer (i : Nat) : Gemma4Layer c dtype := {
-    layerIdx := i, layerType := Config.layerTypeAt c i
+  let layer (i : Fin c.num_hidden_layers) : Gemma4Layer c dtype := {
+    layerIdx := i.val, layerType := Config.layerTypeAt c i
     self_attn := {
       q_proj := weight #[Config.maxAttentionDim c, c.hidden_size] 0.1 dtype
       k_proj := weight #[Config.maxKVProjDim c, c.hidden_size] 0.3 dtype
@@ -52,7 +52,7 @@ private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.i
       per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype
       post_per_layer_input_norm := norm c.hidden_size dtype } }
   let layers : Vector (Gemma4Layer c dtype) c.num_hidden_layers :=
-    ⟨(Array.range c.num_hidden_layers).map layer, by simp⟩
+    Vector.ofFn layer
   return {
     model := {
       embed_tokens := weight #[c.vocab_size.val, c.hidden_size] 1.0 dtype
@@ -81,8 +81,8 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[test] def testGemma4SharedCacheAndPerLayerInputs : IO Unit := do
   let m := textModel cfg
-  LeanTest.assertEqual (cfg.sharedSource 2 (by decide) (by decide)).val 1
-  LeanTest.assertEqual (cfg.sharedSource 3 (by decide) (by decide)).val 0
+  LeanTest.assertEqual (cfg.sharedSource ⟨2, by decide⟩ (by decide)).val.val 1
+  LeanTest.assertEqual (cfg.sharedSource ⟨3, by decide⟩ (by decide)).val.val 0
   let expected := m.model.forward cfg ids
   let perLayer := m.model.computePerLayerInputs cfg ids (m.embedTokens cfg ids)
   LeanTest.assertTrue perLayer.isSome

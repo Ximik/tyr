@@ -114,7 +114,7 @@ private def loadAttention (src : Source) (cfg : Config) (layerIdx numHeads : Nat
   }
 
 /-- Load the dense SwiGLU MLP of a `mlp_only_layers` layer. -/
-private def loadDenseMLP (src : Source) (cfg : Config) (layerIdx : Nat)
+private def loadDenseMLP (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers)
     (device : Device) (dtype : DType) : IO (LagunaMLP (device := device) cfg dtype) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let gate ← src.loadAs (← src.resolve (nameCandidates s!"{p}.gate_proj.weight"))
@@ -197,7 +197,7 @@ private def loadDenseExperts (src : Source) (p : String) (cfg : Config)
 
 /-- Load the sparse MoE block of layer `layerIdx`, its routed experts stored as
     the configuration says. -/
-private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
+private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers)
     (device : Device) (dtype : DType) : IO (LagunaSparseMoeBlock (device := device) cfg dtype layerIdx) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let e := cfg.num_experts
@@ -234,7 +234,7 @@ private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
 
 /-- Load decoder layer `layerIdx`, with the attention and FFN variants its
     type selects. -/
-private def loadLayer (src : Source) (cfg : Config) (layerIdx : Nat)
+private def loadLayer (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers)
     (device : Device) (dtype : DType) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
   let p := s!"model.layers.{layerIdx}"
   let inputNorm ← src.load (← src.resolve (nameCandidates s!"{p}.input_layernorm.weight"))
@@ -266,11 +266,11 @@ private def loadCore (src : Source) (desc : String) (cfg : Config)
 
   let dtype := embedTokens.1
   let floating ← IO.ofExcept (DType.realFloating? dtype)
-  let layers ← IndexedList.ofFnM (α := LagunaLayer (device := device) cfg dtype) (fun i => do
+  let layers ← DVector.ofFnM (α := LagunaLayer (device := device) cfg dtype) (fun i => do
     let layer ← loadLayer src cfg i device dtype
-    if (i + 1) % 4 == 0 || i + 1 == cfg.num_hidden_layers then
-      log.onInfo s!"  loaded layers {i + 1}/{cfg.num_hidden_layers}"
-    pure layer) 0 cfg.num_hidden_layers
+    if (i.val + 1) % 4 == 0 || i.val + 1 == cfg.num_hidden_layers then
+      log.onInfo s!"  loaded layers {i.val + 1}/{cfg.num_hidden_layers}"
+    pure layer)
 
   let normW ← src.load (← src.resolve (nameCandidates "model.norm.weight")) #[cfg.hidden_size] device
 

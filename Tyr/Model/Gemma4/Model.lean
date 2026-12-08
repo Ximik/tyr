@@ -222,7 +222,7 @@ abbrev KindAttend (cfg : Config) (batch n : Nat) (dtype : DType) (full : Bool) :
 /-- The keys and values of every layer that computes its own, layer `i` of its
 kind. -/
 abbrev Gemma4Cache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  IndexedList (fun i => KindCache (device := device) cfg batch cap len dtype (cfg.isFull i)) 0 cfg.ownerLayers
+  DVector (fun i => KindCache (device := device) cfg batch cap len dtype (cfg.isFull (cfg.ownerLayer i)))
 
 namespace Gemma4Attention
 
@@ -736,31 +736,27 @@ private def precomputeFullRotary {seq : Nat}
 /-- Every layer in order on a block: layer `i < ownerLayers` through `owner i`,
 which also gives the block's attention over its keys and values; then each
 KV-shared layer through `shared i`, given the attention of its source layer. -/
-private def runLayers {batch n : Nat} {C C' : Nat → Type} {H : Type} (cfg : Config)
-    (caches : IndexedList C 0 cfg.ownerLayers) (hidden : H)
-    (owner : (i : Nat) → i < cfg.ownerLayers → H → C i →
-      H × C' i × KindAttend (device := device) cfg batch n dtype (cfg.isFull i))
-    (shared : (i : Nat) → i < cfg.num_hidden_layers → H →
+private def runLayers {batch n : Nat} {H : Type} (cfg : Config) {C C' : Fin cfg.ownerLayers → Type}
+    (caches : DVector C) (hidden : H)
+    (owner : (i : Fin cfg.ownerLayers) → H → C i →
+      H × C' i × KindAttend (device := device) cfg batch n dtype (cfg.isFull (cfg.ownerLayer i)))
+    (shared : (i : Fin cfg.num_hidden_layers) → H →
       KindAttend (device := device) cfg batch n dtype (cfg.isFull i) → H) :
-    H × IndexedList C' 0 cfg.ownerLayers :=
-  let (hidden, results) := caches.mapAccumIn (fun i hi hidden cache =>
-    let (hidden, cache, attend) := owner i (by omega) hidden cache
+    H × DVector C' :=
+  let (hidden, results) := caches.mapAccum (fun i hidden cache =>
+    let (hidden, cache, attend) := owner i hidden cache
     (hidden, (cache, attend))) hidden
   let attends := results.map fun _ r => r.2
   (sharedFrom attends cfg.ownerLayers (Nat.le_refl _) hidden, results.map fun _ r => r.1)
 where
-  sharedFrom (attends : IndexedList (fun i => KindAttend (device := device) cfg batch n dtype (cfg.isFull i)) 0 cfg.ownerLayers)
+  sharedFrom (attends : DVector (fun i => KindAttend (device := device) cfg batch n dtype (cfg.isFull (cfg.ownerLayer i))))
       (i : Nat) (hi : cfg.ownerLayers ≤ i) (hidden : H) : H :=
     if hlt : i < cfg.num_hidden_layers then
-      let ⟨s, hs, hkind⟩ := cfg.sharedSource i hi hlt
-      have hkind : cfg.isFull (0 + s) = cfg.isFull i := by rw [Nat.zero_add]; exact hkind
-      sharedFrom attends (i + 1) (by omega) (shared i hlt hidden (hkind ▸ attends.get s hs))
+      let ⟨s, hkind⟩ := cfg.sharedSource ⟨i, hlt⟩ hi
+      sharedFrom attends (i + 1) (by omega) (shared ⟨i, hlt⟩ hidden (hkind ▸ attends.get s (Nat.zero_le _)))
     else
       hidden
   termination_by cfg.num_hidden_layers - i
-
-private theorem owner_lt (cfg : Config) {i : Nat} (h : i < cfg.ownerLayers) : i < cfg.num_hidden_layers := by
-  simp only [Config.ownerLayers] at h; omega
 
 /-- Empty caches of capacity `cap` for the layers that compute their own keys
 and values; Lean may share their storage, so caches written in place come from
@@ -768,7 +764,7 @@ and values; Lean may share their storage, so caches written in place come from
 def initCache {batch : Nat} (cfg : Config) (cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap := by omega) :
     Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0 :=
-  IndexedList.ofFnIn fun i _ => Id.run <| Select.build (cfg.isFull i)
+  DVector.ofFn fun i => Id.run <| Select.build (cfg.isFull (cfg.ownerLayer i))
     (pure (KVCache.init (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim)
       cfg.sliding_window cacheDevice dtype cfg.sliding_window.property))
     (pure (KVCache.init (batch := batch) (heads := Config.fullNumKVHeads cfg) (headDim := Config.fullHeadDim cfg)
@@ -778,10 +774,9 @@ def initCache {batch : Nat} (cfg : Config) (cap : Nat) (cacheDevice : Device)
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
     [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
     IO (Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
-  IndexedList.ofFnM (fun i => Select.build (cfg.isFull i)
+  DVector.ofFnM (fun i => Select.build (cfg.isFull (cfg.ownerLayer i))
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cfg.sliding_window cacheDevice dtype cfg.sliding_window.property)
     (KVCache.allocIO batch (Config.fullNumKVHeads cfg) (Config.fullHeadDim cfg) cap cacheDevice dtype h))
-    0 cfg.ownerLayers
 
 /-- The final normalized hidden states of a block of `n` positions after the
 `len` in `caches`, which the block extends; `*CosAll`/`*SinAll` are the rotary
@@ -803,13 +798,13 @@ def forwardCached {batch n cap len : Nat}
   let fullCos : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullCosAll 0 len n
   let fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullSinAll 0 len n
   let (hidden, caches) := runLayers cfg caches inputsEmbeds
-    (fun i hi hidden cache =>
-      Gemma4Layer.forwardOwner cfg (m.layers.get ⟨i, owner_lt cfg hi⟩) (cfg.isFull i) hidden
+    (fun i hidden cache =>
+      Gemma4Layer.forwardOwner cfg (m.layers.get (cfg.ownerLayer i)) (cfg.isFull (cfg.ownerLayer i)) hidden
         slidingCos slidingSin fullCos fullSin cache fits
-        (extractPerLayerInput? cfg perLayerInputs ⟨i, owner_lt cfg hi⟩) pad)
-    (fun i hi hidden attend =>
-      Gemma4Layer.forwardShared cfg (m.layers.get ⟨i, hi⟩) (cfg.isFull i) hidden
-        slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs ⟨i, hi⟩))
+        (extractPerLayerInput? cfg perLayerInputs (cfg.ownerLayer i)) pad)
+    (fun i hidden attend =>
+      Gemma4Layer.forwardShared cfg (m.layers.get i) (cfg.isFull i) hidden
+        slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs i))
   (m.norm.forward3d hidden, caches)
 
 /-- `forwardCached` for a first block whose attention edges each kind's mask gives. -/
@@ -830,13 +825,13 @@ def forwardMaskedPrefill {batch n cap : Nat}
   let fullCos : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullCosAll 0 0 n
   let fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullSinAll 0 0 n
   let (hidden, caches) := runLayers cfg caches inputsEmbeds
-    (fun i hi hidden cache =>
-      Gemma4Layer.forwardOwnerMasked cfg (m.layers.get ⟨i, owner_lt cfg hi⟩) (cfg.isFull i) hidden
+    (fun i hidden cache =>
+      Gemma4Layer.forwardOwnerMasked cfg (m.layers.get (cfg.ownerLayer i)) (cfg.isFull (cfg.ownerLayer i)) hidden
         slidingCos slidingSin fullCos fullSin slidingMask fullMask cache fits
-        (extractPerLayerInput? cfg perLayerInputs ⟨i, owner_lt cfg hi⟩))
-    (fun i hi hidden attend =>
-      Gemma4Layer.forwardShared cfg (m.layers.get ⟨i, hi⟩) (cfg.isFull i) hidden
-        slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs ⟨i, hi⟩))
+        (extractPerLayerInput? cfg perLayerInputs (cfg.ownerLayer i)))
+    (fun i hidden attend =>
+      Gemma4Layer.forwardShared cfg (m.layers.get i) (cfg.isFull i) hidden
+        slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs i))
   (m.norm.forward3d hidden, caches)
 
 /-- Full-sequence evaluation. With KV-shared layers it runs the cached path on a

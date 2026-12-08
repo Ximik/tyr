@@ -359,11 +359,11 @@ abbrev LayerKVCache (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType :
 
 /-- Self-attention KV caches of every decoder layer, each holding `len` tokens. -/
 abbrev SelfKVCaches (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType := .Float32) :=
-  IndexedList (fun _ => LayerKVCache (device := device) cfg batch cap len dtype) 0 cfg.decoderLayers
+  DVector (fun (_ : Fin cfg.decoderLayers) => LayerKVCache (device := device) cfg batch cap len dtype)
 
 /-- Cross-attention keys and values of every decoder layer for one encoded chunk. -/
 abbrev CrossCaches (cfg : WhisperConfig) (batch encSeq : Nat) (dtype : DType := .Float32) :=
-  IndexedList (fun _ => LayerCrossCache (device := device) cfg batch encSeq dtype) 0 cfg.decoderLayers
+  DVector (fun (_ : Fin cfg.decoderLayers) => LayerCrossCache (device := device) cfg batch encSeq dtype)
 
 def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let model ← WhisperModel.init (device := device) (dtype := dtype) cfg
@@ -389,16 +389,16 @@ def decode {batch seq encSeq : Nat}
 def allocSelfKVCachesIO (batch maxLen : Nat) (device : Device)
     [DType.ConstantSupported dtype device] (h : 0 < maxLen) :
     IO (SelfKVCaches (device := device) cfg batch maxLen 0 dtype) :=
-  IndexedList.ofFnM (fun _ => KVCache.allocIO batch cfg.decoderAttentionHeads
-    (cfg.dModel / cfg.decoderAttentionHeads) maxLen device dtype h) 0 cfg.decoderLayers
+  DVector.ofFnM (fun _ => KVCache.allocIO batch cfg.decoderAttentionHeads
+    (cfg.dModel / cfg.decoderAttentionHeads) maxLen device dtype h)
 
 /-- Cross-attention keys and values of every decoder layer for an encoded chunk. -/
 def precomputeCrossCaches {batch encSeq : Nat}
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (encoderHidden : Tensor { dtype := dtype, device := device, shape := #[batch, encSeq, cfg.dModel] })
     : CrossCaches (device := device) cfg batch encSeq dtype :=
-  IndexedList.ofFnIn fun i hi =>
-    let (k, v) := (m.model.decoderLayers[i]'(by omega)).encoderAttn.projectKV cfg.decoderHeadsDivide encoderHidden
+  DVector.ofFn fun i =>
+    let (k, v) := m.model.decoderLayers[i].encoderAttn.projectKV cfg.decoderHeadsDivide encoderHidden
     { k, v }
 
 /-- The logits after a block of `n` tokens at positions `[len, len + n)`, whose
@@ -417,9 +417,9 @@ def decodeWithCache {batch n encSeq cap len : Nat}
     m.model.decoderPositionalEmbedding.slice 0 len n (by simp) (by simp; omega)
   let posB : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
     Tensor.broadcastTo (Tensor.reshape pos #[1, n, cfg.dModel]) #[batch, n, cfg.dModel]
-  let (h, selfCaches) := selfCaches.mapAccumIn (fun i hi h cache =>
-    let cross := crossCaches.get i (by omega)
-    (m.model.decoderLayers[i]'(by omega)).forwardCached h cross.k cross.v cache fits) (Tensor.add tokEmb posB)
+  let (h, selfCaches) := selfCaches.mapAccum (fun i h cache =>
+    let cross := crossCaches.get i (Nat.zero_le _)
+    m.model.decoderLayers[i].forwardCached h cross.k cross.v cache fits) (Tensor.add tokEmb posB)
   let hidden : Tensor { dtype := dtype, device := device, shape := #[batch, n, cfg.dModel] } :=
     m.model.decoderLayerNorm.forward3d h
   let last : Tensor { dtype := dtype, device := device, shape := #[batch, 1, cfg.dModel] } :=

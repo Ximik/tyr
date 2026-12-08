@@ -228,7 +228,7 @@ private def loadSparseMoe (src : Source) (cfg : Config) (layerIdx : Nat)
     shared_expert_gate := Tensor.detach (← admitDType cast dtype sharedExpertGate)
   }
 
-private def loadLayer (src : Source) (cfg : Config) (layerIdx : Nat)
+private def loadLayer (src : Source) (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers)
     (device : Device := Device.CPU) (dtype : DType) (cast : Bool)
     : IO (Qwen35Layer (device := device) cfg dtype layerIdx) := do
   let p := s!"model.layers.{layerIdx}"
@@ -270,11 +270,11 @@ def load (path : String) (cfg : Config := Config.qwen35_9B)
   let floating ← IO.ofExcept dtype.realFloating?
   let _ := floating.down
 
-  let layers ← IndexedList.ofFnM (α := Qwen35Layer (device := device) cfg dtype) (fun i => do
+  let layers ← DVector.ofFnM (α := Qwen35Layer (device := device) cfg dtype) (fun i => do
     let layer ← loadLayer src cfg i device dtype cast
-    if (i + 1) % 8 == 0 || i + 1 == cfg.num_hidden_layers then
-      log.onInfo s!"  loaded layers {i + 1}/{cfg.num_hidden_layers}"
-    pure layer) 0 cfg.num_hidden_layers
+    if (i.val + 1) % 8 == 0 || i.val + 1 == cfg.num_hidden_layers then
+      log.onInfo s!"  loaded layers {i.val + 1}/{cfg.num_hidden_layers}"
+    pure layer)
 
   let norm ← loadRMSNorm src "model.norm" cfg.hidden_size device
 

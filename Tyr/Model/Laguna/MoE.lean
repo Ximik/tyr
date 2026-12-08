@@ -116,7 +116,7 @@ abbrev LagunaRoutedExperts (cfg : Config) (dtype : DType) (packed : Bool) :=
   Select (LagunaDenseExperts (device := device) cfg dtype) (LagunaPackedExperts (device := device) cfg) packed
 
 /-- Sparse MoE block of layer `layer`: sigmoid-routed experts and a shared expert. -/
-structure LagunaSparseMoeBlock (cfg : Config) (dtype : DType := .Float32) (layer : Nat) where
+structure LagunaSparseMoeBlock (cfg : Config) (dtype : DType := .Float32) (layer : Fin cfg.num_hidden_layers) where
   router : LagunaTopKRouter (device := device) cfg
   experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer)
   shared : LagunaDenseSharedExpert (device := device) cfg dtype
@@ -215,8 +215,8 @@ private def fusedFits (useFused : Bool) (pairs : Nat) : Bool :=
   useFused && onCuda device && dtype == .BFloat16 && 0 < pairs && pairs ≤ 65535
 
 /-- The routed sum `Σ_k w_k · expert_{idx_k}(x)`. -/
-private def routed {tokens layer : Nat}
-    (cfg : Config) (hMoE : cfg.isMoE) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer))
+private def routed {tokens : Nat}
+    (cfg : Config) {layer : Fin cfg.num_hidden_layers} (hMoE : cfg.isMoE) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer))
     (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
     (topIdx : Indices #[tokens, cfg.num_experts_per_tok] cfg.num_experts device)
     (weights : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.num_experts_per_tok] })
@@ -243,8 +243,8 @@ private def routed {tokens layer : Nat}
 /-- MoE forward over a 2D `[tokens, hidden]` batch: `moe_routed_scaling_factor ·
     Σ_k w_k · expert_k(x) + sharedExpert(x)` in `x`'s dtype. Packed routed banks use
     the fused kernel for BF16 on CUDA unless `useFused` is false. -/
-def forward2d {tokens layer : Nat}
-    (cfg : Config) (hMoE : cfg.isMoE)
+def forward2d {tokens : Nat}
+    (cfg : Config) {layer : Fin cfg.num_hidden_layers} (hMoE : cfg.isMoE)
     (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
     (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
     (useFused : Bool := true)

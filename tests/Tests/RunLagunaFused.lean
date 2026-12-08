@@ -104,7 +104,7 @@ private def loadBank (src : Tyr.SafeTensors.Source) (name : String) (experts out
 
 /-- Build the small fixture MoE block on `device` (same as RunLagunaMoe). -/
 private def loadBlock (path : String) (device : Device) :
-    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 moeLayer) := do
+    IO (LagunaSparseMoeBlock (device := device) testCfg .BFloat16 ⟨moeLayer, by decide⟩) := do
   let src ← Tyr.SafeTensors.Source.open path
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
@@ -179,7 +179,7 @@ private def tiledExperts (path : String) (cfg : Config) (device : Device) :
     W4A4 path. Shared-expert weights are zero so the block output isolates the
     routed experts when compared with the eager W4A16 reference. -/
 private def synthNativeBlock
-    (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 moeLayer) := do
+    (path : String) (device : Device) : IO (LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 ⟨moeLayer, by decide⟩) := do
   let routerW ← Tensor.randn #[nativeCfg.num_experts, nativeCfg.hidden_size] false device
   let zeros : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (Tensor.zeros #[128, 128] false device)
@@ -192,7 +192,7 @@ private def synthNativeBlock
     Bank bytes are tiled from the fixture (content is random-looking, which
     is all the benchmark needs); router/shared weights are random BF16. -/
 private def synthBigBlock (path : String) (device : Device) :
-    IO (LagunaPackedExperts (device := device) bigCfg × LagunaSparseMoeBlock (device := device) bigCfg .BFloat16 moeLayer) := do
+    IO (LagunaPackedExperts (device := device) bigCfg × LagunaSparseMoeBlock (device := device) bigCfg .BFloat16 ⟨moeLayer, by decide⟩) := do
   let E := bigCfg.num_experts
   let h := bigCfg.hidden_size
   let si := bigCfg.shared_expert_intermediate_size
@@ -311,7 +311,7 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
   -- maximally skewed routing bound and a non-multiple-of-four occupancy.
   let zeroRouterW : Tensor { shape := #[8, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (Tensor.zeros #[8, 128] false device)
-  let skewed : LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 moeLayer := {
+  let skewed : LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 ⟨moeLayer, by decide⟩ := {
     block with router := {
       weight := zeroRouterW.packDType
       eScoreCorrectionBias := none } }

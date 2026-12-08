@@ -51,7 +51,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
         LeanTest.assertEqual actual.actualSpec.dtype expected.actualSpec.dtype
         pure next
     let _ ← step (← step (← step (← step initial (by decide)) (by decide)) (by decide)) (by decide)
-    let untouched := initial.get 0 (by decide)
+    let untouched := initial.get ⟨0, by decide⟩ (Nat.zero_le _)
     let stored := untouched.kStore.toFloatArray
     LeanTest.assertTrue (stored.all (· == 0)) "incremental updates must preserve the input cache snapshot"
     let (again, _) := model.decodeWithCache (encSeq := 3) (tokens.slice 1 0 1) cross initial (by decide) (by decide)
