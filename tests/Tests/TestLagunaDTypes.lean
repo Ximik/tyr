@@ -79,6 +79,6 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         writeFixture directory mode
         Tests.assertThrows (do
           discard <| LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg)
-          (if mode == 1 then some "Expected dtype" else some "shape")
+          (if mode == 1 then some "expected dtype" else some "shape")
 
 end Tests.LagunaDTypes

@@ -603,7 +603,7 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
         (some ("model.layers.1.self_attn.q_proj.weight", false))
       Tests.assertThrows (do
         discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg)
-        (some "Expected dtype")
+        (some "expected dtype")
 
 @[test] def testQwen35LoaderRejectsMalformedOptionalWeights : IO Unit := do
   for sharded in #[false, true] do

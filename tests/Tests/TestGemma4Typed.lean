@@ -375,7 +375,7 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
       writeDTypeFixture directory c true sharded
       Tests.assertThrows (do
         discard <| Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c)
-        (some "Expected dtype")
+        (some "expected dtype")
 
 @[test] def testGemma4LoaderRejectsMalformedOptionalHead : IO Unit := do
   let c := { cfg with

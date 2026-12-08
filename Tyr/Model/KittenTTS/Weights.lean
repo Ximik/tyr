@@ -9,6 +9,7 @@ import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
 import Tyr.IO.Log
 import Tyr.Model.KittenTTS.Checkpoint
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Model.KittenTTS.Model
 
 namespace Tyr.KittenTTS
@@ -483,17 +484,18 @@ private def loadDecoderFromCheckpoint
 
 private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO LoadedCheckpointWeights := do
   let src ← SafeTensors.Source.open path
-  log.onInfo "Loading ALBERT backbone..."
-  let bert ← KokoroCheckpoint.WeightsBert.load src "bert"
-  log.onInfo "Loading ALBERT projection..."
-  let bertEncoder ← KokoroCheckpoint.WeightsBertencoder.load src "bert_encoder"
-  log.onInfo "Loading prosody predictor..."
-  let predictor ← KokoroCheckpoint.WeightsPredictor.load src "predictor"
-  log.onInfo "Loading text encoder..."
-  let textEncoder ← KokoroCheckpoint.WeightsTextencoder.load src "text_encoder"
-  log.onInfo "Loading decoder/vocoder..."
-  let decoder ← KokoroCheckpoint.WeightsDecoder.load src "decoder"
-  pure { bert, bertEncoder, predictor, textEncoder, decoder }
+  let plan : SafeTensors.PlanM .CPU (SafeTensors.Build LoadedCheckpointWeights) := do
+    let bert ← KokoroCheckpoint.WeightsBert.plan "bert"
+    let bertEncoder ← KokoroCheckpoint.WeightsBertencoder.plan "bert_encoder"
+    let predictor ← KokoroCheckpoint.WeightsPredictor.plan "predictor"
+    let textEncoder ← KokoroCheckpoint.WeightsTextencoder.plan "text_encoder"
+    let decoder ← KokoroCheckpoint.WeightsDecoder.plan "decoder"
+    return return {
+      bert := ← bert, bertEncoder := ← bertEncoder, predictor := ← predictor
+      textEncoder := ← textEncoder, decoder := ← decoder }
+  let (weights, report) ← SafeTensors.execute src .CPU plan (log := log)
+  log.onInfo s!"Loaded Kokoro weights: {report.summary}"
+  pure weights
 
 /-- Check a `config.json` configuration once against `KittenTTSConfig.kokoroV1`.
     Sizes the checkpoint layout overrides are warned about; every other value
