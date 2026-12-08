@@ -263,29 +263,23 @@ def stepDistributedGroup {σ : StaticSpec} [DType.RealFloating σ.dtype] {k : Na
         pure (zeroBuf, initParamState zeroBuf)
 
     -- Gather updated owner parameters back to all ranks for this block.
-    let mut gatherParams : Array (Tensor σ) := #[]
-    for j in [:worldSize] do
-      let idx := base + j
-      let t := if h : idx < k then params[idx] else zeroBuf
-      gatherParams := gatherParams.push (Tensor.detach t)
-    gatherParams ← Distributed.allGatherList gatherParams ownerParam
+    let gatherParams ← Distributed.allGatherList
+      (Vector.ofFn (n := worldSize) fun j =>
+        Tensor.detach (if h : base + j < k then params[base + j] else zeroBuf))
+      ownerParam
 
     -- Gather owner momentum buffers to keep replicated checkpoint-compatible state.
-    let mut gatherMomentum : Array (Tensor σ) := #[]
-    for j in [:worldSize] do
-      let idx := base + j
-      let t := if h : idx < k then params[idx] else zeroBuf
-      gatherMomentum := gatherMomentum.push (Tensor.zerosLike t)
     let agMomentum := ownerState.momentumBuffer.getD (Tensor.zerosLike ownerParam)
-    gatherMomentum ← Distributed.allGatherList gatherMomentum agMomentum
+    let gatherMomentum ← Distributed.allGatherList
+      (Vector.ofFn (n := worldSize) fun j =>
+        Tensor.zerosLike (if h : base + j < k then params[base + j] else zeroBuf))
+      agMomentum
 
-    for j in [:worldSize] do
+    for hj : j in [:worldSize] do
       let idx := base + j
       if h : idx < k then
-        let some gatheredParam := gatherParams[j]? |
-          throw (IO.userError "NorMuon.stepDistributedGroup: gathered parameter list is too short")
-        let some gatheredMomentum := gatherMomentum[j]? |
-          throw (IO.userError "NorMuon.stepDistributedGroup: gathered momentum list is too short")
+        let gatheredParam := gatherParams[j]'hj.upper
+        let gatheredMomentum := gatherMomentum[j]'hj.upper
         let pSynced ← Tensor.parameter (Tensor.detach gatheredParam)
         outParams := outParams.set idx pSynced h
         let prevState := outStates[idx]

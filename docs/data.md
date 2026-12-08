@@ -34,8 +34,11 @@ Token tensors use `Tensor { shape := shape, dtype := .Int64, device := .CPU }`; 
 The core type is `Tyr.Tokenizer.BPETokenizer` (`Tyr/Lib/Tokenizer/Types.lean`),
 a byte-pair tokenizer in tiktoken's form: a rank for each mergeable byte string,
 special tokens numbered after them, and the digit-run limit `maxDigits` of the
-`WordSplit` pre-tokenizer. `BPETokenizer.ofRanks ranks specials maxDigits`
-builds one.
+`WordSplit` pre-tokenizer, and the rank of each single byte, so that encoding
+never meets a byte without a token. `BPETokenizer.ofRanks? ranks specials
+maxDigits` builds one from ranks and rejects ranks that leave a byte out;
+`BPETokenizer.ofMerges merges specials maxDigits` builds one from trained
+merges.
 
 `encode` (`Tyr/Lib/Tokenizer/Encode.lean`) is tiktoken's ordinary encoding:
 pieces from `WordSplit`, each merged pairwise by lowest rank; text that spells
@@ -53,8 +56,8 @@ byte count for bits-per-byte evaluation, with `BpbSums` accumulating it.
 ### Hugging Face tokenizer codecs
 
 Separate structures load HF tokenizers without round-tripping through
-`BPETokenizer`; they reuse only `MergeRule` and duplicate the merge
-loop internally:
+`BPETokenizer`; they share `MergeTable`, the merges read from
+`model.merges` with their ranks, and its merge loop `MergeTable.apply`:
 
 - `Tyr.Tokenizer.ByteLevelBPETokenizer` (`Tyr/Model/Qwen/Tokenizer.lean`) — byte-level
   BPE loaded from `tokenizer.json` or `vocab.json` + `merges.txt`
@@ -176,10 +179,12 @@ These serve streaming ASR, not training:
 
 | API | Signature | Location |
 | --- | --- | --- |
-| `BPETokenizer.ofRanks` | `(ranks : Array (ByteArray × UInt32)) (specials : Array String) (maxDigits : PosNat) : BPETokenizer` | `Tyr/Lib/Tokenizer/Types.lean` |
+| `BPETokenizer.ofRanks?` | `(ranks : Array (ByteArray × UInt32)) (specials : Array String) (maxDigits : PosNat) : Except String BPETokenizer` | `Tyr/Lib/Tokenizer/Types.lean` |
+| `BPETokenizer.ofMerges` | `(merges : Merges) (specials : Array String) (maxDigits : PosNat) : BPETokenizer` | `Tyr/Lib/Tokenizer/Types.lean` |
 | `encode` | `(tok : BPETokenizer) (text : String) : Array UInt32` | `Tyr/Lib/Tokenizer/Encode.lean` |
 | `decode?` / `decodeBytes?` | `(tok : BPETokenizer) (ids : Array UInt32) : Except String String` / `ByteArray` | `Tyr/Lib/Tokenizer/Decode.lean` |
-| `PieceCounts.add` / `trainMerges` / `mergeableRanks` | piece counting, rustbpe merges, ranks of the merges | `Tyr/Lib/Tokenizer/Training.lean` |
+| `PieceCounts.add` / `trainMerges` | piece counting, rustbpe merges | `Tyr/Lib/Tokenizer/Training.lean` |
+| `mergeableRanks` | ranks of the merges | `Tyr/Lib/Tokenizer/Types.lean` |
 | `saveTiktoken` / `loadTiktoken` | `(tok) (path) : IO Unit` / `(path) (specials) (maxDigits) : IO BPETokenizer` | `Tyr/Lib/Tokenizer/IO.lean` |
 | `TokenBytes.ofTokenizer` / `BpbSums.add` / `.bpb` | per-token byte counts and bits-per-byte sums | `Tyr/Lib/Tokenizer/TokenBytes.lean` |
 
@@ -258,7 +263,7 @@ open Tyr.Tokenizer
 -- texts : Array String, specials : Array String, maxDigits : Tyr.PosNat
 let counts := texts.foldl (fun c t => c.add t maxDigits) {}
 let merges := trainMerges counts 32000
-let tok := BPETokenizer.ofRanks (mergeableRanks merges) specials maxDigits
+let tok := BPETokenizer.ofMerges merges specials maxDigits
 saveTiktoken tok "tokenizer.tiktoken"
 
 let tok ← loadTiktoken "tokenizer.tiktoken" specials maxDigits

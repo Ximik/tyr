@@ -62,9 +62,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let marker := cfg.timestampTokenId.toNat
   let classes := (Array.range promptIds.size).filterMap fun i =>
     if promptIds[i]! == marker then some (predicted[i]!.toNat) else none
-  let aligned ← model.alignFromLogits prompt logits #[words]
+  let aligned := model.alignFromLogits prompt logits #v[words]
   let ms (seconds : Float) : Nat := (seconds * 1000.0).round.toUInt64.toNat
-  let timestamps := (aligned.getD 0 { items := #[] }).items.map fun item => #[ms item.startTime, ms item.endTime]
+  let timestamps := aligned[0].items.map fun item => #[ms item.startTime, ms item.endTime]
   pure {
     json := Json.mkObj [("words", toJson words), ("prompt", toJson promptIds), ("classes", toJson #[classes]),
       ("timestamps", toJson #[timestamps])]

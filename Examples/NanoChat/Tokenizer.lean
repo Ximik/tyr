@@ -42,13 +42,13 @@ def trainingTexts (a : TrainArgs) (docs : Array String) : Array String := Id.run
 /-- `RustBPETokenizer.train_from_iterator`: `vocabSize` counts the special
 tokens. -/
 def train (texts : Array String) (vocabSize : Nat) : Except String BPETokenizer := do
-  if vocabSize < 256 + specialTokens.size then
-    throw s!"vocab size {vocabSize} leaves fewer than 256 mergeable tokens"
+  if vocabSize < byteTokenCount + specialTokens.size then
+    throw s!"vocab size {vocabSize} leaves fewer than {byteTokenCount} mergeable tokens"
   if vocabSize > UInt32.size then
     throw s!"vocab size {vocabSize} exceeds 32-bit token ids"
   let counts := texts.foldl (fun c t => c.add t maxDigits) {}
-  let merges := trainMerges counts (vocabSize - specialTokens.size - 256)
-  pure (BPETokenizer.ofRanks (← mergeableRanks? merges) specialTokens maxDigits)
+  let merges := trainMerges counts (vocabSize - specialTokens.size - byteTokenCount)
+  pure (BPETokenizer.ofMerges merges specialTokens maxDigits)
 
 def load (path : System.FilePath) : IO BPETokenizer :=
   loadTiktoken path specialTokens maxDigits

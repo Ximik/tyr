@@ -13,7 +13,7 @@ def testStiefelLinearConstraintAfterUpdate : IO Unit := do
   let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 8 16 true
   let gW ← Tensor.randn #[16, 8] false
   let gB ← Tensor.randn #[16] false
-  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
+  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (When.some gB) 0.02
 
   let w := layer'.weight.matrix
   let wtW := Tensor.mm (Tensor.transpose2d w) w
@@ -32,7 +32,7 @@ def testStiefelLinearWeightIsTrainableLeaf : IO Unit := do
 
   let gW ← Tensor.randn #[16, 8] false
   let gB ← Tensor.randn #[16] false
-  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
+  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (When.some gB) 0.02
   let w1 := layer'.weight.matrix
   LeanTest.assertTrue (Tensor.requiresGrad w1)
     "Expected manifold-linear weight to require gradients after update"
@@ -44,7 +44,7 @@ def testGrassmannLinearConstraintAfterUpdate : IO Unit := do
   let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Grassmann) 6 12 true
   let gW ← Tensor.randn #[12, 6] false
   let gB ← Tensor.randn #[12] false
-  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
+  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (When.some gB) 0.02
 
   let w := layer'.weight.matrix
   let wtW := Tensor.mm (Tensor.transpose2d w) w
@@ -57,7 +57,7 @@ def testOrthogonalLinearConstraintAfterUpdate : IO Unit := do
   let layer : OrthogonalLinear 8 ← ManifoldLinear.init (M := OrthogonalMatrix) 8 8 true
   let gW ← Tensor.randn #[8, 8] false
   let gB ← Tensor.randn #[8] false
-  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
+  let layer' ← ManifoldLinear.applyDualMapUpdate layer gW (When.some gB) 0.02
 
   let w := layer'.weight.matrix
   let wtW := Tensor.mm (Tensor.transpose2d w) w
@@ -72,9 +72,9 @@ def testOrthogonalLinearConstraintAfterUpdate : IO Unit := do
 def testModularBudgetBridgeProducesFiniteMultiplier : IO Unit := do
   let l1 ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 8 16 false
   let l2 ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 16 16 false
-  let modules : Array (StiefelLinear 8 16 × StiefelLinear 16 16) := #[(l1, l2)]
+  let modules : Array (StiefelLinear 8 16 (hasBias := false) × StiefelLinear 16 16 (hasBias := false)) := #[(l1, l2)]
 
-  let merged : Array (Sequential (StiefelLinear 8 16) (StiefelLinear 16 16)) :=
+  let merged : Array (Sequential (StiefelLinear 8 16 (hasBias := false)) (StiefelLinear 16 16 (hasBias := false))) :=
     modules.map (fun (a, b) => ⟨a, b⟩)
   let scales := sequentialDownstreamScales {} merged
   LeanTest.assertTrue (!scales.isEmpty) "Expected non-empty modular scale array"
@@ -95,7 +95,7 @@ def testManifoldLinearBenchmarkPositive : IO Unit := do
   let t0 ← IO.monoNanosNow
   for _ in [:3] do
     let gW ← Tensor.randn #[64, 32] false
-    layer ← ManifoldLinear.applyDualMapUpdate layer gW none 0.01
+    layer ← ManifoldLinear.applyDualMapUpdate layer gW When.none 0.01
   let t1 ← IO.monoNanosNow
   let elapsedMs := (t1.toFloat - t0.toFloat) / 1000000.0
   LeanTest.assertTrue (elapsedMs > 0.0)
@@ -143,7 +143,7 @@ def testManifoldUpdatableSequentialComposes : IO Unit := do
   let g1b ← Tensor.randn #[16] false
   let g2w ← Tensor.randn #[16, 16] false
   let g2b ← Tensor.randn #[16] false
-  let grad := ((g1w, some g1b), (g2w, some g2b))
+  let grad := ((g1w, When.some g1b), (g2w, When.some g2b))
 
   let net' ← ManifoldUpdatable.step net grad 0.02
 
@@ -161,11 +161,11 @@ def testManifoldUpdatableSequentialComposes : IO Unit := do
 def testManifoldUpdatablePairComposes : IO Unit := do
   let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 6 10 false
   let vec ← ManifoldVectorParam.init (V := Tyr.Optim.Manifolds.Hyperbolic) 5
-  let params : StiefelLinear 6 10 × HyperbolicVector 5 := (layer, vec)
+  let params : StiefelLinear 6 10 (hasBias := false) × HyperbolicVector 5 := (layer, vec)
 
   let gw ← Tensor.randn #[10, 6] false
   let gv ← Tensor.randn #[6] false
-  let grad := ((gw, none), gv)
+  let grad := ((gw, When.none), gv)
 
   let params' ← ManifoldUpdatable.step params grad 0.01
 

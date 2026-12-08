@@ -91,14 +91,15 @@ abbrev Padding (batch : Nat) := Vector Nat batch
 /-- Whether a query at position `q` of row `b` attends position `p`, its window
 and causality aside: `p` holds a token of the row, or is `q` itself, so that a
 query at a padded position has a key. -/
-private def admits {batch : Nat} (pad : Padding batch) (b q p : Nat) : Bool :=
-  pad.toArray.getD b 0 ≤ p || p == q
+private def admits {batch : Nat} (pad : Padding batch) (b : Fin batch) (q p : Nat) : Bool :=
+  pad[b] ≤ p || p == q
 
 /-- `[batch, n, width]`, 1 where `edge b i j` holds. -/
-private def maskOf (batch n width : Nat) (device : Device) (edge : Nat → Nat → Nat → Bool) :
+private def maskOf (batch n width : Nat) (device : Device) (edge : Fin batch → Nat → Nat → Bool) :
     Tensor { device := device, shape := #[batch, n, width], dtype := .Int64 } :=
   let edges := Array.ofFn (n := batch * (n * width)) fun e =>
-    if edge (e.val / (n * width)) (e.val % (n * width) / width) (e.val % width) then (1 : Int64) else 0
+    let b : Fin batch := ⟨e.val / (n * width), Nat.div_lt_of_lt_mul (by have h := e.isLt; simp only [Nat.mul_comm batch] at h; exact h)⟩
+    if edge b (e.val % (n * width) / width) (e.val % width) then (1 : Int64) else 0
   (Tensor.fromInt64ArrayShaped edges #[batch, n, width] (by simp [edges, Nat.mul_assoc])).to device
 
 /-- `maskOf` for an edge that does not depend on the row. -/
@@ -109,7 +110,7 @@ private def rowMaskOf (batch n width : Nat) (device : Device) (edge : Nat → Na
 /-- `[batch, n]`: 1 at the positions of a row's first `n` that hold a token. -/
 def Padding.tokens {batch : Nat} (pad : Padding batch) (n : Nat) (device : Device) :
     Tensor { device := device, shape := #[batch, n], dtype := .Int64 } :=
-  (maskOf batch 1 n device fun b _ j => pad.toArray.getD b 0 ≤ j).reshape #[batch, n]
+  (maskOf batch 1 n device fun b _ j => pad[b] ≤ j).reshape #[batch, n]
 
 /-- `[batch, n, len + n]`: query `i` of a block at positions `[len, len + n)`
 attends key `j` when `j ≤ len + i` and `pad` admits it. -/
