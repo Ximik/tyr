@@ -99,15 +99,13 @@ end PretrainedBundle
 
 namespace Model
 
-/-- Load the checkpoint in `modelDir`: `config.json`, `model.safetensors` and
-the vocabulary. -/
+/-- Load the checkpoint in `modelDir`: `model.safetensors`, and the vocabulary
+of `config.json`. -/
 def loadFromPretrained
     (device : Device)
     (modelDir : String)
-    (defaults : KittenTTSConfig := {})
     : IO PretrainedBundle := do
-  let cfg0 ← KittenTTSConfig.loadFromPretrainedDir modelDir defaults
-  let loaded ← Model.loadAutoConfig s!"{modelDir}/model.safetensors" device cfg0
+  let loaded ← Model.load s!"{modelDir}/model.safetensors" device
   let cfg := loaded.cfg
   let vocab ← loadVocabFromPretrainedDir modelDir cfg.nToken
   let model := loaded.model

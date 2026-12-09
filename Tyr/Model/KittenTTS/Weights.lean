@@ -481,40 +481,6 @@ private def loadCheckpointWeights (path : String) : IO LoadedCheckpointWeights :
       textEncoder := ← textEncoder, decoder := ← decoder }
   SafeTensors.execute src .CPU plan
 
-/-- Check a `config.json` configuration once against `KittenTTSConfig.kokoroV1`.
-    Sizes the checkpoint layout overrides are warned about; every other value
-    must agree. -/
-private def checkKokoroV1 (cfg : KittenTTSConfig) : IO Unit := do
-  let model := kokoro
-  for (field, configured, expected) in [
-      ("plbert.num_hidden_layers", cfg.plbert.numHiddenLayers, model.plbert.numHiddenLayers),
-      ("plbert.num_attention_heads", cfg.plbert.numAttentionHeads, model.plbert.numAttentionHeads),
-      ("plbert.hidden_size", cfg.plbert.hiddenSize, model.plbert.hiddenSize),
-      ("plbert.intermediate_size", cfg.plbert.intermediateSize, model.plbert.intermediateSize),
-      ("plbert.max_position_embeddings", cfg.plbert.maxPositionEmbeddings, model.plbert.maxPositionEmbeddings),
-      ("plbert.embedding_size", cfg.plbert.embeddingSize, model.plbert.embeddingSize),
-      ("plbert.inner_group_num", cfg.plbert.innerGroupNum, model.plbert.innerGroupNum),
-      ("plbert.num_hidden_groups", cfg.plbert.numHiddenGroups, model.plbert.numHiddenGroups),
-      ("plbert.type_vocab_size", cfg.plbert.typeVocabSize, model.plbert.typeVocabSize),
-      ("istftnet.gen_istft_hop_size", cfg.generator.genIstftHopSize, model.generator.genIstftHopSize),
-      ("sample_rate", cfg.sampleRate, model.sampleRate)] do
-    unless configured == expected do
-      throw <| IO.userError s!"KittenTTS {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
-  for (field, configured, expected) in [
-      ("upsample_rates", cfg.generator.stages.map (·.rate), model.generator.stages.map (·.rate)),
-      ("upsample_kernel_sizes", cfg.generator.stages.map (·.kernel), model.generator.stages.map (·.kernel)),
-      ("resblock_kernel_sizes", cfg.generator.resblocks.map (·.kernel), model.generator.resblocks.map (·.kernel))] do
-    unless configured == expected do
-      throw <| IO.userError s!"KittenTTS istftnet {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
-  let configuredDilations := cfg.generator.resblocks.map (·.dilations.toArray)
-  let expectedDilations := model.generator.resblocks.map (·.dilations.toArray)
-  unless configuredDilations == expectedDilations do
-    throw <| IO.userError
-      s!"KittenTTS istftnet resblock_dilation_sizes={configuredDilations} does not match the Kokoro v1 checkpoint ({expectedDilations})"
-  unless cfg.plbert.layerNormEps == model.plbert.layerNormEps do
-    throw <| IO.userError
-      s!"KittenTTS plbert.layer_norm_eps={cfg.plbert.layerNormEps} does not match the Kokoro v1 checkpoint ({model.plbert.layerNormEps})"
-
 private def buildModelFromCheckpointWeights
     (weights : LoadedCheckpointWeights)
     (device : Device := .CPU)
@@ -534,8 +500,7 @@ structure Loaded where
   device : Device
   model : Model (device := device) cfg
 
-def loadAutoConfig (path : String) (device : Device) (cfg : KittenTTSConfig := {}) : IO Loaded := do
-  checkKokoroV1 cfg
+def load (path : String) (device : Device) : IO Loaded := do
   let weights ← loadCheckpointWeights path
   let model ← buildModelFromCheckpointWeights weights device
   pure { cfg := kokoro, device, model }
