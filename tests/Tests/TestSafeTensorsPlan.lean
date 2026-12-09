@@ -131,7 +131,7 @@ shape and a wrong dtype. -/
   RawTensor.saveSafeTensors path #[("p.0", (Tensor.fromFloatArray #[1, 2]).raw),
     ("p.1", (Tensor.fromFloatArray #[3, 4]).raw)]
   let plan : PlanM .CPU (Build (Tensor ⟨#[2, 2], .Float32, .CPU⟩)) :=
-    stack 2 #["p.0", "p.1"] #[2] .Float32
+    stack #v["p.0", "p.1"] #[2] .Float32
   let stacked ← execute (← Source.open path) .CPU plan
   LeanTest.assertEqual stacked.toFloatArray #[1, 2, 3, 4]
 

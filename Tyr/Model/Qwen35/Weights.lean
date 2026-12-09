@@ -74,7 +74,7 @@ private def blocksFail {α : Type} (weight scale : String) (shape scaleShape : S
     PlanM device (Build α) := do
   let _ ← custom (device := device) #[{ name := weight, shape, dtype? := none },
     { name := scale, shape := scaleShape, dtype? := none }] ⟨shape, dtype⟩ fun _ => .error "unreachable"
-  fail (.other s!"{scale}: FP8 block scales need dimensions divisible by 128, got {shape}")
+  fail (.partialBlocks weight shape 128)
   return failed weight
 
 /-- A linear weight `[outDim, inDim]`: `<base>.weight`, FP8 when the checkpoint

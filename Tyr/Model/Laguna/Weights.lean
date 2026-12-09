@@ -114,10 +114,10 @@ private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (
     for `i < count`, each `[outFeatures, inFeatures]`, stacked into one bank. -/
 private def packedBankPlan (count : Nat) (prefixOf : Nat → String) (outFeatures inFeatures : Nat) :
     PlanM device (Build (NVFP4.Bank (device := device) count outFeatures inFeatures)) := do
-  let names (suffix : String) := (Array.range count).map fun i => s!"{prefixOf i}.{suffix}"
-  let packed ← stack count (names "weight_packed") #[outFeatures, inFeatures / 2] .UInt8
-  let scale ← stack count (names "weight_scale") #[outFeatures, inFeatures / 16] .Float8E4M3FN
-  let global ← stack count (names "weight_global_scale") #[] .Float32
+  let names (suffix : String) : Vector String count := Vector.ofFn fun i => s!"{prefixOf i}.{suffix}"
+  let packed ← stack (names "weight_packed") #[outFeatures, inFeatures / 2] .UInt8
+  let scale ← stack (names "weight_scale") #[outFeatures, inFeatures / 16] .Float8E4M3FN
+  let global ← stack (names "weight_global_scale") #[] .Float32
   return return { packed := ← packed, scale := ← scale, global := ← global }
 
 /-- The routed experts in `dtype`: fused dense banks (layout A) when
@@ -138,10 +138,10 @@ private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) :
         upProj := (Tensor.reshape (Tensor.slice gu 1 mi mi) #[e, mi, h]).detach
         downProj := (← down).detach }
   else
-    let names (proj : String) := (Array.range e).map fun i => s!"{p}.experts.{i}.{proj}.weight"
-    let gate ← stack e (names "gate_proj") #[mi, h] dtype
-    let up ← stack e (names "up_proj") #[mi, h] dtype
-    let down ← stack e (names "down_proj") #[h, mi] dtype
+    let names (proj : String) : Vector String e := Vector.ofFn fun i => s!"{p}.experts.{i}.{proj}.weight"
+    let gate ← stack (names "gate_proj") #[mi, h] dtype
+    let up ← stack (names "up_proj") #[mi, h] dtype
+    let down ← stack (names "down_proj") #[h, mi] dtype
     return return { gateProj := ← gate, upProj := ← up, downProj := ← down }
 
 /-- The sparse MoE block of layer `layerIdx`, its routed experts stored as the

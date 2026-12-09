@@ -23,7 +23,9 @@ inductive LoadError where
   | dtype (name : String) (expected stored : DType)
   /-- Two parts of the plan claim the same tensor. -/
   | claimedTwice (name : String)
-  | other (message : String)
+  /-- `name` is quantized in blocks of `block` along each axis, and its shape
+  is not a whole number of blocks. -/
+  | partialBlocks (name : String) (stored : Shape) (block : Nat)
   deriving Repr, BEq
 
 def LoadError.toString : LoadError → String
@@ -32,7 +34,7 @@ def LoadError.toString : LoadError → String
   | .shape name expected stored => s!"'{name}': expected shape {expected}, stored {stored}"
   | .dtype name expected stored => s!"'{name}': expected dtype {expected}, stored {stored}"
   | .claimedTwice name => s!"'{name}' is claimed twice"
-  | .other message => message
+  | .partialBlocks name stored block => s!"'{name}': shape {stored} is not whole blocks of {block}"
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
 
@@ -189,15 +191,11 @@ def tensorAnyOf? (names : Array String) (shape : Shape) :
   if (← firstPresent? names).isNone then return none
   return some (← tensorAnyOf names shape)
 
-/-- The `count` stored tensors `names`, each of shape `elem` and dtype
-`dtype`, stacked along a new first dimension; a plan error unless there are
-`count` names. -/
-def stack (count : Nat) (names : Array String) (elem : Shape) (dtype : DType) :
-    PlanM device (Build (Tensor ⟨#[count] ++ elem, dtype, device⟩)) := do
-  if names.size != count then
-    fail (.other s!"stack of {count} tensors given {names.size} names")
-    return failed s!"stack of {names}"
-  custom (names.map fun name => { name, shape := elem, dtype? := some dtype })
+/-- The stored tensors `names`, each of shape `elem` and dtype `dtype`,
+stacked along a new first dimension. -/
+def stack {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
+    PlanM device (Build (Tensor ⟨#[count] ++ elem, dtype, device⟩)) :=
+  custom (names.toArray.map fun name => { name, shape := elem, dtype? := some dtype })
     ⟨#[count] ++ elem, dtype⟩
     fun xs => RawTensor.catMany? (xs.map (RawTensor.reshape! · (#[1] ++ elem))) 0
 
