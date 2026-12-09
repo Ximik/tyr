@@ -33,25 +33,20 @@ private def blocks : Array (String × RawTensor) :=
     ("f32", (Tensor.fromFloatArray ((Array.range 16).map (·.toFloat))).raw),
     ("i64", (Tensor.fromInt64Array ((Array.range 8).map fun i => i.toInt64)).raw)]
 
-/-- A tensor Tyr writes whose byte size is a multiple of 64 starts at a 64-byte
-boundary, so on the CPU it is read as a view, not copied, also when smaller
-tensors are written before it; every value survives. -/
-@[test] def testWrittenTensorsAreAlignedViews : IO Unit := IO.FS.withTempDir fun dir => do
+/-- Every tensor Tyr writes reads back with its dtype and values, whatever its
+element width and position in the file. -/
+@[test] def testWrittenTensorsReadBack : IO Unit := IO.FS.withTempDir fun dir => do
   let path := (dir / "blocks.safetensors").toString
   let written := mixed ++ blocks
   RawTensor.saveSafeTensors path written
   let src ← Source.open path
-  let stored := (blocks.map (·.1)).filterMap (src.tensors[·]?)
-  let loaded ← src.readMany stored .CPU
-  LeanTest.assertEqual loaded.unalignedBytes 0
-  LeanTest.assertEqual loaded.viewBytes (stored.foldl (· + ·.length) 0)
   let all ← src.readMany ((written.map (·.1)).filterMap (src.tensors[·]?)) .CPU
-  for ((_, expected), actual) in written.zip all.tensors do
+  for ((_, expected), actual) in written.zip all do
     LeanTest.assertEqual actual.dtype expected.dtype
     LeanTest.assertEqual (actual.castDType .Float32).toFloatArray (expected.castDType .Float32).toFloatArray
 
-/-- A tensor whose bytes do not start at a 64-byte boundary is valid: it is
-copied, with the right values. -/
+/-- A tensor whose bytes do not start at a 64-byte boundary reads back with its
+values. -/
 @[test] def testUnalignedTensorIsCopied : IO Unit := IO.FS.withTempDir fun dir => do
   let path := dir / "unaligned.safetensors"
   let header := "{\"a\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[0,1]},\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[1,5]}}"
@@ -61,8 +56,7 @@ copied, with the right values. -/
   let src ← Source.open path.toString
   let some b := src.tensors["b"]? | LeanTest.fail "no b"
   let loaded ← src.readMany #[b] .CPU
-  LeanTest.assertEqual loaded.unalignedBytes 4
-  LeanTest.assertEqual (loaded.tensors.map (·.toFloatArray)) #[#[1.5]]
+  LeanTest.assertEqual (loaded.map (·.toFloatArray)) #[#[1.5]]
 
 /-- Overlapping ranges are rejected; a gap between ranges is accepted. -/
 @[test] def testHeaderRanges : IO Unit := IO.FS.withTempDir fun dir => do
@@ -76,7 +70,7 @@ copied, with the right values. -/
   let src ← Source.open gap.toString
   let some a := src.tensors["a"]? | LeanTest.fail "no a"
   let loaded ← src.readMany #[a] .CPU
-  LeanTest.assertEqual (loaded.tensors.map fun t => (t.castDType .Float32).toFloatArray) #[#[7]]
+  LeanTest.assertEqual (loaded.map fun t => (t.castDType .Float32).toFloatArray) #[#[7]]
 
 @[test] def testHeaderWithMalformedMetadataIsRejected : IO Unit := IO.FS.withTempDir fun dir => do
   let metadata := dir / "metadata.safetensors"
@@ -101,10 +95,9 @@ private structure Pair where
     let w ← tensor "w" ⟨#[2, 2], .Float32⟩
     let ids ← tensor "ids" ⟨#[2], .Int64⟩
     return return { w := ← w, ids := ← ids }
-  let (pair, report) ← execute (← Source.open path) .CPU plan
+  let pair ← execute (← Source.open path) .CPU plan
   LeanTest.assertEqual pair.w.toFloatArray #[1, 2, 3, 4]
   LeanTest.assertEqual (Tensor.toUInt64Array pair.ids) #[7, 3]
-  LeanTest.assertEqual report.items 2
 
 /-- Every problem of a plan is reported at once: a missing name, a wrong
 shape and a wrong dtype. -/
@@ -124,14 +117,13 @@ shape and a wrong dtype. -/
   for part in ["missing 'absent'", "'w': expected shape", "'ids': expected dtype"] do
     LeanTest.assertTrue ((message.splitOn part).length > 1) s!"{part} not in: {message}"
 
-/-- Tensors the plan does not use are neither read nor an error. -/
+/-- Tensors the plan does not use are not an error. -/
 @[test] def testUnusedTensorsAreSkipped : IO Unit := IO.FS.withTempDir fun dir => do
   let path := (dir / "mixed.safetensors").toString
   RawTensor.saveSafeTensors path mixed
   let plan : PlanM .CPU (Build (Tensor ⟨#[3], .Bool, .CPU⟩)) := tensor "flag" ⟨#[3], .Bool⟩
-  let (flag, report) ← execute (← Source.open path) .CPU plan
+  let flag ← execute (← Source.open path) .CPU plan
   LeanTest.assertEqual (flag.castDType .Float32).toFloatArray #[1, 0, 1]
-  LeanTest.assertEqual report.storedBytes 3
 
 /-- `stack` makes one tensor of several stored ones along a new first axis. -/
 @[test] def testStack : IO Unit := IO.FS.withTempDir fun dir => do
@@ -140,7 +132,7 @@ shape and a wrong dtype. -/
     ("p.1", (Tensor.fromFloatArray #[3, 4]).raw)]
   let plan : PlanM .CPU (Build (Tensor ⟨#[2, 2], .Float32, .CPU⟩)) :=
     stack 2 #["p.0", "p.1"] #[2] .Float32
-  let (stacked, _) ← execute (← Source.open path) .CPU plan
+  let stacked ← execute (← Source.open path) .CPU plan
   LeanTest.assertEqual stacked.toFloatArray #[1, 2, 3, 4]
 
 end Tests.SafeTensorsPlan

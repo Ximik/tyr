@@ -225,9 +225,9 @@ def load (path : String) (cfg : Config := Config.laguna_s_2_1)
     | throw <| IO.userError s!"{path}: no token embedding (model.embed_tokens.weight)"
   let some spec := src.spec? embed | throw <| IO.userError s!"{path}: no stored spec for {embed}"
   let floating ← IO.ofExcept (DType.realFloating? spec.dtype)
-  let (model, report) ← SafeTensors.execute src device (plan cfg spec.dtype) (log := log)
+  let model ← SafeTensors.execute src device (plan cfg spec.dtype) (log := log)
   if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
-  log.onInfo s!"Loaded LagunaForCausalLM weights: {report.summary}"
+  log.onInfo "Loaded LagunaForCausalLM weights."
   pure ⟨⟨spec.dtype, floating.down.valid⟩, model⟩
 
 end LagunaForCausalLM

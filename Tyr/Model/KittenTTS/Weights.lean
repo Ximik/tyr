@@ -493,9 +493,7 @@ private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO Lo
     return return {
       bert := ← bert, bertEncoder := ← bertEncoder, predictor := ← predictor
       textEncoder := ← textEncoder, decoder := ← decoder }
-  let (weights, report) ← SafeTensors.execute src .CPU plan (log := log)
-  log.onInfo s!"Loaded Kokoro weights: {report.summary}"
-  pure weights
+  SafeTensors.execute src .CPU plan (log := log)
 
 /-- Check a `config.json` configuration once against `KittenTTSConfig.kokoroV1`.
     Sizes the checkpoint layout overrides are warned about; every other value

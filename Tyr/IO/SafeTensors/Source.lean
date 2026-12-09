@@ -117,7 +117,7 @@ private def fail {α : Type} (src : Source) (name message : String) : IO α :=
   throw <| IO.userError s!"SafeTensors tensor '{name}' in {src.path}: {message}"
 
 /-- The raw tensors `stored` on `device`, in order, read in one native call. -/
-def readMany (src : Source) (stored : Array Stored) (device : Device) : IO RawTensor.SafeTensorsLoad :=
+def readMany (src : Source) (stored : Array Stored) (device : Device) : IO (Array RawTensor) :=
   RawTensor.safeTensorsLoad src.files (stored.map (·.file)) (stored.map (·.offset))
     (stored.map (·.length)) (stored.map (·.dtype)) (stored.map (·.shape)) device
 
@@ -126,7 +126,7 @@ private def read (src : Source) (name : String) (stored : Stored) (shape : Shape
   if stored.shape != shape then
     src.fail name s!"Expected shape {shape}, got {stored.shape}"
   let loaded ← src.readMany #[stored] device
-  let some raw := loaded.tensors[0]? | src.fail name "the native load returned nothing"
+  let some raw := loaded[0]? | src.fail name "the native load returned nothing"
   return Tensor.ofRaw! raw
 
 /-- Load `name` with its stored dtype; `none` only when the checkpoint has no such tensor. -/

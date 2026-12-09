@@ -2357,9 +2357,6 @@ lean_object* lean_tyr_safetensors_load(
   const auto device = getDevice(device_obj);
   std::vector<std::shared_ptr<FileMapping>> mappings(file_count);
   std::vector<FileDescriptor> descriptors(file_count);
-  uint64_t view_bytes = 0;
-  uint64_t unaligned_bytes = 0;
-  uint64_t moved_bytes = 0;
   // Owns the result array until it is handed to Lean, so a throw below releases it.
   OwnedLeanObject out_owner(lean_mk_empty_array_with_capacity(lean_box(count)), lean_dec);
   for (size_t i = 0; i < count; i++) {
@@ -2391,11 +2388,9 @@ lean_object* lean_tyr_safetensors_load(
       if (reinterpret_cast<uintptr_t>(data) % c10::gAlignment == 0) {
         auto keep = mapping;
         tensor = torch::from_blob(data, shape, [keep](void*) mutable { keep.reset(); }, options);
-        view_bytes += length;
       } else {
         tensor = torch::empty(shape, options);
         if (length > 0) std::memcpy(tensor.data_ptr(), data, length);
-        unaligned_bytes += length;
       }
     } else {
       auto& descriptor = descriptors[file];
@@ -2410,17 +2405,11 @@ lean_object* lean_tyr_safetensors_load(
       auto host = torch::empty(shape, options.pinned_memory(device.is_cuda()));
       if (length > 0) readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), length, offset);
       tensor = host.to(device, /*non_blocking=*/device.is_cuda());
-      moved_bytes += length;
     }
     lean_object* handle = giveTensor(std::move(tensor));
     out_owner.reset(lean_array_push(out_owner.release(), handle));
   }
-  lean_object* result = lean_alloc_ctor(0, 4, 0);
-  lean_ctor_set(result, 0, out_owner.release());
-  lean_ctor_set(result, 1, lean_uint64_to_nat(view_bytes));
-  lean_ctor_set(result, 2, lean_uint64_to_nat(unaligned_bytes));
-  lean_ctor_set(result, 3, lean_uint64_to_nat(moved_bytes));
-  return lean_io_result_mk_ok(result);
+  return lean_io_result_mk_ok(out_owner.release());
   });
 }
 

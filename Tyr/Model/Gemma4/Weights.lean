@@ -276,8 +276,8 @@ def load (path : String) (cfg : Config := Config.gemma4_E4B)
       let some spec := src.spec? name | throw <| IO.userError s!"{path}: no stored spec for {name}"
       let floating ← IO.ofExcept spec.dtype.realFloating?
       pure ⟨spec.dtype, floating.down.valid⟩
-  let (model, report) ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
-  log.onInfo s!"Loaded Gemma4ForCausalLM weights: {report.summary}"
+  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
+  log.onInfo "Loaded Gemma4ForCausalLM weights."
   pure ⟨dtype, model⟩
 
 end Gemma4ForCausalLM

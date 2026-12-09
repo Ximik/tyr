@@ -243,9 +243,9 @@ def load (path : String) (cfg : Config := Config.qwen35_9B)
   log.onInfo s!"Loading Qwen35ForCausalLM from {path}..."
   let src ← Source.open path
   let dtype ← modelDType src dtype?
-  let (model, report) ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
+  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
   if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
-  log.onInfo s!"Loaded Qwen35ForCausalLM weights: {report.summary}"
+  log.onInfo "Loaded Qwen35ForCausalLM weights."
   pure ⟨dtype, model⟩
 
 end Qwen35ForCausalLM
