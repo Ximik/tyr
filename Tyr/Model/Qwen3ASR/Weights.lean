@@ -21,23 +21,23 @@ private def admitDType {shape : Shape} (cast : Bool) (dtype : DType) {device : D
     (tensor : SomeDTypeTensor shape device) : IO (Tensor { shape, dtype := dtype, device }) :=
   if cast then pure (tensor.2.castDType dtype) else IO.ofExcept (tensor.atDType? dtype)
 
-private def loadWeight (dtype : DType) (cast : Bool) (modelDir name : String) (shape : Shape)
+private def loadWeight (dtype : DType) (cast : Bool) (modelDir : System.FilePath) (name : String) (shape : Shape)
     (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
   admitDType cast dtype (← (← SafeTensors.Source.open modelDir).load name shape device)
 
-private def loadOptional (dtype : DType) (cast : Bool) (modelDir name : String) (shape : Shape)
+private def loadOptional (dtype : DType) (cast : Bool) (modelDir : System.FilePath) (name : String) (shape : Shape)
     (device : Device) : IO (Option (Tensor { shape, dtype := dtype, device })) := do
   match ← (← SafeTensors.Source.open modelDir).load? name shape device with
   | none => pure none
   | some packed => pure (some (← admitDType cast dtype packed))
 
-private def loadLayerNormSharded (modelDir : String) (name : String) (dim : Nat)
+private def loadLayerNormSharded (modelDir : System.FilePath) (name : String) (dim : Nat)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (LayerNorm (device := device) dim dtype) := do
   let w ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{name}.weight" #[dim]
   let b ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{name}.bias" #[dim]
   pure { weight := Tensor.detach w, bias := Tensor.detach b, eps := ⟨1e-5⟩ }
 
-private def loadAudioAttentionSharded (modelDir : String) (namePrefix : String) (cfg : AudioEncoderConfig)
+private def loadAudioAttentionSharded (modelDir : System.FilePath) (namePrefix : String) (cfg : AudioEncoderConfig)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (AudioAttention (device := device) (dtype := dtype) cfg) := do
   let headDim := AudioEncoderConfig.headDim cfg
   let projDim := cfg.encoderAttentionHeads * headDim
@@ -61,7 +61,7 @@ private def loadAudioAttentionSharded (modelDir : String) (namePrefix : String) 
     outProjBias := Tensor.detach outProjBias
   }
 
-private def loadAudioLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : AudioEncoderConfig)
+private def loadAudioLayerSharded (modelDir : System.FilePath) (layerIdx : Nat) (cfg : AudioEncoderConfig)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (AudioEncoderLayer (device := device) (dtype := dtype) cfg) := do
   let p := s!"thinker.audio_tower.layers.{layerIdx}"
   let selfAttn ← loadAudioAttentionSharded (dtype := dtype) (cast := cast) (device := device) modelDir s!"{p}.self_attn" cfg
@@ -81,7 +81,7 @@ private def loadAudioLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : Au
     finalLayerNorm
   }
 
-private def loadAudioEncoderSharded (modelDir : String) (cfg : AudioEncoderConfig)
+private def loadAudioEncoderSharded (modelDir : System.FilePath) (cfg : AudioEncoderConfig)
     (dtype : DType) (cast : Bool) (device : Device)
     (conv2d1Weight : Tensor { shape := #[cfg.downsampleHiddenSize, 1, 3, 3], dtype := dtype, device }) :
     IO (AudioEncoder (device := device) (dtype := dtype) cfg) := do
@@ -129,12 +129,12 @@ private def loadAudioEncoderSharded (modelDir : String) (cfg : AudioEncoderConfi
     proj2Bias := Tensor.detach proj2Bias
   }
 
-private def loadRMSNormSharded (modelDir : String) (name : String) (dim : Nat) (eps : Float)
+private def loadRMSNormSharded (modelDir : System.FilePath) (name : String) (dim : Nat) (eps : Float)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (RMSNorm (device := device) dim dtype) := do
   let w ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{name}.weight" #[dim]
   pure { weight := Tensor.detach w, eps := ⟨eps⟩ }
 
-private def loadQwenAttentionSharded (modelDir : String) (namePrefix : String)
+private def loadQwenAttentionSharded (modelDir : System.FilePath) (namePrefix : String)
     (hiddenSize numHeads numKVHeads headDim : Nat)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (GroupedQueryAttention (device := device) hiddenSize numHeads numKVHeads headDim dtype) := do
   let qProj ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{namePrefix}.q_proj.weight" #[numHeads * headDim, hiddenSize]
@@ -152,7 +152,7 @@ private def loadQwenAttentionSharded (modelDir : String) (namePrefix : String)
     k_norm := kNorm.map (fun w => Tensor.detach w)
   }
 
-private def loadQwenMLPSharded (modelDir : String) (namePrefix : String)
+private def loadQwenMLPSharded (modelDir : System.FilePath) (namePrefix : String)
     (hiddenSize intermediateSize : Nat)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.QwenMLP (device := device) hiddenSize intermediateSize dtype) := do
   let gateProj ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir s!"{namePrefix}.gate_proj.weight"
@@ -167,7 +167,7 @@ private def loadQwenMLPSharded (modelDir : String) (namePrefix : String)
     down_proj := Tensor.detach downProj
   }
 
-private def loadQwenLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : TextConfig)
+private def loadQwenLayerSharded (modelDir : System.FilePath) (layerIdx : Nat) (cfg : TextConfig)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype) := do
   let p := s!"thinker.model.layers.{layerIdx}"
   let inputLayernorm ← loadRMSNormSharded (dtype := dtype) (cast := cast) (device := device) modelDir s!"{p}.input_layernorm" cfg.hiddenSize cfg.rmsNormEps
@@ -177,7 +177,7 @@ private def loadQwenLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : Tex
   let mlp ← loadQwenMLPSharded (dtype := dtype) (cast := cast) (device := device) modelDir s!"{p}.mlp" cfg.hiddenSize cfg.intermediateSize
   pure { input_layernorm := inputLayernorm, self_attn := selfAttn, post_attention_layernorm := postAttentionLayernorm, mlp }
 
-private def loadTextModelSharded (modelDir : String) (cfg : TextConfig)
+private def loadTextModelSharded (modelDir : System.FilePath) (cfg : TextConfig)
     (dtype : DType) (cast : Bool) (device : Device := .CPU) : IO (Qwen.Qwen3Model (device := device) (TextConfig.toQwenConfig cfg) dtype) := do
   let embedTokens ← loadWeight (dtype := dtype) (cast := cast) (device := device) modelDir "thinker.model.embed_tokens.weight"
     #[cfg.vocabSize, cfg.hiddenSize]
@@ -190,7 +190,7 @@ private def loadTextModelSharded (modelDir : String) (cfg : TextConfig)
     norm
   }
 
-private def loadThinkerSharded (modelDir : String) (cfg : ThinkerConfig)
+private def loadThinkerSharded (modelDir : System.FilePath) (cfg : ThinkerConfig)
     (dtype : DType) (cast : Bool) (device : Device)
     (conv2d1Weight : Tensor { shape := #[cfg.audioConfig.downsampleHiddenSize, 1, 3, 3], dtype := dtype, device }) :
     IO (Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
@@ -233,7 +233,7 @@ namespace Qwen3ASRForConditionalGeneration
 `device`. The model dtype is `dtype?`, every weight cast to it once
 here, or else the stored dtype of the first audio convolution, which every
 weight must have. -/
-def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device) (dtype? : Option RealFloatingDType := none) :
+def loadSharded (modelDir : System.FilePath) (cfg : Qwen3ASRConfig) (device : Device) (dtype? : Option RealFloatingDType := none) :
     IO (Σ dtype : RealFloatingDType, Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   let conv2d1 ← (← SafeTensors.Source.open modelDir).load
     "thinker.audio_tower.conv2d1.weight" #[cfg.thinkerConfig.audioConfig.downsampleHiddenSize, 1, 3, 3] device

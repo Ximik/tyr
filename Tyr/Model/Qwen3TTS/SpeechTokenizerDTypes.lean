@@ -47,7 +47,7 @@ def ofDTypes? (compute usage sum : DType) : Except String SpeechTokenizerDTypes 
 
 /-- Read the precision anchors; every other field is subsequently checked
 against these roles by the model loader. No checkpoint tensor is converted. -/
-def load (path computeName : String) (computeShape : Shape)
+def load (path : System.FilePath) (computeName : String) (computeShape : Shape)
     (usageName sumName : String) (device : Device) : IO SpeechTokenizerDTypes := do
   let compute ← (← SafeTensors.Source.open path).load computeName computeShape device
   let usage ← (← SafeTensors.Source.open path).load usageName #[2048] device

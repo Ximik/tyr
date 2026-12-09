@@ -13,7 +13,7 @@ namespace LagunaForCausalLM
 /-- Load the Laguna checkpoint in `modelDir`. Returns the config, the
 validated real floating compute dtype and the model. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (defaults : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
     : IO (Σ cfg : Config, Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do

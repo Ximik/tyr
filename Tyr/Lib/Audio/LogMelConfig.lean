@@ -72,14 +72,14 @@ def loadFromJson (root : Json) (defaults : LogMelConfig := {})
   }
 
 /-- Load from a `preprocessor_config.json` file. -/
-def loadFromFile (path : String) (defaults : LogMelConfig := {})
+def loadFromFile (path : System.FilePath) (defaults : LogMelConfig := {})
     (requiredSamplingRate : Option Nat := none) : IO LogMelConfig := do
   IO.ofExcept (loadFromJson (← parseFile path) defaults requiredSamplingRate)
 
 /-- Load from a model directory containing `preprocessor_config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : LogMelConfig := {})
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : LogMelConfig := {})
     (requiredSamplingRate : Option Nat := none) : IO LogMelConfig :=
-  loadFromFile s!"{modelDir}/preprocessor_config.json" defaults requiredSamplingRate
+  loadFromFile (modelDir / "preprocessor_config.json") defaults requiredSamplingRate
 
 end LogMelConfig
 

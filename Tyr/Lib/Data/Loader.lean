@@ -70,17 +70,17 @@ private def shardPrefix : ShardKind → String
   | .train => "fineweb_train_"
   | .val => "fineweb_val_"
 
-private def sortPaths (paths : Array String) : Array String :=
-  paths.qsort (· < ·)
+private def sortPaths (paths : Array System.FilePath) : Array System.FilePath :=
+  paths.qsort (·.toString < ·.toString)
 
 private def listShardFilesInDir (dir : System.FilePath) (kind : ShardKind)
-    : IO (Array String) := do
+    : IO (Array System.FilePath) := do
   let entries ← dir.readDir
-  let mut preferred : Array String := #[]
-  let mut anyBin : Array String := #[]
+  let mut preferred : Array System.FilePath := #[]
+  let mut anyBin : Array System.FilePath := #[]
   for e in entries do
     if e.fileName.endsWith ".bin" then
-      let path := e.path.toString
+      let path := e.path
       anyBin := anyBin.push path
       if e.fileName.startsWith (shardPrefix kind) then
         preferred := preferred.push path
@@ -95,8 +95,8 @@ Supports:
 2. Directory path (prefers `fineweb_train_*.bin` / `fineweb_val_*.bin`).
 3. Prefix path whose parent exists (e.g. `data/fineweb_val` -> `data/fineweb_val_*.bin`).
 -/
-def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String) := do
-  let p : System.FilePath := ⟨pathSpec⟩
+def resolveShardPaths (pathSpec : System.FilePath) (kind : ShardKind) : IO (Array System.FilePath) := do
+  let p := pathSpec
   if ← p.pathExists then
     if ← p.isDir then
       let files ← listShardFilesInDir p kind
@@ -108,13 +108,13 @@ def resolveShardPaths (pathSpec : String) (kind : ShardKind) : IO (Array String)
 
   let cwd : System.FilePath := ⟨"."⟩
   let parent := p.parent.getD cwd
-  let stem := p.fileName.getD pathSpec
+  let stem := p.fileName.getD pathSpec.toString
   if (← parent.pathExists) && (← parent.isDir) then
     let entries ← parent.readDir
-    let mut prefixed : Array String := #[]
+    let mut prefixed : Array System.FilePath := #[]
     for e in entries do
       if e.fileName.startsWith stem && e.fileName.endsWith ".bin" then
-        prefixed := prefixed.push e.path.toString
+        prefixed := prefixed.push e.path
     let files := sortPaths prefixed
     if !files.isEmpty then
       return files
@@ -377,12 +377,12 @@ def splitFinewebPayload {n : Nat} (tokens : Tensor { shape := #[n], dtype := .In
     (_bounds := by simp only [payloadCount, payloadWords]; split <;> simp <;> omega)
   return ⟨payloadCount, payload⟩
 
-def DataShard.loadFromFile (path : String) (shardIdx numShards : Nat)
+def DataShard.loadFromFile (path : System.FilePath) (shardIdx numShards : Nat)
     (bosToken : UInt64) : IO (Σ n, DataShard n) := do
   let ⟨hIdx⟩ ← if h : shardIdx < numShards then pure (PLift.up h) else
     throw <| IO.userError "Invalid data-loader rank/world size"
-  let rawTokensCount ← Data.binFileTokenCount path
-  let allTokens ← Tensor.loadU16Bin rawTokensCount path
+  let rawTokensCount ← Data.binFileTokenCount path.toString
+  let allTokens ← Tensor.loadU16Bin rawTokensCount path.toString
   let ⟨totalTokens, allTokens⟩ ← splitFinewebPayload allTokens
   let tokensPerShard := totalTokens / numShards
   let startToken := tokensPerShard * shardIdx
@@ -400,7 +400,7 @@ def DataShard.loadFromFile (path : String) (shardIdx numShards : Nat)
   let bosFinder ← BOSFinder.init shardTokens bosToken
   return ⟨shardSize, { tokens := shardTokens, bosFinder, shardIdx, numShards }⟩
 
-def DataShard.load (path : String) (shardIdx numShards : Nat)
+def DataShard.load (path : System.FilePath) (shardIdx numShards : Nat)
     (bosToken : UInt64) : IO (Σ n, DataShard n) := do
   let fileExists ← System.FilePath.pathExists path
   if fileExists then
@@ -449,7 +449,7 @@ structure DistributedDataGenerator where
   globalStep : Nat
   rank : Nat
   worldSize : Nat
-  trainPaths : Array String
+  trainPaths : Array System.FilePath
   trainPaths_size_pos : 0 < trainPaths.size
   trainPathIdx : Nat
   deriving Repr
@@ -462,7 +462,7 @@ structure StreamCursor where
   bosToken : UInt64
   rank : Nat
   worldSize : Nat
-  trainPaths : Array String
+  trainPaths : Array System.FilePath
   trainPathIdx : Nat
   shardLength : Nat
   position : Nat
@@ -584,7 +584,7 @@ structure DocumentPosition where
   deriving Repr, BEq, Lean.ToJson, Lean.FromJson
 
 structure DocumentStream where
-  files : Array String
+  files : Array System.FilePath
   rank : Nat
   world : PosNat
   chunk : PosNat
@@ -597,7 +597,7 @@ structure DocumentStream where
   private pending : Array (Array String × DocumentPosition)
 
 /-- A stream over `files` from the start, or after `resumeAfter`. -/
-def DocumentStream.new (files : Array String) (rank : Nat) (world chunk : PosNat)
+def DocumentStream.new (files : Array System.FilePath) (rank : Nat) (world chunk : PosNat)
     (resumeAfter : Option DocumentPosition := none) : DocumentStream :=
   { files, rank, world, chunk
     file := resumeAfter.map (·.file) |>.getD 0
@@ -619,7 +619,7 @@ private partial def DocumentStream.read (s : DocumentStream) (emptyPasses : Nat)
     emptyPasses := emptyPasses + 1
     s := { s with file := 0, rowGroup := none, firstPass := false, epoch := s.epoch + 1 }
   let some path := s.files[s.file]? | throw <| IO.userError "no parquet files"
-  let numRowGroups := (← Tyr.Parquet.getParquetMetadata path).numRowGroups
+  let numRowGroups := (← Tyr.Parquet.getParquetMetadata path.toString).numRowGroups
   let start ← match s.rowGroup, s.resumeAfter with
     | some r, _ => pure r
     | none, some r =>
@@ -630,7 +630,7 @@ private partial def DocumentStream.read (s : DocumentStream) (emptyPasses : Nat)
     | none, none => pure s.rank
   if start ≥ numRowGroups then
     return ← DocumentStream.read { s with file := s.file + 1, rowGroup := none } emptyPasses
-  let docs := (← Tyr.Parquet.readRowGroup path start "text").documents
+  let docs := (← Tyr.Parquet.readRowGroup path.toString start "text").documents
   let pos : DocumentPosition := { file := s.file, rowGroup := start, epoch := s.epoch }
   let chunks := (Array.range ((docs.size + s.chunk.val - 1) / s.chunk.val)).map fun k =>
     (docs.extract (k * s.chunk.val) ((k + 1) * s.chunk.val), pos)

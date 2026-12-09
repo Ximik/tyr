@@ -16,14 +16,14 @@ namespace Tyr.KittenTTS.Pretrained
 /-- The voice file `voice` names: a path ending in `.safetensors`, relative to
 `modelDir` unless absolute or under `~`, or else `voices/<voice>.safetensors`
 in `modelDir`. -/
-def voicePath (modelDir voice : String) : IO String := do
+def voicePath (modelDir : System.FilePath) (voice : String) : IO System.FilePath := do
   let normalized :=
     if voice.endsWith ".safetensors" then voice else s!"voices/{voice}.safetensors"
-  let path :=
+  let path : System.FilePath :=
     if normalized.startsWith "/" || normalized.startsWith "~" then normalized
-    else s!"{modelDir}/{normalized}"
+    else modelDir / normalized
   let path ← expandHome path
-  unless ← System.FilePath.pathExists path do
+  unless ← path.pathExists do
     throw <| IO.userError s!"voice file not found: {path}"
   pure path
 
@@ -39,7 +39,7 @@ structure PretrainedBundle where
   device : Device
   model : Model (device := device) cfg
   vocab : VocabMap
-  modelDir : String
+  modelDir : System.FilePath
 
 private def encodePhonemeIds (vocab : VocabMap) (phonemes : String) : Array UInt64 :=
   Id.run do
@@ -81,14 +81,14 @@ def synthesizePhonemesToFile
     (bundle : PretrainedBundle)
     (phonemes : String)
     (voice : String)
-    (outPath : String)
+    (outPath : System.FilePath)
     (speed : Float := 1.0)
     : IO (KittenTTSOutput (device := bundle.device)) := do
   let out ← bundle.synthesizePhonemes phonemes voice speed
   let outPath ← expandHome outPath
-  if let some parent := (System.FilePath.mk outPath).parent then
+  if let some parent := outPath.parent then
     if !parent.toString.isEmpty then IO.FS.createDirAll parent
-  if outPath.endsWith ".safetensors" then
+  if outPath.extension == some "safetensors" then
     Tensor.saveSafeTensor out.audio.2 outPath "audio"
   else
     Tensor.saveWav out.audio.2 outPath bundle.cfg.sampleRate
@@ -102,9 +102,9 @@ namespace Model
 of `config.json`. -/
 def loadFromPretrained
     (device : Device)
-    (modelDir : String)
+    (modelDir : System.FilePath)
     : IO PretrainedBundle := do
-  let loaded ← Model.load s!"{modelDir}/model.safetensors" device
+  let loaded ← Model.load (modelDir / "model.safetensors") device
   let cfg := loaded.cfg
   let vocab ← loadVocabFromPretrainedDir modelDir cfg.nToken
   let model := loaded.model

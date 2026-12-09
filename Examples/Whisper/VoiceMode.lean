@@ -28,7 +28,7 @@ namespace Examples.Whisper.VoiceMode
 
 structure Args where
   device? : Option String := none
-  modelDir : String := "weights/whisper-base.en"
+  modelDir : System.FilePath := "weights/whisper-base.en"
   language : String := "en"
   maxNewTokens : Option PosNat := some 128
   /-- RMS threshold for speech detection (float amplitude, not int16). -/

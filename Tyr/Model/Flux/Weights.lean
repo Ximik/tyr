@@ -15,33 +15,33 @@ namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 
-private def loadWeight (path : String) (names : Array String) (shape : Shape)
+private def loadWeight (path : System.FilePath) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
   let some name := names[0]? | throw (IO.userError "Empty weight name")
   (← SafeTensors.Source.open path).loadAs name { shape, dtype } device
 
 /-- Load RMSNorm weights from Flux2 format (uses .scale suffix) -/
-def loadRMSNormFlux2 (path : String) (name : String) (dim : Nat) (eps : Float)
+def loadRMSNormFlux2 (path : System.FilePath) (name : String) (dim : Nat) (eps : Float)
     (device : Device := .CPU) : IO (RMSNorm (device := device) dim dtype) := do
   let weight ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.scale"] #[dim]
   pure { weight := Tensor.detach weight, eps := ⟨eps⟩ }
 
 /-- Load QKNorm weights from Flux2 format -/
-def loadQKNormFlux2 (path : String) (name : String) (head_dim : Nat) (eps : Float)
+def loadQKNormFlux2 (path : System.FilePath) (name : String) (head_dim : Nat) (eps : Float)
     (device : Device := .CPU) : IO (QKNorm (device := device) (dtype := dtype) head_dim) := do
   let query_norm ← loadRMSNormFlux2 (dtype := dtype) (device := device) path s!"{name}.query_norm" head_dim eps
   let key_norm ← loadRMSNormFlux2 (dtype := dtype) (device := device) path s!"{name}.key_norm" head_dim eps
   pure { query_norm, key_norm }
 
 /-- Load Modulation weights from Flux2 format -/
-def loadModulationFlux2 (path : String) (name : String) (hidden_size : Nat) (isDouble : Bool)
+def loadModulationFlux2 (path : System.FilePath) (name : String) (hidden_size : Nat) (isDouble : Bool)
     (device : Device := .CPU) : IO (Modulation (device := device) (dtype := dtype) hidden_size isDouble) := do
   let outDim := if isDouble then 6 * hidden_size else 3 * hidden_size
   let lin ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.lin.weight"] #[outDim, hidden_size]
   pure { lin := Tensor.detach lin }
 
 /-- Load SelfAttention weights from Flux2 format -/
-def loadSelfAttentionFlux2 (path : String) (name : String)
+def loadSelfAttentionFlux2 (path : System.FilePath) (name : String)
     (hidden_size num_heads head_dim : Nat) (eps : Float)
     (device : Device := .CPU) : IO (SelfAttention (device := device) (dtype := dtype) hidden_size num_heads head_dim) := do
   let qkv ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.qkv.weight"] #[num_heads * head_dim * 3, hidden_size]
@@ -54,7 +54,7 @@ def loadSelfAttentionFlux2 (path : String) (name : String)
   }
 
 /-- Load SwiGLU MLP weights from Flux2 format (indexed layers: .0, .2) -/
-def loadSwiGLUMLPFlux2 (path : String) (name : String)
+def loadSwiGLUMLPFlux2 (path : System.FilePath) (name : String)
     (hidden_size mlp_hidden : Nat)
     (device : Device := .CPU) : IO (SwiGLUMLP (device := device) (dtype := dtype) hidden_size mlp_hidden) := do
   -- Flux2 uses .0.weight for first layer (gate+up), .2.weight for down projection
@@ -68,7 +68,7 @@ def loadSwiGLUMLPFlux2 (path : String) (name : String)
 /-- Load DoubleStreamBlock weights from Flux2 format.
     Note: Flux2 uses elementwise_affine=False LayerNorms (no weights).
     Modulation is at model level, not per-block. -/
-def loadDoubleStreamBlockFlux2 (path : String) (name : String) (cfg : FluxConfig)
+def loadDoubleStreamBlockFlux2 (path : System.FilePath) (name : String) (cfg : FluxConfig)
     (device : Device := .CPU) : IO (DoubleStreamBlock (device := device) (dtype := dtype) cfg.hidden_size cfg.num_heads cfg.head_dim (FluxConfig.mlpHiddenDim cfg)) := do
   let mlp_hidden := FluxConfig.mlpHiddenDim cfg
 
@@ -92,7 +92,7 @@ def loadDoubleStreamBlockFlux2 (path : String) (name : String) (cfg : FluxConfig
   }
 
 /-- Load SingleStreamBlock weights from Flux2 format -/
-def loadSingleStreamBlockFlux2 (path : String) (name : String) (cfg : FluxConfig)
+def loadSingleStreamBlockFlux2 (path : System.FilePath) (name : String) (cfg : FluxConfig)
     (device : Device := .CPU) : IO (SingleStreamBlock (device := device) (dtype := dtype) cfg.hidden_size cfg.num_heads cfg.head_dim (FluxConfig.mlpHiddenDim cfg)) := do
   let mlp_hidden := FluxConfig.mlpHiddenDim cfg
   let qkv_dim := cfg.num_heads * cfg.head_dim * 3
@@ -113,7 +113,7 @@ def loadSingleStreamBlockFlux2 (path : String) (name : String) (cfg : FluxConfig
   }
 
 /-- Load MLP embedder weights -/
-def loadMLPEmbedder (path : String) (name : String) (in_dim hidden_dim : Nat)
+def loadMLPEmbedder (path : System.FilePath) (name : String) (in_dim hidden_dim : Nat)
     (device : Device := .CPU) : IO (MLPEmbedder (device := device) (dtype := dtype) in_dim hidden_dim) := do
   let in_layer ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.in_layer.weight"] #[hidden_dim, in_dim]
   let out_layer ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.out_layer.weight"] #[hidden_dim, hidden_dim]
@@ -123,7 +123,7 @@ def loadMLPEmbedder (path : String) (name : String) (in_dim hidden_dim : Nat)
   }
 
 /-- Load full Flux model from SafeTensors -/
-def loadFluxModel (path : String) (cfg : FluxConfig)
+def loadFluxModel (path : System.FilePath) (cfg : FluxConfig)
     (device : Device := .CPU) : IO (Σ dtype : RealFloatingDType, FluxModel (device := device) cfg dtype.val) := do
 
   -- Input projections

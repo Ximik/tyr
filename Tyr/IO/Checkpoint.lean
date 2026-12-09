@@ -66,7 +66,7 @@ private def writeFileAtomic (path : System.FilePath) (content : String) : IO Uni
     try IO.FS.removeDirAll scratch catch _ => pure ()
 
 /-- Write versioned, lossless metadata by atomically replacing the file. -/
-def saveCheckpointMeta (m : CheckpointMeta) (path : String) : IO Unit := do
+def saveCheckpointMeta (m : CheckpointMeta) (path : System.FilePath) : IO Unit := do
   let encoded : MetadataV2 := {
     version := 2, iteration := m.iteration, optimCount := m.optimCount
     bestValLossBits := m.bestValLoss.toBits, trainLossBits := m.trainLoss.toBits
@@ -100,7 +100,7 @@ private def parseLegacyMeta (content : String) : Except String CheckpointMeta :=
   pure { iteration, bestValLoss, trainLoss, optimCount }
 
 /-- Read version 2 metadata or validated legacy key=value metadata. -/
-def loadCheckpointMeta (path : String) : IO CheckpointMeta := do
+def loadCheckpointMeta (path : System.FilePath) : IO CheckpointMeta := do
   let content ← IO.FS.readFile path
   let parsed : Except String CheckpointMeta := do
     if content.trimAscii.toString.startsWith "{" then
@@ -120,34 +120,34 @@ def loadCheckpointMeta (path : String) : IO CheckpointMeta := do
 /-- Pin one committed snapshot directory for a multi-file read. Flat legacy
 directories are returned unchanged. Use the returned directory for every file
 in the read rather than resolving the pointer again between files. -/
-def resolveSnapshot (dir : String) (pointer : String := "CURRENT") : IO String := do
-  let manifest : System.FilePath := (System.FilePath.mk dir) / pointer
+def resolveSnapshot (dir : System.FilePath) (pointer : String := "CURRENT") : IO System.FilePath := do
+  let manifest : System.FilePath := dir / pointer
   if !(← manifest.pathExists) then return dir
   let name := (← IO.FS.readFile manifest).trimAscii.toString
   if !name.startsWith "snapshot-" || name.contains '/' || name.contains '\\' || name.contains '.' then
     throw <| IO.userError s!"Invalid checkpoint snapshot pointer: {manifest}"
-  let snapshot := (System.FilePath.mk dir) / ".snapshots" / name
+  let snapshot := dir / ".snapshots" / name
   if !(← snapshot.isDir) then
     throw <| IO.userError s!"Missing checkpoint snapshot: {snapshot}"
-  pure snapshot.toString
+  pure snapshot
 
 /-- Publish an immutable snapshot only after its writer completes. Previous
 snapshots remain readable by concurrent loaders. This gives atomic visibility,
 not a power-loss durability guarantee; old snapshots can be pruned offline. -/
-def publishSnapshot (dir : String) (pointer : String)
-    (write : String → IO Unit) : IO Unit := do
-  let (name, snapshot) ← newPrivateDir ((System.FilePath.mk dir) / ".snapshots")
+def publishSnapshot (dir : System.FilePath) (pointer : String)
+    (write : System.FilePath → IO Unit) : IO Unit := do
+  let (name, snapshot) ← newPrivateDir (dir / ".snapshots")
   try
-    write snapshot.toString
-    writeFileAtomic ((System.FilePath.mk dir) / pointer) name
+    write snapshot
+    writeFileAtomic (dir / pointer) name
   catch e =>
     IO.FS.removeDirAll snapshot
     throw e
 
 /-- Check whether a committed checkpoint has metadata. -/
-def checkpointExists (dir : String) : IO Bool := do
+def checkpointExists (dir : System.FilePath) : IO Bool := do
   let snapshot ← resolveSnapshot dir
-  System.FilePath.pathExists (snapshot ++ "/meta.txt")
+  (snapshot / "meta.txt").pathExists
 
 /-! ## TensorStruct-based Save/Load
 
@@ -159,7 +159,7 @@ sequential names based on traversal order.
 /-- Save all tensors in a TensorStruct to a directory with a namePrefix -/
 def saveParams [TensorStruct α]
     (params : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
     : IO Unit := do
   IO.FS.createDirAll dir
@@ -172,17 +172,17 @@ def saveParams [TensorStruct α]
     indexRef.set (idx + 1)
   ) (pure ()) params
   let finalIdx ← indexRef.get
-  IO.FS.writeFile s!"{dir}/{namePrefix}_count.txt" (toString finalIdx)
+  IO.FS.writeFile (dir / s!"{namePrefix}_count.txt") (toString finalIdx)
 
 /-- Load all tensors in a TensorStruct from a directory with a namePrefix.
     The template fixes every shape and dtype and selects the destination devices. -/
 def loadParams [TensorStruct α]
     (template : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
     (asParameters : Bool := true)
     : IO α := do
-  let countPath : System.FilePath := s!"{dir}/{namePrefix}_count.txt"
+  let countPath : System.FilePath := (dir / s!"{namePrefix}_count.txt")
   if ← countPath.pathExists then
     let countText ← IO.FS.readFile countPath
     let some storedCount := countText.trimAscii.toString.toNat?
@@ -206,21 +206,21 @@ def saveCheckpoint [TensorStruct α]
     (iteration : Nat)
     (bestValLoss : Float)
     (trainLoss : Float)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
     : IO Unit := do
   publishSnapshot dir "CURRENT" fun snapshot => do
     saveParams params snapshot namePrefix
-    saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot ++ "/meta.txt")
+    saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot / "meta.txt")
 
 /-- Load checkpoint (params + metadata) -/
 def loadCheckpoint [TensorStruct α]
     (template : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
     : IO (α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
-  let m ← loadCheckpointMeta (snapshot ++ "/meta.txt")
+  let m ← loadCheckpointMeta (snapshot / "meta.txt")
   let params ← loadParams template snapshot namePrefix
   return (params, m)
 
@@ -234,45 +234,45 @@ use saveParams/loadParams with different namePrefixes.
 def saveOptimizerState [TensorStruct α]
     (mu nu : α)
     (count : Nat)
-    (dir : String)
+    (dir : System.FilePath)
     : IO Unit := do
   publishSnapshot dir "OPTIMIZER_CURRENT" fun snapshot => do
     saveParams mu snapshot "optim_mu"
     saveParams nu snapshot "optim_nu"
-    IO.FS.writeFile (snapshot ++ "/optim_count.txt") (toString count)
+    IO.FS.writeFile (snapshot / "optim_count.txt") (toString count)
 
 /-- Load optimizer state -/
 def loadOptimizerState [TensorStruct α]
     (template : α)
-    (dir : String)
+    (dir : System.FilePath)
     : IO (α × α × Nat) := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
   let mu ← loadParams template snapshot "optim_mu" false
   let nu ← loadParams template snapshot "optim_nu" false
-  let countStr ← IO.FS.readFile (snapshot ++ "/optim_count.txt")
+  let countStr ← IO.FS.readFile (snapshot / "optim_count.txt")
   let some count := countStr.trimAscii.toString.toNat?
     | throw <| IO.userError "Invalid optimizer step count"
   return (mu, nu, count)
 
 /-- Check if optimizer state exists -/
-def optimStateExists (dir : String) : IO Bool := do
+def optimStateExists (dir : System.FilePath) : IO Bool := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
-  System.FilePath.pathExists (snapshot ++ "/optim_count.txt")
+  System.FilePath.pathExists (snapshot / "optim_count.txt")
 
 /-- Atomically save model parameters, Adam moments, count, and metadata together.
 Use this API when a training resume must observe one consistent optimizer step. -/
 def saveTrainingCheckpoint [TensorStruct α] (params mu nu : α)
-    (metadata : CheckpointMeta) (dir : String) : IO Unit :=
+    (metadata : CheckpointMeta) (dir : System.FilePath) : IO Unit :=
   publishSnapshot dir "CURRENT" fun snapshot => do
     saveParams params snapshot "param"
     saveParams mu snapshot "optim_mu"
     saveParams nu snapshot "optim_nu"
-    saveCheckpointMeta metadata (snapshot ++ "/meta.txt")
+    saveCheckpointMeta metadata (snapshot / "meta.txt")
 
 /-- Resolve the committed snapshot once before restoring all training state. -/
-def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : String) : IO (α × α × α × CheckpointMeta) := do
+def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : System.FilePath) : IO (α × α × α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
-  let metadata ← loadCheckpointMeta (snapshot ++ "/meta.txt")
+  let metadata ← loadCheckpointMeta (snapshot / "meta.txt")
   let params ← loadParams template snapshot "param"
   let mu ← loadParams template snapshot "optim_mu" false
   let nu ← loadParams template snapshot "optim_nu" false

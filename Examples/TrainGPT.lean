@@ -59,7 +59,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
 /-- Train with validation data and checkpointing -/
 def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
     (trainData : Tokens (device := .CPU) #[nTrain] modelCfg.vocab_size) (valData : Tokens (device := .CPU) #[nVal] modelCfg.vocab_size)
-    (checkpointDir : Option String := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
+    (checkpointDir : Option System.FilePath := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
   -- Create model directly on target device

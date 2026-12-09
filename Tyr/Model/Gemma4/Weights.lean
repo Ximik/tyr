@@ -19,7 +19,7 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source PlanM Build)
+open Tyr.SafeTensors (Source PlanM Build Step)
 open Tyr.SafeTensors.PlanM
 
 private def tensorNameCandidates (name : String) : Array String :=
@@ -61,52 +61,36 @@ private def parameterNameCandidates (name : String) : Array String :=
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
 
-/-- `x`, of `srcDim` entries, at the start of `blank`, zeros of `dstDim`
-entries in its dtype. -/
-private def pad1 {srcDim dstDim : Nat} (h : srcDim ≤ dstDim) (device : Device) :
-    Array RawTensor → Except String RawTensor
-  | #[x, blank] =>
-    let x : Tensor ⟨#[srcDim], x.dtype, device⟩ := Tensor.ofRaw! x
-    let blank : Tensor ⟨#[dstDim], x.dtype, device⟩ := Tensor.ofRaw! blank
-    .ok (Tensor.sliceScatter blank 0 0 x).raw
-  | _ => .error "expected a tensor and zeros"
+/-- `x`, of `srcDim` entries, at the start of `blank`, zeros of `dstDim` entries. -/
+private def pad1 {srcDim dstDim : Nat} {d : DType} (h : srcDim ≤ dstDim)
+    (x : Tensor ⟨#[srcDim], d, device⟩) (blank : Tensor ⟨#[dstDim], d, device⟩) :
+    Tensor ⟨#[dstDim], d, device⟩ :=
+  Tensor.sliceScatter blank 0 0 x
 
 /-- `x`, of shape `[rows, cols]`, at the origin of `blank`, zeros of shape
-`[dstRows, dstCols]` in its dtype; `wide` is zeros of shape `[rows, dstCols]`. -/
-private def pad2 {rows cols dstRows dstCols : Nat} (h : rows ≤ dstRows ∧ cols ≤ dstCols) (device : Device) :
-    Array RawTensor → Except String RawTensor
-  | #[x, blank, wide] =>
-    let x : Tensor ⟨#[rows, cols], x.dtype, device⟩ := Tensor.ofRaw! x
-    let blank : Tensor ⟨#[dstRows, dstCols], x.dtype, device⟩ := Tensor.ofRaw! blank
-    let wide : Tensor ⟨#[rows, dstCols], x.dtype, device⟩ := Tensor.ofRaw! wide
-    have := h.1; have := h.2
-    .ok (Tensor.sliceScatter blank 0 0 (Tensor.sliceScatter wide 1 0 x)).raw
-  | _ => .error "expected a tensor and two zeros"
-
-/-- The parameter `name` of shape `src`, turned into shape `dst` at `dtype` by
-`pad`, which gets the stored tensor and then zeros of each of `blanks` in the
-stored dtype. The stored dtype must be `dtype` unless `cast`. -/
-private def paddedPlan (name : String) (src dst : Shape) (blanks : Array Shape)
-    (pad : Array RawTensor → Except String RawTensor) (dtype : DType) (cast : Bool) :
-    PlanM device (Build (Tensor ⟨dst, dtype, device⟩)) := do
-  let names := parameterNameCandidates name
-  let some stored ← firstPresent? names | fail (.missing names); return failed name
-  let some spec ← stored? stored | fail (.missing #[stored]); return failed name
-  custom (#[.stored { name := stored, shape := src, dtype? := if cast then none else some dtype }] ++
-      blanks.map fun shape => .zeros ⟨shape, spec.dtype⟩) ⟨dst, dtype⟩
-    fun xs => return RawTensor.castDType (← pad xs) dtype
+`[dstRows, dstCols]`; `wide` is zeros of shape `[rows, dstCols]`. -/
+private def pad2 {rows cols dstRows dstCols : Nat} {d : DType} (h : rows ≤ dstRows ∧ cols ≤ dstCols)
+    (x : Tensor ⟨#[rows, cols], d, device⟩) (blank : Tensor ⟨#[dstRows, dstCols], d, device⟩)
+    (wide : Tensor ⟨#[rows, dstCols], d, device⟩) : Tensor ⟨#[dstRows, dstCols], d, device⟩ :=
+  have := h.1; have := h.2
+  Tensor.sliceScatter blank 0 0 (Tensor.sliceScatter wide 1 0 x)
 
 /-- The parameter `name` with shape `shape` at `dtype`. -/
 private def parameterPlan (name : String) (shape : Shape) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf (parameterNameCandidates name) ⟨shape, dtype⟩ cast
 
-/-- The matrix `name`, stored as `[rows, cols]`, zero-padded to `[dstRows, dstCols]`, at `dtype`. -/
+/-- The matrix `name`, stored as `[rows, cols]`, zero-padded to `[dstRows, dstCols]`, at `dtype`:
+the stored dtype must be `dtype` unless `cast`. -/
 private def matrixPlan (name : String) {rows cols dstRows dstCols : Nat}
     (h : rows ≤ dstRows ∧ cols ≤ dstCols) (dtype : DType) (cast : Bool) :
-    PlanM device (Build (Tensor ⟨#[dstRows, dstCols], dtype, device⟩)) :=
-  paddedPlan name #[rows, cols] #[dstRows, dstCols] #[#[dstRows, dstCols], #[rows, dstCols]]
-    (pad2 h device) dtype cast
+    PlanM device (Build (Tensor ⟨#[dstRows, dstCols], dtype, device⟩)) := do
+  let names := parameterNameCandidates name
+  let some (stored, spec) ← firstStored? names | abort (.missing names)
+  let d := if cast then spec.dtype else dtype
+  step ((fun x blank wide => (pad2 h x blank wide).castDType dtype)
+    <$> Step.stored stored ⟨#[rows, cols], d⟩
+    <*> Step.zeros ⟨#[dstRows, dstCols], d⟩ <*> Step.zeros ⟨#[rows, dstCols], d⟩)
 
 /-- The parameter `name` with shape `shape`, in its stored dtype. -/
 private def parameterAnyPlan (name : String) (shape : Shape) :
@@ -117,9 +101,8 @@ private def parameterAnyPlan (name : String) (shape : Shape) :
 private def rmsNormPlan (name : String) {srcDim dstDim : Nat} (h : srcDim ≤ dstDim) (eps : Float) :
     PlanM device (Build (Gemma4RMSNorm (device := device) dstDim)) := do
   let names := parameterNameCandidates name
-  let some stored ← firstPresent? names | fail (.missing names); return failed name
-  let some spec ← stored? stored | fail (.missing #[stored]); return failed name
-  let w ← paddedPlan (device := device) stored #[srcDim] #[dstDim] #[#[dstDim]] (pad1 h device) spec.dtype false
+  let some (stored, spec) ← firstStored? names | abort (.missing names)
+  let w ← step (pad1 h <$> Step.stored stored ⟨#[srcDim], spec.dtype⟩ <*> Step.zeros ⟨#[dstDim], spec.dtype⟩)
   return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored ⟨spec.dtype, ← w⟩) eps
 
 private def layerHeadDim (cfg : Config) (layerType : LayerType) : Nat :=
@@ -291,7 +274,7 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
 /-- Load Gemma 4 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
-def load (path : String) (cfg : Config := Config.gemma4_E4B) (device : Device := .CPU)
+def load (path : System.FilePath) (cfg : Config := Config.gemma4_E4B) (device : Device := .CPU)
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path

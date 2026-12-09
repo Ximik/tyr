@@ -12,7 +12,7 @@ structure Args where
   device? : Option String := none
   weights : WeightsArgs := {}
   alignerWeights : WeightsArgs := {}
-  wavPath : String := "MLKDream.wav"
+  wavPath : System.FilePath := "MLKDream.wav"
   language : Option String := none
   returnTimeStamps : Bool := false
   streamOutput : Bool := false
@@ -119,13 +119,13 @@ private def uiPrintInline (s : String) : IO Unit := do
 private def transcribeWavStreamed
     {device : Tyr.Device}
     {dtype : Tyr.RealFloatingDType}
-    (modelDir : String)
+    (modelDir : System.FilePath)
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg)
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (pre : Tyr.Audio.LogMelConfig)
     (hMel : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (language : Option String)
     (maxNewTokens : Nat)
     (chunkSec : Float)

@@ -14,12 +14,12 @@ open Tyr.Gemma4
 
 /-- Load one image and return a patch grid `[patchRows, patchCols, patchDim]`
     sized for the configured Gemma 4 image token budget. -/
-def loadImagePatchGrid (cfg : VLConfig) (path : String)
+def loadImagePatchGrid (cfg : VLConfig) (path : System.FilePath)
     : IO (Sigma (fun patchRows =>
         Sigma (fun patchCols =>
           Tensor { device := .CPU, shape := #[patchRows, patchCols, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 }))) := do
   let dyn ← RawTensor.gemma4LoadImage
-    path
+    path.toString
     cfg.vision_config.patch_size
     cfg.vision_config.pooling_kernel_size
     cfg.imageSoftTokenCount

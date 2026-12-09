@@ -12,7 +12,7 @@ namespace Qwen25OmniForCausalLM
 
 /-- Load the Qwen2.5-Omni thinker text checkpoint in `modelDir`. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (defaults : Config := Config.qwen25omni_3B)
     (device : Device := .CPU) : IO (Sigma (fun cfg => Qwen25OmniForCausalLM (device := device) cfg)) := do
   let cfg ← Config.loadFromPretrainedDir modelDir defaults

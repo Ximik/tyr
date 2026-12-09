@@ -18,7 +18,7 @@ namespace Qwen3ForCausalLM
 
 /-- Load Qwen3 causal-LM from a SafeTensors file or a directory of shards.
     Falls back to tied embeddings if `lm_head.weight` is absent. -/
-def load (path : String) (cfg : Config := Config.qwen3_4B)
+def load (path : System.FilePath) (cfg : Config := Config.qwen3_4B)
     (device : Device := .CPU) : IO (Qwen3ForCausalLM (device := device) cfg) := do
   let src ← Source.open path
   let model ← Qwen.loadQwen3Model (device := device) src cfg true

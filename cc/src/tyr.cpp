@@ -72,6 +72,7 @@
 #include <sstream>
 #include <string>
 #include <stdexcept>
+#include <deque>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2343,30 +2344,30 @@ struct FileDescriptor {
 
 }  // namespace
 
-lean_object* lean_tyr_safetensors_load(
-    b_lean_obj_arg files_obj, b_lean_obj_arg file_index_obj, b_lean_obj_arg offsets_obj,
-    b_lean_obj_arg lengths_obj, b_lean_obj_arg dtypes_obj, b_lean_obj_arg shapes_obj,
-    b_lean_obj_arg device_obj) {
+lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg device_obj) {
   return tyr::ioCall("safeTensorsLoad", [&] {
-  const size_t count = lean_array_size(file_index_obj);
-  if (lean_array_size(offsets_obj) != count || lean_array_size(lengths_obj) != count ||
-      lean_array_size(dtypes_obj) != count || lean_array_size(shapes_obj) != count) {
-    return tyr::ioErrorResult("safeTensorsLoad", "request arrays differ in length");
-  }
-  const size_t file_count = lean_array_size(files_obj);
+  const size_t count = lean_array_size(stored_obj);
   const auto device = getDevice(device_obj);
-  std::vector<std::shared_ptr<FileMapping>> mappings(file_count);
-  std::vector<FileDescriptor> descriptors(file_count);
+  std::unordered_map<std::string, size_t> file_of;
+  std::vector<std::shared_ptr<FileMapping>> mappings;
+  // A deque: a descriptor closes its file when destroyed, so it is never moved.
+  std::deque<FileDescriptor> descriptors;
   // Owns the result array until it is handed to Lean, so a throw below releases it.
   OwnedLeanObject out_owner(lean_mk_empty_array_with_capacity(lean_box(count)), lean_dec);
   for (size_t i = 0; i < count; i++) {
-    const uint64_t file = tyr::natTo<size_t>(lean_array_get_core(file_index_obj, i), "file index");
-    if (file >= file_count) return tyr::ioErrorResult("safeTensorsLoad", "file index out of range");
-    const std::string path(lean_string_cstr(lean_array_get_core(files_obj, file)));
-    const uint64_t offset = tyr::natTo<int64_t>(lean_array_get_core(offsets_obj, i), "offset");
-    const uint64_t length = tyr::natTo<int64_t>(lean_array_get_core(lengths_obj, i), "length");
-    const auto dtype = scalarTypeOfLeanDType(lean_unbox(lean_array_get_core(dtypes_obj, i)));
-    const auto shape = getShape(lean_array_get_core(shapes_obj, i));
+    // `Tyr.SafeTensors.Stored`: file, shape, offset, length, then the dtype tag.
+    b_lean_obj_arg stored = lean_array_get_core(stored_obj, i);
+    const std::string path(lean_string_cstr(lean_ctor_get(stored, 0)));
+    const auto shape = getShape(lean_ctor_get(stored, 1));
+    const uint64_t offset = tyr::natTo<int64_t>(lean_ctor_get(stored, 2), "offset");
+    const uint64_t length = tyr::natTo<int64_t>(lean_ctor_get(stored, 3), "length");
+    const auto dtype = scalarTypeOfLeanDType(lean_ctor_get_uint8(stored, 4 * sizeof(void*)));
+    const auto [slot, added] = file_of.try_emplace(path, mappings.size());
+    if (added) {
+      mappings.emplace_back();
+      descriptors.emplace_back();
+    }
+    const size_t file = slot->second;
     const auto options = torch::TensorOptions().dtype(dtype);
     int64_t numel = 1;
     for (auto d : shape) numel *= d;

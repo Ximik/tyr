@@ -12,7 +12,7 @@ namespace Config
 
 /-- Load Qwen3 config from a HuggingFace-style `config.json` file, which must
 declare `"model_type": "qwen3"`. -/
-def loadFromFile (path : String) (defaults : Config := Config.qwen3_4B) : IO Config := do
+def loadFromFile (path : System.FilePath) (defaults : Config := Config.qwen3_4B) : IO Config := do
   let json ← ConfigJson.parseFile path
   IO.ofExcept do
     let modelType : Option String ← ConfigJson.field? json "model_type"
@@ -21,8 +21,8 @@ def loadFromFile (path : String) (defaults : Config := Config.qwen3_4B) : IO Con
     Qwen.QwenConfig.parseJson json defaults
 
 /-- Load Qwen3 config from a model directory containing `config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen3_4B) : IO Config :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Config := Config.qwen3_4B) : IO Config :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end Config
 

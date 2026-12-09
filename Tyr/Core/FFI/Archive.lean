@@ -6,16 +6,14 @@ applied: every file gets the permissions the umask gives. -/
 namespace Tyr.Archive
 
 /-- Extract the zip archive `archive` into the directory `dest`, created if
-missing, dropping the first `strip` components of every entry name. Entries
-with nothing left after stripping are skipped. -/
+missing. -/
 @[extern "lean_tyr_archive_extract_zip"]
-opaque extractZip (archive dest : @& String) (strip : @& Nat) : IO Unit
+opaque extractZip (archive dest : @& String) : IO Unit
 
 /-- Extract the gzip-compressed tar archive `archive` into the directory
-`dest`, created if missing, dropping the first `strip` components of every
-entry name. Entries with nothing left after stripping are skipped; the gzip
-checksum and length of every member are checked. -/
+`dest`, created if missing; the gzip checksum and length of every member are
+checked. -/
 @[extern "lean_tyr_archive_extract_tar_gz"]
-opaque extractTarGz (archive dest : @& String) (strip : @& Nat) : IO Unit
+opaque extractTarGz (archive dest : @& String) : IO Unit
 
 end Tyr.Archive

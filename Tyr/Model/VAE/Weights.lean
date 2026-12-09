@@ -24,13 +24,13 @@ namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 
-private def loadWeight (path : String) (names : Array String) (shape : Shape)
+private def loadWeight (path : System.FilePath) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
   let some name := names[0]? | throw (IO.userError "Empty weight name")
   (← SafeTensors.Source.open path).loadAs name { shape, dtype } device
 
 /-- Load GroupNorm parameters -/
-def loadGroupNorm [DType.RealFloating dtype] (path : String) (name : String) (num_groups channels : Nat)
+def loadGroupNorm [DType.RealFloating dtype] (path : System.FilePath) (name : String) (num_groups channels : Nat)
     (device : Device := .CPU) : IO (GroupNormParams (device := device) (dtype := dtype) num_groups channels) := do
   let weight ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.weight"] #[channels]
   let bias ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.bias"] #[channels]
@@ -40,7 +40,7 @@ def loadGroupNorm [DType.RealFloating dtype] (path : String) (name : String) (nu
   }
 
 /-- Load Conv2d parameters -/
-def loadConv2dAtDType [DType.RealFloating dtype] (path : String) (name : String)
+def loadConv2dAtDType [DType.RealFloating dtype] (path : System.FilePath) (name : String)
     (in_ch out_ch kernel_size padding : Nat)
     (device : Device := .CPU) : IO (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch kernel_size padding) := do
   let weight ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.weight"] #[out_ch, in_ch, kernel_size, kernel_size]
@@ -51,7 +51,7 @@ def loadConv2dAtDType [DType.RealFloating dtype] (path : String) (name : String)
   }
 
 /-- Load a linear layer (`[out_ch, in_ch]` weight) as the equivalent 1x1 convolution. -/
-def loadLinearAsConv1x1 [DType.RealFloating dtype] (path : String) (name : String) (in_ch out_ch : Nat)
+def loadLinearAsConv1x1 [DType.RealFloating dtype] (path : System.FilePath) (name : String) (in_ch out_ch : Nat)
     (device : Device := .CPU) : IO (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0) := do
   let weight ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.weight"] #[out_ch, in_ch]
   let bias ← loadWeight (dtype := dtype) (device := device) path #[s!"{name}.bias"] #[out_ch]
@@ -61,7 +61,7 @@ def loadLinearAsConv1x1 [DType.RealFloating dtype] (path : String) (name : Strin
   }
 
 /-- Load a convolution with its stored dtype, checking that bias agrees. -/
-def loadConv2d (path : String) (name : String)
+def loadConv2d (path : System.FilePath) (name : String)
     (in_ch out_ch kernel_size padding : Nat) (device : Device := .CPU) :
     IO (Σ dtype : RealFloatingDType, Conv2dParams (device := device) in_ch out_ch kernel_size padding dtype.val) := do
   let anchor ← (← SafeTensors.Source.open path).load s!"{name}.weight"
@@ -72,7 +72,7 @@ def loadConv2d (path : String) (name : String)
   pure ⟨RealFloatingDType.ofDType anchor.1, conv⟩
 
 /-- Load ResnetBlock (same in/out channels) from Diffusers format -/
-def loadResnetBlockSame [DType.RealFloating dtype] (path : String) (name : String) (ch : Nat)
+def loadResnetBlockSame [DType.RealFloating dtype] (path : System.FilePath) (name : String) (ch : Nat)
     (device : Device := .CPU) : IO (ResnetBlock (device := device) (dtype := dtype) ch ch) := do
   let norm1 ← loadGroupNorm (dtype := dtype) (device := device) path s!"{name}.norm1" 32 ch
   let conv1 ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv1" ch ch 3 1
@@ -81,7 +81,7 @@ def loadResnetBlockSame [DType.RealFloating dtype] (path : String) (name : Strin
   pure { norm1, conv1, norm2, conv2, nin_shortcut := .identity rfl }
 
 /-- Load ResnetBlock with channel change (has conv_shortcut) from Diffusers format -/
-def loadResnetBlockChange [DType.RealFloating dtype] (path : String) (name : String) (in_ch out_ch : Nat)
+def loadResnetBlockChange [DType.RealFloating dtype] (path : System.FilePath) (name : String) (in_ch out_ch : Nat)
     (device : Device := .CPU) (hne : in_ch ≠ out_ch := by decide) : IO (ResnetBlock (device := device) (dtype := dtype) in_ch out_ch) := do
   let norm1 ← loadGroupNorm (dtype := dtype) (device := device) path s!"{name}.norm1" 32 in_ch
   let conv1 ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv1" in_ch out_ch 3 1
@@ -93,7 +93,7 @@ def loadResnetBlockChange [DType.RealFloating dtype] (path : String) (name : Str
 
 /-- Load AttnBlock from Diffusers format: group_norm, and to_q, to_k, to_v,
     to_out.0 stored as linear layers -/
-def loadAttnBlock [DType.RealFloating dtype] (path : String) (name : String) (channels : Nat)
+def loadAttnBlock [DType.RealFloating dtype] (path : System.FilePath) (name : String) (channels : Nat)
     (device : Device := .CPU) : IO (AttnBlock (device := device) (dtype := dtype) channels) := do
   let norm ← loadGroupNorm (dtype := dtype) (device := device) path s!"{name}.group_norm" 32 channels
   let q ← loadLinearAsConv1x1 (dtype := dtype) (device := device) path s!"{name}.to_q" channels channels
@@ -103,13 +103,13 @@ def loadAttnBlock [DType.RealFloating dtype] (path : String) (name : String) (ch
   pure { norm, q, k, v, proj_out }
 
 /-- Load Upsample from Diffusers format -/
-def loadUpsample [DType.RealFloating dtype] (path : String) (name : String) (channels : Nat)
+def loadUpsample [DType.RealFloating dtype] (path : System.FilePath) (name : String) (channels : Nat)
     (device : Device := .CPU) : IO (Upsample (device := device) (dtype := dtype) channels) := do
   let conv ← loadConv2dAtDType (dtype := dtype) (device := device) path s!"{name}.conv" channels channels 3 1
   pure { conv }
 
 /-- Load full VAE Decoder from SafeTensors (HuggingFace Diffusers format). -/
-def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (device : Device := .CPU) : IO (Decoder (device := device) dtype) := do
+def loadDecoderAtDType [DType.RealFloating dtype] (path : System.FilePath) (device : Device := .CPU) : IO (Decoder (device := device) dtype) := do
 
   -- Post-quant conv is at root level in Diffusers format
   let post_quant_conv ← loadConv2dAtDType (dtype := dtype) (device := device) path "post_quant_conv" 32 32 1 0

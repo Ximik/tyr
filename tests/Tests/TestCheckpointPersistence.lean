@@ -136,7 +136,7 @@ def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fu
   assertTensorEqual (← loadParams old pinned "param") old
   assertTensorEqual (← loadParams old pinned "optim_mu" false) old
   assertTensorEqual (← loadParams old pinned "optim_nu" false) old
-  assertEqual (← loadCheckpointMeta (pinned ++ "/meta.txt")).iteration 1
+  assertEqual (← loadCheckpointMeta (pinned / "meta.txt")).iteration 1
   let (next, _, _, nextMetadata) ← loadTrainingCheckpoint old dir.toString
   assertTensorEqual next fresh
   assertEqual nextMetadata.iteration 2

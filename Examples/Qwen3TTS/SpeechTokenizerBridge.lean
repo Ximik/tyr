@@ -26,22 +26,22 @@ variable {device : Device}
 open Tyr.Log
 
 structure SpeechTokenizerBridgeConfig where
-  speechTokenizerDir : Option String := none
+  speechTokenizerDir : Option System.FilePath := none
   deriving Repr
 
-private def ensureParentDir (path : String) : IO Unit := do
+private def ensureParentDir (path : System.FilePath) : IO Unit := do
   match System.FilePath.parent ⟨path⟩ with
   | some parent =>
       if parent.toString != "" && parent.toString != "." then
         IO.FS.createDirAll parent
   | none => pure ()
 
-private def resolveSpeechTokenizerDir (bridge : SpeechTokenizerBridgeConfig) (modelDir : String) : IO String := do
+private def resolveSpeechTokenizerDir (bridge : SpeechTokenizerBridgeConfig) (modelDir : System.FilePath) : IO String := do
   match bridge.speechTokenizerDir with
   | some d => expandHome d
   | none => pure s!"{modelDir}/speech_tokenizer"
 
-private def isTokenizer25Hz (speechTokenizerDir : String) : IO Bool := do
+private def isTokenizer25Hz (speechTokenizerDir : System.FilePath) : IO Bool := do
   let cfgPath := s!"{speechTokenizerDir}/config.json"
   let cfgText ← IO.FS.readFile cfgPath
   pure (cfgText.contains "\"qwen3_tts_tokenizer_25hz\"")
@@ -189,7 +189,7 @@ private def computeSpeakerMelFromWave
   let mel3 : Tensor { shape := #[1, frames, melDim], dtype := .Float32, device := .CPU } := Tensor.reshape melFrameMajor #[1, frames, melDim]
   pure ⟨frames, mel3⟩
 
-private def loadResampledMonoWav (path : String) (targetSr : Nat) : IO (Array Float) := do
+private def loadResampledMonoWav (path : System.FilePath) (targetSr : Nat) : IO (Array Float) := do
   let (sr, wav) ← Audio.loadMonoPcm16Wav path
   if sr.val == targetSr then
     pure wav
@@ -215,8 +215,8 @@ private def formatCodesRows (flat : Array UInt64) (numCodeGroups : Nat) : String
 /-- Encode an audio input into codec ID rows using the speech tokenizer bridge. -/
 def encodeAudioToCodes
     (bridge : SpeechTokenizerBridgeConfig)
-    (modelDir : String)
-    (audioPath codesPath : String)
+    (modelDir : System.FilePath)
+    (audioPath codesPath : System.FilePath)
     (device : Device := Device.CPU)
     : IO Unit := do
   let speechTokenizerDir ← resolveSpeechTokenizerDir bridge modelDir
@@ -283,7 +283,7 @@ def extractSpeakerEmbeddingFromAudio {dtypes : DTypeLayout}
     (cfg : Qwen3TTSConfig)
     (model : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
     (_bridge : SpeechTokenizerBridgeConfig)
-    (audioPath melOutPath melFramesPath : String)
+    (audioPath melOutPath melFramesPath : System.FilePath)
     : IO (Tensor { shape := #[1, 1, cfg.talkerConfig.hiddenSize], dtype := dtypes.speaker.val, device := device }) := do
   let ⟨hDim⟩ ← if hDim : cfg.speakerEncoderConfig.encDim = cfg.talkerConfig.hiddenSize then pure (PLift.up hDim) else
     throw <| IO.userError

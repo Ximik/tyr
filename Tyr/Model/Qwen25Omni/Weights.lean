@@ -134,7 +134,7 @@ private def lmHeadCandidates : Array String := #[
 
 /-- Load Qwen2.5-Omni thinker text model from a SafeTensors file or a
     directory of shards. -/
-def load (path : String) (cfg : Config := Config.qwen25omni_3B)
+def load (path : System.FilePath) (cfg : Config := Config.qwen25omni_3B)
     (device : Device := .CPU) : IO (Qwen25OmniForCausalLM (device := device) cfg) := do
   let src ← Source.open path
   let model ← loadThinkerModel (device := device) src cfg

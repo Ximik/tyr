@@ -12,6 +12,7 @@ import Tests.TestCheckpointPersistence
 import Tests.TestFFIBoundary
 import Tests.TestParquetRecovery
 import Tests.TestArchive
+import Tests.TestFetchLock
 import Tests.TestResampleOwnership
 import Tests.TestTorchRecovery
 import Tests.TestSelectionContracts

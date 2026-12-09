@@ -467,7 +467,7 @@ private def loadDecoderFromCheckpoint
     generator
   }
 
-private def loadCheckpointWeights (path : String) : IO LoadedCheckpointWeights := do
+private def loadCheckpointWeights (path : System.FilePath) : IO LoadedCheckpointWeights := do
   let src ← SafeTensors.Source.open path
   let plan : SafeTensors.PlanM .CPU (SafeTensors.Build LoadedCheckpointWeights) := do
     let bert ← KokoroCheckpoint.WeightsBert.plan "bert"
@@ -499,7 +499,7 @@ structure Loaded where
   device : Device
   model : Model (device := device) cfg
 
-def load (path : String) (device : Device) : IO Loaded := do
+def load (path : System.FilePath) (device : Device) : IO Loaded := do
   let weights ← loadCheckpointWeights path
   let model ← buildModelFromCheckpointWeights weights device
   pure { cfg := kokoro, device, model }

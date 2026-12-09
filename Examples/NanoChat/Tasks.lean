@@ -190,37 +190,53 @@ def reward (e : Example) (reply : String) : IO Float := do
 
 /-! ## Loading -/
 
-/-- The rows of a hub dataset split, parsed, in file order. -/
-def loadRows (base : System.FilePath) (repoId subset split : String) (ofRow? : Json → Except String Example) :
+/-- The rows of `files`, parsed, in file order; `what` names them in errors. -/
+private def parseRows (what : String) (files : Array System.FilePath) (ofRow? : Json → Except String Example) :
     IO (Dataset Example) := do
-  let rows ← Tyr.Data.HubDataset.load base repoId subset split Data.dataLock
-    (token? := ← Tyr.HuggingFace.envToken)
+  let rows ← Tyr.Data.HubDataset.rows files
   let examples ← rows.mapIdxM fun i row => match ofRow? row with
     | .ok e => pure e
-    | .error err => throw <| IO.userError s!"{repoId} {subset}/{split} row {i}: {err}"
+    | .error err => throw <| IO.userError s!"{what} row {i}: {err}"
   pure (Dataset.ofArray examples)
+
+/-- The rows of a split of the dataset the entry `key` of `data.lock.json`
+pins, fetched and verified into `<base>/task_data/<key>`. -/
+def loadRows (base : System.FilePath) (key subset split : String) (ofRow? : Json → Except String Example) :
+    IO (Dataset Example) := do
+  let entry ← IO.ofExcept ((← Tyr.Fetch.Lock.read Data.dataLock).entry key)
+  let files ← Tyr.Data.HubDataset.fetch (base / "task_data" / key) entry subset split
+    (token? := ← Tyr.HuggingFace.envToken)
+  parseRows s!"{key} {subset}/{split}" files ofRow?
+
+/-- The rows of a split of the hub dataset `repoId` that is already in
+`<base>/task_data/<repo with / as -->/<subset>/<split>`, listed by its
+`manifest.json`; nothing is fetched or verified. -/
+def loadPreparedRows (base : System.FilePath) (repoId subset split : String)
+    (ofRow? : Json → Except String Example) : IO (Dataset Example) := do
+  let files ← Tyr.Data.HubDataset.prepared (base / "task_data" / repoId.replace "/" "--" / subset / split)
+  parseRows s!"{repoId} {subset}/{split}" files ofRow?
 
 def smolTalk (base : System.FilePath) (split : String) : IO (Dataset Example) := do
   if split != "train" && split != "test" then throw <| IO.userError "SmolTalk split must be train|test"
-  pure ((← loadRows base "HuggingFaceTB/smol-smoltalk" "default" split smolTalkOfRow?).shuffle 42)
+  pure ((← loadRows base "smol-smoltalk" "default" split smolTalkOfRow?).shuffle 42)
 
 def arc (base : System.FilePath) (subset split : String) : IO (Dataset Example) := do
   if subset != "ARC-Easy" && subset != "ARC-Challenge" then
     throw <| IO.userError "ARC subset must be ARC-Easy or ARC-Challenge"
   if !["train", "validation", "test"].contains split then throw <| IO.userError "ARC split must be train|validation|test"
-  pure ((← loadRows base "allenai/ai2_arc" subset split arcOfRow?).shuffle 42)
+  pure ((← loadRows base "ai2_arc" subset split arcOfRow?).shuffle 42)
 
 def mmlu (base : System.FilePath) (split : String) : IO (Dataset Example) := do
   if !["auxiliary_train", "validation", "dev", "test"].contains split then
     throw <| IO.userError s!"split {split} must be auxiliary_train|validation|dev|test"
-  pure ((← loadRows base "cais/mmlu" "all" split mmluOfRow?).shuffle 42)
+  pure ((← loadRows base "mmlu" "all" split mmluOfRow?).shuffle 42)
 
 def gsm8k (base : System.FilePath) (subset split : String) : IO (Dataset Example) := do
   if subset != "main" && subset != "socratic" then throw <| IO.userError "GSM8K subset must be main|socratic"
   if split != "train" && split != "test" then throw <| IO.userError "GSM8K split must be train|test"
-  pure ((← loadRows base "openai/gsm8k" subset split gsm8kOfRow?).shuffle 42)
+  pure ((← loadRows base "gsm8k" subset split gsm8kOfRow?).shuffle 42)
 
 def humanEval (base : System.FilePath) : IO (Dataset Example) := do
-  pure ((← loadRows base "openai/openai_humaneval" "openai_humaneval" "test" humanEvalOfRow?).shuffle 42)
+  pure ((← loadRows base "openai_humaneval" "openai_humaneval" "test" humanEvalOfRow?).shuffle 42)
 
 end Examples.NanoChat.Tasks

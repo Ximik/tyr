@@ -33,7 +33,7 @@ private def requireTrue (ok : Bool) (msg : String) : IO Unit := do
   unless ok do
     throw (IO.userError msg)
 
-private def loadFrozen {dtype : DType} (path : String) (name : String) (s : Shape)
+private def loadFrozen {dtype : DType} (path : System.FilePath) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
   let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype with
@@ -204,7 +204,7 @@ structure SpeechTokenizer12HzEncoder (dtypes : SpeechTokenizerDTypes := float32S
 namespace SpeechTokenizer12HzEncoder
 
 private def loadResBlock
-    (weightsPath : String)
+    (weightsPath : System.FilePath)
     (namePrefix : String)
     (inC hiddenC : Nat)
     : IO (EncoderResBlock (device := device) (dtypes := dtypes) inC hiddenC) := do
@@ -214,7 +214,7 @@ private def loadResBlock
   let conv2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.3.conv.bias" #[inC]
   pure { conv1Weight, conv1Bias, conv2Weight, conv2Bias }
 
-private def loadTransformerLayer (weightsPath : String) (i : Nat) : IO (EncoderTransformerLayer (device := device) (dtypes := dtypes)) := do
+private def loadTransformerLayer (weightsPath : System.FilePath) (i : Nat) : IO (EncoderTransformerLayer (device := device) (dtypes := dtypes)) := do
   let p := s!"encoder.encoder_transformer.layers.{i}"
   let inputLayerNormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.weight" #[512]
   let inputLayerNormBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.bias" #[512]
@@ -243,13 +243,13 @@ private def loadTransformerLayer (weightsPath : String) (i : Nat) : IO (EncoderT
     mlpLayerScale
   }
 
-private def loadEncoderCodebook (weightsPath : String) (namePrefix : String) : IO (EncoderCodebook (device := device) (dtypes := dtypes)) := do
+private def loadEncoderCodebook (weightsPath : System.FilePath) (namePrefix : String) : IO (EncoderCodebook (device := device) (dtypes := dtypes)) := do
   let clusterUsage ← loadFrozen (dtype := dtypes.usage) weightsPath s!"{namePrefix}.cluster_usage" #[2048]
   let embedSum ← loadFrozen (dtype := dtypes.sum) weightsPath s!"{namePrefix}.embed_sum" #[2048, 256]
   pure { clusterUsage, embedSum }
 
 private def loadEncodeRVQ
-    (weightsPath : String)
+    (weightsPath : System.FilePath)
     (namePrefix : String)
     (numCodebooks : Nat)
     : IO (EncodeRVQ (device := device) (dtypes := dtypes)) := do
@@ -261,13 +261,13 @@ private def loadEncodeRVQ
   pure { inputProj, codebooks }
 
 /-- Load 12Hz speech-tokenizer encoder weights from `speech_tokenizer` directory. -/
-def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
-  let cfg ← SpeechTokenizer12HzConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
+  let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
   let counts := cfg.encoderCodebookCounts
   requireTrue (counts == (1, 15))
     "Fixed 16-group encoder requires encoder_valid_num_quantizers=16 and one semantic quantizer"
 
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
+  let weightsPath := (speechTokenizerDir / "model.safetensors")
   let dtypes ← SpeechTokenizerDTypes.load weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
     "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage" "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum" device
 
@@ -327,11 +327,11 @@ def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : 
 
 /-- Load 12Hz-family speech-tokenizer encoder weights while allowing
     tokenizer variants with different quantizer counts. -/
-def loadFromDirFlexible (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
-  let cfg ← SpeechTokenizer12HzConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDirFlexible (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
+  let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
   let (semanticLayers, acousticLayers) := cfg.encoderCodebookCounts
 
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
+  let weightsPath := (speechTokenizerDir / "model.safetensors")
   let dtypes ← SpeechTokenizerDTypes.load weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
     "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage" "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum" device
 

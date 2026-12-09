@@ -58,6 +58,17 @@ private def escapeZip : ByteArray := ByteArray.mk #[
   0, 0, 0, 128, 1, 0, 0, 0, 0, 46, 46, 47, 101, 118, 105, 108, 46, 116, 120, 116, 80, 75, 5, 6,
   0, 0, 0, 0, 1, 0, 1, 0, 57, 0, 0, 0, 44, 0, 0, 0, 0, 0]
 
+/-- A zip archive holding `a.txt` and `d/b.txt`. -/
+private def flatZip : ByteArray := ByteArray.mk #[
+  80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 0, 0, 33, 0, 236, 110, 96, 159, 8, 0, 0, 0, 6, 0, 0, 0, 5, 0,
+  0, 0, 97, 46, 116, 120, 116, 75, 204, 41, 200, 72, 228, 2, 0, 80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 0, 0, 33,
+  0, 117, 167, 227, 230, 7, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 100, 47, 98, 46, 116, 120, 116, 75, 74, 45, 73,
+  228, 2, 0, 80, 75, 1, 2, 20, 3, 20, 0, 0, 0, 8, 0, 0, 0, 33, 0, 236, 110, 96, 159, 8, 0, 0, 0, 6,
+  0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 0, 0, 0, 0, 97, 46, 116, 120, 116, 80, 75,
+  1, 2, 20, 3, 20, 0, 0, 0, 8, 0, 0, 0, 33, 0, 117, 167, 227, 230, 7, 0, 0, 0, 5, 0, 0, 0, 7, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 43, 0, 0, 0, 100, 47, 98, 46, 116, 120, 116, 80, 75, 5, 6, 0,
+  0, 0, 0, 2, 0, 2, 0, 104, 0, 0, 0, 87, 0, 0, 0, 0, 0]
+
 private def expectFailure (action : IO Unit) : IO Unit := do
   let failed ← try action; pure false catch _ => pure true
   LeanTest.assertTrue failed
@@ -71,7 +82,7 @@ private def write (dir : System.FilePath) (name : String) (bytes : ByteArray) : 
 def testTarGzExtractsEveryEntryWithoutTheTopDirectory : IO Unit := IO.FS.withTempDir fun dir => do
   let archive ← write dir "good.tar.gz" goodTarGz
   let dest := dir / "out"
-  Archive.extract #[archive] dest (strip := 1)
+  Archive.extract #[archive] dest (lift := true)
   LeanTest.assertEqual (← IO.FS.readFile (dest / "a.txt")) "alpha\n"
   LeanTest.assertEqual (← IO.FS.readFile (dest / "sub" / "run.sh")) "#!/bin/sh\n"
   LeanTest.assertEqual (← IO.FS.readFile (dest / String.ofList (List.replicate 120 'd') / "long.txt")) "long\n"
@@ -84,6 +95,17 @@ def testZipExtractsEveryEntry : IO Unit := IO.FS.withTempDir fun dir => do
   Archive.extract #[archive] dest
   LeanTest.assertEqual (← IO.FS.readFile (dest / "top" / "a.txt")) "alpha\n"
   LeanTest.assertEqual (← IO.FS.readFile (dest / "top" / "sub" / "b.txt")) "beta\n"
+
+/-- Only a single top-level directory is lifted: an archive with a file beside
+its directory keeps its layout. -/
+@[test]
+def testSeveralTopLevelEntriesAreKept : IO Unit := IO.FS.withTempDir fun dir => do
+  let archive ← write dir "flat.zip" flatZip
+  let dest := dir / "out"
+  Archive.extract #[archive] dest (lift := true)
+  LeanTest.assertEqual (← IO.FS.readFile (dest / "a.txt")) "alpha\n"
+  LeanTest.assertEqual (← IO.FS.readFile (dest / "d" / "b.txt")) "beta\n"
+  LeanTest.assertTrue (!(← (dir / "out.partial").pathExists))
 
 /-- An entry that names a path outside the destination, or a link, fails the
 extraction, and the destination does not appear. -/

@@ -30,9 +30,9 @@ def parseNatArg (name : String) (v : String) : IO Nat := do
 it is, or `--weights`, a key of the lock fetched and verified first into
 `--weights-dir`, by default `output/cache/weights/<key>`. -/
 structure WeightsArgs where
-  modelDir : Option String := none
+  modelDir : Option System.FilePath := none
   key : Option String := none
-  weightsDir : Option String := none
+  weightsDir : Option System.FilePath := none
   lock : String := "weights.lock.json"
   deriving Repr
 
@@ -44,8 +44,8 @@ def WeightsArgs.parse? : List String → WeightsArgs → Option (List String × 
   | "--weights-dir" :: v :: rest, w => some (rest, { w with weightsDir := some v })
   | _, _ => none
 
-/-- The source the flags name: `--model-dir`, or `--weights` with an optional `--weights-dir`. -/
-def WeightsArgs.source (w : WeightsArgs) : IO Fetch.Source :=
+/-- The location the flags name: `--model-dir`, or `--weights` with an optional `--weights-dir`. -/
+def WeightsArgs.location (w : WeightsArgs) : IO Fetch.Location :=
   match w.modelDir, w.key, w.weightsDir with
   | some dir, none, none => pure (.dir dir)
   | none, some key, dir => pure (.locked w.lock key (dir.getD s!"output/cache/weights/{key}"))
@@ -55,8 +55,8 @@ def WeightsArgs.source (w : WeightsArgs) : IO Fetch.Source :=
 
 /-- The model directory the flags name, fetching a locked entry first, with
 the token in `HF_TOKEN` if it is set. -/
-def WeightsArgs.resolve (w : WeightsArgs) : IO String := do
-  return (← (← w.source).resolve (← HuggingFace.envToken)).toString
+def WeightsArgs.resolve (w : WeightsArgs) : IO System.FilePath := do
+  (← w.location).resolve (← HuggingFace.envToken)
 
 /-- Help lines for the weights flags. -/
 def WeightsArgs.help : Array String := #[
@@ -75,7 +75,7 @@ def deviceToString (device : Device) : String :=
 
 /-! ## Prompt loading -/
 
-def loadPrompts (promptFile : Option String) (defaultPrompt : String) : IO (Array String) := do
+def loadPrompts (promptFile : Option System.FilePath) (defaultPrompt : String) : IO (Array String) := do
   match promptFile with
   | some path =>
     let contents ← IO.FS.readFile path

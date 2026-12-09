@@ -83,12 +83,12 @@ private def parseVLConfig (root : Json) (d : VLConfig := {}) : Except String VLC
 namespace VLConfig
 
 /-- Load Qwen3.5 multimodal config from HuggingFace-style `config.json`. -/
-def loadFromFile (path : String) (defaults : VLConfig := {}) : IO VLConfig := do
+def loadFromFile (path : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig := do
   IO.ofExcept (parseVLConfig (← parseFile path) defaults)
 
 /-- Load Qwen3.5 multimodal config from a model directory containing `config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : VLConfig := {}) : IO VLConfig :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end VLConfig
 

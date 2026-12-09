@@ -124,7 +124,7 @@ private def loadVisionModel (src : Source) (cfg : VisionConfig)
 namespace Qwen35ForConditionalGeneration
 
 /-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of shards. -/
-def load (path : String) (cfg : VLConfig := {})
+def load (path : System.FilePath) (cfg : VLConfig := {})
     (device : Device := Device.CPU)
     : IO (Σ dtype : RealFloatingDType, Σ visionDType : RealFloatingDType,
       Qwen35ForConditionalGeneration (device := device) cfg dtype.val visionDType.val) := do

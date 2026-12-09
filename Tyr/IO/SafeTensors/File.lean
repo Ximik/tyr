@@ -10,10 +10,9 @@ Dtype names and element widths come from `DType.safeTensorFormat?`.
 A header is accepted only if it is a JSON object whose entries have a known
 dtype, a shape and a byte range inside the data buffer of exactly the length
 the shape and dtype give, and whose `__metadata__`, if present, maps strings
-to strings, and whose ranges do not overlap: tensors read from overlapping
-ranges would be views of the same bytes, and writing one in place would
-change the other. The format's specification also forbids bytes of the buffer
-that belong to no tensor and repeated names; Tyr accepts both on purpose.
+to strings, and whose ranges do not overlap, as the format's specification
+requires. The specification also forbids bytes of the buffer that belong to no
+tensor and repeated names; Tyr accepts both on purpose.
 Reading a tensor needs only its own range, and a repeated name means what
 Lean's JSON parser makes of it, the last entry, rather than an error a reader
 would have to work around.
@@ -36,7 +35,7 @@ structure Entry where
 
 /-- The parsed header of one SafeTensors file. -/
 structure FileHeader where
-  path : String
+  path : System.FilePath
   /-- File offset of the data section. -/
   dataOffset : Nat
   entries : Std.HashMap String Entry
@@ -99,7 +98,7 @@ private def checkOverlap (entries : Std.HashMap String Entry) : Except String Un
     covered := entry.dataEnd
 
 /-- Parse and validate the header of the SafeTensors file at `path`. -/
-def readHeader (path : String) : IO FileHeader := do
+def readHeader (path : System.FilePath) : IO FileHeader := do
   let invalid (message : String) : IO.Error :=
     IO.userError s!"Invalid SafeTensors file '{path}': {message}"
   let handle ← IO.FS.Handle.mk path .read
@@ -108,7 +107,7 @@ def readHeader (path : String) : IO FileHeader := do
   let headerSize := headerSize.toNat
   if headerSize > maxHeaderBytes then
     throw (invalid s!"header exceeds {maxHeaderBytes}-byte limit")
-  let fileSize := (← (System.FilePath.mk path).metadata).byteSize.toNat
+  let fileSize := (← path.metadata).byteSize.toNat
   if 8 + headerSize > fileSize then
     throw (invalid s!"header exceeds file size ({headerSize} bytes)")
   let headerBytes ← readBytes handle headerSize
@@ -206,7 +205,7 @@ at a 64-byte boundary, and tensors whose byte size is a multiple of 64 come
 first, so each of them starts at a 64-byte boundary and reads back as a view;
 the rest follow, widest element first. The file is written under a temporary
 name and renamed, so a reader that mapped the old file keeps its bytes. -/
-def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO Unit := do
+def saveSafeTensors (path : System.FilePath) (tensors : Array (String × RawTensor)) : IO Unit := do
   let mut names : Std.HashSet String := {}
   let mut outputs : Array Output := #[]
   for (name, tensor) in tensors do
@@ -229,23 +228,23 @@ def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO
     offset := offset + output.length
   let header := (Json.mkObj entries).compress
   let header := header.pushn ' ' ((64 - (8 + header.utf8ByteSize) % 64) % 64)
-  let staging := s!"{path}.{← IO.Process.getPID}.tmp"
+  let staging : System.FilePath := s!"{path}.{← IO.Process.getPID}.tmp"
   try
-    safeTensorsWrite staging header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
+    safeTensorsWrite staging.toString header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
     IO.FS.rename staging path
   catch err =>
-    if ← System.FilePath.pathExists staging then IO.FS.removeFile staging
+    if ← staging.pathExists then IO.FS.removeFile staging
     throw err
 
 /-- Write `input` as the only tensor of a new SafeTensors file at `path`. -/
-def saveSafeTensor (path name : String) (input : RawTensor) : IO Unit :=
+def saveSafeTensor (path : System.FilePath) (name : String) (input : RawTensor) : IO Unit :=
   saveSafeTensors path #[(name, input)]
 
 end Tyr.RawTensor
 
 namespace Tyr.Tensor
 
-def saveSafeTensor {σ : StaticSpec} (input : Tensor σ) (path name : String) : IO Unit :=
+def saveSafeTensor {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) (name : String) : IO Unit :=
   RawTensor.saveSafeTensor path name input.raw
 
 end Tyr.Tensor

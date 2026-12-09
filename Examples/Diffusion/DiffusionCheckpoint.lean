@@ -25,7 +25,7 @@ structure DiffusionCheckpointMeta where
 /-- Save NanoProof-style AttentionParams -/
 def saveAttentionParams {n_head half n_kv_head : Nat}
     (params : AttentionParams n_head half n_kv_head)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   let pfx := s!"{dir}/block_{blockIdx}_attn_"
   Tensor.saveTensor params.c_q (pfx ++ "c_q.pt")
   Tensor.saveTensor params.c_k (pfx ++ "c_k.pt")
@@ -35,7 +35,7 @@ def saveAttentionParams {n_head half n_kv_head : Nat}
 /-- Save NanoProof-style MLPParams -/
 def saveMLPParams {n_embd : Nat}
     (params : MLPParams n_embd)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   let pfx := s!"{dir}/block_{blockIdx}_mlp_"
   Tensor.saveTensor params.c_fc (pfx ++ "c_fc.pt")
   Tensor.saveTensor params.c_proj (pfx ++ "c_proj.pt")
@@ -43,13 +43,13 @@ def saveMLPParams {n_embd : Nat}
 /-- Save NanoProof-style BlockParams (attention + MLP) -/
 def saveDiffusionBlockParams {n_head half n_kv_head : Nat}
     (params : BlockParams n_head half n_kv_head)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   saveAttentionParams params.attn dir blockIdx
   saveMLPParams params.mlp dir blockIdx
 
 /-- Load AttentionParams from directory -/
 private def loadAttentionParams (n_head half n_kv_head : Nat)
-    (dir : String) (blockIdx : Nat) : IO (AttentionParams n_head half n_kv_head) := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO (AttentionParams n_head half n_kv_head) := do
   let pfx := s!"{dir}/block_{blockIdx}_attn_"
   let head_dim := 2 * half
   let q_dim := n_head * head_dim
@@ -63,7 +63,7 @@ private def loadAttentionParams (n_head half n_kv_head : Nat)
 
 /-- Load MLPParams from directory -/
 private def loadMLPParams (n_embd : Nat)
-    (dir : String) (blockIdx : Nat) : IO (MLPParams n_embd) := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO (MLPParams n_embd) := do
   let pfx := s!"{dir}/block_{blockIdx}_mlp_"
   return {
     c_fc := ← Tensor.loadTensorExact { device := .CPU, shape := #[4 * n_embd, n_embd], dtype := .Float32 } (pfx ++ "c_fc.pt")
@@ -72,17 +72,17 @@ private def loadMLPParams (n_embd : Nat)
 
 /-- Load BlockParams from directory -/
 private def loadDiffusionBlockParams (n_head half n_kv_head : Nat)
-    (dir : String) (blockIdx : Nat) : IO (BlockParams n_head half n_kv_head) := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO (BlockParams n_head half n_kv_head) := do
   let attn ← loadAttentionParams n_head half n_kv_head dir blockIdx
   let mlp ← loadMLPParams (n_head * (2 * half)) dir blockIdx
   return { attn, mlp }
 
 /-- Save full DiffusionParams to a directory -/
-def saveDiffusionParams {cfg : Config} (params : DiffusionParams cfg) (dir : String) : IO Unit := do
+def saveDiffusionParams {cfg : Config} (params : DiffusionParams cfg) (dir : System.FilePath) : IO Unit := do
   -- Save embeddings
-  Tensor.saveTensor params.token_emb (dir ++ "/token_emb.pt")
-  Tensor.saveTensor params.time_emb (dir ++ "/time_emb.pt")
-  Tensor.saveTensor params.output_head (dir ++ "/output_head.pt")
+  Tensor.saveTensor params.token_emb (dir / "token_emb.pt")
+  Tensor.saveTensor params.time_emb (dir / "time_emb.pt")
+  Tensor.saveTensor params.output_head (dir / "output_head.pt")
   -- Save blocks
   let mut idx := 0
   for block in params.blocks do
@@ -91,11 +91,11 @@ def saveDiffusionParams {cfg : Config} (params : DiffusionParams cfg) (dir : Str
   IO.println s!"Diffusion model saved to {dir}"
 
 /-- Load DiffusionParams from a directory -/
-def loadDiffusionParams (cfg : Config) (dir : String) : IO (DiffusionParams cfg) := do
+def loadDiffusionParams (cfg : Config) (dir : System.FilePath) : IO (DiffusionParams cfg) := do
   -- Load embeddings
-  let token_emb ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.vocab_size, cfg.n_embd], dtype := .Float32 } (dir ++ "/token_emb.pt")
-  let time_emb ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.diffusion_steps, cfg.n_embd], dtype := .Float32 } (dir ++ "/time_emb.pt")
-  let output_head ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.vocab_size, cfg.n_embd], dtype := .Float32 } (dir ++ "/output_head.pt")
+  let token_emb ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.vocab_size, cfg.n_embd], dtype := .Float32 } (dir / "token_emb.pt")
+  let time_emb ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.diffusion_steps, cfg.n_embd], dtype := .Float32 } (dir / "time_emb.pt")
+  let output_head ← Tensor.loadTensorExact { device := .CPU, shape := #[cfg.vocab_size, cfg.n_embd], dtype := .Float32 } (dir / "output_head.pt")
   -- Load blocks
   let blocks ← Vector.ofFnM fun (i : Fin cfg.n_layer) =>
     loadDiffusionBlockParams cfg.n_head cfg.half_head_dim cfg.n_head dir i
@@ -110,12 +110,12 @@ def loadDiffusionParams (cfg : Config) (dir : String) : IO (DiffusionParams cfg)
   TensorStruct.makeLeafParams model
 
 /-- Save checkpoint metadata -/
-def saveCheckpointMeta (m : DiffusionCheckpointMeta) (path : String) : IO Unit := do
+def saveCheckpointMeta (m : DiffusionCheckpointMeta) (path : System.FilePath) : IO Unit := do
   let content := s!"iteration={m.iteration}\nbestValLoss={m.bestValLoss}\ntrainLoss={m.trainLoss}\noptimCount={m.optimCount}"
   IO.FS.writeFile path content
 
 /-- Load checkpoint metadata -/
-def loadCheckpointMeta (path : String) : IO DiffusionCheckpointMeta := do
+def loadCheckpointMeta (path : System.FilePath) : IO DiffusionCheckpointMeta := do
   let content ← IO.FS.readFile path
   let lines := content.splitOn "\n"
   let mut iteration : Nat := 0
@@ -142,15 +142,15 @@ def loadCheckpointMeta (path : String) : IO DiffusionCheckpointMeta := do
   return { iteration, bestValLoss, trainLoss, optimCount }
 
 /-- Check if a checkpoint exists -/
-def checkpointExists (dir : String) : IO Bool := do
-  System.FilePath.pathExists (dir ++ "/meta.txt")
+def checkpointExists (dir : System.FilePath) : IO Bool := do
+  System.FilePath.pathExists (dir / "meta.txt")
 
 /-! ## Optimizer State Checkpointing -/
 
 /-- Helper: Save Adam state for AttentionParams -/
 private def saveAttentionAdamState {n_head half n_kv_head : Nat}
     (mu nu : AttentionParams n_head half n_kv_head)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   let pfx := s!"{dir}/optim_block_{blockIdx}_attn_"
   Tensor.saveTensor mu.c_q (pfx ++ "mu_c_q.pt")
   Tensor.saveTensor mu.c_k (pfx ++ "mu_c_k.pt")
@@ -164,7 +164,7 @@ private def saveAttentionAdamState {n_head half n_kv_head : Nat}
 /-- Helper: Save Adam state for MLPParams -/
 private def saveMLPAdamState {n_embd : Nat}
     (mu nu : MLPParams n_embd)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   let pfx := s!"{dir}/optim_block_{blockIdx}_mlp_"
   Tensor.saveTensor mu.c_fc (pfx ++ "mu_c_fc.pt")
   Tensor.saveTensor mu.c_proj (pfx ++ "mu_c_proj.pt")
@@ -174,13 +174,13 @@ private def saveMLPAdamState {n_embd : Nat}
 /-- Helper: Save Adam state for BlockParams -/
 private def saveDiffusionBlockAdamState {n_head half n_kv_head : Nat}
     (mu nu : BlockParams n_head half n_kv_head)
-    (dir : String) (blockIdx : Nat) : IO Unit := do
+    (dir : System.FilePath) (blockIdx : Nat) : IO Unit := do
   saveAttentionAdamState mu.attn nu.attn dir blockIdx
   saveMLPAdamState mu.mlp nu.mlp dir blockIdx
 
 /-- Helper: Load Adam state for AttentionParams -/
 private def loadAttentionAdamState (n_head half n_kv_head : Nat)
-    (dir : String) (blockIdx : Nat)
+    (dir : System.FilePath) (blockIdx : Nat)
     : IO (AttentionParams n_head half n_kv_head × AttentionParams n_head half n_kv_head) := do
   let pfx := s!"{dir}/optim_block_{blockIdx}_attn_"
   let head_dim := 2 * half
@@ -201,7 +201,7 @@ private def loadAttentionAdamState (n_head half n_kv_head : Nat)
   return (mu, nu)
 
 /-- Helper: Load Adam state for MLPParams -/
-private def loadMLPAdamState (n_embd : Nat) (dir : String) (blockIdx : Nat)
+private def loadMLPAdamState (n_embd : Nat) (dir : System.FilePath) (blockIdx : Nat)
     : IO (MLPParams n_embd × MLPParams n_embd) := do
   let pfx := s!"{dir}/optim_block_{blockIdx}_mlp_"
   let mu : MLPParams n_embd := {
@@ -216,7 +216,7 @@ private def loadMLPAdamState (n_embd : Nat) (dir : String) (blockIdx : Nat)
 
 /-- Helper: Load Adam state for BlockParams -/
 private def loadDiffusionBlockAdamState (n_head half n_kv_head : Nat)
-    (dir : String) (blockIdx : Nat)
+    (dir : System.FilePath) (blockIdx : Nat)
     : IO (BlockParams n_head half n_kv_head × BlockParams n_head half n_kv_head) := do
   let (muAttn, nuAttn) ← loadAttentionAdamState n_head half n_kv_head dir blockIdx
   let (muMLP, nuMLP) ← loadMLPAdamState (n_head * (2 * half)) dir blockIdx
@@ -225,9 +225,9 @@ private def loadDiffusionBlockAdamState (n_head half n_kv_head : Nat)
 /-- Save AdamW optimizer state for DiffusionParams -/
 def saveDiffusionAdamWState {cfg : Config}
     (state : AdamWState (DiffusionParams cfg))
-    (dir : String) : IO Unit := do
+    (dir : System.FilePath) : IO Unit := do
   let adamState := state.fst
-  let pfx := dir ++ "/optim_"
+  let pfx := s!"{dir}/optim_"
   -- Save count
   IO.FS.writeFile (pfx ++ "count.txt") (toString adamState.count)
   -- Save embedding mu/nu
@@ -245,9 +245,9 @@ def saveDiffusionAdamWState {cfg : Config}
   IO.println s!"Diffusion optimizer state saved to {dir}"
 
 /-- Load AdamW optimizer state for DiffusionParams -/
-def loadDiffusionAdamWState (cfg : Config) (dir : String)
+def loadDiffusionAdamWState (cfg : Config) (dir : System.FilePath)
     : IO (AdamWState (DiffusionParams cfg)) := do
-  let pfx := dir ++ "/optim_"
+  let pfx := s!"{dir}/optim_"
   -- Load count
   let countStr ← IO.FS.readFile (pfx ++ "count.txt")
   let count := match countStr.trimAscii.toString.toNat? with
@@ -287,22 +287,22 @@ def saveFullCheckpoint {cfg : Config}
     (iteration : Nat)
     (bestValLoss : Float)
     (trainLoss : Float)
-    (dir : String) : IO Unit := do
+    (dir : System.FilePath) : IO Unit := do
   saveDiffusionParams params dir
   saveDiffusionAdamWState optState dir
   let ckptMeta : DiffusionCheckpointMeta := {
     iteration, bestValLoss, trainLoss
     optimCount := optState.fst.count
   }
-  saveCheckpointMeta ckptMeta (dir ++ "/meta.txt")
+  saveCheckpointMeta ckptMeta (dir / "meta.txt")
   IO.println s!"Full diffusion checkpoint saved at iteration {iteration}"
 
 /-- Load full checkpoint with optimizer state -/
-def loadFullCheckpoint (cfg : Config) (dir : String)
+def loadFullCheckpoint (cfg : Config) (dir : System.FilePath)
     : IO (DiffusionParams cfg × AdamWState (DiffusionParams cfg) × DiffusionCheckpointMeta) := do
   let params ← loadDiffusionParams cfg dir
   let optState ← loadDiffusionAdamWState cfg dir
-  let ckptMeta ← loadCheckpointMeta (dir ++ "/meta.txt")
+  let ckptMeta ← loadCheckpointMeta (dir / "meta.txt")
   IO.println s!"Full diffusion checkpoint loaded from iteration {ckptMeta.iteration}"
   return (params, optState, ckptMeta)
 

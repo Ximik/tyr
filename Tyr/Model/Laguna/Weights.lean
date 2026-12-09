@@ -214,7 +214,7 @@ def plan (cfg : Config) (dtype : DType) :
 
 /-- Load a Laguna model from a SafeTensors file or a directory of shards. The
 model dtype is the stored dtype of the token embedding. -/
-def load (path : String) (cfg : Config := Config.laguna_s_2_1)
+def load (path : System.FilePath) (cfg : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
     : IO (Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path

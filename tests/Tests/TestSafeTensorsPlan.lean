@@ -1,6 +1,7 @@
 import LeanTest
 import Tests.Assertions
 import Tyr.IO.SafeTensors.Execute
+import Tyr.Core.Typed.Inplace
 
 /-! The SafeTensors container as Tyr writes and reads it, and plans run
 against it. -/
@@ -40,7 +41,7 @@ element width and position in the file. -/
   let written := mixed ++ blocks
   RawTensor.saveSafeTensors path written
   let src ← Source.open path
-  let all ← src.readMany ((written.map (·.1)).filterMap (src.tensors[·]?)) .CPU
+  let all ← RawTensor.safeTensorsLoad ((written.map (·.1)).filterMap (src.tensors[·]?)) .CPU
   for ((_, expected), actual) in written.zip all do
     LeanTest.assertEqual actual.dtype expected.dtype
     LeanTest.assertEqual (actual.castDType .Float32).toFloatArray (expected.castDType .Float32).toFloatArray
@@ -55,8 +56,46 @@ values. -/
   writeRaw path header (ByteArray.mk #[9, 0, 0, 192, 63])
   let src ← Source.open path.toString
   let some b := src.tensors["b"]? | LeanTest.fail "no b"
-  let loaded ← src.readMany #[b] .CPU
+  let loaded ← RawTensor.safeTensorsLoad #[b] .CPU
   LeanTest.assertEqual (loaded.map (·.toFloatArray)) #[#[1.5]]
+
+/-- The tensor `name` of the file at `path`, read on the CPU. Returned out of
+the array it was read into, it is the only reference to its value. -/
+private def readOne (path : System.FilePath) (name : String) : IO RawTensor := do
+  let some stored := (← Source.open path).tensors[name]? | throw <| IO.userError s!"no {name}"
+  let some tensor := (← RawTensor.safeTensorsLoad #[stored] .CPU).back?
+    | throw <| IO.userError "one tensor expected"
+  return tensor
+
+/-- Whether updating the tensor `name` of the file at `path` copied it first.
+A view of the file is copied before a write; a tensor copied out of the file
+is written in place. -/
+private def updateCopies (path : System.FilePath) (name : String) (zeros : RawTensor) : IO Bool := do
+  let tensor ← readOne path name
+  let before ← Tyr.Data.valueUpdateCopies
+  let _ ← RawTensor.copyInto tensor zeros
+  return (← Tyr.Data.valueUpdateCopies).count > before.count
+
+/-- On the CPU a tensor at a 64-byte boundary is a view of the file: an update
+copies it, and the file keeps its bytes. -/
+@[test] def testAlignedTensorIsAView : IO Unit := IO.FS.withTempDir fun dir => do
+  let path := dir / "aligned.safetensors"
+  let values := (Array.range 16).map (·.toFloat + 1)
+  RawTensor.saveSafeTensors path #[("f32", (Tensor.fromFloatArray values).raw)]
+  LeanTest.assertTrue (← updateCopies path "f32" (Tensor.fromFloatArray (Array.replicate 16 0)).raw)
+  let some stored := (← Source.open path).tensors["f32"]? | LeanTest.fail "no f32"
+  let again ← RawTensor.safeTensorsLoad #[stored] .CPU
+  LeanTest.assertEqual (again.map (·.toFloatArray)) #[values]
+
+/-- A tensor away from a 64-byte boundary is copied out of the file: an update
+writes it in place. -/
+@[test] def testUnalignedTensorIsACopy : IO Unit := IO.FS.withTempDir fun dir => do
+  let path := dir / "unaligned.safetensors"
+  let header := "{\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}"
+  -- Padded so the data starts four bytes past a 64-byte boundary.
+  let header := header.pushn ' ' ((64 + 4 - (8 + header.utf8ByteSize) % 64) % 64)
+  writeRaw path header (ByteArray.mk #[0, 0, 192, 63])
+  LeanTest.assertTrue (!(← updateCopies path "b" (Tensor.fromFloatArray #[0]).raw))
 
 /-- Overlapping ranges are rejected; a gap between ranges is accepted. -/
 @[test] def testHeaderRanges : IO Unit := IO.FS.withTempDir fun dir => do
@@ -69,7 +108,7 @@ values. -/
   writeRaw gap "{\"a\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[1,2]}}" (ByteArray.mk #[0, 7])
   let src ← Source.open gap.toString
   let some a := src.tensors["a"]? | LeanTest.fail "no a"
-  let loaded ← src.readMany #[a] .CPU
+  let loaded ← RawTensor.safeTensorsLoad #[a] .CPU
   LeanTest.assertEqual (loaded.map fun t => (t.castDType .Float32).toFloatArray) #[#[7]]
 
 @[test] def testHeaderWithMalformedMetadataIsRejected : IO Unit := IO.FS.withTempDir fun dir => do

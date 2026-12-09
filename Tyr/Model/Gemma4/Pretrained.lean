@@ -12,7 +12,7 @@ namespace Gemma4ForCausalLM
 
 /-- Load the text Gemma 4 checkpoint in `modelDir`. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (defaults : Config := Config.gemma4_E4B)
     (device : Device := .CPU)
     : IO (Sigma (fun cfg => Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val)) := do

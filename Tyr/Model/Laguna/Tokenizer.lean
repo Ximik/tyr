@@ -59,8 +59,8 @@ structure LagunaTokenizer where
   padTokenId' : UInt32
 
 /-- Load the Laguna tokenizer from `<modelDir>/tokenizer.json`. -/
-def loadTokenizer (modelDir : String) : IO LagunaTokenizer := do
-  let tokJson <- Tyr.ConfigJson.parseFile s!"{modelDir}/tokenizer.json"
+def loadTokenizer (modelDir : System.FilePath) : IO LagunaTokenizer := do
+  let tokJson <- Tyr.ConfigJson.parseFile (modelDir / "tokenizer.json")
   let modelJson <-
     match (tokJson.getObjVal? "model").toOption with
     | some v => pure v

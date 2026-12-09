@@ -29,8 +29,8 @@ structure Args where
   weights : WeightsArgs := {}
   device? : Option String := none
   prompt : String := "Give a concise definition of a dependent type."
-  promptFile : Option String := none
-  imagePaths : Array String := #[]
+  promptFile : Option System.FilePath := none
+  imagePaths : Array System.FilePath := #[]
   batchSize : Nat := 1
   maxNewTokens : Nat := 32
   stream : Bool := false

@@ -14,7 +14,7 @@ namespace Qwen35ForCausalLM
 
 /-- Load the text Qwen3.5 checkpoint in `modelDir`. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (defaults : Config := Config.qwen35_9B)
     (device : Device := Device.CPU)
     : IO (Sigma (fun cfg => Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val)) := do
@@ -27,7 +27,7 @@ namespace Qwen35ForConditionalGeneration
 
 /-- Load the multimodal Qwen3.5 checkpoint in `modelDir`. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (defaults : VLConfig := {})
     (device : Device := Device.CPU)
     : IO (Sigma (fun cfg => Σ dtype : RealFloatingDType, Σ visionDType : RealFloatingDType, Qwen35ForConditionalGeneration (device := device) cfg dtype.val visionDType.val)) := do

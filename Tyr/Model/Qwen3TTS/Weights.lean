@@ -30,23 +30,23 @@ private def admitDType {s : Shape} (cast : Bool) (name : String) (packed : SomeD
   | .error message => throw <| IO.userError s!"Qwen3TTS tensor '{name}': {message}"
 
 /-- Load a stored tensor at the component dtype (see `admitDType`). -/
-private def loadTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
+private def loadTensorShardedTarget (modelDir : System.FilePath) (cast : Bool) (name : String) (s : Shape) :
     IO (Tensor { shape := s, dtype := dtype.val, device }) := do
   admitDType cast name (← (← SafeTensors.Source.open modelDir).load name s device)
 
 /-- Only absent optional entries are suppressed; every present tensor is admitted. -/
-private def loadOptionalTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
+private def loadOptionalTensorShardedTarget (modelDir : System.FilePath) (cast : Bool) (name : String) (s : Shape) :
     IO (Option (Tensor { shape := s, dtype := dtype.val, device })) := do
   match ← (← SafeTensors.Source.open modelDir).load? name s device with
   | none => pure none
   | some packed => some <$> admitDType cast name packed
 
-private def loadRMSNormSharded (modelDir : String) (cast : Bool) (name : String) (dim : Nat) (eps : Float)
+private def loadRMSNormSharded (modelDir : System.FilePath) (cast : Bool) (name : String) (dim : Nat) (eps : Float)
     : IO (RMSNorm (device := device) dim dtype.val) := do
   let w ← loadTensorShardedTarget modelDir cast s!"{name}.weight" #[dim]
   pure { weight := Tensor.detach w, eps := ⟨eps⟩ }
 
-private def loadTalkerLayerSharded (modelDir : String) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
+private def loadTalkerLayerSharded (modelDir : System.FilePath) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
     : IO (TalkerLayer (device := device) (dtype := dtype) cfg) := do
   let p := s!"talker.model.layers.{layerIdx}"
   let sp := s!"{p}.self_attn"
@@ -89,7 +89,7 @@ private def loadTalkerLayerSharded (modelDir : String) (cast : Bool) (layerIdx :
   }
   pure { input_layernorm, self_attn, post_attention_layernorm, mlp }
 
-private def loadCodePredictorLayerSharded (modelDir : String) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
+private def loadCodePredictorLayerSharded (modelDir : System.FilePath) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
     : IO (CodePredictorLayer (device := device) (dtype := dtype) cfg.codePredictorConfig) := do
   let cp := cfg.codePredictorConfig
   let p := s!"talker.code_predictor.model.layers.{layerIdx}"
@@ -133,7 +133,7 @@ private def loadCodePredictorLayerSharded (modelDir : String) (cast : Bool) (lay
   }
   pure { input_layernorm, self_attn, post_attention_layernorm, mlp }
 
-private def loadCodePredictorProjectionSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
+private def loadCodePredictorProjectionSharded (modelDir : System.FilePath) (cast : Bool) (cfg : TalkerConfig)
     : IO (Tensor { shape := #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize], dtype := dtype.val, device := device } × Tensor { shape := #[cfg.codePredictorConfig.hiddenSize], dtype := dtype.val, device := device }) := do
   let cp := cfg.codePredictorConfig
   let weight ← loadOptionalTensorShardedTarget (dtype := dtype) modelDir cast
@@ -156,7 +156,7 @@ private def loadCodePredictorProjectionSharded (modelDir : String) (cast : Bool)
     throw <| IO.userError
       "Incomplete talker.code_predictor.small_to_mtp_projection: weight and bias must both be present or both absent."
 
-private def loadTalkerModelSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
+private def loadTalkerModelSharded (modelDir : System.FilePath) (cast : Bool) (cfg : TalkerConfig)
     (codecEmbedding : Tensor { shape := #[cfg.vocabSize, cfg.hiddenSize], dtype := dtype.val, device })
     : IO (TalkerModel (device := device) (dtype := dtype) cfg) := do
   let textEmbedding ← loadTensorShardedTarget modelDir cast "talker.model.text_embedding.weight"
@@ -186,7 +186,7 @@ private def loadTalkerModelSharded (modelDir : String) (cast : Bool) (cfg : Talk
     norm
   }
 
-private def loadCodePredictorSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
+private def loadCodePredictorSharded (modelDir : System.FilePath) (cast : Bool) (cfg : TalkerConfig)
     : IO (TalkerCodePredictor (device := device) (dtype := dtype) cfg) := do
   let cp := cfg.codePredictorConfig
   let nCodebooks := cfg.numCodeGroups - 1
@@ -213,7 +213,7 @@ private def loadCodePredictorSharded (modelDir : String) (cast : Bool) (cfg : Ta
 
   pure { inputEmbeddings, inputProjection, inputProjectionBias, layers, norm, lmHeads }
 
-private def loadTalkerForConditionalGenerationSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
+private def loadTalkerForConditionalGenerationSharded (modelDir : System.FilePath) (cast : Bool) (cfg : TalkerConfig)
     (codecEmbedding : Tensor { shape := #[cfg.vocabSize, cfg.hiddenSize], dtype := dtype.val, device })
     : IO (TalkerForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let model ← loadTalkerModelSharded modelDir cast cfg codecEmbedding
@@ -222,7 +222,7 @@ private def loadTalkerForConditionalGenerationSharded (modelDir : String) (cast 
     #[cfg.vocabSize, cfg.hiddenSize]
   pure { model, codePredictor, codecHead := Tensor.detach codecHead }
 
-private def loadTimeDelayNetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
+private def loadTimeDelayNetBlockSharded (modelDir : System.FilePath) (cast : Bool) (namePrefix : String)
     (inChannels outChannels kernelSize dilation : Nat)
     : IO (TimeDelayNetBlock (device := device) (dtype := dtype) inChannels outChannels kernelSize dilation) := do
   let weight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv.weight"
@@ -234,7 +234,7 @@ private def loadTimeDelayNetBlockSharded (modelDir : String) (cast : Bool) (name
     bias := Tensor.detach bias
   }
 
-private def loadSqueezeExcitationBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
+private def loadSqueezeExcitationBlockSharded (modelDir : System.FilePath) (cast : Bool) (namePrefix : String)
     (channels seChannels : Nat)
     : IO (SqueezeExcitationBlock (device := device) (dtype := dtype) channels seChannels) := do
   let conv1Weight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv1.weight"
@@ -252,7 +252,7 @@ private def loadSqueezeExcitationBlockSharded (modelDir : String) (cast : Bool) 
     conv2Bias := Tensor.detach conv2Bias
   }
 
-private def loadRes2NetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
+private def loadRes2NetBlockSharded (modelDir : System.FilePath) (cast : Bool) (namePrefix : String)
     (channels scale kernelSize dilation : Nat)
     : IO (Res2NetBlock (device := device) (dtype := dtype) channels scale kernelSize dilation) := do
   let indices : Vector Nat (scale - 1) := Vector.range (scale - 1)
@@ -262,7 +262,7 @@ private def loadRes2NetBlockSharded (modelDir : String) (cast : Bool) (namePrefi
       (channels / scale) (channels / scale) kernelSize dilation
   pure { blocks }
 
-private def loadSqueezeExcitationRes2NetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
+private def loadSqueezeExcitationRes2NetBlockSharded (modelDir : System.FilePath) (cast : Bool) (namePrefix : String)
     (inChannels outChannels res2netScale seChannels kernelSize dilation : Nat)
     : IO (SqueezeExcitationRes2NetBlock (device := device) (dtype := dtype) inChannels outChannels res2netScale seChannels kernelSize dilation) := do
   let tdnn1 ← loadTimeDelayNetBlockSharded modelDir cast
@@ -275,7 +275,7 @@ private def loadSqueezeExcitationRes2NetBlockSharded (modelDir : String) (cast :
     s!"{namePrefix}.se_block" outChannels seChannels
   pure { tdnn1, res2net, tdnn2, seBlock }
 
-private def loadAttentiveStatisticsPoolingSharded (modelDir : String) (cast : Bool) (namePrefix : String)
+private def loadAttentiveStatisticsPoolingSharded (modelDir : System.FilePath) (cast : Bool) (namePrefix : String)
     (channels attentionChannels : Nat)
     : IO (AttentiveStatisticsPooling (device := device) (dtype := dtype) channels attentionChannels) := do
   let tdnn ← loadTimeDelayNetBlockSharded modelDir cast
@@ -291,7 +291,7 @@ private def loadAttentiveStatisticsPoolingSharded (modelDir : String) (cast : Bo
     eps := 1e-12
   }
 
-private def loadSpeakerEncoderSharded (modelDir : String) (cast : Bool) (cfg : SpeakerEncoderConfig)
+private def loadSpeakerEncoderSharded (modelDir : System.FilePath) (cast : Bool) (cfg : SpeakerEncoderConfig)
     : IO (SpeakerEncoder (device := device) (dtype := dtype) cfg) := do
   let c0 := cfg.encChannels[0]
   let c1 := cfg.encChannels[1]
@@ -347,7 +347,7 @@ namespace Qwen3TTSForConditionalGeneration
     `dtype?`, every weight cast to it once here, or else their stored dtype,
     which each of their weights must have. -/
 def loadSharded
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (cfg : Qwen3TTSConfig)
     (targetDevice : Device)
     (dtype? : Option RealFloatingDType := none)

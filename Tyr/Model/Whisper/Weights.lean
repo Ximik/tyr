@@ -13,25 +13,25 @@ open Tyr.Module
 namespace Tyr.Whisper
 
 variable {device : Device}
-private def loadWeight (dtype : DType) (modelDir name : String) (shape : Shape)
+private def loadWeight (dtype : DType) (modelDir : System.FilePath) (name : String) (shape : Shape)
     (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
   let packed ← (← SafeTensors.Source.open modelDir).load name shape device
   IO.ofExcept (packed.atDType? dtype)
 
-private def loadOptional (dtype : DType) (modelDir name : String) (shape : Shape)
+private def loadOptional (dtype : DType) (modelDir : System.FilePath) (name : String) (shape : Shape)
     (device : Device) : IO (Option (Tensor { shape, dtype := dtype, device })) := do
   match ← (← SafeTensors.Source.open modelDir).load? name shape device with
   | none => pure none
   | some packed => pure (some (← IO.ofExcept (packed.atDType? dtype)))
 
-private def loadLayerNormSharded (modelDir : String) (namePrefix : String) (dim : Nat) (eps : Float)
+private def loadLayerNormSharded (modelDir : System.FilePath) (namePrefix : String) (dim : Nat) (eps : Float)
     (dtype : DType) (device : Device := .CPU) : IO (LayerNorm (device := device) dim dtype) := do
   let weight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.weight" #[dim]
   let bias ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.bias" #[dim]
   pure { weight := Tensor.detach weight, bias := Tensor.detach bias, eps := ⟨eps⟩ }
 
 private def loadAttentionSharded
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (namePrefix : String)
     (dModel nHeads : Nat)
     (dtype : DType) (device : Device := .CPU) : IO (WhisperAttention (device := device) (dtype := dtype) dModel nHeads) := do
@@ -68,7 +68,7 @@ private def loadAttentionSharded
     outProjBias := Tensor.detach outProjBias
   }
 
-private def loadEncoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : WhisperConfig)
+private def loadEncoderLayerSharded (modelDir : System.FilePath) (layerIdx : Nat) (cfg : WhisperConfig)
     (dtype : DType) (device : Device := .CPU) : IO (WhisperEncoderLayer (device := device) (dtype := dtype) cfg) := do
   let p := s!"model.encoder.layers.{layerIdx}"
   let selfAttn ← loadAttentionSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn" cfg.dModel cfg.encoderAttentionHeads
@@ -88,7 +88,7 @@ private def loadEncoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : 
     finalLayerNorm
   }
 
-private def loadDecoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : WhisperConfig)
+private def loadDecoderLayerSharded (modelDir : System.FilePath) (layerIdx : Nat) (cfg : WhisperConfig)
     (dtype : DType) (device : Device := .CPU) : IO (WhisperDecoderLayer (device := device) (dtype := dtype) cfg) := do
   let p := s!"model.decoder.layers.{layerIdx}"
   let selfAttn ← loadAttentionSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn" cfg.dModel cfg.decoderAttentionHeads
@@ -112,7 +112,7 @@ private def loadDecoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : 
     finalLayerNorm
   }
 
-private def loadModelSharded (modelDir : String) (cfg : WhisperConfig) (dtype : DType) (device : Device)
+private def loadModelSharded (modelDir : System.FilePath) (cfg : WhisperConfig) (dtype : DType) (device : Device)
     (encoderConv1Weight : Tensor { shape := #[cfg.dModel, cfg.numMelBins, 3], dtype := dtype, device }) :
     IO (WhisperModel (device := device) (dtype := dtype) cfg) := do
   let encoderConv1Bias ← loadWeight (device := device) dtype modelDir "model.encoder.conv1.bias" #[cfg.dModel]
@@ -150,7 +150,7 @@ private def loadModelSharded (modelDir : String) (cfg : WhisperConfig) (dtype : 
 
 namespace WhisperForConditionalGeneration
 
-def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
+def loadSharded (modelDir : System.FilePath) (cfg : WhisperConfig) (device : Device) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   let ⟨dtype, encoderConv1Weight⟩ ← (← SafeTensors.Source.open modelDir).load
     "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3] device
   let floating ← IO.ofExcept (DType.realFloating? dtype)

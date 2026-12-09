@@ -162,7 +162,7 @@ private def loadVisionProjector (src : Source) (cfg : VLConfig)
 namespace Gemma4ForConditionalGeneration
 
 /-- Load Gemma 4 multimodal model from a SafeTensors file or a directory of shards. -/
-def load (path : String) (cfg : VLConfig := {}) (device : Device := .CPU)
+def load (path : System.FilePath) (cfg : VLConfig := {}) (device : Device := .CPU)
     (textDType? : Option RealFloatingDType := none)
     : IO (Σ textDType : RealFloatingDType, Σ visionDType : RealFloatingDType, Σ projectorDType : RealFloatingDType,
       Gemma4ForConditionalGeneration (device := device) cfg textDType.val visionDType.val projectorDType.val) := do

@@ -59,7 +59,7 @@ def resampleLinear (audio : Array Float) (srcRate targetRate : Nat) : Array Floa
 
 /-- A PCM16 WAV file as a 16 kHz mono waveform normalized by `normalizeFloatRange`;
     a leading `~` in `path` is the home directory. -/
-def normalizeAudioTo16kFromWav (path : String) : IO (Array Float) := do
+def normalizeAudioTo16kFromWav (path : System.FilePath) : IO (Array Float) := do
   let path ← expandHome path
   let (sr, wav) ← loadMonoPcm16Wav path
   if sr.val == 16000 then

@@ -48,7 +48,7 @@ private def linear2d {batch inDim outDim : Nat}
     (b : Tensor { device := device, shape := #[outDim], dtype := .Float32 }) : Tensor { device := device, shape := #[batch, outDim], dtype := .Float32 } :=
   addBias2d (Tensor.linear x w) b
 
-private def loadWeight (path name : String) (shape : Shape) (device : Device := .CPU) : IO (Tensor { device := device, shape := shape, dtype := .Float32 }) := do
+private def loadWeight (path : System.FilePath) (name : String) (shape : Shape) (device : Device := .CPU) : IO (Tensor { device := device, shape := shape, dtype := .Float32 }) := do
   try
     let stored ← (← SafeTensors.Source.open path).load name shape device
     -- The checkpoint retains its exact dtype until this model's explicit
@@ -149,7 +149,7 @@ def init (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
   }
 
 /-- Load pretrained Silero-VAD tiny safetensors checkpoint. -/
-def load (path : String) (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
+def load (path : System.FilePath) (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
   let stftConvWeight ← loadWeight (device := device) path "stft_conv.weight" #[258, 1, 256]
   let conv1Weight ← loadWeight (device := device) path "conv1.weight" #[128, 129, 3]
   let conv1Bias ← loadWeight (device := device) path "conv1.bias" #[128]

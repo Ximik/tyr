@@ -94,7 +94,7 @@ def fromJson (root : Json) (defaults : SpeechTokenizer12HzConfig := {}) :
   pure { encoderNumQuantizers, encoderValidNumQuantizers, encoderNumSemanticQuantizers, quantizerSplit := hSplit }
 
 /-- Load tokenizer config from `speech_tokenizer/config.json`. -/
-def loadFromFile (path : String) (defaults : SpeechTokenizer12HzConfig := {}) :
+def loadFromFile (path : System.FilePath) (defaults : SpeechTokenizer12HzConfig := {}) :
     IO SpeechTokenizer12HzConfig := do
   IO.ofExcept (fromJson (← parseFile path) defaults)
 
@@ -106,7 +106,7 @@ end SpeechTokenizer12HzConfig
 
 /-! ## Decoder parameters -/
 
-private def loadFrozen {dtype : DType} (path : String) (name : String) (s : Shape)
+private def loadFrozen {dtype : DType} (path : System.FilePath) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
   let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype with
@@ -234,19 +234,19 @@ structure SpeechTokenizer12HzDecoder (dtypes : SpeechTokenizerDTypes := float32S
 
 namespace SpeechTokenizer12HzDecoder
 
-private def loadCodebook (weightsPath : String) (namePrefix : String) : IO (QuantizerCodebook (device := device) (dtypes := dtypes)) := do
+private def loadCodebook (weightsPath : System.FilePath) (namePrefix : String) : IO (QuantizerCodebook (device := device) (dtypes := dtypes)) := do
   let clusterUsage ← loadFrozen (dtype := dtypes.usage) weightsPath s!"{namePrefix}.cluster_usage" #[2048]
   let embeddingSum ← loadFrozen (dtype := dtypes.sum) weightsPath s!"{namePrefix}.embedding_sum" #[2048, 256]
   pure { clusterUsage, embeddingSum }
 
-private def loadRVQ (weightsPath : String) (namePrefix : String) (nCodebooks : Nat) : IO (RVQDecode (device := device) (dtypes := dtypes) (count := nCodebooks)) := do
+private def loadRVQ (weightsPath : System.FilePath) (namePrefix : String) (nCodebooks : Nat) : IO (RVQDecode (device := device) (dtypes := dtypes) (count := nCodebooks)) := do
   let outputProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.output_proj.weight" #[512, 256, 1]
   let indices : Vector Nat nCodebooks := Vector.range nCodebooks
   let codebooks ← indices.mapM fun i =>
     loadCodebook (device := device) (dtypes := dtypes) weightsPath s!"{namePrefix}.vq.layers.{i}._codebook"
   pure { outputProj, codebooks }
 
-private def loadTransformerLayer (weightsPath : String) (i : Nat) : IO (DecoderTransformerLayer (device := device) (dtypes := dtypes)) := do
+private def loadTransformerLayer (weightsPath : System.FilePath) (i : Nat) : IO (DecoderTransformerLayer (device := device) (dtypes := dtypes)) := do
   let p := s!"decoder.pre_transformer.layers.{i}"
   let inputLayernormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.weight" #[512]
   let qProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.q_proj.weight" #[1024, 512]
@@ -273,7 +273,7 @@ private def loadTransformerLayer (weightsPath : String) (i : Nat) : IO (DecoderT
     mlpLayerScale
   }
 
-private def loadUpsampleConvNeXt (weightsPath : String) (namePrefix : String) : IO (UpsampleConvNeXtBlock (device := device) (dtypes := dtypes)) := do
+private def loadUpsampleConvNeXt (weightsPath : System.FilePath) (namePrefix : String) : IO (UpsampleConvNeXtBlock (device := device) (dtypes := dtypes)) := do
   let dwconvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.dwconv.conv.weight" #[1024, 1, 7]
   let dwconvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.dwconv.conv.bias" #[1024]
   let normWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.norm.weight" #[1024]
@@ -295,14 +295,14 @@ private def loadUpsampleConvNeXt (weightsPath : String) (namePrefix : String) : 
     gamma
   }
 
-private def loadUpsampleStage (weightsPath : String) (idx : Nat) : IO (UpsampleStage (device := device) (dtypes := dtypes)) := do
+private def loadUpsampleStage (weightsPath : System.FilePath) (idx : Nat) : IO (UpsampleStage (device := device) (dtypes := dtypes)) := do
   let p := s!"decoder.upsample.{idx}"
   let transConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.conv.weight" #[1024, 1024, 2]
   let transConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.conv.bias" #[1024]
   let convNeXt ← loadUpsampleConvNeXt weightsPath s!"{p}.1"
   pure { transConvWeight, transConvBias, convNeXt }
 
-private def loadResidualUnit (weightsPath : String) (namePrefix : String) (dim dilation : Nat)
+private def loadResidualUnit (weightsPath : System.FilePath) (namePrefix : String) (dim dilation : Nat)
     : IO (DecoderResidualUnit (device := device) (dtypes := dtypes) dim dilation) := do
   let act1Alpha ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act1.alpha" #[dim]
   let act1Beta ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act1.beta" #[dim]
@@ -324,7 +324,7 @@ private def loadResidualUnit (weightsPath : String) (namePrefix : String) (dim d
   }
 
 private def loadDecoderBlock
-    (weightsPath : String)
+    (weightsPath : System.FilePath)
     (idx : Nat)
     (inDim outDim upRate : Nat)
     : IO (DecoderBlock (device := device) (dtypes := dtypes) inDim outDim upRate) := do
@@ -339,10 +339,10 @@ private def loadDecoderBlock
   pure { snakeAlpha, snakeBeta, transWeight, transBias, res1, res2, res3 }
 
 /-- Load decoder weights from `speech_tokenizer` directory. -/
-def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzDecoder (device := device) dtypes) := do
-  let cfg ← SpeechTokenizer12HzConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzDecoder (device := device) dtypes) := do
+  let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
 
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
+  let weightsPath := (speechTokenizerDir / "model.safetensors")
   let dtypes ← SpeechTokenizerDTypes.load weightsPath "decoder.pre_conv.conv.weight" #[1024, 512, 3]
     "decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage" "decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum" device
 
@@ -809,7 +809,7 @@ def decodeFrameMajorChunked {frames : Nat}
 def decodeFrameMajorToWav {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
     (codes : Indices #[frames, 16] 2048 device)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     : IO Unit := do
   let ⟨hf⟩ ← if hf : 0 < frames then pure (PLift.up hf) else
     throw <| IO.userError "speech decoder requires at least one codec frame"
@@ -820,7 +820,7 @@ def decodeFrameMajorToWav {frames : Nat}
 def decodeFrameMajorChunkedToWav {frames : Nat}
     (m : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)))
     (codes : Indices #[frames, 16] 2048 device)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (chunkSize : Nat := 300)
     (leftContextSize : Nat := 25)
     : IO Unit := do

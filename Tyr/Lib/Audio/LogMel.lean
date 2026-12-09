@@ -338,7 +338,7 @@ def logMelFeaturesDynamic
 /-- `logMelFeatures` of a PCM16 WAV file resampled to `cfg.samplingRate`. -/
 def wavLogMelFeatures
     (cfg : LogMelConfig)
-    (path : String)
+    (path : System.FilePath)
     (valid : cfg.FixedLength := by decide)
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let (sr, wav) ← loadMonoPcm16Wav path

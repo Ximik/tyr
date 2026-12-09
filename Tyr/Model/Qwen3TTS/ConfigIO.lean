@@ -222,12 +222,12 @@ def loadFromJson (root : Json) (defaults : Qwen3TTSConfig := {}) : Except String
   }
 
 /-- Load Qwen3-TTS config from a HuggingFace `config.json` file. -/
-def loadFromFile (path : String) (defaults : Qwen3TTSConfig := {}) : IO Qwen3TTSConfig := do
+def loadFromFile (path : System.FilePath) (defaults : Qwen3TTSConfig := {}) : IO Qwen3TTSConfig := do
   IO.ofExcept (loadFromJson (← parseFile path) defaults)
 
 /-- Load Qwen3-TTS config from a model directory containing `config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : Qwen3TTSConfig := {}) : IO Qwen3TTSConfig :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Qwen3TTSConfig := {}) : IO Qwen3TTSConfig :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end Qwen3TTSConfig
 

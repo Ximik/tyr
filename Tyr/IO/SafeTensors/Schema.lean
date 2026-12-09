@@ -45,8 +45,8 @@ private def sortedByName (tensors : Array TensorSchema) : Array TensorSchema :=
 
 /-- Introspect the tensor schema of a `.safetensors` file or a Hugging Face model
     directory (see `Source.open`). -/
-def introspect (source : String) : IO Schema := do
-  let sourcePath : System.FilePath := ⟨source⟩
+def introspect (source : System.FilePath) : IO Schema := do
+  let sourcePath := source
   if !(← sourcePath.pathExists) then
     throw <| IO.userError s!"SafeTensors source does not exist: {source}"
   let isDir ← sourcePath.isDir
@@ -55,7 +55,7 @@ def introspect (source : String) : IO Schema := do
   let src ← Source.open source
   let tensors := src.tensors.toArray.map fun (name, stored) =>
     { name, dtype := stored.dtype, shape := stored.shape,
-      sourceFile := if isDir then (((src.files[stored.file]?).bind (System.FilePath.fileName ⟨·⟩)).getD "") else "" }
-  return { source, sourceIsDirectory := isDir, tensors := sortedByName tensors }
+      sourceFile := if isDir then stored.file.fileName.getD "" else "" }
+  return { source := source.toString, sourceIsDirectory := isDir, tensors := sortedByName tensors }
 
 end Tyr.SafeTensors

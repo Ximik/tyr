@@ -16,19 +16,10 @@ No other file in a directory is read, and nothing is cached between opens. -/
 
 namespace Tyr.SafeTensors
 
-/-- Where a checkpoint tensor is stored: a file of the checkpoint, and the
-absolute byte range of its data in that file. -/
-structure Stored where
-  file : Nat
-  dtype : DType
-  shape : Shape
-  offset : Nat
-  length : Nat
-  deriving Repr
-
+/-- An opened checkpoint: the path it was opened at and where each of its
+tensors is stored. -/
 structure Source where
-  path : String
-  files : Array String
+  path : System.FilePath
   tensors : Std.HashMap String Stored
 
 /-- `name` under the dotted tensor-name prefix `parent`. -/
@@ -37,14 +28,14 @@ def childName (parent name : String) : String :=
 
 namespace Source
 
-private def storedOf (file : Nat) (header : FileHeader) (entry : Entry) : Stored :=
-  { file, dtype := entry.dtype, shape := entry.shape,
+private def storedOf (header : FileHeader) (entry : Entry) : Stored :=
+  { file := header.path, dtype := entry.dtype, shape := entry.shape,
     offset := header.dataOffset + entry.dataStart, length := entry.dataEnd - entry.dataStart }
 
-private def ofFile (path : String) : IO Source := do
+private def ofFile (path : System.FilePath) : IO Source := do
   let header ← readHeader path
-  let tensors := header.entries.fold (fun m name entry => m.insert name (storedOf 0 header entry)) {}
-  return { path, files := #[path], tensors }
+  let tensors := header.entries.fold (fun m name entry => m.insert name (storedOf header entry)) {}
+  return { path, tensors }
 
 private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Source := do
   let weightMap ← readWeightMap index
@@ -54,13 +45,12 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
   let mut problems : Array String := #[]
   let mut tensors : Std.HashMap String Stored := {}
   let mut owner : Std.HashMap String String := {}
-  for h : i in [:names.size] do
-    let file := names[i]
+  for file in names do
     let path := dir / file
     unless ← path.pathExists do
       problems := problems.push s!"shard '{file}' does not exist"
       continue
-    let header ← readHeader path.toString
+    let header ← readHeader path
     for (name, entry) in header.entries.toList do
       if let some other := owner[name]? then
         problems := problems.push s!"'{name}' is in both '{other}' and '{file}'"
@@ -70,7 +60,7 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
         | some indexed =>
           if indexed != file then
             problems := problems.push s!"'{name}' is in '{file}', the index says '{indexed}'"
-        tensors := tensors.insert name (storedOf i header entry)
+        tensors := tensors.insert name (storedOf header entry)
         owner := owner.insert name file
   for (name, file) in weightMap do
     if !tensors.contains name && (← (dir / file).pathExists) then
@@ -79,19 +69,18 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
     let shown := problems.extract 0 20
     let more := if problems.size > 20 then s!"\n  … {problems.size - 20} more" else ""
     throw <| IO.userError s!"SafeTensors shard set {dir} disagrees with its index:\n  {"\n  ".intercalate shown.toList}{more}"
-  return { path := dir.toString, files := names.map fun (f : String) => (dir / f).toString, tensors }
+  return { path := dir, tensors }
 
 /-- Open the checkpoint at `path` (see the module documentation for layouts). -/
-def «open» (path : String) : IO Source := do
-  let p : System.FilePath := path
-  unless ← p.isDir do return ← ofFile path
-  let index := p / "model.safetensors.index.json"
-  let single := p / "model.safetensors"
+def «open» (path : System.FilePath) : IO Source := do
+  unless ← path.isDir do return ← ofFile path
+  let index := path / "model.safetensors.index.json"
+  let single := path / "model.safetensors"
   match ← index.pathExists, ← single.pathExists with
   | true, true =>
     throw <| IO.userError s!"{path} has both model.safetensors.index.json and model.safetensors"
-  | true, false => ofShards p index
-  | false, true => ofFile single.toString
+  | true, false => ofShards path index
+  | false, true => ofFile single
   | false, false =>
     throw <| IO.userError s!"{path} has neither model.safetensors.index.json nor model.safetensors"
 
@@ -114,16 +103,11 @@ def spec? (src : Source) (name : String) : Option TensorSpec :=
 private def fail {α : Type} (src : Source) (name message : String) : IO α :=
   throw <| IO.userError s!"SafeTensors tensor '{name}' in {src.path}: {message}"
 
-/-- The raw tensors `stored` on `device`, in order, read in one native call. -/
-def readMany (src : Source) (stored : Array Stored) (device : Device) : IO (Array RawTensor) :=
-  RawTensor.safeTensorsLoad src.files (stored.map (·.file)) (stored.map (·.offset))
-    (stored.map (·.length)) (stored.map (·.dtype)) (stored.map (·.shape)) device
-
 private def read (src : Source) (name : String) (stored : Stored) (shape : Shape) (device : Device) :
     IO (Tensor ⟨shape, stored.dtype, device⟩) := do
   if stored.shape != shape then
     src.fail name s!"Expected shape {shape}, got {stored.shape}"
-  let loaded ← src.readMany #[stored] device
+  let loaded ← RawTensor.safeTensorsLoad #[stored] device
   let some raw := loaded[0]? | src.fail name "the native load returned nothing"
   return Tensor.ofRaw! raw
 

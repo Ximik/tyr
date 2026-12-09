@@ -2,47 +2,36 @@ import Lean.Data.Json
 import Tyr.Core.FFI.Parquet
 import Tyr.IO.Fetch
 
-/-! Rows of a hub dataset split, read from the hub's parquet export. -/
+/-! Rows of a hub dataset split, read from the hub's parquet export, which
+lays a split out as `<subset>/<split>/NNNN.parquet`. -/
 
 namespace Tyr.Data.HubDataset
 
-/-- The parquet files of split `split` of subset `subset` of the hub dataset
-`repoId`, under `base/task_data/<repo with / as -->`, as the hub's export lays
-them out (`<subset>/<split>/NNNN.parquet`). A directory
-`<subset>/<split>` that holds a `manifest.json` naming its files is used as it
-is; otherwise the entry of `lock` whose source is the dataset is fetched and
-verified (`token?` as in `Fetch.fetch`). -/
-def files (base : System.FilePath) (repoId subset split : String)
-    (lock : System.FilePath) (token? : Option String := none) : IO (Array System.FilePath) := do
-  let root := base / "task_data" / repoId.replace "/" "--"
-  let dir := root / subset / split
-  let manifest := dir / "manifest.json"
-  if ← manifest.pathExists then
-    let names ← IO.ofExcept ((Lean.Json.parse (← IO.FS.readFile manifest)).bind
-      (Lean.fromJson? (α := Array String)))
-    return names.map fun (n : String) => dir / n
-  let entries := (← Fetch.Lock.read lock).entries.toArray
-  let isDataset (e : Fetch.Entry) : Bool := match e.origin with
-    | .huggingface repo _ => repo == s!"datasets/{repoId}"
-    | .url _ => false
-  let some (_, entry) := entries.find? fun (_, e) => isDataset e
-    | throw <| IO.userError s!"{lock}: no entry for the dataset {repoId}"
+/-- The parquet files of split `split` of subset `subset` of the dataset
+`entry` pins, fetched and verified into `root` (`token?` as in `Fetch.fetch`). -/
+def fetch (root : System.FilePath) (entry : Fetch.Entry) (subset split : String)
+    (token? : Option String := none) : IO (Array System.FilePath) := do
   Fetch.fetch root entry (token? := token?)
   let names := (entry.files.map (·.name)).filter fun name =>
     name.startsWith s!"{subset}/{split}/" && name.endsWith ".parquet"
   if names.isEmpty then
-    throw <| IO.userError s!"{lock}: the dataset {repoId} has no files of {subset}/{split}"
-  return names.map fun (n : String) => root / n
+    throw <| IO.userError s!"{root}: the dataset has no files of {subset}/{split}"
+  return names.map fun (name : String) => root / name
+
+/-- The files a `manifest.json` in `dir` names, in its order: a split someone
+else put there, used as it is and not verified. -/
+def prepared (dir : System.FilePath) : IO (Array System.FilePath) := do
+  let manifest := dir / "manifest.json"
+  let names ← IO.ofExcept (((Lean.Json.parse (← IO.FS.readFile manifest)).bind
+    (Lean.fromJson? (α := Array String))).mapError fun err => s!"{manifest}: {err}")
+  return names.map fun (name : String) => dir / name
 
 /-- The rows of a parquet file as JSON objects. -/
-def readParquetToJson (filePath : String) : IO (Array Lean.Json) := do
-  (← Tyr.Parquet.readParquetAsJson filePath).mapM fun row => IO.ofExcept (Lean.Json.parse row)
+def readParquetToJson (file : System.FilePath) : IO (Array Lean.Json) := do
+  (← Tyr.Parquet.readParquetAsJson file.toString).mapM fun row => IO.ofExcept (Lean.Json.parse row)
 
-/-- The rows of split `split` of subset `subset` of the hub dataset `repoId`
-(`files`), file by file. -/
-def load (base : System.FilePath) (repoId subset split : String) (lock : System.FilePath)
-    (token? : Option String := none) : IO (Array Lean.Json) := do
-  (← files base repoId subset split lock token?).foldlM (init := #[]) fun rows f =>
-    return rows ++ (← readParquetToJson f.toString)
+/-- The rows of `files`, file by file. -/
+def rows (files : Array System.FilePath) : IO (Array Lean.Json) :=
+  files.foldlM (init := #[]) fun rows file => return rows ++ (← readParquetToJson file)
 
 end Tyr.Data.HubDataset

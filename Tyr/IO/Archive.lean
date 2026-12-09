@@ -21,11 +21,13 @@ def Format.detect (path : System.FilePath) : IO Format := do
   | [0x50, 0x4b] => return .zip
   | _ => throw <| IO.userError s!"{path}: neither gzip nor zip data"
 
-/-- Extract `archives`, in order, into the new directory `dest`, dropping the
-first `strip` components of every entry name. The entries are written to
-`<dest>.partial`, which is renamed to `dest` once every entry is written, so
-`dest` never holds a partial extraction. Fails if `dest` exists. -/
-def extract (archives : Array System.FilePath) (dest : System.FilePath) (strip : Nat := 0) : IO Unit := do
+/-- Extract `archives`, in order, into the new directory `dest`. With
+`lift`, if everything extracted lies in one top-level directory, `dest` is
+that directory, not its parent. The entries are written to `<dest>.partial`,
+and `dest` appears by a rename once every entry is written, so it never holds
+a partial extraction. Fails if `dest` exists. -/
+def extract (archives : Array System.FilePath) (dest : System.FilePath) (lift : Bool := false) :
+    IO Unit := do
   if ← dest.pathExists then
     throw <| IO.userError s!"extraction target exists: {dest}"
   let staging : System.FilePath := dest.toString ++ ".partial"
@@ -33,8 +35,14 @@ def extract (archives : Array System.FilePath) (dest : System.FilePath) (strip :
   IO.FS.createDirAll staging
   for archive in archives do
     match ← Format.detect archive with
-    | .zip => extractZip archive.toString staging.toString strip
-    | .tarGz => extractTarGz archive.toString staging.toString strip
+    | .zip => extractZip archive.toString staging.toString
+    | .tarGz => extractTarGz archive.toString staging.toString
+  if lift then
+    if let #[only] ← staging.readDir then
+      if ← only.path.isDir then
+        IO.FS.rename only.path dest
+        IO.FS.removeDirAll staging
+        return
   IO.FS.rename staging dest
 
 end Tyr.Archive

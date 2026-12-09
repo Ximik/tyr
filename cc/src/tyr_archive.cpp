@@ -31,9 +31,8 @@ namespace {
 
 constexpr size_t kChunk = 1u << 20;
 
-// `name` below `dest`, without its first `strip` components; none if nothing
-// is left after stripping.
-std::optional<fs::path> entryPath(const fs::path& dest, const std::string& name, uint64_t strip) {
+// `name` below `dest`; none if it names `dest` itself.
+std::optional<fs::path> entryPath(const fs::path& dest, const std::string& name) {
   if (name.empty() || name.front() == '/' || name.find('\\') != std::string::npos) {
     throw std::runtime_error("archive entry has an unsafe name: '" + name + "'");
   }
@@ -46,15 +45,15 @@ std::optional<fs::path> entryPath(const fs::path& dest, const std::string& name,
     if (!part.empty() && part != ".") parts.push_back(part);
     start = end + 1;
   }
-  if (parts.size() <= strip) return std::nullopt;
+  if (parts.empty()) return std::nullopt;
   fs::path out = dest;
-  for (size_t i = strip; i < parts.size(); i++) out /= parts[i];
+  for (const auto& part : parts) out /= part;
   return out;
 }
 
 // ---- zip ----
 
-void extractZip(const std::string& archive, const fs::path& dest, uint64_t strip) {
+void extractZip(const std::string& archive, const fs::path& dest) {
   mz_zip_archive zip;
   std::memset(&zip, 0, sizeof(zip));
   if (!mz_zip_reader_init_file(&zip, archive.c_str(), 0)) {
@@ -73,7 +72,7 @@ void extractZip(const std::string& archive, const fs::path& dest, uint64_t strip
     if (((stat.m_external_attr >> 16) & 0170000) == 0120000) {
       throw std::runtime_error("zip entry '" + name + "' is a link");
     }
-    const auto path = entryPath(dest, name, strip);
+    const auto path = entryPath(dest, name);
     if (!path) continue;
     if (stat.m_is_directory) {
       fs::create_directories(*path);
@@ -130,7 +129,7 @@ std::optional<std::string> paxPath(const std::string& data) {
 // Consumes the decompressed bytes of a tar archive.
 class TarWriter {
  public:
-  TarWriter(fs::path dest, uint64_t strip) : dest_(std::move(dest)), strip_(strip) {}
+  explicit TarWriter(fs::path dest) : dest_(std::move(dest)) {}
 
   void feed(const unsigned char* data, size_t size) {
     while (size > 0) {
@@ -195,7 +194,7 @@ class TarWriter {
     text_.clear();
     switch (type) {
       case '0': case '\0': case '7': {
-        const auto path = entryPath(dest_, name, strip_);
+        const auto path = entryPath(dest_, name);
         if (path) {
           fs::create_directories(path->parent_path());
           out_.open(*path, std::ios::binary | std::ios::trunc);
@@ -206,7 +205,7 @@ class TarWriter {
         break;
       }
       case '5': {
-        const auto path = entryPath(dest_, name, strip_);
+        const auto path = entryPath(dest_, name);
         if (path) fs::create_directories(*path);
         break;
       }
@@ -257,7 +256,6 @@ class TarWriter {
   }
 
   fs::path dest_;
-  uint64_t strip_;
   std::array<unsigned char, 512> header_{};
   size_t header_fill_ = 0;
   uint64_t remaining_ = 0;
@@ -354,9 +352,9 @@ void inflateMember(Input& in, TarWriter& sink) {
   if (in.le32() != static_cast<uint32_t>(total)) throw std::runtime_error("gzip length mismatch in " + in.path());
 }
 
-void extractTarGz(const std::string& archive, const fs::path& dest, uint64_t strip) {
+void extractTarGz(const std::string& archive, const fs::path& dest) {
   Input in(archive);
-  TarWriter tar(dest, strip);
+  TarWriter tar(dest);
   do inflateMember(in, tar); while (in.fill());
   tar.finish();
 }
@@ -369,20 +367,18 @@ void prepare(const fs::path& dest) {
 
 extern "C" {
 
-lean_object* lean_tyr_archive_extract_zip(b_lean_obj_arg archive, b_lean_obj_arg dest, b_lean_obj_arg strip) {
+lean_object* lean_tyr_archive_extract_zip(b_lean_obj_arg archive, b_lean_obj_arg dest) {
   return tyr::ioCall("Archive.extractZip", [&] {
-    const uint64_t components = tyr::natTo<uint64_t>(strip, "strip");
     prepare(lean_string_cstr(dest));
-    extractZip(lean_string_cstr(archive), lean_string_cstr(dest), components);
+    extractZip(lean_string_cstr(archive), lean_string_cstr(dest));
     return lean_io_result_mk_ok(lean_box(0));
   });
 }
 
-lean_object* lean_tyr_archive_extract_tar_gz(b_lean_obj_arg archive, b_lean_obj_arg dest, b_lean_obj_arg strip) {
+lean_object* lean_tyr_archive_extract_tar_gz(b_lean_obj_arg archive, b_lean_obj_arg dest) {
   return tyr::ioCall("Archive.extractTarGz", [&] {
-    const uint64_t components = tyr::natTo<uint64_t>(strip, "strip");
     prepare(lean_string_cstr(dest));
-    extractTarGz(lean_string_cstr(archive), lean_string_cstr(dest), components);
+    extractTarGz(lean_string_cstr(archive), lean_string_cstr(dest));
     return lean_io_result_mk_ok(lean_box(0));
   });
 }

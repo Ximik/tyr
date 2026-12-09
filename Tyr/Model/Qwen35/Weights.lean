@@ -12,7 +12,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Execute
-import Tyr.Lib.Quantization.FP8
+import Tyr.Lib.Quantization.Plan
 import Tyr.Model.Qwen35.Model
 import Tyr.Core.Util
 
@@ -20,8 +20,7 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts)
-open Tyr.SafeTensors (Source PlanM Build Read)
+open Tyr.SafeTensors (Source PlanM Build Step)
 open Tyr.SafeTensors.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
@@ -54,61 +53,25 @@ private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) (ca
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf names ⟨shape, dtype⟩ cast
 
-/-- `weight`, dequantized with its FP8 block scales `scale` by `dequantize`, at
-the model dtype. Without `cast` the dequantized dtype must be the model's. -/
-private def fp8Plan (weight scale : String) (shape scaleShape : Shape) (dtype : DType) (cast : Bool)
-    (dequantize : RawTensor → RawTensor → RawTensor) :
-    PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) := do
-  let finalized := dequantizedDType device
-  if !cast && finalized != dtype then
-    fail (.dtype weight dtype finalized)
-    return failed weight
-  custom #[.stored { name := weight, shape, dtype? := none },
-      .stored { name := scale, shape := scaleShape, dtype? := none }] ⟨shape, dtype⟩ fun xs => match xs with
-      | #[w, sc] => .ok (RawTensor.castDType (RawTensor.castDType (dequantize w sc) finalized) dtype)
-      | _ => .error "expected a weight and its scales"
-
-/-- An FP8 weight whose dimensions are not whole 128-blocks: a plan error,
-reported with any mismatch of the weight and its scales against the header. -/
-private def blocksFail {α : Type} (weight scale : String) (shape scaleShape : Shape) :
-    PlanM device (Build α) := do
-  expect { name := weight, shape, dtype? := none }
-  expect { name := scale, shape := scaleShape, dtype? := none }
-  fail (.partialBlocks weight shape 128)
-  return failed weight
-
 /-- A linear weight `[outDim, inDim]`: `<base>.weight`, FP8 when the checkpoint
 has `<base>.weight_scale_inv`. -/
 private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) := do
   let bases := nameCandidates baseName
   let some b := ← (bases.findM? fun b => present s!"{b}.weight")
-    | fail (.missing (bases.map (· ++ ".weight"))); return failed baseName
-  let scale := s!"{b}.weight_scale_inv"
-  if !(← present scale) then return ← admitPlan #[s!"{b}.weight"] #[outDim, inDim] dtype cast
-  if h : 128 ∣ outDim ∧ 128 ∣ inDim then
-    fp8Plan s!"{b}.weight" scale #[outDim, inDim] #[outDim / 128, inDim / 128] dtype cast fun w sc =>
-      (dequantizeFP8 (device := device) (Tensor.ofRaw! (σ := ⟨#[outDim, inDim], w.dtype, device⟩) w)
-        (Tensor.ofRaw! (σ := ⟨#[outDim / 128, inDim / 128], sc.dtype, device⟩) sc) h).raw
-  else
-    blocksFail s!"{b}.weight" scale #[outDim, inDim] #[outDim / 128, inDim / 128]
+    | abort (.missing (bases.map (· ++ ".weight")))
+  Quantization.linearPlan s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim dtype
+    (dequantizedDType device) cast
 
 /-- Routed expert weights `[experts, outDim, inDim]`: `<base>` or
 `<base>.weight`, FP8 when `<that>.weight_scale_inv` is present. -/
 private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) := do
   let names := (nameCandidates baseName).flatMap fun b => #[b, s!"{b}.weight"]
-  let some w ← firstPresent? names | fail (.missing names); return failed baseName
+  let some w ← firstPresent? names | abort (.missing names)
   let base := if w.endsWith ".weight" then (w.dropEnd 7).toString else w
-  let scale := s!"{base}.weight_scale_inv"
-  if !(← present scale) then return ← admitPlan #[w] #[experts, outDim, inDim] dtype cast
-  if h : 128 ∣ outDim ∧ 128 ∣ inDim then
-    fp8Plan w scale #[experts, outDim, inDim] #[experts, outDim / 128, inDim / 128] dtype cast fun wt sc =>
-      (dequantizeFP8Experts (device := device)
-        (Tensor.ofRaw! (σ := ⟨#[experts, outDim, inDim], wt.dtype, device⟩) wt)
-        (Tensor.ofRaw! (σ := ⟨#[experts, outDim / 128, inDim / 128], sc.dtype, device⟩) sc) h).raw
-  else
-    blocksFail w scale #[experts, outDim, inDim] #[experts, outDim / 128, inDim / 128]
+  Quantization.expertsPlan w s!"{base}.weight_scale_inv" experts outDim inDim dtype
+    (dequantizedDType device) cast
 
 private def rmsNormPlan (baseName : String) (dim : Nat) :
     PlanM device (Build (Qwen35RMSNorm (device := device) dim)) := do
@@ -233,7 +196,7 @@ def modelDType (src : Source) (dtype? : Option RealFloatingDType) : IO RealFloat
 /-- Load Qwen3.5 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
-def load (path : String) (cfg : Config := Config.qwen35_9B)
+def load (path : System.FilePath) (cfg : Config := Config.qwen35_9B)
     (device : Device := Device.CPU)
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) := do

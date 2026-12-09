@@ -58,7 +58,7 @@ def loadFromJson (root : Json) (defaults : SpeechTokenizer25HzEncoderConfig := {
   let encodeDownsampleRate ← fieldD? root "encode_downsample_rate" defaults.encodeDownsampleRate
   pure { inputSampleRate, encodeDownsampleRate }
 
-def loadFromFile (path : String) (defaults : SpeechTokenizer25HzEncoderConfig := {}) :
+def loadFromFile (path : System.FilePath) (defaults : SpeechTokenizer25HzEncoderConfig := {}) :
     IO SpeechTokenizer25HzEncoderConfig := do
   IO.ofExcept (loadFromJson (← parseFile path) defaults)
 
@@ -66,14 +66,14 @@ end SpeechTokenizer25HzEncoderConfig
 
 /-! ## Parameters -/
 
-private def loadFrozen (path : String) (name : String) (s : Shape)
+private def loadFrozen (path : System.FilePath) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
   let packed ← (← SafeTensors.Source.open path).load name s device
   match packed.atDType? dtype.val with
   | .ok t => pure (Tensor.detach t)
   | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
 
-private def loadFrozenOrZeros (path : String) (name : String) (s : Shape)
+private def loadFrozenOrZeros (path : System.FilePath) (name : String) (s : Shape)
     : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
   match ← (← SafeTensors.Source.open path).load? name s device with
   | none =>
@@ -162,7 +162,7 @@ structure SpeechTokenizer25HzEncoder (dtype : RealFloatingDType := float32DType)
 
 namespace SpeechTokenizer25HzEncoder
 
-private def loadBlock (weightsPath : String) (i : Nat) : IO (EncoderBlock25Hz (device := device) (dtype := dtype)) := do
+private def loadBlock (weightsPath : System.FilePath) (i : Nat) : IO (EncoderBlock25Hz (device := device) (dtype := dtype)) := do
   let p := s!"encoder.tokenizer.blocks.{i}"
   let attnLnWeight ← loadFrozen weightsPath s!"{p}.attn_ln.weight" #[1280]
   let attnLnBias ← loadFrozen weightsPath s!"{p}.attn_ln.bias" #[1280]
@@ -202,10 +202,10 @@ private def loadBlock (weightsPath : String) (i : Nat) : IO (EncoderBlock25Hz (d
   }
 
 /-- Load 25Hz encoder-side tokenizer weights from `speech_tokenizer` directory. -/
-def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtype : RealFloatingDType, SpeechTokenizer25HzEncoder (device := device) dtype) := do
-  let cfg ← SpeechTokenizer25HzEncoderConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtype : RealFloatingDType, SpeechTokenizer25HzEncoder (device := device) dtype) := do
+  let cfg ← SpeechTokenizer25HzEncoderConfig.loadFromFile (speechTokenizerDir / "config.json")
 
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
+  let weightsPath := (speechTokenizerDir / "model.safetensors")
   let anchor ← (← SafeTensors.Source.open weightsPath).load "encoder.tokenizer.conv1.weight" #[1280, 128, 3] device
   let floating ← IO.ofExcept (DType.realFloating? anchor.1)
   let _ := floating.down

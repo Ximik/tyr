@@ -363,7 +363,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
 def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
     (pullbackMetric : PullbackMetricConfig := { mode := .sampledFisher, fisherProbeCount := 32 })
     (trainData : Tokens (device := .CPU) #[nTrain] modelCfg.vocab_size) (valData : Tokens (device := .CPU) #[nVal] modelCfg.vocab_size)
-    (checkpointDir : Option String := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
+    (checkpointDir : Option System.FilePath := none) : IO (GPTParams (device := trainCfg.device) modelCfg) := do
   IO.println ""
   IO.println "Initializing model..."
   let mut params ← GPTParams.init modelCfg trainCfg.device

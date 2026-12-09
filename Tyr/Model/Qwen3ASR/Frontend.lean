@@ -16,7 +16,7 @@ open Tyr.Audio
 /-- Unified ASR audio input surface, matching upstream-style entry forms. -/
 inductive ASRAudioInput where
   /-- Local filesystem audio path (WAV PCM16 currently supported by Lean frontend). -/
-  | wavPath (path : String)
+  | wavPath (path : System.FilePath)
   /-- HTTP/HTTPS URL to audio content (downloaded then decoded as WAV PCM16). -/
   | url (value : String)
   /-- Base64-encoded audio payload (raw base64 or data URL), decoded as WAV PCM16. -/

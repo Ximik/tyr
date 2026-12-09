@@ -15,8 +15,9 @@ SHA-256 of each of its files, by name:
 - `"source": {"url": url}`: the entry has exactly one file, downloaded from `url`.
 
 With `"unpack": true` the files are archives (gzip-compressed tar or zip, told
-apart by their first bytes) and the directory holds their contents without
-their top-level directory, not the archives.
+apart by their first bytes) and the directory holds their contents, not the
+archives. If the contents lie in one top-level directory, the directory holds
+what that one holds.
 
 `fetch` makes a directory hold the files of an entry: a file appears under
 its name only after its hash matched, and `.verified/<name>` records the hash
@@ -26,31 +27,6 @@ fetches into one directory wait for each other on `<directory>.lock`. -/
 namespace Tyr.Fetch
 
 open Lean
-
-/-- Where the files of an entry come from. -/
-inductive Origin where
-  | huggingface (repo revision : String)
-  | url (url : String)
-  deriving Repr, BEq
-
-/-- A file of an entry: its name inside the entry's directory and its
-SHA-256 as lowercase hex. -/
-structure File where
-  name : String
-  sha256 : String
-  deriving Repr, BEq
-
-/-- A lock entry: its origin, its files in name order, and whether the files
-are archives to unpack. -/
-structure Entry where
-  origin : Origin
-  files : Array File
-  unpack : Bool := false
-  deriving Repr, BEq
-
-/-- Entries by key. -/
-structure Lock where
-  entries : Std.HashMap String Entry
 
 private def isHex (length : Nat) (s : String) : Bool :=
   s.length == length && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
@@ -63,36 +39,78 @@ private def isSafeName (name : String) : Bool :=
     parts.all (fun p => !p.isEmpty && p != "." && p != "..") &&
     parts.headD "" != ".verified" && parts.headD "" != ".partial"
 
-private def parseOrigin (key : String) (json : Json) : Except String Origin := do
-  let field (name : String) : Except String String :=
-    (json.getObjValAs? String name).mapError fun err => s!"{key}: source.{name}: {err}"
-  match json.getObjVal? "huggingface", json.getObjVal? "url" with
-  | .ok _, .error _ =>
-    let revision ← field "revision"
-    unless isHex 40 revision do throw s!"{key}: revision is not a commit hash: {revision}"
-    return .huggingface (← field "huggingface") revision
-  | .error _, .ok _ => return .url (← field "url")
-  | _, _ => throw s!"{key}: source must have exactly one of `huggingface` and `url`"
+/-- A file of an entry: its name inside the entry's directory and its
+SHA-256 as lowercase hex. A value is made only by `File.of?`, so every `File`
+has a safe name and a well-formed hash. -/
+structure File where
+  private mk ::
+  name : String
+  sha256 : String
+  deriving Repr, BEq
 
-private def parseEntry (key : String) (json : Json) : Except String Entry := do
-  let .ok sourceJson := json.getObjVal? "source" | throw s!"{key}: no source"
-  let origin ← parseOrigin key sourceJson
+/-- The file `name` with hash `sha256`. Fails unless `name` is relative,
+without `.` or `..` components and outside the directory's bookkeeping, and
+`sha256` is 64 lowercase hex digits. -/
+def File.of? (name sha256 : String) : Except String File := do
+  unless isSafeName name do throw s!"unsafe file name: {name}"
+  unless isHex 64 sha256 do throw s!"{name}: not a lowercase SHA-256: {sha256}"
+  return { name, sha256 }
+
+/-- The files of an entry and where they come from. -/
+inductive Origin where
+  /-- `files`, in name order, of the hub repository `repo` at commit `revision`. -/
+  | huggingface (repo revision : String) (files : Array File)
+  /-- One file, downloaded from `url`. -/
+  | url (url : String) (file : File)
+  deriving Repr, BEq
+
+/-- A lock entry: its files, and whether they are archives to unpack. -/
+structure Entry where
+  origin : Origin
+  unpack : Bool := false
+  deriving Repr, BEq
+
+/-- The files of an entry, in name order. -/
+def Entry.files (entry : Entry) : Array File :=
+  match entry.origin with
+  | .huggingface _ _ files => files
+  | .url _ file => #[file]
+
+/-- Entries by key. -/
+structure Lock where
+  entries : Std.HashMap String Entry
+
+private def parseFiles (key : String) (json : Json) : Except String (Array File) := do
   let .ok (.obj files) := json.getObjVal? "files"
     | throw s!"{key}: files: expected an object of names and hashes"
   let mut out : Array File := #[]
   for (name, hash) in files.toArray do
     let .str hash := hash | throw s!"{key}: {name}: expected a hash string"
-    unless isSafeName name do throw s!"{key}: unsafe file name: {name}"
-    unless isHex 64 hash do throw s!"{key}: {name}: not a lowercase SHA-256: {hash}"
-    out := out.push { name, sha256 := hash }
+    out := out.push (← (File.of? name hash).mapError fun err => s!"{key}: {err}")
   if out.isEmpty then throw s!"{key}: no files"
-  if let .url _ := origin then
-    unless out.size == 1 do throw s!"{key}: a url source has exactly one file"
+  return out.qsort (·.name < ·.name)
+
+private def parseOrigin (key : String) (source : Json) (files : Array File) : Except String Origin := do
+  let field (name : String) : Except String String :=
+    (source.getObjValAs? String name).mapError fun err => s!"{key}: source.{name}: {err}"
+  match source.getObjVal? "huggingface", source.getObjVal? "url" with
+  | .ok _, .error _ =>
+    let revision ← field "revision"
+    unless isHex 40 revision do throw s!"{key}: revision is not a commit hash: {revision}"
+    return .huggingface (← field "huggingface") revision files
+  | .error _, .ok _ =>
+    let #[file] := files | throw s!"{key}: a url source has exactly one file"
+    return .url (← field "url") file
+  | _, _ => throw s!"{key}: source must have exactly one of `huggingface` and `url`"
+
+private def parseEntry (key : String) (json : Json) : Except String Entry := do
+  let .ok source := json.getObjVal? "source" | throw s!"{key}: no source"
+  let origin ← parseOrigin key source (← parseFiles key json)
   let unpack ← match json.getObjVal? "unpack" with
     | .ok (.bool b) => pure b
     | .ok _ => throw s!"{key}: unpack: expected a boolean"
     | .error _ => pure false
-  return { origin, files := out.qsort (·.name < ·.name), unpack }
+  return { origin, unpack }
 
 /-- Parse a lock (see the module documentation). -/
 def Lock.parse (text : String) : Except String Lock := do
@@ -116,11 +134,11 @@ def Lock.entry (lock : Lock) (key : String) : Except String Entry :=
   | some entry => .ok entry
   | none => .error s!"no entry `{key}` in the lock"
 
-/-- The URL of file `name` of an entry from `origin`. -/
-def Origin.fileUrl (origin : Origin) (name : String) : String :=
-  match origin with
-  | .huggingface repo revision => HuggingFace.fileUrl repo revision name
-  | .url address => address
+/-- The URL of `file`, a file of the entry. -/
+private def Entry.urlOf (entry : Entry) (file : File) : String :=
+  match entry.origin with
+  | .huggingface repo revision _ => HuggingFace.fileUrl repo revision file.name
+  | .url address _ => address
 
 private def readRecord (record : System.FilePath) : IO (Option String) := do
   if ← record.pathExists then return some (← IO.FS.readFile record) else return none
@@ -204,7 +222,7 @@ def fetch (dir : System.FilePath) (entry : Entry) (select : Array String → Arr
       IO.FS.createDirAll dir
       runAll width <| files.map fun file =>
         fetchFile (dir / file.name) (dir / ".verified" / file.name) (dir / ".partial" / file.name)
-          (entry.origin.fileUrl file.name) headers file.sha256
+          (entry.urlOf file) headers file.sha256
       let staging := dir / ".partial"
       if ← staging.pathExists then IO.FS.removeDirAll staging
     else
@@ -215,24 +233,24 @@ def fetch (dir : System.FilePath) (entry : Entry) (select : Array String → Arr
       let archives : System.FilePath := dir.toString ++ ".archives"
       runAll width <| files.map fun file =>
         fetchFile (archives / file.name) (archives / ".verified" / file.name)
-          (archives / ".partial" / file.name) (entry.origin.fileUrl file.name) headers file.sha256
+          (archives / ".partial" / file.name) (entry.urlOf file) headers file.sha256
       if ← dir.pathExists then IO.FS.removeDirAll dir
-      Archive.extract (files.map (archives / ·.name)) dir (strip := 1)
+      Archive.extract (files.map (archives / ·.name)) dir (lift := true)
       for file in files do writeRecord (dir / ".verified" / file.name) file.sha256
       IO.FS.removeDirAll archives
 
 /-- Where a program finds a model directory: a directory the caller vouches
 for, used as it is, or a lock entry, fetched and verified into a directory
 first. -/
-inductive Source where
+inductive Location where
   | dir (path : System.FilePath)
   | locked (lock : System.FilePath) (key : String) (dir : System.FilePath)
   deriving Repr
 
-/-- The directory `source` names, fetching a locked entry first (`token?` as
-in `fetch`). -/
-def Source.resolve (source : Source) (token? : Option String := none) : IO System.FilePath := do
-  match source with
+/-- The directory `location` names, fetching a locked entry first (`token?`
+as in `fetch`). -/
+def Location.resolve (location : Location) (token? : Option String := none) : IO System.FilePath := do
+  match location with
   | .dir path =>
     unless ← path.isDir do throw <| IO.userError s!"not a directory: {path}"
     pure path

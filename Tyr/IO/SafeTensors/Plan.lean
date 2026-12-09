@@ -5,9 +5,10 @@ import Tyr.Core.TensorStruct.Indexed
 before any tensor data is read.
 
 A loader is a computation in `PlanM device`. It reads the header (`present`,
-`stored?`), declares the tensors it needs and gets back, for each, a `Build`:
-how to obtain the typed tensor once everything is loaded. A loader returns the
-`Build` of its whole record, so its result is a description, not tensors.
+`stored?`), declares the results it needs, each a `Step` over stored tensors,
+and gets back, for each, a `Build`: how to obtain the typed tensor once
+everything is loaded. A loader returns the `Build` of its whole record, so its
+result is a description, not tensors.
 
 Planning does not stop at the first problem. Every missing name, wrong shape
 and wrong dtype is recorded, and `execute` (in `Tyr.IO.SafeTensors.Execute`)
@@ -38,42 +39,81 @@ def LoadError.toString : LoadError → String
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
 
-/-- One read of a stored tensor: its name, the shape the plan expects, and the
-dtype it requires, if it requires one. -/
-structure Read where
-  name : String
-  shape : Shape
-  dtype? : Option DType
-
-/-- An input of a plan step: a stored tensor, or zeros the executor makes. -/
+/-- An input of a step: a stored tensor of an expected shape and dtype, or
+zeros the executor makes. -/
 inductive Input where
-  | stored (read : Read)
+  | stored (name : String) (spec : TensorSpec)
   | zeros (spec : TensorSpec)
+
+/-- What one result of a plan is made of: its inputs, and the value made of
+their tensors once they are on `device`. Steps combine as an applicative, so
+a step of several inputs is a function applied to their typed tensors:
+`f <$> .stored "w" w <*> .zeros z`. -/
+structure Step (device : Device) (α : Type) where
+  private mk ::
+  inputs : Array Input
+  /-- The value, from the tensors of `inputs` in order; `none` if they are
+  fewer than `inputs`. -/
+  private run : Array RawTensor → Option α
+
+namespace Step
+
+variable {device : Device} {α β : Type}
+
+/-- The stored tensor `name`, required to have shape and dtype `spec`. -/
+def stored (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.stored name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+
+/-- Zeros of shape and dtype `spec`. -/
+def zeros (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.zeros spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+
+instance : Applicative (Step device) where
+  pure a := { inputs := #[], run := fun _ => some a }
+  seq f x :=
+    let x := x ()
+    { inputs := f.inputs ++ x.inputs
+      run := fun xs => f.run (xs.extract 0 f.inputs.size) <*> x.run (xs.extract f.inputs.size xs.size) }
+
+/-- The values of `steps`, in order. -/
+def all : {count : Nat} → Vector (Step device α) count → Step device (Vector α count)
+  | 0, _ => pure #v[]
+  | _ + 1, steps => (fun init last => init.push last) <$> all steps.pop <*> steps.back
+
+/-- `step` with its value erased to the raw tensor. -/
+def eval {σ : StaticSpec} (step : Step device (Tensor σ)) (inputs : Array RawTensor) : Option RawTensor :=
+  (step.run inputs).map (·.raw)
+
+end Step
 
 /-- An input checked against the header. -/
 inductive Resolved where
   | stored (stored : Stored)
   | zeros (spec : TensorSpec)
 
-/-- One result of a plan: its inputs and the step that makes one tensor of
-them. `finish` gets the inputs in order, on the plan's device; its result
-must have shape and dtype `spec`. `names` are the stored tensors read. -/
+/-- One result of a plan: its inputs and the step that makes one tensor from
+their tensors (`none` if they are too few). `names` are the stored tensors
+read. -/
 structure Item where
   inputs : Array Resolved
   names : Array String
-  spec : TensorSpec
-  finish : Array RawTensor → Except String RawTensor
+  finish : Array RawTensor → Option RawTensor
 
 structure PlanState where
   items : Array Item := #[]
   errors : Array LoadError := #[]
 
-/-- The values of a plan's items, in item order, on the plan's device. -/
-structure Results where
-  values : Array RawTensor
+/-- How to obtain a value once a plan's items are loaded. Loaders combine
+builds as a monad and cannot make one fail: a build has no value only when
+its part of the plan recorded an error, and such a plan is not executed. -/
+structure Build (α : Type) where
+  private mk ::
+  /-- The value, from the values of the plan's items in item order. -/
+  run : Array RawTensor → Option α
 
-/-- How to obtain a value once a plan's items are loaded. -/
-abbrev Build := ReaderT Results (Except String)
+instance : Monad Build where
+  pure a := ⟨fun _ => some a⟩
+  bind b f := ⟨fun values => (b.run values).bind fun a => (f a).run values⟩
 
 /-- A loader for a checkpoint, producing tensors on `device`. -/
 def PlanM (_device : Device) (α : Type) : Type := StateT PlanState (ReaderT Source Id) α
@@ -102,76 +142,72 @@ def source : PlanM device Source := read
 def present (name : String) : PlanM device Bool :=
   return (← source).contains name
 
-/-- The first of `names` the checkpoint has. -/
-def firstPresent? (names : Array String) : PlanM device (Option String) :=
-  return (← source).find? names
-
 /-- The stored shape and dtype of `name`, if the checkpoint has it. -/
 def stored? (name : String) : PlanM device (Option TensorSpec) :=
   return (← source).spec? name
+
+/-- The first of `names` the checkpoint has, with its stored shape and dtype. -/
+def firstStored? (names : Array String) : PlanM device (Option (String × TensorSpec)) := do
+  let src ← source
+  return names.findSome? fun name => (src.spec? name).map (name, ·)
+
+/-- The first of `names` the checkpoint has. -/
+def firstPresent? (names : Array String) : PlanM device (Option String) :=
+  return (← firstStored? names).map (·.1)
 
 /-- Record a problem; planning continues. -/
 def fail (error : LoadError) : PlanM device Unit :=
   modify fun s => { s with errors := s.errors.push error }
 
-/-- A `Build` for a part of the plan that failed: `execute` never runs it,
-because a failed plan is not executed. -/
-def failed (what : String) : Build α :=
-  throw s!"{what} was not planned"
+/-- Record a problem and give this part of the plan a build without a value. -/
+def abort (error : LoadError) : PlanM device (Build α) := do
+  fail error
+  return ⟨fun _ => none⟩
 
-/-- The value of item `index`. -/
-private def itemValue (index : Nat) (spec : TensorSpec) : Build (Tensor ⟨spec.shape, spec.dtype, device⟩) := do
-  let some raw := (← read).values[index]? | throw s!"item {index} has no value"
-  return Tensor.ofRaw! raw
-
-/-- `read` checked against the header. -/
-private def check (read : Read) : PlanM device (Option Stored) := do
+/-- `name` checked against the header. -/
+private def check (name : String) (spec : TensorSpec) : PlanM device (Option Stored) := do
   let src ← source
-  let some stored := src.tensors[read.name]? | fail (.missing #[read.name]); return none
-  if stored.shape != read.shape then fail (.shape read.name read.shape stored.shape); return none
-  if let some dtype := read.dtype? then
-    if stored.dtype != dtype then fail (.dtype read.name dtype stored.dtype); return none
+  let some stored := src.tensors[name]? | fail (.missing #[name]); return none
+  if stored.shape != spec.shape then fail (.shape name spec.shape stored.shape); return none
+  if stored.dtype != spec.dtype then fail (.dtype name spec.dtype stored.dtype); return none
   return some stored
 
-/-- Check `read` against the header, recording a problem if it does not fit;
-nothing is loaded. -/
-def expect (read : Read) : PlanM device Unit :=
-  discard <| check read
+/-- Check that the checkpoint has `name` with shape and dtype `spec`,
+recording a problem if not; nothing is loaded. -/
+def expect (name : String) (spec : TensorSpec) : PlanM device Unit :=
+  discard <| check (device := device) name spec
 
-/-- One result of shape and dtype `spec`, made by `finish` from `inputs`. -/
-def custom (inputs : Array Input) (spec : TensorSpec)
-    (finish : Array RawTensor → Except String RawTensor) :
-    PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) := do
-  let names := inputs.filterMap fun | .stored read => some read.name | .zeros _ => none
+/-- One result of the plan, made by `step`. Its stored inputs are checked
+against the header. -/
+def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, dtype, device⟩)) :
+    PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) := do
   let mut resolved := #[]
-  for input in inputs do
+  let mut names := #[]
+  for input in step.inputs do
     match input with
     | .zeros spec => resolved := resolved.push (.zeros spec)
-    | .stored read => if let some stored ← check read then resolved := resolved.push (.stored stored)
-  if resolved.size != inputs.size then return failed s!"{names}"
+    | .stored name spec =>
+      names := names.push name
+      if let some stored ← check name spec then resolved := resolved.push (.stored stored)
+  if resolved.size != step.inputs.size then return ⟨fun _ => none⟩
   let index := (← get).items.size
-  modify fun s => { s with items := s.items.push { inputs := resolved, names, spec, finish } }
-  return itemValue index spec
-
-private def only (xs : Array RawTensor) : Except String RawTensor :=
-  match xs[0]? with
-  | some x => .ok x
-  | none => .error "no input"
+  modify fun s => { s with
+    items := s.items.push { inputs := resolved, names, finish := step.eval } }
+  return ⟨fun values => values[index]?.map Tensor.ofRaw!⟩
 
 /-- The stored tensor `name`, required to have shape and dtype `spec`. -/
 def tensor (name : String) (spec : TensorSpec) :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
-  custom #[.stored { name, shape := spec.shape, dtype? := some spec.dtype }] spec only
+  step (.stored name spec)
 
 /-- The first of `names` the checkpoint has, missing if none is. Its stored
 dtype must be `spec.dtype`, unless `cast`: then it is converted to
 `spec.dtype` from whatever dtype it is stored in. -/
 def tensorOf (names : Array String) (spec : TensorSpec) (cast : Bool := false) :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) := do
-  let some name ← firstPresent? names | fail (.missing names); return failed s!"{names}"
+  let some (name, stored) ← firstStored? names | abort (.missing names)
   if cast then
-    custom #[.stored { name, shape := spec.shape, dtype? := none }] spec
-      fun xs => return RawTensor.castDType (← only xs) spec.dtype
+    step ((·.castDType spec.dtype) <$> Step.stored name ⟨spec.shape, stored.dtype⟩)
   else
     tensor name spec
 
@@ -184,16 +220,15 @@ def tensorOf? (names : Array String) (spec : TensorSpec) :
 
 /-- Zeros of shape and dtype `spec`, read from no stored tensor. -/
 def zeros (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
-  custom #[.zeros spec] spec only
+  step (.zeros spec)
 
 /-- The first of `names` the checkpoint has, with shape `shape` and the dtype
 it is stored in. -/
 def tensorAnyOf (names : Array String) (shape : Shape) :
     PlanM device (Build (SomeDTypeTensor shape device)) := do
-  let some name ← firstPresent? names | fail (.missing names); return failed s!"{names}"
-  let some spec ← stored? name | fail (.missing #[name]); return failed name
-  let t ← tensor name ⟨shape, spec.dtype⟩
-  return return ⟨spec.dtype, ← t⟩
+  let some (name, stored) ← firstStored? names | abort (.missing names)
+  let t ← tensor name ⟨shape, stored.dtype⟩
+  return return ⟨stored.dtype, ← t⟩
 
 /-- `tensorAnyOf`, `none` if the checkpoint has none of `names`. -/
 def tensorAnyOf? (names : Array String) (shape : Shape) :
@@ -205,9 +240,13 @@ def tensorAnyOf? (names : Array String) (shape : Shape) :
 stacked along a new first dimension. -/
 def stack {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
     PlanM device (Build (Tensor ⟨#[count] ++ elem, dtype, device⟩)) :=
-  custom (names.toArray.map fun name => .stored { name, shape := elem, dtype? := some dtype })
-    ⟨#[count] ++ elem, dtype⟩
-    fun xs => RawTensor.catMany? (xs.map (RawTensor.reshape! · (#[1] ++ elem))) 0
+  if count = 0 then
+    -- The stack of no tensors has no elements.
+    zeros ⟨#[count] ++ elem, dtype⟩
+  else
+    step <| (fun (parts : Vector (Tensor ⟨elem, dtype, device⟩) count) =>
+        Tensor.ofRaw! (RawTensor.catMany! (parts.toArray.map (RawTensor.reshape! ·.raw (#[1] ++ elem))) 0))
+      <$> Step.all (names.map fun name => Step.stored name ⟨elem, dtype⟩)
 
 /-- Plan a `Select`: the branch `b` chooses. -/
 def select {α β : Type} (b : Bool) (onFalse : PlanM device (Build α)) (onTrue : PlanM device (Build β)) :

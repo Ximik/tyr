@@ -13,7 +13,7 @@ namespace Qwen3ASRForConditionalGeneration
 
 /-- Load the Qwen3-ASR checkpoint in `modelDir`. -/
 def loadFromPretrained
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (device : Device)
     (defaults : Qwen3ASRConfig := {})
     : IO (Σ cfg, Σ device : Device, Σ dtype : RealFloatingDType, Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do

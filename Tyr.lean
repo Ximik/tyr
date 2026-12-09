@@ -14,6 +14,7 @@ import Tyr.Core.TensorStruct.Schema
 -- Neural network modules
 import Tyr.Lib.Module
 import Tyr.Lib.Quantization.FP8
+import Tyr.Lib.Quantization.Plan
 
 -- Optimizers
 import Tyr.Lib.Optim

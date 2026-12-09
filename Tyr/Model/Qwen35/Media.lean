@@ -23,10 +23,10 @@ private def parsePatchified {patchDim : Nat} (dyn : RawTensor) : IO (Sigma (fun 
   pure ⟨nPatches, tensor⟩
 
 /-- Load and patchify one image file for `cfg` (Apple-only path). -/
-def loadImagePatches (cfg : VLConfig) (path : String)
+def loadImagePatches (cfg : VLConfig) (path : System.FilePath)
     : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) := do
   let dyn ← RawTensor.loadImagePatchified
-    path
+    path.toString
     cfg.vision_config.in_channels
     cfg.vision_config.patch_size
     cfg.vision_config.temporal_patch_size
@@ -35,12 +35,12 @@ def loadImagePatches (cfg : VLConfig) (path : String)
 /-- Load and patchify one video file for `cfg` (Apple-only path). -/
 def loadVideoPatches
     (cfg : VLConfig)
-    (path : String)
+    (path : System.FilePath)
     (maxFrames : Nat := 64)
     (frameStride : Nat := 1)
     : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) := do
   let dyn ← RawTensor.loadVideoPatchified
-    path
+    path.toString
     cfg.vision_config.in_channels
     cfg.vision_config.patch_size
     cfg.vision_config.temporal_patch_size

@@ -23,7 +23,7 @@ structure Args where
   weights : WeightsArgs := {}
   device? : Option String := none
   prompt : String := "Give a concise definition of a dependent type."
-  promptFile : Option String := none
+  promptFile : Option System.FilePath := none
   batchSize : Nat := 1
   maxNewTokens : Nat := 64
   showHelp : Bool := false
@@ -65,7 +65,7 @@ private def encodePromptToIds
 
 /-- The preset whose values fill keys `config.json` omits, chosen by the
 model directory's name. -/
-private def defaultConfigForSource (modelDir : String) : Config :=
+private def defaultConfigForSource (modelDir : System.FilePath) : Config :=
   if modelDir.toLower.contains "-7b" then Config.qwen25omni_7B
   else Config.qwen25omni_3B
 

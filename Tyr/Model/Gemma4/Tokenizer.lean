@@ -35,9 +35,9 @@ private def byteFallbackToken (b : UInt8) : String :=
   let lo := (Nat.digitChar (b.toNat % 16)).toUpper
   String.ofList ['<', '0', 'x', hi, lo, '>']
 
-def loadTokenizer (dir : String) : IO GemmaTokenizer := do
-  let cfgJson ← Tyr.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
-  let tokJson ← Tyr.ConfigJson.parseFile s!"{dir}/tokenizer.json"
+def loadTokenizer (dir : System.FilePath) : IO GemmaTokenizer := do
+  let cfgJson ← Tyr.ConfigJson.parseFile (dir / "tokenizer_config.json")
+  let tokJson ← Tyr.ConfigJson.parseFile (dir / "tokenizer.json")
   let modelJson ←
     match (tokJson.getObjVal? "model").toOption with
     | some v => pure v

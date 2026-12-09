@@ -72,11 +72,11 @@ end AutoEncoder
     which must describe the decoder this module implements, and
     `diffusion_pytorch_model.safetensors`, retaining the checkpoint's decoder
     and statistic dtypes. -/
-def loadAutoEncoder (dir : String) (device : Device := .CPU) :
+def loadAutoEncoder (dir : System.FilePath) (device : Device := .CPU) :
     IO (Σ dtypes : AutoEncoderDTypes, AutoEncoder (device := device) dtypes) := do
-  let configPath := s!"{dir}/config.json"
+  let configPath := (dir / "config.json")
   let eps ← IO.ofExcept ((batchNormEps (← ConfigJson.parseFile configPath)).mapError (s!"{configPath}: " ++ ·))
-  let path := s!"{dir}/diffusion_pytorch_model.safetensors"
+  let path := (dir / "diffusion_pytorch_model.safetensors")
   let compute ← (← SafeTensors.Source.open path).load "post_quant_conv.weight" #[32, 32, 1, 1] device
   let mean ← (← SafeTensors.Source.open path).load "bn.running_mean" #[128] device
   let variance ← (← SafeTensors.Source.open path).load "bn.running_var" #[128] device
