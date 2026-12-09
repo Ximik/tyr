@@ -6,7 +6,6 @@ module decides which headers travel to which host. -/
 
 namespace Tyr.Http
 
-open Tyr.Log
 
 /-- `scheme://host[:port]` of an absolute URL. -/
 def origin (url : String) : String :=
@@ -100,19 +99,17 @@ A network failure or a transient status (429, 5xx) is retried with doubling
 pauses, `attempts` passes in all; every pass continues where the last one
 stopped. -/
 def download (url : String) (path : System.FilePath) (headers : Array (String × String) := #[])
-    (attempts : Nat := 5) (log : Handlers := {}) : IO Downloaded := do
+    (attempts : Nat := 5) : IO Downloaded := do
   if let some parent := path.parent then IO.FS.createDirAll parent
   let mut pause : UInt32 := 1000
   for attempt in [1:attempts + 1] do
     let outcome ← tryCatch (some <$> downloadPass url headers path.toString) fun err => do
       if attempt == attempts then throw err
-      log.onWarn s!"{url}: {err}"
       pure none
     match outcome with
     | some (some done) => return done
     | some none => if attempt == attempts then break
     | none => pure ()
-    log.onInfo s!"{url}: attempt {attempt} of {attempts} failed, retrying in {pause / 1000} s"
     IO.sleep pause
     pause := pause * 2
   throw <| IO.userError s!"{url}: failed after {attempts} attempts"

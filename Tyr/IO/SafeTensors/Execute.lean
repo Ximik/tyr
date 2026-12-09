@@ -13,7 +13,6 @@ element width is a view of the file, not a copy (`RawTensor.safeTensorsLoad`). -
 
 namespace Tyr.SafeTensors
 
-open Tyr.Log
 
 private def batches (items : Array Item) (batchBytes : Nat) : Array (Array Nat) := Id.run do
   let mut out : Array (Array Nat) := #[]
@@ -32,7 +31,7 @@ private def batches (items : Array Item) (batchBytes : Nat) : Array (Array Nat) 
 
 /-- Load what `plan` declares from `src` onto `device` and build its value. -/
 def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (Build α))
-    (batchBytes : Nat := 1 <<< 30) (log : Handlers := {}) : IO α := do
+    (batchBytes : Nat := 1 <<< 30) : IO α := do
   let (build, state) := plan.run src
   let errors := state.errors
   unless errors.isEmpty do
@@ -56,8 +55,6 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
         throw <| IO.userError
           s!"{src.path}: {item.names}: the step made shape {value.runtimeShape} and dtype {value.dtype}, the plan says {item.spec.shape} and {item.spec.dtype}"
       values := values.push value
-    if groups.size > 1 then
-      log.onInfo s!"  loaded {g + 1}/{groups.size} batches"
   match build.run { values } with
   | .ok value => return value
   | .error err => throw <| IO.userError s!"{src.path}: {err}"

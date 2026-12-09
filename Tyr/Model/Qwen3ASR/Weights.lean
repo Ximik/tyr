@@ -14,7 +14,6 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen3ASR
 
 variable {device : Device}
-open Tyr.Log
 
 /-- Admit a stored weight at the model dtype: equality only unless `cast`,
 which converts it once here. -/
@@ -234,10 +233,8 @@ namespace Qwen3ASRForConditionalGeneration
 `device`. The model dtype is `dtype?`, every weight cast to it once
 here, or else the stored dtype of the first audio convolution, which every
 weight must have. -/
-def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device)
-    (log : Handlers := {}) (dtype? : Option RealFloatingDType := none) :
+def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device) (dtype? : Option RealFloatingDType := none) :
     IO (Σ dtype : RealFloatingDType, Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
-  log.onInfo s!"Loading Qwen3-ASR weights from {modelDir}..."
   let conv2d1 ← (← SafeTensors.Source.open modelDir).load
     "thinker.audio_tower.conv2d1.weight" #[cfg.thinkerConfig.audioConfig.downsampleHiddenSize, 1, 3, 3] device
   let cast := dtype?.isSome
@@ -246,8 +243,6 @@ def loadSharded (modelDir : String) (cfg : Qwen3ASRConfig) (device : Device)
   let _ := floating.down
   let conv2d1Weight ← admitDType cast dtype conv2d1
   let thinker ← loadThinkerSharded (dtype := dtype) (cast := cast) (device := device) modelDir cfg.thinkerConfig conv2d1Weight
-  log.onInfo s!"Qwen3-ASR target device: {repr device}"
-  log.onInfo "Loaded Qwen3-ASR weights."
   pure ⟨RealFloatingDType.ofDType dtype, { thinker, supportLanguages := cfg.supportLanguages }⟩
 
 

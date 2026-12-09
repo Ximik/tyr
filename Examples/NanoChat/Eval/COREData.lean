@@ -22,7 +22,7 @@ def ensureBundle (base : System.FilePath) : IO System.FilePath := do
   let dir := base / "eval_bundle"
   if ← dir.pathExists then return dir
   let entry ← IO.ofExcept ((← Tyr.Fetch.Lock.read Data.dataLock).entry "core-eval-bundle")
-  Tyr.Fetch.fetch dir entry (log := { onInfo := IO.println })
+  Tyr.Fetch.fetch dir entry
   return dir
 
 private def scalar (v : String) : Except String String :=

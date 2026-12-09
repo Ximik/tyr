@@ -20,7 +20,6 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.Log
 open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts)
 open Tyr.SafeTensors (Source PlanM Build Read)
 open Tyr.SafeTensors.PlanM
@@ -237,15 +236,11 @@ model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
 def load (path : String) (cfg : Config := Config.qwen35_9B)
     (device : Device := Device.CPU)
-    (log : Handlers := {})
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) := do
-  log.onInfo s!"Loading Qwen35ForCausalLM from {path}..."
   let src ← Source.open path
   let dtype ← modelDType src dtype?
-  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
-  if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
-  log.onInfo "Loaded Qwen35ForCausalLM weights."
+  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome)
   pure ⟨dtype, model⟩
 
 end Qwen35ForCausalLM

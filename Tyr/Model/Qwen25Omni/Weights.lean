@@ -17,7 +17,6 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen25Omni
 
 variable {device : Device}
-open Tyr.Log
 open Tyr.Quantization (dequantizeFP8 checkFP8Blocks)
 open Tyr.SafeTensors (Source)
 
@@ -110,20 +109,16 @@ private def loadLayer (src : Source) (layerIdx : Nat) (cfg : Config)
     mlp := mlp
   }
 
-private def loadThinkerModel (src : Source) (cfg : Config) (log : Handlers := {})
+private def loadThinkerModel (src : Source) (cfg : Config)
     (device : Device := .CPU) : IO (Qwen.Qwen3Model (device := device) cfg) := do
-  log.onInfo s!"Loading Qwen2.5-Omni thinker model from {src.path}..."
   let ⟨_, embed⟩ ← src.load (← src.resolve (nameCandidates "model.embed_tokens.weight")) #[cfg.vocab_size, cfg.hidden_size] device
   let embed := Tensor.detach embed.toFloat32
 
   let layers ← Vector.ofFnM fun (i : Fin cfg.num_hidden_layers) => do
     let layer ← loadLayer (device := device) src i cfg
-    if (i.val + 1) % 8 == 0 || i.val + 1 == cfg.num_hidden_layers then
-      log.onInfo s!"  Loaded {i.val + 1}/{cfg.num_hidden_layers} layers"
     pure layer
 
   let norm ← loadRMSNorm (device := device) src "model.norm" cfg.hidden_size
-  log.onInfo "Loaded Qwen2.5-Omni thinker weights."
   pure { embed_tokens := embed, layers := layers, norm := norm }
 
 /-- Qwen2.5-Omni thinker text model (causal LM). -/
@@ -140,16 +135,14 @@ private def lmHeadCandidates : Array String := #[
 /-- Load Qwen2.5-Omni thinker text model from a SafeTensors file or a
     directory of shards. -/
 def load (path : String) (cfg : Config := Config.qwen25omni_3B)
-    (log : Handlers := {})
     (device : Device := .CPU) : IO (Qwen25OmniForCausalLM (device := device) cfg) := do
   let src ← Source.open path
-  let model ← loadThinkerModel (device := device) src cfg log
+  let model ← loadThinkerModel (device := device) src cfg
   let lmHeadOpt ← (src.find? lmHeadCandidates).mapM (src.load · #[cfg.vocab_size, cfg.hidden_size] device)
   let (lmHead, tieWordEmbeddings) ←
     match lmHeadOpt with
     | some ⟨_, w⟩ => pure (Tensor.detach w.toFloat32, false)
     | none => do
-      log.onInfo "  lm_head.weight not found; using tied embeddings."
       pure (Tensor.detach model.embed_tokens, true)
   pure { model := model, lmHead := lmHead, tieWordEmbeddings := tieWordEmbeddings }
 

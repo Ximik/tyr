@@ -22,7 +22,6 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen
 
 variable {device : Device}
-open Tyr.Log
 open Tyr.Quantization (dequantizeFP8 checkFP8Blocks)
 open Tyr.SafeTensors (Source)
 
@@ -104,27 +103,20 @@ def loadLayer (src : Source) (layerIdx : Nat) (cfg : QwenConfig)
 
 def loadQwen3Model (src : Source) (cfg : QwenConfig := QwenConfig.qwen3_4B)
     (loadQKNorms : Bool := false)
-    (log : Handlers := {})
     (device : Device := .CPU) : IO (Qwen3Model (device := device) cfg) := do
-  log.onInfo s!"Loading Qwen3 model from {src.path}..."
 
   -- Token embeddings
   let embed_tokens ← src.load "model.embed_tokens.weight" #[cfg.vocab_size, cfg.hidden_size] device
   let embed_tokens := Tensor.detach embed_tokens.2.toFloat32
-  log.onInfo "  Loaded embed_tokens"
 
   -- Layers
   let layers ← Vector.ofFnM fun (i : Fin cfg.num_hidden_layers) => do
     let layer ← loadLayer (device := device) src i cfg loadQKNorms
-    if (i.val + 1) % 7 == 0 then
-      log.onInfo s!"  Loaded {i.val + 1}/{cfg.num_hidden_layers} layers"
     pure layer
 
   -- Final norm
   let norm ← loadRMSNorm (device := device) src "model.norm" cfg.hidden_size
-  log.onInfo "  Loaded final norm"
 
-  log.onInfo "Qwen3 model loaded successfully!"
   pure { embed_tokens, layers, norm }
 
 /-- Load a Qwen model as the Flux text embedder from a SafeTensors file or a
@@ -132,10 +124,9 @@ def loadQwen3Model (src : Source) (cfg : QwenConfig := QwenConfig.qwen3_4B)
 def loadQwenFluxEmbedder (path : String) (cfg : QwenConfig)
     (max_seq : Nat := 512)
     (outputLayers : Array Nat := #[8, 17, 26])  -- Flux2 reference uses [9,18,27] with embedding state
-    (log : Handlers := {})
     (device : Device := .CPU) : IO (QwenFluxEmbedder (device := device) cfg max_seq) := do
   -- Flux Klein text encoder has Q/K norms
-  let model ← loadQwen3Model (device := device) (← Source.open path) cfg true log
+  let model ← loadQwen3Model (device := device) (← Source.open path) cfg true
   QwenFluxEmbedder.fromModel cfg max_seq model outputLayers
 
 end Tyr.Qwen

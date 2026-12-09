@@ -19,7 +19,6 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.Log
 open Tyr.SafeTensors (Source PlanM Build)
 open Tyr.SafeTensors.PlanM
 
@@ -261,11 +260,9 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
 /-- Load Gemma 4 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
-def load (path : String) (cfg : Config := Config.gemma4_E4B)
-    (log : Handlers := {}) (device : Device := .CPU)
+def load (path : String) (cfg : Config := Config.gemma4_E4B) (device : Device := .CPU)
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) := do
-  log.onInfo s!"Loading Gemma4ForCausalLM from {path}..."
   let src ← Source.open path
   let dtype ← match dtype? with
     | some dtype => pure dtype
@@ -276,8 +273,7 @@ def load (path : String) (cfg : Config := Config.gemma4_E4B)
       let some spec := src.spec? name | throw <| IO.userError s!"{path}: no stored spec for {name}"
       let floating ← IO.ofExcept spec.dtype.realFloating?
       pure ⟨spec.dtype, floating.down.valid⟩
-  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome) (log := log)
-  log.onInfo "Loaded Gemma4ForCausalLM weights."
+  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome)
   pure ⟨dtype, model⟩
 
 end Gemma4ForCausalLM

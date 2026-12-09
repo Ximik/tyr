@@ -13,7 +13,6 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.Log
 open Tyr.SafeTensors (Source)
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
@@ -163,17 +162,14 @@ private def loadVisionProjector (src : Source) (cfg : VLConfig)
 namespace Gemma4ForConditionalGeneration
 
 /-- Load Gemma 4 multimodal model from a SafeTensors file or a directory of shards. -/
-def load (path : String) (cfg : VLConfig := {})
-    (log : Handlers := {}) (device : Device := .CPU)
+def load (path : String) (cfg : VLConfig := {}) (device : Device := .CPU)
     (textDType? : Option RealFloatingDType := none)
     : IO (Σ textDType : RealFloatingDType, Σ visionDType : RealFloatingDType, Σ projectorDType : RealFloatingDType,
       Gemma4ForConditionalGeneration (device := device) cfg textDType.val visionDType.val projectorDType.val) := do
-  log.onInfo s!"Loading Gemma4ForConditionalGeneration (device := device) from {path}..."
   let src ← Source.open path
   let visionTower ← loadVisionModel src cfg
   let visionProjector ← loadVisionProjector src cfg
-  let languageModel ← Gemma4ForCausalLM.load (device := device) path cfg.text_config log textDType?
-  log.onInfo "Loaded Gemma4ForConditionalGeneration (device := device) weights."
+  let languageModel ← Gemma4ForCausalLM.load (device := device) path cfg.text_config textDType?
   pure ⟨languageModel.1, visionTower.1, visionProjector.1, {
     vision_tower := visionTower.2
     embed_vision := visionProjector.2

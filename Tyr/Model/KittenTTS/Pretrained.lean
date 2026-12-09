@@ -34,7 +34,6 @@ namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open Tyr.Log
 
 structure PretrainedBundle where
   cfg : KittenTTSConfig
@@ -106,10 +105,9 @@ def loadFromPretrained
     (device : Device)
     (modelDir : String)
     (defaults : KittenTTSConfig := {})
-    (log : Handlers := {})
     : IO PretrainedBundle := do
   let cfg0 ← KittenTTSConfig.loadFromPretrainedDir modelDir defaults
-  let loaded ← Model.loadAutoConfig s!"{modelDir}/model.safetensors" device cfg0 log
+  let loaded ← Model.loadAutoConfig s!"{modelDir}/model.safetensors" device cfg0
   let cfg := loaded.cfg
   let vocab ← loadVocabFromPretrainedDir modelDir cfg.nToken
   let model := loaded.model

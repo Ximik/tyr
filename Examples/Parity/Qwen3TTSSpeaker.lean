@@ -26,7 +26,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let dtype ← IO.ofExcept (RealFloatingDType.ofDType? dtype)
   let weights := args.weights.toString
   let cfg ← Qwen3TTSConfig.loadFromPretrainedDir weights
-  let ⟨_, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
+  let ⟨_, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device (some dtype)
   let src ← SafeTensors.Source.open request.mel
   let some spec := src.spec? "mel" | throw <| IO.userError s!"{request.mel} has no 'mel'"
   let some frames := spec.shape[1]? | throw <| IO.userError s!"'mel' has shape {spec.shape}"

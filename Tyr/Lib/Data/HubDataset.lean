@@ -7,7 +7,6 @@ import Tyr.IO.Log
 
 namespace Tyr.Data.HubDataset
 
-open Tyr.Log
 
 /-- The parquet files of split `split` of subset `subset` of the hub dataset
 `repoId`, under `base/task_data/<repo with / as -->`, as the hub's export lays
@@ -16,7 +15,7 @@ them out (`<subset>/<split>/NNNN.parquet`). A directory
 is; otherwise the entry of `lock` whose source is the dataset is fetched and
 verified. -/
 def files (base : System.FilePath) (repoId subset split : String)
-    (lock : System.FilePath) (log : Handlers := {}) : IO (Array System.FilePath) := do
+    (lock : System.FilePath) : IO (Array System.FilePath) := do
   let root := base / "task_data" / repoId.replace "/" "--"
   let dir := root / subset / split
   let manifest := dir / "manifest.json"
@@ -30,7 +29,7 @@ def files (base : System.FilePath) (repoId subset split : String)
     | .url _ => false
   let some (_, entry) := entries.find? fun (_, e) => isDataset e
     | throw <| IO.userError s!"{lock}: no entry for the dataset {repoId}"
-  Fetch.fetch root entry (log := log)
+  Fetch.fetch root entry
   let names := entry.files.filterMap fun (name, _) =>
     if name.startsWith s!"{subset}/{split}/" && name.endsWith ".parquet" then some name else none
   if names.isEmpty then
@@ -43,10 +42,9 @@ def readParquetToJson (filePath : String) : IO (Array Lean.Json) := do
 
 /-- The rows of split `split` of subset `subset` of the hub dataset `repoId`
 (`files`), file by file. -/
-def load (base : System.FilePath) (repoId subset split : String) (lock : System.FilePath)
-    (log : Handlers := {}) :
+def load (base : System.FilePath) (repoId subset split : String) (lock : System.FilePath) :
     IO (Array Lean.Json) := do
-  (← files base repoId subset split lock log).foldlM (init := #[]) fun rows f =>
+  (← files base repoId subset split lock).foldlM (init := #[]) fun rows f =>
     return rows ++ (← readParquetToJson f.toString)
 
 end Tyr.Data.HubDataset

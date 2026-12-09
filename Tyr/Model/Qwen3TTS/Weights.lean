@@ -17,7 +17,6 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
-open Tyr.Log
 
 
 
@@ -351,12 +350,9 @@ def loadSharded
     (modelDir : String)
     (cfg : Qwen3TTSConfig)
     (targetDevice : Device)
-    (log : Handlers := {})
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtypes : DTypeLayout, Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes) := do
   let cast := dtype?.isSome
-  log.onInfo s!"Loading Qwen3TTS weights from {modelDir}..."
-  log.onInfo s!"Qwen3-TTS target device: {repr targetDevice}"
   let codecEmbedding ← (← SafeTensors.Source.open modelDir).load
     "talker.model.codec_embedding.weight"
     #[cfg.talkerConfig.vocabSize, cfg.talkerConfig.hiddenSize] targetDevice
@@ -383,11 +379,9 @@ def loadSharded
         pure (RealFloatingDType.ofDType firstWeight.1)
     let speakerEncoder ← loadSpeakerEncoderSharded
       (device := targetDevice) (dtype := speakerDType) modelDir cast scfg
-    log.onInfo "Loaded Qwen3TTS weights (real checkpoint tensors)."
     return ⟨{ talker := talkerDType, speaker := speakerDType },
       { talker, speakerEncoder := some speakerEncoder }⟩
   else
-    log.onInfo "Loaded Qwen3TTS weights (real checkpoint tensors)."
     return ⟨{ talker := talkerDType, speaker := talkerDType },
       { talker, speakerEncoder := none }⟩
 

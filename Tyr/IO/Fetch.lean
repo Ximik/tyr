@@ -26,7 +26,7 @@ fetches into one directory wait for each other on `<directory>.lock`. -/
 
 namespace Tyr.Fetch
 
-open Lean Tyr.Log
+open Lean
 
 /-- Where the files of an entry come from. -/
 inductive Origin where
@@ -128,19 +128,18 @@ private def writeRecord (record : System.FilePath) (hash : String) : IO Unit := 
 private def removeIfExists (path : System.FilePath) : IO Unit := do
   if ← path.pathExists then IO.FS.removeFile path
 
-/-- File `name` at `path`, verified against `expected`, with its record at
+/-- The file at `path`, verified against `expected`, with its record at
 `record`. A file already there without a matching record is hashed rather
 than downloaded again. -/
 private def fetchFile (path record staging : System.FilePath) (url : String)
-    (headers : Array (String × String)) (name expected : String) (log : Handlers) : IO Unit := do
+    (headers : Array (String × String)) (expected : String) : IO Unit := do
   if (← readRecord record) == some expected && (← path.pathExists) then return
   removeIfExists record
   if ← path.pathExists then
     if (← Tyr.Sha256.ofFile path.toString) == expected then
       writeRecord record expected
       return
-  log.onInfo s!"downloading {name}"
-  let done ← Http.download url staging headers (log := log)
+  let done ← Http.download url staging headers
   if done.sha256 != expected then
     IO.FS.removeFile staging
     throw <| IO.userError s!"{url}: sha256 {done.sha256}, lock {expected}"
@@ -187,18 +186,17 @@ default), each with its locked hash; for an entry to unpack, the contents of
 those archives. Files are downloaded on up to `width` parallel connections; a
 download interrupted earlier continues where it stopped. -/
 def fetch (dir : System.FilePath) (entry : Entry) (select : Array String → Array String := id)
-    (width : Nat := 4) (log : Handlers := {}) : IO Unit := do
+    (width : Nat := 4) : IO Unit := do
   let files ← IO.ofExcept ((selected entry select).mapError fun err => s!"{dir}: {err}")
   let headers ← match entry.origin with
     | .huggingface .. => HuggingFace.tokenHeaders
     | .url _ => pure #[]
-  let prefixed : Handlers := { log with onInfo := fun msg => log.onInfo s!"{dir}: {msg}" }
   withDirLock dir do
     if !entry.unpack then
       IO.FS.createDirAll dir
       runAll width <| files.map fun (name, hash) =>
         fetchFile (dir / name) (dir / ".verified" / name) (dir / ".partial" / name)
-          (entry.origin.fileUrl name) headers name hash prefixed
+          (entry.origin.fileUrl name) headers hash
       let staging := dir / ".partial"
       if ← staging.pathExists then IO.FS.removeDirAll staging
     else
@@ -209,7 +207,7 @@ def fetch (dir : System.FilePath) (entry : Entry) (select : Array String → Arr
       let archives : System.FilePath := dir.toString ++ ".archives"
       runAll width <| files.map fun (name, hash) =>
         fetchFile (archives / name) (archives / ".verified" / name) (archives / ".partial" / name)
-          (entry.origin.fileUrl name) headers name hash prefixed
+          (entry.origin.fileUrl name) headers hash
       if ← dir.pathExists then IO.FS.removeDirAll dir
       Archive.extract (files.map fun (name, _) => archives / name) dir (strip := 1)
       for (name, hash) in files do writeRecord (dir / ".verified" / name) hash
@@ -224,7 +222,7 @@ inductive Source where
   deriving Repr
 
 /-- The directory `source` names, fetching a locked entry first. -/
-def Source.resolve (source : Source) (log : Handlers := {}) : IO System.FilePath := do
+def Source.resolve (source : Source) : IO System.FilePath := do
   match source with
   | .dir path =>
     unless ← path.isDir do throw <| IO.userError s!"not a directory: {path}"
@@ -232,7 +230,7 @@ def Source.resolve (source : Source) (log : Handlers := {}) : IO System.FilePath
   | .locked lockPath key target =>
     let lock ← Lock.read lockPath
     let entry ← IO.ofExcept ((lock.entry key).mapError fun err => s!"{lockPath}: {err}")
-    fetch target entry (log := log)
+    fetch target entry
     pure target
 
 end Tyr.Fetch

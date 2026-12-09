@@ -17,6 +17,5 @@ def main (argv : List String) : IO UInt32 := do
   let entry ← match (← Fetch.Lock.read lock).entry key with
     | .ok entry => pure entry
     | .error err => IO.eprintln s!"{lock}: {err}"; return 1
-  let log : Log.Handlers := { onInfo := IO.eprintln, onWarn := IO.eprintln, onError := IO.eprintln }
-  Fetch.fetch dir entry (log := log)
+  Fetch.fetch dir entry
   return 0

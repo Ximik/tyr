@@ -56,7 +56,6 @@ import Tyr.Core.Util
 namespace Tyr.Laguna
 
 variable {device : Device}
-open Tyr.Log
 open Tyr.SafeTensors (Source PlanM Build)
 open Tyr.SafeTensors.PlanM
 
@@ -217,17 +216,13 @@ def plan (cfg : Config) (dtype : DType) :
 model dtype is the stored dtype of the token embedding. -/
 def load (path : String) (cfg : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
-    (log : Handlers := {})
     : IO (Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do
-  log.onInfo s!"Loading LagunaForCausalLM from {path}..."
   let src ← Source.open path
   let some embed := src.find? (nameCandidates "model.embed_tokens.weight")
     | throw <| IO.userError s!"{path}: no token embedding (model.embed_tokens.weight)"
   let some spec := src.spec? embed | throw <| IO.userError s!"{path}: no stored spec for {embed}"
   let floating ← IO.ofExcept (DType.realFloating? spec.dtype)
-  let model ← SafeTensors.execute src device (plan cfg spec.dtype) (log := log)
-  if model.tieWordEmbeddings then log.onInfo "  lm_head.weight not found; tying to embeddings."
-  log.onInfo "Loaded LagunaForCausalLM weights."
+  let model ← SafeTensors.execute src device (plan cfg spec.dtype)
   pure ⟨⟨spec.dtype, floating.down.valid⟩, model⟩
 
 end LagunaForCausalLM

@@ -79,12 +79,10 @@ def testInterruptedSavePreservesCommittedSnapshot : IO Unit := IO.FS.withTempDir
   let m : CheckpointMeta := { iteration := 1, bestValLoss := 0.5, trainLoss := 0.75 }
   saveTrainingCheckpoint original original original m dir.toString
   let before ← IO.FS.readFile (dir / "CURRENT")
-  let calls ← IO.mkRef (0 : Nat)
-  let log : Log.Handlers := { onInfo := fun _ => do
-    calls.modify (· + 1)
-    if (← calls.get) == 2 then throw <| IO.userError "injected interrupted write" }
-  Tests.assertThrows (saveTrainingCheckpoint (Tensor.zeros #[2]) original original
-    { m with iteration := 2 } dir.toString log) (some "injected interrupted write")
+  Tests.assertThrows (publishSnapshot dir.toString "CURRENT" fun snapshot => do
+      saveParams (Tensor.zeros #[2] : Tensor { shape := #[2], dtype := .Float32, device := .CPU }) snapshot
+      throw <| IO.userError "injected interrupted write")
+    (some "injected interrupted write")
   assertEqual (← IO.FS.readFile (dir / "CURRENT")) before
   let (loaded, _, _, metadata) ← loadTrainingCheckpoint original dir.toString
   assertTensorEqual loaded original
@@ -133,16 +131,12 @@ def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fu
   let fresh : Tensor { shape := #[2], dtype := .Float32, device := .CPU } := Tensor.full #[2] 2.0
   let m : CheckpointMeta := { iteration := 1, bestValLoss := 0.0, trainLoss := 0.0 }
   saveTrainingCheckpoint old old old m dir.toString
-  let replaced ← IO.mkRef false
-  let log : Log.Handlers := { onInfo := fun _ => do
-    if !(← replaced.get) then
-      replaced.set true
-      saveTrainingCheckpoint fresh fresh fresh { m with iteration := 2 } dir.toString }
-  let (params, mu, nu, metadata) ← loadTrainingCheckpoint old dir.toString log
-  assertTensorEqual params old
-  assertTensorEqual mu old
-  assertTensorEqual nu old
-  assertEqual metadata.iteration 1
+  let pinned ← resolveSnapshot dir.toString
+  saveTrainingCheckpoint fresh fresh fresh { m with iteration := 2 } dir.toString
+  assertTensorEqual (← loadParams old pinned "param") old
+  assertTensorEqual (← loadParams old pinned "optim_mu" false) old
+  assertTensorEqual (← loadParams old pinned "optim_nu" false) old
+  assertEqual (← loadCheckpointMeta (pinned ++ "/meta.txt")).iteration 1
   let (next, _, _, nextMetadata) ← loadTrainingCheckpoint old dir.toString
   assertTensorEqual next fresh
   assertEqual nextMetadata.iteration 2

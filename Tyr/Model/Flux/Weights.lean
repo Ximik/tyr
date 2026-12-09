@@ -14,7 +14,6 @@ open Tyr.Module
 namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
-open Tyr.Log
 
 private def loadWeight (path : String) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
@@ -125,9 +124,7 @@ def loadMLPEmbedder (path : String) (name : String) (in_dim hidden_dim : Nat)
 
 /-- Load full Flux model from SafeTensors -/
 def loadFluxModel (path : String) (cfg : FluxConfig)
-    (log : Handlers := {})
     (device : Device := .CPU) : IO (Σ dtype : RealFloatingDType, FluxModel (device := device) cfg dtype.val) := do
-  log.onInfo s!"Loading Flux model from {path}..."
 
   -- Input projections
   let anchor ← (← SafeTensors.Source.open path).load "img_in.weight" #[cfg.hidden_size, cfg.in_channels] device
@@ -136,11 +133,9 @@ def loadFluxModel (path : String) (cfg : FluxConfig)
   let _ := floating.down
   let img_in := anchor.2
   let txt_in ← loadWeight (dtype := dtype) (device := device) path #["txt_in.weight"] #[cfg.hidden_size, cfg.context_in_dim]
-  log.onInfo "  Loaded input projections"
 
   -- Time embedder
   let time_in ← loadMLPEmbedder (dtype := dtype) (device := device) path "time_in" cfg.time_dim cfg.hidden_size
-  log.onInfo "  Loaded time embedder"
 
   -- Model-level modulation (Flux2 style)
   let double_stream_modulation_img ← loadModulationFlux2 (dtype := dtype) (device := device) path "double_stream_modulation_img" cfg.hidden_size true
@@ -150,20 +145,16 @@ def loadFluxModel (path : String) (cfg : FluxConfig)
   -- Double blocks (using Flux2 loading)
   let double_blocks ← Vector.ofFnM fun (i : Fin cfg.num_double_layers) =>
     loadDoubleStreamBlockFlux2 (dtype := dtype) (device := device) path s!"double_blocks.{i}" cfg
-  log.onInfo s!"  Loaded {cfg.num_double_layers} double blocks"
 
   -- Single blocks (using Flux2 loading)
   let single_blocks ← Vector.ofFnM fun (i : Fin cfg.num_single_layers) =>
     loadSingleStreamBlockFlux2 (dtype := dtype) (device := device) path s!"single_blocks.{i}" cfg
-  log.onInfo s!"  Loaded {cfg.num_single_layers} single blocks"
 
   -- Final layer (Flux2 uses elementwise_affine=False for norm)
   let final_norm ← initLayerNorm (dtype := dtype) (device := device) cfg.hidden_size cfg.eps false
   let final_linear ← loadWeight (dtype := dtype) (device := device) path #["final_layer.linear.weight"] #[cfg.in_channels, cfg.hidden_size]
   let final_mod ← loadWeight (dtype := dtype) (device := device) path #["final_layer.adaLN_modulation.1.weight"] #[cfg.hidden_size * 2, cfg.hidden_size]
-  log.onInfo "  Loaded final layer"
 
-  log.onInfo "Flux model loaded successfully!"
   pure ⟨RealFloatingDType.ofDType dtype, {
     img_in := Tensor.detach img_in
     txt_in := Tensor.detach txt_in

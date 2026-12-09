@@ -17,7 +17,6 @@ import Tyr.Model.VAE.ConfigIO
 namespace Tyr.VAE
 
 variable {device : Device} {dtypes : AutoEncoderDTypes}
-open Tyr.Log
 
 /-- Full AutoEncoder with BatchNorm statistics for proper normalization.
     The encode/decode pipeline uses BN normalization on packed latents. -/
@@ -73,9 +72,8 @@ end AutoEncoder
     which must describe the decoder this module implements, and
     `diffusion_pytorch_model.safetensors`, retaining the checkpoint's decoder
     and statistic dtypes. -/
-def loadAutoEncoder (dir : String) (log : Handlers := {}) (device : Device := .CPU) :
+def loadAutoEncoder (dir : String) (device : Device := .CPU) :
     IO (Σ dtypes : AutoEncoderDTypes, AutoEncoder (device := device) dtypes) := do
-  log.onInfo "Loading AutoEncoder..."
   let configPath := s!"{dir}/config.json"
   let eps ← IO.ofExcept ((batchNormEps (← ConfigJson.parseFile configPath)).mapError (s!"{configPath}: " ++ ·))
   let path := s!"{dir}/diffusion_pytorch_model.safetensors"
@@ -83,10 +81,9 @@ def loadAutoEncoder (dir : String) (log : Handlers := {}) (device : Device := .C
   let mean ← (← SafeTensors.Source.open path).load "bn.running_mean" #[128] device
   let variance ← (← SafeTensors.Source.open path).load "bn.running_var" #[128] device
   let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? compute.1 mean.1 variance.1)
-  let decoder ← loadDecoderAtDType (dtype := dtypes.compute.val) path log device
+  let decoder ← loadDecoderAtDType (dtype := dtypes.compute.val) path device
   let bn_running_mean ← IO.ofExcept (mean.atDType? dtypes.mean)
   let bn_running_var ← IO.ofExcept (variance.atDType? dtypes.variance.val)
-  log.onInfo "AutoEncoder loaded successfully!"
   pure ⟨dtypes, {
     decoder
     bn_running_mean := bn_running_mean.detach

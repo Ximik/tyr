@@ -13,7 +13,6 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.Log
 open Tyr.SafeTensors (Source)
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
@@ -127,13 +126,10 @@ namespace Qwen35ForConditionalGeneration
 /-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of shards. -/
 def load (path : String) (cfg : VLConfig := {})
     (device : Device := Device.CPU)
-    (log : Handlers := {})
     : IO (Σ dtype : RealFloatingDType, Σ visionDType : RealFloatingDType,
       Qwen35ForConditionalGeneration (device := device) cfg dtype.val visionDType.val) := do
-  log.onInfo s!"Loading Qwen35ForConditionalGeneration (device := device) from {path}..."
   let visual ← loadVisionModel (← Source.open path) cfg.vision_config device
-  let languageModel ← Qwen35ForCausalLM.load path cfg.text_config device log
-  log.onInfo "Loaded Qwen35ForConditionalGeneration (device := device) weights."
+  let languageModel ← Qwen35ForCausalLM.load path cfg.text_config device
   pure ⟨languageModel.1, visual.1, { visual := visual.2, language_model := languageModel.2 }⟩
 
 end Qwen35ForConditionalGeneration

@@ -23,7 +23,6 @@ import Tyr.Model.VAE.Decoder
 namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
-open Tyr.Log
 
 private def loadWeight (path : String) (names : Array String) (shape : Shape)
     (device : Device := .CPU) : IO (Tensor ⟨shape, dtype, device⟩) := do
@@ -110,21 +109,18 @@ def loadUpsample [DType.RealFloating dtype] (path : String) (name : String) (cha
   pure { conv }
 
 /-- Load full VAE Decoder from SafeTensors (HuggingFace Diffusers format). -/
-def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (log : Handlers := {}) (device : Device := .CPU) : IO (Decoder (device := device) dtype) := do
-  log.onInfo s!"Loading VAE Decoder from {path}..."
+def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (device : Device := .CPU) : IO (Decoder (device := device) dtype) := do
 
   -- Post-quant conv is at root level in Diffusers format
   let post_quant_conv ← loadConv2dAtDType (dtype := dtype) (device := device) path "post_quant_conv" 32 32 1 0
 
   -- Initial conv
   let conv_in ← loadConv2dAtDType (dtype := dtype) (device := device) path "decoder.conv_in" 32 512 3 1
-  log.onInfo "  Loaded conv_in"
 
   -- Middle block: Diffusers uses mid_block.resnets.N and mid_block.attentions.0
   let mid_block_1 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.mid_block.resnets.0" 512
   let mid_attn ← loadAttnBlock (dtype := dtype) (device := device) path "decoder.mid_block.attentions.0" 512
   let mid_block_2 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.mid_block.resnets.1" 512
-  log.onInfo "  Loaded mid block"
 
   -- Diffusers up_blocks are numbered opposite to BFL:
   -- up_blocks.0 = lowest res (our up_3), up_blocks.3 = highest res (our up_0)
@@ -135,7 +131,6 @@ def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (log : Handler
   let up_3_block_1 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.0.resnets.1" 512
   let up_3_block_2 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.0.resnets.2" 512
   let up_3_upsample ← loadUpsample (dtype := dtype) (device := device) path "decoder.up_blocks.0.upsamplers.0" 512
-  log.onInfo "  Loaded up block 3 (up_blocks.0)"
 
   -- Up block 2: 512→512, 3 blocks, upsample
   -- = Diffusers up_blocks.1
@@ -143,7 +138,6 @@ def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (log : Handler
   let up_2_block_1 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.1.resnets.1" 512
   let up_2_block_2 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.1.resnets.2" 512
   let up_2_upsample ← loadUpsample (dtype := dtype) (device := device) path "decoder.up_blocks.1.upsamplers.0" 512
-  log.onInfo "  Loaded up block 2 (up_blocks.1)"
 
   -- Up block 1: 512→256, 3 blocks, upsample
   -- = Diffusers up_blocks.2
@@ -151,21 +145,17 @@ def loadDecoderAtDType [DType.RealFloating dtype] (path : String) (log : Handler
   let up_1_block_1 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.2.resnets.1" 256
   let up_1_block_2 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.2.resnets.2" 256
   let up_1_upsample ← loadUpsample (dtype := dtype) (device := device) path "decoder.up_blocks.2.upsamplers.0" 256
-  log.onInfo "  Loaded up block 1 (up_blocks.2)"
 
   -- Up block 0 (highest res): 256→128, 3 blocks, no upsample
   -- = Diffusers up_blocks.3
   let up_0_block_0 ← loadResnetBlockChange (dtype := dtype) (device := device) path "decoder.up_blocks.3.resnets.0" 256 128
   let up_0_block_1 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.3.resnets.1" 128
   let up_0_block_2 ← loadResnetBlockSame (dtype := dtype) (device := device) path "decoder.up_blocks.3.resnets.2" 128
-  log.onInfo "  Loaded up block 0 (up_blocks.3)"
 
   -- Final layers: Diffusers uses conv_norm_out instead of norm_out
   let norm_out ← loadGroupNorm (dtype := dtype) (device := device) path "decoder.conv_norm_out" 32 128
   let conv_out ← loadConv2dAtDType (dtype := dtype) (device := device) path "decoder.conv_out" 128 3 3 1
-  log.onInfo "  Loaded final layers"
 
-  log.onInfo "VAE Decoder loaded successfully!"
   pure {
     post_quant_conv
     conv_in

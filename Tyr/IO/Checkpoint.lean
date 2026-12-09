@@ -29,7 +29,6 @@ custom binary formats or distributed snapshot orchestration.
 namespace Tyr.Checkpoint
 
 open Tyr
-open Tyr.Log
 
 /-- Checkpoint metadata. Version 2 persists the exact IEEE-754 loss bits. -/
 structure CheckpointMeta where
@@ -163,7 +162,6 @@ def saveParams [TensorStruct α]
     (params : α)
     (dir : String)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO Unit := do
   IO.FS.createDirAll dir
   let indexRef ← IO.mkRef 0
@@ -176,7 +174,6 @@ def saveParams [TensorStruct α]
   ) (pure ()) params
   let finalIdx ← indexRef.get
   IO.FS.writeFile s!"{dir}/{namePrefix}_count.txt" (toString finalIdx)
-  log.onInfo s!"Saved {finalIdx} tensors to {dir}"
 
 /-- Load all tensors in a TensorStruct from a directory with a namePrefix.
     The template fixes every shape and dtype and selects the destination devices. -/
@@ -184,7 +181,6 @@ def loadParams [TensorStruct α]
     (template : α)
     (dir : String)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     (asParameters : Bool := true)
     : IO α := do
   let countPath : System.FilePath := s!"{dir}/{namePrefix}_count.txt"
@@ -203,8 +199,6 @@ def loadParams [TensorStruct α]
     indexRef.set (idx + 1)
     pure t
   ) template
-  let finalIdx ← indexRef.get
-  log.onInfo s!"Loaded {finalIdx} tensors from {dir}"
   if asParameters then TensorStruct.makeLeafParams result else pure (TensorStruct.detach result)
 
 /-- Save full checkpoint (params + metadata) -/
@@ -215,24 +209,20 @@ def saveCheckpoint [TensorStruct α]
     (trainLoss : Float)
     (dir : String)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO Unit := do
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot namePrefix log
+    saveParams params snapshot namePrefix
     saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot ++ "/meta.txt")
-  log.onInfo s!"Checkpoint saved at iteration {iteration}"
 
 /-- Load checkpoint (params + metadata) -/
 def loadCheckpoint [TensorStruct α]
     (template : α)
     (dir : String)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO (α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
   let m ← loadCheckpointMeta (snapshot ++ "/meta.txt")
-  let params ← loadParams template snapshot namePrefix log
-  log.onInfo s!"Checkpoint loaded from iteration {m.iteration}"
+  let params ← loadParams template snapshot namePrefix
   return (params, m)
 
 /-! ## Optimizer State Checkpointing
@@ -246,27 +236,23 @@ def saveOptimizerState [TensorStruct α]
     (mu nu : α)
     (count : Nat)
     (dir : String)
-    (log : Handlers := {})
     : IO Unit := do
   publishSnapshot dir "OPTIMIZER_CURRENT" fun snapshot => do
-    saveParams mu snapshot "optim_mu" log
-    saveParams nu snapshot "optim_nu" log
+    saveParams mu snapshot "optim_mu"
+    saveParams nu snapshot "optim_nu"
     IO.FS.writeFile (snapshot ++ "/optim_count.txt") (toString count)
-  log.onInfo s!"Optimizer state saved to {dir}"
 
 /-- Load optimizer state -/
 def loadOptimizerState [TensorStruct α]
     (template : α)
     (dir : String)
-    (log : Handlers := {})
     : IO (α × α × Nat) := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
-  let mu ← loadParams template snapshot "optim_mu" log false
-  let nu ← loadParams template snapshot "optim_nu" log false
+  let mu ← loadParams template snapshot "optim_mu" false
+  let nu ← loadParams template snapshot "optim_nu" false
   let countStr ← IO.FS.readFile (snapshot ++ "/optim_count.txt")
   let some count := countStr.trimAscii.toString.toNat?
     | throw <| IO.userError "Invalid optimizer step count"
-  log.onInfo s!"Optimizer state loaded from {dir} (count={count})"
   return (mu, nu, count)
 
 /-- Check if optimizer state exists -/
@@ -277,21 +263,20 @@ def optimStateExists (dir : String) : IO Bool := do
 /-- Atomically save model parameters, Adam moments, count, and metadata together.
 Use this API when a training resume must observe one consistent optimizer step. -/
 def saveTrainingCheckpoint [TensorStruct α] (params mu nu : α)
-    (metadata : CheckpointMeta) (dir : String) (log : Handlers := {}) : IO Unit :=
+    (metadata : CheckpointMeta) (dir : String) : IO Unit :=
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot "param" log
-    saveParams mu snapshot "optim_mu" log
-    saveParams nu snapshot "optim_nu" log
+    saveParams params snapshot "param"
+    saveParams mu snapshot "optim_mu"
+    saveParams nu snapshot "optim_nu"
     saveCheckpointMeta metadata (snapshot ++ "/meta.txt")
 
 /-- Resolve the committed snapshot once before restoring all training state. -/
-def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : String)
-    (log : Handlers := {}) : IO (α × α × α × CheckpointMeta) := do
+def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : String) : IO (α × α × α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
   let metadata ← loadCheckpointMeta (snapshot ++ "/meta.txt")
-  let params ← loadParams template snapshot "param" log
-  let mu ← loadParams template snapshot "optim_mu" log false
-  let nu ← loadParams template snapshot "optim_nu" log false
+  let params ← loadParams template snapshot "param"
+  let mu ← loadParams template snapshot "optim_mu" false
+  let nu ← loadParams template snapshot "optim_nu" false
   pure (params, mu, nu, metadata)
 
 end Tyr.Checkpoint

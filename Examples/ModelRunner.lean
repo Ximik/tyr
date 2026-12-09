@@ -55,7 +55,7 @@ def WeightsArgs.source (w : WeightsArgs) : IO Fetch.Source :=
 
 /-- The model directory the flags name, fetching a locked entry first. -/
 def WeightsArgs.resolve (w : WeightsArgs) : IO String := do
-  return (← (← w.source).resolve { onInfo := IO.println }).toString
+  return (← (← w.source).resolve).toString
 
 /-- Help lines for the weights flags. -/
 def WeightsArgs.help : Array String := #[

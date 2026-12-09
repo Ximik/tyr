@@ -16,7 +16,6 @@ namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open Tyr.Log
 
 private structure LoadedCheckpointWeights where
   bert : KokoroCheckpoint.WeightsBert
@@ -42,11 +41,6 @@ private def getOrThrow {α} (xs : Array α) (idx : Nat) (msg : String) : IO α :
   match xs[idx]? with
   | some x => pure x
   | none => throw <| IO.userError msg
-
-private def warnShapeOverride (log : Handlers) (field : String) (cfgValue actualValue : Nat) : IO Unit := do
-  if cfgValue != actualValue then
-    log.onWarn s!"Checkpoint overrides {field}: config={cfgValue}, checkpoint={actualValue}"
-  pure ()
 
 private def linearFromTensors {inDim outDim : Nat}
     (weight : Tensor { shape := #[outDim, inDim], dtype := .Float32, device := device })
@@ -293,11 +287,8 @@ private def loadDurationEncoderFromCheckpoint
 
 private def loadProsodyPredictorFromCheckpoint
     (weights : KokoroCheckpoint.WeightsPredictor)
-    (log : Handlers := {})
     : IO (ProsodyPredictor (device := device) kokoro) := do
-  log.onInfo "  predictor.text_encoder..."
   let durationEncoder ← loadDurationEncoderFromCheckpoint weights.text_encoder
-  log.onInfo "  predictor.lstm..."
   let lstm :=
     biLSTMFromTensors
       (← onDevice weights.lstm.weight_ih_l0)
@@ -308,12 +299,10 @@ private def loadProsodyPredictorFromCheckpoint
       (← onDevice weights.lstm.weight_hh_l0_reverse)
       (← onDevice weights.lstm.bias_ih_l0_reverse)
       (← onDevice weights.lstm.bias_hh_l0_reverse)
-  log.onInfo "  predictor.duration_proj..."
   let durationProj : LinearNorm (device := device) kokoro.hiddenDim kokoro.maxDur :=
     linearFromTensors
       (← onDevice weights.duration_proj.linear_layer.weight)
       (← onDevice weights.duration_proj.linear_layer.bias)
-  log.onInfo "  predictor.shared..."
   let shared :=
     biLSTMFromTensors
       (← onDevice weights.shared.weight_ih_l0)
@@ -324,7 +313,6 @@ private def loadProsodyPredictorFromCheckpoint
       (← onDevice weights.shared.weight_hh_l0_reverse)
       (← onDevice weights.shared.bias_ih_l0_reverse)
       (← onDevice weights.shared.bias_hh_l0_reverse)
-  log.onInfo "  predictor.F0 blocks..."
   let f0Blk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
     conv1 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv1.weight_v) (← onDevice weights.f0.i0.conv1.weight_g) (← onDevice weights.f0.i0.conv1.bias)
     conv2 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv2.weight_v) (← onDevice weights.f0.i0.conv2.weight_g) (← onDevice weights.f0.i0.conv2.bias)
@@ -347,7 +335,6 @@ private def loadProsodyPredictorFromCheckpoint
     norm2 := ← adaIN1dFromLinear (← onDevice weights.f0.i2.norm2.fc.weight) (← onDevice weights.f0.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
-  log.onInfo "  predictor.N blocks..."
   let nBlk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
     conv1 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv1.weight_v) (← onDevice weights.n.i0.conv1.weight_g) (← onDevice weights.n.i0.conv1.bias)
     conv2 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv2.weight_v) (← onDevice weights.n.i0.conv2.weight_g) (← onDevice weights.n.i0.conv2.bias)
@@ -370,7 +357,6 @@ private def loadProsodyPredictorFromCheckpoint
     norm2 := ← adaIN1dFromLinear (← onDevice weights.n.i2.norm2.fc.weight) (← onDevice weights.n.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
-  log.onInfo "  predictor output projections..."
   pure {
     durationEncoder
     lstm
@@ -482,7 +468,7 @@ private def loadDecoderFromCheckpoint
     generator
   }
 
-private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO LoadedCheckpointWeights := do
+private def loadCheckpointWeights (path : String) : IO LoadedCheckpointWeights := do
   let src ← SafeTensors.Source.open path
   let plan : SafeTensors.PlanM .CPU (SafeTensors.Build LoadedCheckpointWeights) := do
     let bert ← KokoroCheckpoint.WeightsBert.plan "bert"
@@ -493,12 +479,12 @@ private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO Lo
     return return {
       bert := ← bert, bertEncoder := ← bertEncoder, predictor := ← predictor
       textEncoder := ← textEncoder, decoder := ← decoder }
-  SafeTensors.execute src .CPU plan (log := log)
+  SafeTensors.execute src .CPU plan
 
 /-- Check a `config.json` configuration once against `KittenTTSConfig.kokoroV1`.
     Sizes the checkpoint layout overrides are warned about; every other value
     must agree. -/
-private def checkKokoroV1 (cfg : KittenTTSConfig) (log : Handlers := {}) : IO Unit := do
+private def checkKokoroV1 (cfg : KittenTTSConfig) : IO Unit := do
   let model := kokoro
   for (field, configured, expected) in [
       ("plbert.num_hidden_layers", cfg.plbert.numHiddenLayers, model.plbert.numHiddenLayers),
@@ -528,31 +514,17 @@ private def checkKokoroV1 (cfg : KittenTTSConfig) (log : Handlers := {}) : IO Un
   unless cfg.plbert.layerNormEps == model.plbert.layerNormEps do
     throw <| IO.userError
       s!"KittenTTS plbert.layer_norm_eps={cfg.plbert.layerNormEps} does not match the Kokoro v1 checkpoint ({model.plbert.layerNormEps})"
-  warnShapeOverride log "hiddenDim" cfg.hiddenDim model.hiddenDim
-  warnShapeOverride log "nToken" cfg.nToken model.nToken
-  warnShapeOverride log "textEncoderKernelSize" cfg.textEncoderKernelSize model.textEncoderKernelSize
-  warnShapeOverride log "nLayer" cfg.nLayer model.nLayer
-  warnShapeOverride log "maxDur" cfg.maxDur model.maxDur
-  warnShapeOverride log "styleDim" cfg.styleDim model.styleDim
-  warnShapeOverride log "asrResDim" cfg.asrResDim model.asrResDim
-  warnShapeOverride log "maxConvDim" cfg.maxConvDim model.maxConvDim
-  warnShapeOverride log "decoderOutDim" (KittenTTSConfig.decoderChannels cfg) (KittenTTSConfig.decoderChannels model)
-  warnShapeOverride log "generator.upsampleInitialChannel" cfg.generator.upsampleInitialChannel model.generator.upsampleInitialChannel
-  warnShapeOverride log "generator.genIstftNFft" cfg.generator.genIstftNFft model.generator.genIstftNFft
-  warnShapeOverride log "generator.harmonicCount" cfg.generator.harmonicCount model.generator.harmonicCount
 
 private def buildModelFromCheckpointWeights
     (weights : LoadedCheckpointWeights)
-    (log : Handlers := {})
     (device : Device := .CPU)
     : IO (Model (device := device) kokoro) := do
   let bert ← loadKittenAlbertFromCheckpoint weights.bert
   let bertEncoder : LinearNorm (device := device) kokoro.plbert.hiddenSize kokoro.hiddenDim :=
     linearFromTensors (← onDevice weights.bertEncoder.weight) (← onDevice weights.bertEncoder.bias)
-  let predictor ← loadProsodyPredictorFromCheckpoint weights.predictor log
+  let predictor ← loadProsodyPredictorFromCheckpoint weights.predictor
   let textEncoder ← loadTextEncoderFromCheckpoint weights.textEncoder
   let decoder ← loadDecoderFromCheckpoint weights.decoder
-  log.onInfo s!"KittenTTS target device: {repr device}"
   pure { bert, bertEncoder, predictor, textEncoder, decoder }
 
 namespace Model
@@ -562,12 +534,10 @@ structure Loaded where
   device : Device
   model : Model (device := device) cfg
 
-def loadAutoConfig (path : String) (device : Device) (cfg : KittenTTSConfig := {})
-    (log : Handlers := {}) : IO Loaded := do
-  log.onInfo s!"Loading KittenTTS weights from {path}..."
-  checkKokoroV1 cfg log
-  let weights ← loadCheckpointWeights path log
-  let model ← buildModelFromCheckpointWeights weights log device
+def loadAutoConfig (path : String) (device : Device) (cfg : KittenTTSConfig := {}) : IO Loaded := do
+  checkKokoroV1 cfg
+  let weights ← loadCheckpointWeights path
+  let model ← buildModelFromCheckpointWeights weights device
   pure { cfg := kokoro, device, model }
 
 end Model

@@ -13,7 +13,6 @@ open Tyr.Module
 namespace Tyr.Whisper
 
 variable {device : Device}
-open Tyr.Log
 private def loadWeight (dtype : DType) (modelDir name : String) (shape : Shape)
     (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
   let packed ← (← SafeTensors.Source.open modelDir).load name shape device
@@ -151,9 +150,7 @@ private def loadModelSharded (modelDir : String) (cfg : WhisperConfig) (dtype : 
 
 namespace WhisperForConditionalGeneration
 
-def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device)
-    (log : Handlers := {}) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
-  log.onInfo s!"Loading Whisper weights from {modelDir}..."
+def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   let ⟨dtype, encoderConv1Weight⟩ ← (← SafeTensors.Source.open modelDir).load
     "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3] device
   let floating ← IO.ofExcept (DType.realFloating? dtype)
@@ -163,9 +160,7 @@ def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device)
     match (← loadOptional (device := device) dtype modelDir "proj_out.weight" #[cfg.vocabSize, cfg.dModel]) with
     | some w => pure (Tensor.detach w)
     | none =>
-      log.onInfo "  proj_out.weight not found; tying output projection to decoder token embeddings."
       pure model.decoderTokenEmbedding
-  log.onInfo s!"Whisper target device: {repr device}"
   pure ⟨RealFloatingDType.ofDType dtype, { model, projOut }⟩
 
 
