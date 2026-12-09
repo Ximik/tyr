@@ -7,7 +7,6 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
-import Tyr.IO.Log
 import Tyr.Model.KittenTTS.Checkpoint
 import Tyr.IO.SafeTensors.Execute
 import Tyr.Model.KittenTTS.Model

@@ -12,11 +12,14 @@ the file itself or with a redirect to its storage. -/
 def fileUrl (repo revision name : String) : String :=
   s!"{hub}/{repo}/resolve/{revision}/{name}"
 
-/-- An `Authorization` header with the token in `HF_TOKEN`, if it is set.
-Gated repositories refuse requests without one. -/
-def tokenHeaders : IO (Array (String × String)) := do
-  match ← IO.getEnv "HF_TOKEN" with
-  | some token => pure #[("Authorization", s!"Bearer {token}")]
-  | none => pure #[]
+/-- The `Authorization` header that presents `token` to the hub. Gated
+repositories refuse requests without one. -/
+def authorization (token : String) : String × String :=
+  ("Authorization", s!"Bearer {token}")
+
+/-- The token in the environment variable `HF_TOKEN`, where the hub's own
+tools look for it. -/
+def envToken : IO (Option String) :=
+  IO.getEnv "HF_TOKEN"
 
 end Tyr.HuggingFace

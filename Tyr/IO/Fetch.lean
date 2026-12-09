@@ -3,7 +3,6 @@ import Std.Data.HashMap
 import Tyr.IO.Archive
 import Tyr.IO.HuggingFace
 import Tyr.IO.Http
-import Tyr.IO.Log
 
 /-! Files pinned by a lock, fetched into a plain directory.
 
@@ -34,11 +33,18 @@ inductive Origin where
   | url (url : String)
   deriving Repr, BEq
 
-/-- A lock entry: its origin, the SHA-256 of each file by name, and whether
-the files are archives to unpack. -/
+/-- A file of an entry: its name inside the entry's directory and its
+SHA-256 as lowercase hex. -/
+structure File where
+  name : String
+  sha256 : String
+  deriving Repr, BEq
+
+/-- A lock entry: its origin, its files in name order, and whether the files
+are archives to unpack. -/
 structure Entry where
   origin : Origin
-  files : Array (String × String)
+  files : Array File
   unpack : Bool := false
   deriving Repr, BEq
 
@@ -73,12 +79,12 @@ private def parseEntry (key : String) (json : Json) : Except String Entry := do
   let origin ← parseOrigin key sourceJson
   let .ok (.obj files) := json.getObjVal? "files"
     | throw s!"{key}: files: expected an object of names and hashes"
-  let mut out := #[]
+  let mut out : Array File := #[]
   for (name, hash) in files.toArray do
     let .str hash := hash | throw s!"{key}: {name}: expected a hash string"
     unless isSafeName name do throw s!"{key}: unsafe file name: {name}"
     unless isHex 64 hash do throw s!"{key}: {name}: not a lowercase SHA-256: {hash}"
-    out := out.push (name, hash)
+    out := out.push { name, sha256 := hash }
   if out.isEmpty then throw s!"{key}: no files"
   if let .url _ := origin then
     unless out.size == 1 do throw s!"{key}: a url source has exactly one file"
@@ -86,7 +92,7 @@ private def parseEntry (key : String) (json : Json) : Except String Entry := do
     | .ok (.bool b) => pure b
     | .ok _ => throw s!"{key}: unpack: expected a boolean"
     | .error _ => pure false
-  return { origin, files := out.qsort (fun a b => a.1 < b.1), unpack }
+  return { origin, files := out.qsort (·.name < ·.name), unpack }
 
 /-- Parse a lock (see the module documentation). -/
 def Lock.parse (text : String) : Except String Lock := do
@@ -174,43 +180,45 @@ private def withDirLock {α : Type} (dir : System.FilePath) (action : IO α) : I
 /-- The files of `entry` that `select` keeps from its names, in name order.
 `select` must return a nonempty subset of the names it is given. -/
 private def selected (entry : Entry) (select : Array String → Array String) :
-    Except String (Array (String × String)) := do
-  let names := select (entry.files.map (·.1))
+    Except String (Array File) := do
+  let names := select (entry.files.map (·.name))
   if names.isEmpty then throw "the selection is empty"
-  names.mapM fun name => match entry.files.find? (·.1 == name) with
+  let byName : Std.HashMap String File := entry.files.foldl (fun m file => m.insert file.name file) {}
+  names.mapM fun name => match byName[name]? with
     | some file => pure file
     | none => throw s!"'{name}' is not a file of the entry"
 
 /-- Make `dir` hold the files of `entry` that `select` keeps (all of them by
 default), each with its locked hash; for an entry to unpack, the contents of
 those archives. Files are downloaded on up to `width` parallel connections; a
-download interrupted earlier continues where it stopped. -/
+download interrupted earlier continues where it stopped. `token?` is presented
+to the hub for a `huggingface` origin and sent nowhere else. -/
 def fetch (dir : System.FilePath) (entry : Entry) (select : Array String → Array String := id)
-    (width : Nat := 4) : IO Unit := do
+    (width : Nat := 4) (token? : Option String := none) : IO Unit := do
   let files ← IO.ofExcept ((selected entry select).mapError fun err => s!"{dir}: {err}")
-  let headers ← match entry.origin with
-    | .huggingface .. => HuggingFace.tokenHeaders
-    | .url _ => pure #[]
+  let headers := match entry.origin, token? with
+    | .huggingface .., some token => #[HuggingFace.authorization token]
+    | _, _ => #[]
   withDirLock dir do
     if !entry.unpack then
       IO.FS.createDirAll dir
-      runAll width <| files.map fun (name, hash) =>
-        fetchFile (dir / name) (dir / ".verified" / name) (dir / ".partial" / name)
-          (entry.origin.fileUrl name) headers hash
+      runAll width <| files.map fun file =>
+        fetchFile (dir / file.name) (dir / ".verified" / file.name) (dir / ".partial" / file.name)
+          (entry.origin.fileUrl file.name) headers file.sha256
       let staging := dir / ".partial"
       if ← staging.pathExists then IO.FS.removeDirAll staging
     else
-      let verified ← files.allM fun (name, hash) => do
-        return (← readRecord (dir / ".verified" / name)) == some hash
+      let verified ← files.allM fun file => do
+        return (← readRecord (dir / ".verified" / file.name)) == some file.sha256
       if verified then return
       -- Archives are kept beside the directory until their contents are in place.
       let archives : System.FilePath := dir.toString ++ ".archives"
-      runAll width <| files.map fun (name, hash) =>
-        fetchFile (archives / name) (archives / ".verified" / name) (archives / ".partial" / name)
-          (entry.origin.fileUrl name) headers hash
+      runAll width <| files.map fun file =>
+        fetchFile (archives / file.name) (archives / ".verified" / file.name)
+          (archives / ".partial" / file.name) (entry.origin.fileUrl file.name) headers file.sha256
       if ← dir.pathExists then IO.FS.removeDirAll dir
-      Archive.extract (files.map fun (name, _) => archives / name) dir (strip := 1)
-      for (name, hash) in files do writeRecord (dir / ".verified" / name) hash
+      Archive.extract (files.map (archives / ·.name)) dir (strip := 1)
+      for file in files do writeRecord (dir / ".verified" / file.name) file.sha256
       IO.FS.removeDirAll archives
 
 /-- Where a program finds a model directory: a directory the caller vouches
@@ -221,8 +229,9 @@ inductive Source where
   | locked (lock : System.FilePath) (key : String) (dir : System.FilePath)
   deriving Repr
 
-/-- The directory `source` names, fetching a locked entry first. -/
-def Source.resolve (source : Source) : IO System.FilePath := do
+/-- The directory `source` names, fetching a locked entry first (`token?` as
+in `fetch`). -/
+def Source.resolve (source : Source) (token? : Option String := none) : IO System.FilePath := do
   match source with
   | .dir path =>
     unless ← path.isDir do throw <| IO.userError s!"not a directory: {path}"
@@ -230,7 +239,7 @@ def Source.resolve (source : Source) : IO System.FilePath := do
   | .locked lockPath key target =>
     let lock ← Lock.read lockPath
     let entry ← IO.ofExcept ((lock.entry key).mapError fun err => s!"{lockPath}: {err}")
-    fetch target entry
+    fetch target entry (token? := token?)
     pure target
 
 end Tyr.Fetch

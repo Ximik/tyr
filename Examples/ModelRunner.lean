@@ -53,9 +53,10 @@ def WeightsArgs.source (w : WeightsArgs) : IO Fetch.Source :=
   | some _, _, _ => throw <| IO.userError "give either --model-dir or --weights, not both"
   | none, none, none => throw <| IO.userError "missing --model-dir <dir> or --weights <lock key>"
 
-/-- The model directory the flags name, fetching a locked entry first. -/
+/-- The model directory the flags name, fetching a locked entry first, with
+the token in `HF_TOKEN` if it is set. -/
 def WeightsArgs.resolve (w : WeightsArgs) : IO String := do
-  return (← (← w.source).resolve).toString
+  return (← (← w.source).resolve (← HuggingFace.envToken)).toString
 
 /-- Help lines for the weights flags. -/
 def WeightsArgs.help : Array String := #[

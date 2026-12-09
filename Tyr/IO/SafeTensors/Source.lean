@@ -4,8 +4,7 @@ import Tyr.Core.Typed.Tensor
 /-! A SafeTensors checkpoint opened once: its files and one table of every
 tensor in them. The layout is read from the path, by one named sign:
 
-- a file is a checkpoint of one file, except a file named
-  `*.safetensors.index.json`, which is the shard set it lists;
+- a file is a checkpoint of one file;
 - a directory with `model.safetensors.index.json` is the shard set the index
   lists, and the index must agree with the shards' headers: every name in a
   header is in the index under that file, every name in the index is in the
@@ -54,6 +53,7 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
   for (name, file) in weightMap do listed := listed.insert name file
   let mut problems : Array String := #[]
   let mut tensors : Std.HashMap String Stored := {}
+  let mut owner : Std.HashMap String String := {}
   for h : i in [:names.size] do
     let file := names[i]
     let path := dir / file
@@ -62,8 +62,8 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
       continue
     let header ← readHeader path.toString
     for (name, entry) in header.entries.toList do
-      if let some other := tensors[name]? then
-        problems := problems.push s!"'{name}' is in both '{(names[other.file]?).getD ""}' and '{file}'"
+      if let some other := owner[name]? then
+        problems := problems.push s!"'{name}' is in both '{other}' and '{file}'"
       else
         match listed[name]? with
         | none => problems := problems.push s!"'{name}' of '{file}' is not in the index"
@@ -71,6 +71,7 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
           if indexed != file then
             problems := problems.push s!"'{name}' is in '{file}', the index says '{indexed}'"
         tensors := tensors.insert name (storedOf i header entry)
+        owner := owner.insert name file
   for (name, file) in weightMap do
     if !tensors.contains name && (← (dir / file).pathExists) then
       problems := problems.push s!"'{name}' is not in '{file}', where the index puts it"
@@ -83,10 +84,7 @@ private def ofShards (dir : System.FilePath) (index : System.FilePath) : IO Sour
 /-- Open the checkpoint at `path` (see the module documentation for layouts). -/
 def «open» (path : String) : IO Source := do
   let p : System.FilePath := path
-  unless ← p.isDir do
-    if path.endsWith ".safetensors.index.json" then
-      return ← ofShards (p.parent.getD ".") p
-    return ← ofFile path
+  unless ← p.isDir do return ← ofFile path
   let index := p / "model.safetensors.index.json"
   let single := p / "model.safetensors"
   match ← index.pathExists, ← single.pathExists with

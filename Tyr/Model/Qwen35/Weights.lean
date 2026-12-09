@@ -52,7 +52,7 @@ private def nameCandidates (name : String) : Array String :=
 `cast`, which converts it once as it is loaded. -/
 private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
-  if cast then tensorCastOf names ⟨shape, dtype⟩ else tensorOf names ⟨shape, dtype⟩
+  tensorOf names ⟨shape, dtype⟩ cast
 
 /-- `weight`, dequantized with its FP8 block scales `scale` by `dequantize`, at
 the model dtype. Without `cast` the dequantized dtype must be the model's. -/
@@ -63,17 +63,17 @@ private def fp8Plan (weight scale : String) (shape scaleShape : Shape) (dtype : 
   if !cast && finalized != dtype then
     fail (.dtype weight dtype finalized)
     return failed weight
-  custom #[{ name := weight, shape, dtype? := none }, { name := scale, shape := scaleShape, dtype? := none }]
-    ⟨shape, dtype⟩ fun xs => match xs with
+  custom #[.stored { name := weight, shape, dtype? := none },
+      .stored { name := scale, shape := scaleShape, dtype? := none }] ⟨shape, dtype⟩ fun xs => match xs with
       | #[w, sc] => .ok (RawTensor.castDType (RawTensor.castDType (dequantize w sc) finalized) dtype)
       | _ => .error "expected a weight and its scales"
 
 /-- An FP8 weight whose dimensions are not whole 128-blocks: a plan error,
 reported with any mismatch of the weight and its scales against the header. -/
-private def blocksFail {α : Type} (weight scale : String) (shape scaleShape : Shape) (dtype : DType) :
+private def blocksFail {α : Type} (weight scale : String) (shape scaleShape : Shape) :
     PlanM device (Build α) := do
-  let _ ← custom (device := device) #[{ name := weight, shape, dtype? := none },
-    { name := scale, shape := scaleShape, dtype? := none }] ⟨shape, dtype⟩ fun _ => .error "unreachable"
+  expect { name := weight, shape, dtype? := none }
+  expect { name := scale, shape := scaleShape, dtype? := none }
   fail (.partialBlocks weight shape 128)
   return failed weight
 
@@ -91,7 +91,7 @@ private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) 
       (dequantizeFP8 (device := device) (Tensor.ofRaw! (σ := ⟨#[outDim, inDim], w.dtype, device⟩) w)
         (Tensor.ofRaw! (σ := ⟨#[outDim / 128, inDim / 128], sc.dtype, device⟩) sc) h).raw
   else
-    blocksFail s!"{b}.weight" scale #[outDim, inDim] #[outDim / 128, inDim / 128] dtype
+    blocksFail s!"{b}.weight" scale #[outDim, inDim] #[outDim / 128, inDim / 128]
 
 /-- Routed expert weights `[experts, outDim, inDim]`: `<base>` or
 `<base>.weight`, FP8 when `<that>.weight_scale_inv` is present. -/
@@ -108,7 +108,7 @@ private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype 
         (Tensor.ofRaw! (σ := ⟨#[experts, outDim, inDim], wt.dtype, device⟩) wt)
         (Tensor.ofRaw! (σ := ⟨#[experts, outDim / 128, inDim / 128], sc.dtype, device⟩) sc) h).raw
   else
-    blocksFail w scale #[experts, outDim, inDim] #[experts, outDim / 128, inDim / 128] dtype
+    blocksFail w scale #[experts, outDim, inDim] #[experts, outDim / 128, inDim / 128]
 
 private def rmsNormPlan (baseName : String) (dim : Nat) :
     PlanM device (Build (Qwen35RMSNorm (device := device) dim)) := do
@@ -146,8 +146,7 @@ private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) (cas
   let convB ← if (← firstPresent? biasNames).isSome then
       admitPlan biasNames #[Config.linearConvDim cfg] dtype cast
     else
-      made ⟨#[Config.linearConvDim cfg], dtype⟩ fun _ =>
-        .ok (RawTensor.castDType (RawTensor.zeros #[Config.linearConvDim cfg] false device) dtype)
+      zeros ⟨#[Config.linearConvDim cfg], dtype⟩
   let dtBias ← tensorAnyOf (nameCandidates s!"{p}.dt_bias") #[cfg.linear_num_value_heads]
   let aLog ← tensorAnyOf (nameCandidates s!"{p}.A_log") #[cfg.linear_num_value_heads]
   let norm ← rmsNormGatedPlan s!"{p}.norm" cfg.linear_value_head_dim

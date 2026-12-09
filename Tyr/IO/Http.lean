@@ -1,11 +1,10 @@
 import Tyr.Core.FFI.Http
-import Tyr.IO.Log
+import Tyr.Core.FFI.Sha256
 
 /-! HTTP downloads over the native client: redirects are followed here, so this
 module decides which headers travel to which host. -/
 
 namespace Tyr.Http
-
 
 /-- `scheme://host[:port]` of an absolute URL. -/
 def origin (url : String) : String :=
@@ -45,73 +44,56 @@ private def headersFor (first url : String) (headers : Array (String × String))
 private def bodyText (body : ByteArray) : String :=
   (String.fromUTF8? body).getD s!"<{body.size} bytes>"
 
-/-- The body of a 200 response to `GET url`, after redirects. -/
-def get (url : String) (headers : Array (String × String) := #[]) : IO ByteArray := do
-  let mut current := url
-  for _ in [0:maxRedirects + 1] do
-    let response ← fetchOnce current (headersFor url current headers)
-    if isRedirect response.status then
-      let some location := header? response.headers "location"
-        | throw <| IO.userError s!"{current}: redirect without a location"
-      current := resolve current location
-    else if response.status == 200 then
-      return response.body
-    else
-      throw <| IO.userError s!"{current}: HTTP {response.status}: {bodyText response.body}"
-  throw <| IO.userError s!"{url}: more than {maxRedirects} redirects"
-
-/-- `get url` as UTF-8 text. -/
-def getText (url : String) (headers : Array (String × String) := #[]) : IO String := do
-  let body ← get url headers
-  let some text := String.fromUTF8? body
-    | throw <| IO.userError s!"{url}: response is not UTF-8"
-  pure text
-
 /-- A finished download: the file's length and SHA-256 (lowercase hex). -/
 structure Downloaded where
   size : Nat
   sha256 : String
 
-/-- One pass of `download`: follows redirects; `none` means a transient
-failure worth another attempt. -/
+/-- The outcome of one pass of `download`. -/
+private inductive Pass where
+  | done (file : Downloaded)
+  /-- The network failed or the server is overloaded: another pass may succeed. -/
+  | again (why : String)
+
+/-- One pass of `download`, following redirects. Fails when a server refuses. -/
 private def downloadPass (url : String) (headers : Array (String × String)) (path : String) :
-    IO (Option Downloaded) := do
+    IO Pass := do
   let mut current := url
   for _ in [0:maxRedirects + 1] do
-    let transfer ← downloadOnce current (headersFor url current headers) path
-    if isRedirect transfer.status then
-      let some location := header? transfer.headers "location"
-        | throw <| IO.userError s!"{current}: redirect without a location"
-      current := resolve current location
-    else if transfer.status == 200 || transfer.status == 206 then
-      return some { size := transfer.size, sha256 := transfer.sha256 }
-    else if transfer.status == 416 && transfer.size > 0 then
-      -- The file already holds every byte the server has.
-      return some { size := transfer.size, sha256 := ← Tyr.Sha256.ofFile path }
-    else if isTransient transfer.status then
-      return none
-    else
-      throw <| IO.userError s!"{current}: HTTP {transfer.status}: {bodyText transfer.body}"
+    let transfer ← try downloadOnce current (headersFor url current headers) path
+      catch err => return .again (toString err)
+    match transfer with
+    | .saved size sha256 => return .done { size, sha256 }
+    | .refused status responseHeaders body fileSize =>
+      if isRedirect status then
+        let some location := header? responseHeaders "location"
+          | throw <| IO.userError s!"{current}: redirect without a location"
+        current := resolve current location
+      else if status == 416 && fileSize > 0 then
+        -- The file already holds every byte the server has.
+        return .done { size := fileSize, sha256 := ← Tyr.Sha256.ofFile path }
+      else if isTransient status then
+        return .again s!"{current}: HTTP {status}"
+      else
+        throw <| IO.userError s!"{current}: HTTP {status}: {bodyText body}"
   throw <| IO.userError s!"{url}: more than {maxRedirects} redirects"
 
 /-- Download `url` into `path`, continuing from the bytes `path` already holds.
 A network failure or a transient status (429, 5xx) is retried with doubling
 pauses, `attempts` passes in all; every pass continues where the last one
-stopped. -/
+stopped. Any other refusal fails at once. -/
 def download (url : String) (path : System.FilePath) (headers : Array (String × String) := #[])
     (attempts : Nat := 5) : IO Downloaded := do
   if let some parent := path.parent then IO.FS.createDirAll parent
   let mut pause : UInt32 := 1000
+  let mut last := "no attempt was made"
   for attempt in [1:attempts + 1] do
-    let outcome ← tryCatch (some <$> downloadPass url headers path.toString) fun err => do
-      if attempt == attempts then throw err
-      pure none
-    match outcome with
-    | some (some done) => return done
-    | some none => if attempt == attempts then break
-    | none => pure ()
-    IO.sleep pause
-    pause := pause * 2
-  throw <| IO.userError s!"{url}: failed after {attempts} attempts"
+    match ← downloadPass url headers path.toString with
+    | .done file => return file
+    | .again why => last := why
+    if attempt < attempts then
+      IO.sleep pause
+      pause := pause * 2
+  throw <| IO.userError s!"{url}: failed after {attempts} attempts: {last}"
 
 end Tyr.Http

@@ -194,6 +194,7 @@ def reward (e : Example) (reply : String) : IO Float := do
 def loadRows (base : System.FilePath) (repoId subset split : String) (ofRow? : Json → Except String Example) :
     IO (Dataset Example) := do
   let rows ← Tyr.Data.HubDataset.load base repoId subset split Data.dataLock
+    (token? := ← Tyr.HuggingFace.envToken)
   let examples ← rows.mapIdxM fun i row => match ofRow? row with
     | .ok e => pure e
     | .error err => throw <| IO.userError s!"{repoId} {subset}/{split} row {i}: {err}"

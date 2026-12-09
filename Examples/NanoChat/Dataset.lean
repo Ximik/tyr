@@ -27,7 +27,8 @@ def download (numFiles : Option Nat) (workers : Nat) : IO Unit := do
   let entry ← IO.ofExcept (lock.entry "climbmix-400b-shuffle")
   IO.println s!"Target directory: {dir}"
   Tyr.Fetch.fetch dir entry (shards numFiles) (width := max workers 1)
-  IO.println s!"Done: {(shards numFiles (entry.files.map (·.1))).size} shards in {dir}"
+    (token? := ← Tyr.HuggingFace.envToken)
+  IO.println s!"Done: {(shards numFiles (entry.files.map (·.name))).size} shards in {dir}"
 
 end Examples.NanoChat.Dataset
 

@@ -8,7 +8,6 @@ import Tyr.IO.SafeTensors.Source
 -/
 import Tyr.Model.KittenTTS.ConfigIO
 import Tyr.Model.KittenTTS.Weights
-import Tyr.IO.Log
 import Tyr.IO.Path
 open Tyr.Path
 

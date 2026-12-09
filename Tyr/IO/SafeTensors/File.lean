@@ -40,6 +40,7 @@ structure FileHeader where
   /-- File offset of the data section. -/
   dataOffset : Nat
   entries : Std.HashMap String Entry
+  /-- The header's `__metadata__`, empty if it has none. -/
   metadata : Array (String × String)
 
 private def readU64LE? (bytes : ByteArray) (offset : Nat) : Option UInt64 :=
@@ -181,8 +182,23 @@ namespace Tyr.RawTensor
 
 open Lean Tyr.SafeTensors
 
-private def elementWidth (dtype : DType) : Nat :=
-  (dtype.safeTensorFormat?.map (·.2)).getD 0
+/-- A tensor to write: its header fields, and its position among the tensors given. -/
+private structure Output where
+  name : String
+  tensor : RawTensor
+  tag : String
+  width : Nat
+  shape : Shape
+  length : Nat
+  index : Nat
+
+/-- The order of the data section: tensors of whole 64-byte blocks first, then
+the widest element first, then the order given. -/
+private def Output.before (a b : Output) : Bool :=
+  let whole (o : Output) := o.length % 64 == 0
+  if whole a != whole b then whole a
+  else if a.width != b.width then a.width > b.width
+  else a.index < b.index
 
 /-- Write `tensors` to the SafeTensors file at `path`, replacing it. Names must
 be nonempty and distinct. The header is padded with spaces so the data starts
@@ -192,38 +208,30 @@ the rest follow, widest element first. The file is written under a temporary
 name and renamed, so a reader that mapped the old file keeps its bytes. -/
 def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO Unit := do
   let mut names : Std.HashSet String := {}
-  for (name, input) in tensors do
+  let mut outputs : Array Output := #[]
+  for (name, tensor) in tensors do
     if name.isEmpty then
       throw <| IO.userError "SafeTensors save error: tensor name cannot be empty."
     if names.contains name then
       throw <| IO.userError s!"SafeTensors save error: tensor name '{name}' appears twice."
-    if input.dtype.safeTensorFormat?.isNone then
-      throw <| IO.userError s!"SafeTensors save error: unsupported dtype for tensor '{name}'."
+    let some (tag, width) := tensor.dtype.safeTensorFormat?
+      | throw <| IO.userError s!"SafeTensors save error: unsupported dtype for tensor '{name}'."
     names := names.insert name
-  let byteSize (t : RawTensor) := t.runtimeShape.foldl (· * ·) 1 * elementWidth t.dtype
-  -- Sort key: whole 64-byte blocks first, then element width, widest first.
-  let key (t : RawTensor) := (if byteSize t % 64 == 0 then 0 else 1, 16 - elementWidth t.dtype)
-  let ordered := (tensors.zipIdx.qsort fun (a, i) (b, j) =>
-    let ka := key a.2
-    let kb := key b.2
-    ka.1 < kb.1 || (ka.1 == kb.1 && (ka.2 < kb.2 || (ka.2 == kb.2 && i < j)))).map (·.1)
+    let shape := tensor.runtimeShape
+    outputs := outputs.push
+      { name, tensor, tag, width, shape, length := shape.foldl (· * ·) 1 * width, index := outputs.size }
+  let ordered := outputs.qsort Output.before
   let mut entries : List (String × Json) := []
-  let mut lengths : Array UInt64 := #[]
   let mut offset := 0
-  for (name, input) in ordered do
-    let width := elementWidth input.dtype
-    let tag := (input.dtype.safeTensorFormat?.map (·.1)).getD ""
-    let shape := input.runtimeShape
-    let length := shape.foldl (· * ·) 1 * width
-    entries := (name, Json.mkObj [("dtype", Json.str tag), ("shape", toJson shape),
-      ("data_offsets", toJson #[offset, offset + length])]) :: entries
-    lengths := lengths.push length.toUInt64
-    offset := offset + length
+  for output in ordered do
+    entries := (output.name, Json.mkObj [("dtype", Json.str output.tag), ("shape", toJson output.shape),
+      ("data_offsets", toJson #[offset, offset + output.length])]) :: entries
+    offset := offset + output.length
   let header := (Json.mkObj entries).compress
   let header := header.pushn ' ' ((64 - (8 + header.utf8ByteSize) % 64) % 64)
   let staging := s!"{path}.{← IO.Process.getPID}.tmp"
   try
-    safeTensorsWrite staging header (ordered.map (·.2)) lengths
+    safeTensorsWrite staging header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
     IO.FS.rename staging path
   catch err =>
     if ← System.FilePath.pathExists staging then IO.FS.removeFile staging

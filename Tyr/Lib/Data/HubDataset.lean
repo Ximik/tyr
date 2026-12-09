@@ -1,21 +1,19 @@
 import Lean.Data.Json
 import Tyr.Core.FFI.Parquet
 import Tyr.IO.Fetch
-import Tyr.IO.Log
 
 /-! Rows of a hub dataset split, read from the hub's parquet export. -/
 
 namespace Tyr.Data.HubDataset
-
 
 /-- The parquet files of split `split` of subset `subset` of the hub dataset
 `repoId`, under `base/task_data/<repo with / as -->`, as the hub's export lays
 them out (`<subset>/<split>/NNNN.parquet`). A directory
 `<subset>/<split>` that holds a `manifest.json` naming its files is used as it
 is; otherwise the entry of `lock` whose source is the dataset is fetched and
-verified. -/
+verified (`token?` as in `Fetch.fetch`). -/
 def files (base : System.FilePath) (repoId subset split : String)
-    (lock : System.FilePath) : IO (Array System.FilePath) := do
+    (lock : System.FilePath) (token? : Option String := none) : IO (Array System.FilePath) := do
   let root := base / "task_data" / repoId.replace "/" "--"
   let dir := root / subset / split
   let manifest := dir / "manifest.json"
@@ -29,9 +27,9 @@ def files (base : System.FilePath) (repoId subset split : String)
     | .url _ => false
   let some (_, entry) := entries.find? fun (_, e) => isDataset e
     | throw <| IO.userError s!"{lock}: no entry for the dataset {repoId}"
-  Fetch.fetch root entry
-  let names := entry.files.filterMap fun (name, _) =>
-    if name.startsWith s!"{subset}/{split}/" && name.endsWith ".parquet" then some name else none
+  Fetch.fetch root entry (token? := token?)
+  let names := (entry.files.map (·.name)).filter fun name =>
+    name.startsWith s!"{subset}/{split}/" && name.endsWith ".parquet"
   if names.isEmpty then
     throw <| IO.userError s!"{lock}: the dataset {repoId} has no files of {subset}/{split}"
   return names.map fun (n : String) => root / n
@@ -42,9 +40,9 @@ def readParquetToJson (filePath : String) : IO (Array Lean.Json) := do
 
 /-- The rows of split `split` of subset `subset` of the hub dataset `repoId`
 (`files`), file by file. -/
-def load (base : System.FilePath) (repoId subset split : String) (lock : System.FilePath) :
-    IO (Array Lean.Json) := do
-  (← files base repoId subset split lock).foldlM (init := #[]) fun rows f =>
+def load (base : System.FilePath) (repoId subset split : String) (lock : System.FilePath)
+    (token? : Option String := none) : IO (Array Lean.Json) := do
+  (← files base repoId subset split lock token?).foldlM (init := #[]) fun rows f =>
     return rows ++ (← readParquetToJson f.toString)
 
 end Tyr.Data.HubDataset

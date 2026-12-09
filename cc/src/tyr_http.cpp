@@ -38,7 +38,6 @@ constexpr time_t kConnectTimeoutSeconds = 30;
 constexpr time_t kReadTimeoutSeconds = 60;
 // A response read into memory is a listing or an error page; anything larger
 // is a file and goes through download.
-constexpr std::size_t kMaxMemoryBody = 64u << 20;
 constexpr std::size_t kMaxErrorBody = 64u << 10;
 constexpr std::size_t kFileBuffer = 1u << 20;
 
@@ -198,33 +197,6 @@ bool rangeStart(const std::string& value, uint64_t& first) {
 
 extern "C" {
 
-lean_object* lean_tyr_http_fetch_once(b_lean_obj_arg url_obj, b_lean_obj_arg headers_obj) {
-  return tyr::ioCall("Http.fetchOnce", [&] {
-    const std::string url(lean_string_cstr(url_obj));
-    const Url parsed = parseUrl(url);
-    auto client = makeClient(parsed);
-    std::string body;
-    bool too_large = false;
-    auto result = client->Get(
-        parsed.target, headersOf(headers_obj),
-        [&](const char* data, size_t size) {
-          if (body.size() + size > kMaxMemoryBody) {
-            too_large = true;
-            return false;
-          }
-          body.append(data, size);
-          return true;
-        });
-    if (too_large) throw std::runtime_error("response from " + url + " exceeds " + std::to_string(kMaxMemoryBody) + " bytes");
-    if (!result) throw std::runtime_error(failure(result, url));
-    lean_object* response = lean_alloc_ctor(0, 3, 0);
-    lean_ctor_set(response, 0, lean_usize_to_nat(static_cast<size_t>(result->status)));
-    lean_ctor_set(response, 1, leanHeaders(result->headers));
-    lean_ctor_set(response, 2, mkByteArray(body));
-    return lean_io_result_mk_ok(response);
-  });
-}
-
 lean_object* lean_tyr_http_download_once(b_lean_obj_arg url_obj, b_lean_obj_arg headers_obj,
                                          b_lean_obj_arg path_obj) {
   return tyr::ioCall("Http.downloadOnce", [&] {
@@ -301,12 +273,18 @@ lean_object* lean_tyr_http_download_once(b_lean_obj_arg url_obj, b_lean_obj_arg 
       }
       digest = sha->hex();
     }
-    lean_object* transfer = lean_alloc_ctor(0, 5, 0);
-    lean_ctor_set(transfer, 0, lean_usize_to_nat(static_cast<size_t>(status)));
-    lean_ctor_set(transfer, 1, leanHeaders(response_headers));
-    lean_ctor_set(transfer, 2, mkByteArray(error_body));
-    lean_ctor_set(transfer, 3, lean_uint64_to_nat(mode == Mode::Error ? existing : written));
-    lean_ctor_set(transfer, 4, mkString(digest));
+    lean_object* transfer;
+    if (mode == Mode::Error) {
+      transfer = lean_alloc_ctor(1, 4, 0);
+      lean_ctor_set(transfer, 0, lean_usize_to_nat(static_cast<size_t>(status)));
+      lean_ctor_set(transfer, 1, leanHeaders(response_headers));
+      lean_ctor_set(transfer, 2, mkByteArray(error_body));
+      lean_ctor_set(transfer, 3, lean_uint64_to_nat(existing));
+    } else {
+      transfer = lean_alloc_ctor(0, 2, 0);
+      lean_ctor_set(transfer, 0, lean_uint64_to_nat(written));
+      lean_ctor_set(transfer, 1, mkString(digest));
+    }
     return lean_io_result_mk_ok(transfer);
   });
 }

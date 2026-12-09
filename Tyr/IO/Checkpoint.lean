@@ -1,7 +1,6 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
-import Tyr.IO.Log
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson
 

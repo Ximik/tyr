@@ -61,43 +61,52 @@ private def parameterNameCandidates (name : String) : Array String :=
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
 
-/-- `x`, of `srcDim` entries, at the start of zeros of `dstDim` entries in its dtype. -/
-private def pad1 {srcDim dstDim : Nat} (h : srcDim ≤ dstDim) (x : RawTensor) (device : Device) : RawTensor :=
-  let x : Tensor ⟨#[srcDim], x.dtype, device⟩ := Tensor.ofRaw! x
-  let base : Tensor ⟨#[dstDim], x.dtype, device⟩ :=
-    Tensor.ofRaw! (RawTensor.castDType (RawTensor.zeros #[dstDim] false device) x.dtype)
-  (Tensor.sliceScatter base 0 0 x).raw
+/-- `x`, of `srcDim` entries, at the start of `blank`, zeros of `dstDim`
+entries in its dtype. -/
+private def pad1 {srcDim dstDim : Nat} (h : srcDim ≤ dstDim) (device : Device) :
+    Array RawTensor → Except String RawTensor
+  | #[x, blank] =>
+    let x : Tensor ⟨#[srcDim], x.dtype, device⟩ := Tensor.ofRaw! x
+    let blank : Tensor ⟨#[dstDim], x.dtype, device⟩ := Tensor.ofRaw! blank
+    .ok (Tensor.sliceScatter blank 0 0 x).raw
+  | _ => .error "expected a tensor and zeros"
 
-/-- `x`, of shape `[rows, cols]`, at the origin of zeros of shape `[dstRows, dstCols]` in its dtype. -/
-private def pad2 {rows cols dstRows dstCols : Nat} (h : rows ≤ dstRows ∧ cols ≤ dstCols) (x : RawTensor)
-    (device : Device) : RawTensor :=
-  let x : Tensor ⟨#[rows, cols], x.dtype, device⟩ := Tensor.ofRaw! x
-  let zeros (shape : Shape) : Tensor ⟨shape, x.dtype, device⟩ :=
-    Tensor.ofRaw! (RawTensor.castDType (RawTensor.zeros shape false device) x.dtype)
-  have := h.1; have := h.2
-  (Tensor.sliceScatter (zeros #[dstRows, dstCols]) 0 0 (Tensor.sliceScatter (zeros #[rows, dstCols]) 1 0 x)).raw
+/-- `x`, of shape `[rows, cols]`, at the origin of `blank`, zeros of shape
+`[dstRows, dstCols]` in its dtype; `wide` is zeros of shape `[rows, dstCols]`. -/
+private def pad2 {rows cols dstRows dstCols : Nat} (h : rows ≤ dstRows ∧ cols ≤ dstCols) (device : Device) :
+    Array RawTensor → Except String RawTensor
+  | #[x, blank, wide] =>
+    let x : Tensor ⟨#[rows, cols], x.dtype, device⟩ := Tensor.ofRaw! x
+    let blank : Tensor ⟨#[dstRows, dstCols], x.dtype, device⟩ := Tensor.ofRaw! blank
+    let wide : Tensor ⟨#[rows, dstCols], x.dtype, device⟩ := Tensor.ofRaw! wide
+    have := h.1; have := h.2
+    .ok (Tensor.sliceScatter blank 0 0 (Tensor.sliceScatter wide 1 0 x)).raw
+  | _ => .error "expected a tensor and two zeros"
 
-/-- The parameter `name` of shape `src`, turned into shape `dst` by `pad`, at
-`dtype`: the stored dtype must be `dtype` unless `cast`. -/
-private def paddedPlan (name : String) (src dst : Shape) (pad : RawTensor → RawTensor) (dtype : DType)
-    (cast : Bool) : PlanM device (Build (Tensor ⟨dst, dtype, device⟩)) := do
+/-- The parameter `name` of shape `src`, turned into shape `dst` at `dtype` by
+`pad`, which gets the stored tensor and then zeros of each of `blanks` in the
+stored dtype. The stored dtype must be `dtype` unless `cast`. -/
+private def paddedPlan (name : String) (src dst : Shape) (blanks : Array Shape)
+    (pad : Array RawTensor → Except String RawTensor) (dtype : DType) (cast : Bool) :
+    PlanM device (Build (Tensor ⟨dst, dtype, device⟩)) := do
   let names := parameterNameCandidates name
   let some stored ← firstPresent? names | fail (.missing names); return failed name
-  custom #[{ name := stored, shape := src, dtype? := if cast then none else some dtype }] ⟨dst, dtype⟩
-    fun xs => match xs with
-      | #[x] => return RawTensor.castDType (pad x) dtype
-      | _ => .error "expected one tensor"
+  let some spec ← stored? stored | fail (.missing #[stored]); return failed name
+  custom (#[.stored { name := stored, shape := src, dtype? := if cast then none else some dtype }] ++
+      blanks.map fun shape => .zeros ⟨shape, spec.dtype⟩) ⟨dst, dtype⟩
+    fun xs => return RawTensor.castDType (← pad xs) dtype
 
 /-- The parameter `name` with shape `shape` at `dtype`. -/
 private def parameterPlan (name : String) (shape : Shape) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
-  paddedPlan name shape shape id dtype cast
+  tensorOf (parameterNameCandidates name) ⟨shape, dtype⟩ cast
 
 /-- The matrix `name`, stored as `[rows, cols]`, zero-padded to `[dstRows, dstCols]`, at `dtype`. -/
 private def matrixPlan (name : String) {rows cols dstRows dstCols : Nat}
     (h : rows ≤ dstRows ∧ cols ≤ dstCols) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨#[dstRows, dstCols], dtype, device⟩)) :=
-  paddedPlan name #[rows, cols] #[dstRows, dstCols] (pad2 h · device) dtype cast
+  paddedPlan name #[rows, cols] #[dstRows, dstCols] #[#[dstRows, dstCols], #[rows, dstCols]]
+    (pad2 h device) dtype cast
 
 /-- The parameter `name` with shape `shape`, in its stored dtype. -/
 private def parameterAnyPlan (name : String) (shape : Shape) :
@@ -110,7 +119,7 @@ private def rmsNormPlan (name : String) {srcDim dstDim : Nat} (h : srcDim ≤ ds
   let names := parameterNameCandidates name
   let some stored ← firstPresent? names | fail (.missing names); return failed name
   let some spec ← stored? stored | fail (.missing #[stored]); return failed name
-  let w ← paddedPlan (device := device) stored #[srcDim] #[dstDim] (pad1 h · device) spec.dtype false
+  let w ← paddedPlan (device := device) stored #[srcDim] #[dstDim] #[#[dstDim]] (pad1 h device) spec.dtype false
   return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored ⟨spec.dtype, ← w⟩) eps
 
 private def layerHeadDim (cfg : Config) (layerType : LayerType) : Nat :=
@@ -159,8 +168,7 @@ private def attentionPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) 
   let q ← matrixPlan s!"{p}.q_proj" ⟨layerAttentionDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
   let k ← matrixPlan s!"{p}.k_proj" ⟨layerKVProjDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
   let v ← if cfg.attention_k_eq_v && layerType == .fullAttention then
-      made ⟨#[Config.maxKVProjDim cfg, cfg.hidden_size], dtype⟩ fun _ =>
-        .ok (RawTensor.castDType (RawTensor.zeros #[Config.maxKVProjDim cfg, cfg.hidden_size] false device) dtype)
+      zeros ⟨#[Config.maxKVProjDim cfg, cfg.hidden_size], dtype⟩
     else
       matrixPlan s!"{p}.v_proj" ⟨layerKVProjDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
   let o ← matrixPlan s!"{p}.o_proj" ⟨Nat.le_refl cfg.hidden_size, layerAttentionDim_le cfg layerType⟩ dtype cast
