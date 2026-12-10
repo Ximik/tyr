@@ -792,6 +792,12 @@ instance {inC outC : Nat} : TensorStruct (Shortcut (device := device) inC outC) 
   fold f init
     | .identity _ => init
     | .conv c => TensorStruct.fold f init c
+  mapAtM f role path
+    | .identity h => pure (.identity h)
+    | .conv c => do pure (.conv (← TensorStruct.mapAtM f role path c))
+  foldAt f role path init
+    | .identity _ => init
+    | .conv c => TensorStruct.foldAt f role path init c
 
 namespace Shortcut
 
@@ -1181,10 +1187,28 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
   | _, .last _ b => TensorStruct.fold f init b
   | _, .cons _ b r => fold f (TensorStruct.fold f init b) r
 
+/-- `mapM` with roles and paths: block `j` is at index `j` below `path`. -/
+def mapAtM {m : Type → Type} [Monad m]
+    (f : ∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → m (Tensor σ)) (role : TensorLeafRole)
+    (path : TensorLeafPath) :
+    {j : Nat} → StageResBlocks (device := device) g styleDim channels j → m (StageResBlocks (device := device) g styleDim channels j)
+  | j, .last hj b => do pure (.last hj (← TensorStruct.mapAtM f role (path.pushIndex j) b))
+  | j, .cons hj b r => do
+    pure (.cons hj (← TensorStruct.mapAtM f role (path.pushIndex j) b) (← mapAtM f role path r))
+
+/-- `fold` with roles and paths, as `mapAtM`. -/
+def foldAt {β : Type} (f : ∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → β → β) (role : TensorLeafRole)
+    (path : TensorLeafPath) (init : β) :
+    {j : Nat} → StageResBlocks (device := device) g styleDim channels j → β
+  | j, .last _ b => TensorStruct.foldAt f role (path.pushIndex j) init b
+  | j, .cons _ b r => foldAt f role path (TensorStruct.foldAt f role (path.pushIndex j) init b) r
+
 instance {j : Nat} : TensorStruct (StageResBlocks (device := device) g styleDim channels j) where
   map f x := map f x
   mapM f x := mapM f x
   fold f init x := fold f init x
+  mapAtM f role path x := mapAtM f role path x
+  foldAt f role path init x := foldAt f role path init x
 
 def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CPU) :
     (j : Nat) → j < g.resblocks.size → IO (StageResBlocks (device := device) g styleDim channels j)
@@ -1413,10 +1437,28 @@ def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
   | _, .last _ s => TensorStruct.fold f init s
   | _, .cons _ s r => fold f (TensorStruct.fold f init s) r
 
+/-- `mapM` with roles and paths: stage `i` is at index `i` below `path`. -/
+def mapAtM {m : Type → Type} [Monad m]
+    (f : ∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → m (Tensor σ)) (role : TensorLeafRole)
+    (path : TensorLeafPath) :
+    {i : Nat} → GeneratorStages (device := device) cfg i → m (GeneratorStages (device := device) cfg i)
+  | i, .last h s => do pure (.last h (← TensorStruct.mapAtM f role (path.pushIndex i) s))
+  | i, .cons h s r => do
+    pure (.cons h (← TensorStruct.mapAtM f role (path.pushIndex i) s) (← mapAtM f role path r))
+
+/-- `fold` with roles and paths, as `mapAtM`. -/
+def foldAt {β : Type} (f : ∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → β → β) (role : TensorLeafRole)
+    (path : TensorLeafPath) (init : β) :
+    {i : Nat} → GeneratorStages (device := device) cfg i → β
+  | i, .last _ s => TensorStruct.foldAt f role (path.pushIndex i) init s
+  | i, .cons _ s r => foldAt f role path (TensorStruct.foldAt f role (path.pushIndex i) init s) r
+
 instance {i : Nat} : TensorStruct (GeneratorStages (device := device) cfg i) where
   map f x := map f x
   mapM f x := mapM f x
   fold f init x := fold f init x
+  mapAtM f role path x := mapAtM f role path x
+  foldAt f role path init x := foldAt f role path init x
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) :
     (i : Nat) → i < cfg.generator.stages.size → IO (GeneratorStages (device := device) cfg i)

@@ -29,7 +29,7 @@ structure SchemaRecord (size : Nat) where
 
 structure FlattenRecord (size : Nat) where
   value : Tensor { shape := #[size], dtype := .Float32, device := device }
-  deriving TensorStructFlatten
+  deriving TensorStruct
 
 structure DeviceBlock (size : Nat) (dtype : DType) where
   weight : Tensor { shape := #[size], dtype, device := device }
@@ -54,7 +54,7 @@ example {size : Nat} : TensorStruct (MappedRecord (device := device) size) :=
 example {size : Nat} : ToTensorStructSchema (SchemaRecord (device := device) size) :=
   inferInstance
 
-example {size : Nat} : TensorStructFlatten (FlattenRecord (device := device) size) :=
+example {size : Nat} : TensorStruct (FlattenRecord (device := device) size) :=
   inferInstance
 
 -- Both source and destination placement remain in the generated instance type.
@@ -83,9 +83,9 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
   let schema := ToTensorStructSchema.schema mapped
   LeanTest.assertEqual schema.renderedLeafPaths #["blocks[0].weight", "blocks[0].label"]
   let replacement := cpuModel 7
-  let leaves := TensorStructFlatten.flatten replacement
+  let leaves := TensorStruct.leaves replacement
   LeanTest.assertEqual leaves.size 1
-  let rebuilt ← match TensorStructFlatten.rebuildFrom mapped leaves with
+  let rebuilt ← match TensorStruct.replaceLeaves mapped leaves with
     | .ok model => pure model
     | .error message => LeanTest.fail message
   let some rebuiltBlock := rebuilt.blocks[0]? | LeanTest.fail "Missing rebuilt block"

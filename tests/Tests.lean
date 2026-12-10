@@ -48,7 +48,7 @@ import Tests.TestMetricFactor
 import Tests.TestRiemannianSGD
 import Tests.TestRiemannianNanoGPT
 import Tests.TestTensorStructSchema
-import Tests.TestTensorStructFlatten
+import Tests.TestTensorStructLeaves
 import Tests.TestTyped
 import Tests.TestDTypeMetadata
 import Tests.TestOperationContracts

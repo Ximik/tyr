@@ -94,6 +94,12 @@ instance {in_ch out_ch : Nat} {dtype : DType} :
   fold f init
     | .identity _ => init
     | .conv _ c => TensorStruct.fold f init c
+  mapAtM f role path
+    | .identity h => pure (.identity h)
+    | .conv h c => do pure (.conv h (← TensorStruct.mapAtM f role path c))
+  foldAt f role path init
+    | .identity _ => init
+    | .conv _ c => TensorStruct.foldAt f role path init c
 
 instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
     [TensorStructFor P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :

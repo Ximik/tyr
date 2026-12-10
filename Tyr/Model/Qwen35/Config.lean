@@ -33,6 +33,8 @@ instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, the rest linear attention. -/
 def defaultLayerTypes (numLayers interval : Nat) : Array LayerType :=

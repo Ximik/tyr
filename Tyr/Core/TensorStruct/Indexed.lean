@@ -40,6 +40,12 @@ instance [TensorStruct α] [TensorStruct β] : TensorStruct (Select α β b) whe
   fold f init
     | .ofFalse x => TensorStruct.fold f init x
     | .ofTrue x => TensorStruct.fold f init x
+  mapAtM f role path
+    | .ofFalse x => return .ofFalse (← TensorStruct.mapAtM f role path x)
+    | .ofTrue x => return .ofTrue (← TensorStruct.mapAtM f role path x)
+  foldAt f role path init
+    | .ofFalse x => TensorStruct.foldAt f role path init x
+    | .ofTrue x => TensorStruct.foldAt f role path init x
 
 instance {P : StaticSpec → Prop} [TensorStructFor P α] [TensorStructFor P β] :
     TensorStructFor P (Select α β b) where
@@ -69,14 +75,6 @@ instance [ToTensorStructSchema α] [ToTensorStructSchema β] : ToTensorStructSch
   describeLeaves
     | .ofFalse x, path => ToTensorStructSchema.describeLeaves x path
     | .ofTrue x, path => ToTensorStructSchema.describeLeaves x path
-
-instance [TensorStructFlatten α] [TensorStructFlatten β] : TensorStructFlatten (Select α β b) where
-  flattenAt
-    | .ofFalse x, path, selection => TensorStructFlatten.flattenAt x path selection
-    | .ofTrue x, path, selection => TensorStructFlatten.flattenAt x path selection
-  rebuildAt
-    | .ofFalse x, path, selection, leaves => return .ofFalse (← TensorStructFlatten.rebuildAt x path selection leaves)
-    | .ofTrue x, path, selection, leaves => return .ofTrue (← TensorStructFlatten.rebuildAt x path selection leaves)
 
 instance [TensorStructBuild α] [TensorStructBuild β] : TensorStructBuild (Select α β b) where
   buildAt leaf path := build b (TensorStructBuild.buildAt leaf path) (TensorStructBuild.buildAt leaf path)
@@ -198,6 +196,9 @@ instance {start : Nat} [∀ i, TensorStruct (α i)] : TensorStruct (From α star
   map f xs := xs.map fun _ x => TensorStruct.map f x
   mapM f xs := xs.mapM fun _ x => TensorStruct.mapM f x
   fold f init xs := xs.foldl (fun acc _ x => TensorStruct.fold f acc x) init
+  mapAtM f role path xs := xs.mapM fun i x => TensorStruct.mapAtM f role (path.pushIndex i.val) x
+  foldAt f role path init xs :=
+    xs.foldl (fun acc i x => TensorStruct.foldAt f role (path.pushIndex i.val) acc x) init
 
 instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructFor P (α i)] :
     TensorStructFor P (From α start) where
@@ -212,12 +213,6 @@ instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructZip P (α i
 instance {start : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (From α start) where
   describeLeaves xs path :=
     xs.foldl (fun acc i x => acc ++ ToTensorStructSchema.describeLeaves x (path.pushIndex i.val)) #[]
-
-instance {start : Nat} [∀ i, TensorStructFlatten (α i)] : TensorStructFlatten (From α start) where
-  flattenAt xs path selection :=
-    xs.foldl (fun acc i x => acc ++ TensorStructFlatten.flattenAt x (path.pushIndex i.val) selection) #[]
-  rebuildAt xs path selection leaves :=
-    xs.mapM fun i x => TensorStructFlatten.rebuildAt x (path.pushIndex i.val) selection leaves
 
 instance {start : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (From α start) where
   buildAt leaf path := ofFnM (fun i => TensorStructBuild.buildAt leaf (path.pushIndex i.val)) start

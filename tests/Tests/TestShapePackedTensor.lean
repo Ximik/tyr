@@ -31,13 +31,13 @@ open Tyr
 
 @[test] def testShapePackedTensorADRebuild : IO Unit := do
   let value : ShapePackedTensor .Float32 .CPU := ((Tensor.ones #[2, 3]).packShape)
-  let leaves := TensorStructFlatten.flatten value
+  let leaves := TensorStruct.leaves value
   LeanTest.assertEqual leaves.size 1
-  let rebuilt ← match TensorStructFlatten.rebuildFrom value leaves with
+  let rebuilt ← match TensorStruct.replaceLeaves value leaves with
     | .ok result => pure result
     | .error message => throw (IO.userError message)
   LeanTest.assertEqual rebuilt.1 #[2, 3]
   let wrong : ShapePackedTensor .Float32 .CPU := ((Tensor.ones #[3, 2]).packShape)
-  match TensorStructFlatten.rebuildFrom value (TensorStructFlatten.flatten wrong) with
+  match TensorStruct.replaceLeaves value (TensorStruct.leaves wrong) with
   | .ok _ => LeanTest.fail "AD rebuild must reject a different shape with the same element count"
   | .error _ => pure ()

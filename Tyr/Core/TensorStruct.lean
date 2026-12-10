@@ -171,6 +171,44 @@ end Frozen
 /-- Mark an indexed tensor as a frozen parameter. -/
 instance {σ : StaticSpec} : Coe (Tensor σ) (Frozen σ) := ⟨Frozen.mk⟩
 
+/-! ## Leaf paths and roles -/
+
+/-- One step of a path: a structure field or a position in a container. -/
+inductive TensorLeafSegment where
+  | field (name : String)
+  | index (idx : Nat)
+  deriving Repr, BEq, DecidableEq
+
+/-- Path to a structural leaf inside a `TensorStruct` value. -/
+structure TensorLeafPath where
+  segments : Array TensorLeafSegment := #[]
+  deriving Repr, BEq, DecidableEq
+
+namespace TensorLeafPath
+
+def push (path : TensorLeafPath) (segment : String) : TensorLeafPath :=
+  { segments := path.segments.push (.field segment) }
+
+def pushIndex (path : TensorLeafPath) (idx : Nat) : TensorLeafPath :=
+  { segments := path.segments.push (.index idx) }
+
+def toString (path : TensorLeafPath) : String :=
+  path.segments.foldl (init := "") fun acc segment =>
+    match segment with
+    | .index idx => acc ++ s!"[{idx}]"
+    | .field name => if acc.isEmpty then name else acc ++ "." ++ name
+
+instance : ToString TensorLeafPath := ⟨TensorLeafPath.toString⟩
+
+end TensorLeafPath
+
+/-- Differentiation role for one structural leaf. -/
+inductive TensorLeafRole where
+  | diff
+  | static
+  | frozen
+  deriving Repr, BEq, DecidableEq
+
 /-! ## TensorStruct Typeclass
 
 A typeclass for structures that contain tensors, enabling generic traversal
@@ -179,7 +217,7 @@ JAX's PyTree concept or Equinox's filtered transformations.
 -/
 
 /-- A marker class for deriving all Tyr structural instances at once.
-    Use `deriving Model` to derive TensorStruct, ToTensorStructSchema, and TensorStructFlatten. -/
+    Use `deriving Model` to derive TensorStruct and ToTensorStructSchema. -/
 class Model (α : Type)
 
 /-- A typeclass for structures that contain tensors.
@@ -191,6 +229,15 @@ class TensorStruct (α : Type) where
   mapM {m : Type → Type} [Monad m] : (∀ {σ}, Tensor σ → m (Tensor σ)) → α → m α
   -- Fold over tensors
   fold {β : Type} : (∀ {σ}, Tensor σ → β → β) → β → α → β
+  /-- `mapM` in which every leaf comes with its role and its path: `role` and
+  `path` are those of the value itself. -/
+  mapAtM {m : Type → Type} [Monad m] :
+      (∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → m (Tensor σ)) →
+      TensorLeafRole → TensorLeafPath → α → m α
+  /-- `fold` in which every leaf comes with its role and its path, as in `mapAtM`. -/
+  foldAt {β : Type} :
+      (∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → β → β) →
+      TensorLeafRole → TensorLeafPath → β → α → β
 
 /-- A tensor-tree traversal whose leaves all satisfy `P`. Every callback receives
 the evidence for its actual leaf index. This is separate from `TensorStruct`:
@@ -255,6 +302,8 @@ instance {σ : StaticSpec} : TensorStruct (Tensor σ) where
   map f tensor := f tensor
   mapM f tensor := f tensor
   fold f init tensor := f tensor init
+  mapAtM f role path tensor := f role path tensor
+  foldAt f role path init tensor := f role path tensor init
 
 /-- A heterogeneous shape carrier whose leaves retain their dtype and concrete device. -/
 abbrev ShapePackedTensor (dtype : DType) (device : Device) :=
@@ -264,12 +313,16 @@ instance {dtype : DType} {device : Device} : TensorStruct (ShapePackedTensor dty
   map f x := ⟨x.1, f x.2⟩
   mapM f x := do pure ⟨x.1, ← f x.2⟩
   fold f initial x := f x.2 initial
+  mapAtM f role path x := do pure ⟨x.1, ← f role path x.2⟩
+  foldAt f role path initial x := f role path x.2 initial
 
 /-- Existential dtypes remain exact during traversals. -/
 instance {shape : Shape} {device : Device} : TensorStruct (SomeDTypeTensor shape device) where
   map f x := ⟨x.1, f x.2⟩
   mapM f x := do pure ⟨x.1, ← f x.2⟩
   fold f initial x := f x.2 initial
+  mapAtM f role path x := do pure ⟨x.1, ← f role path x.2⟩
+  foldAt f role path initial x := f role path x.2 initial
 
 /-! ## Container Instances -/
 
@@ -280,21 +333,36 @@ instance [TensorStruct α] [TensorStruct β] : TensorStruct (α × β) where
     pure (← TensorStruct.mapM f value.1, ← TensorStruct.mapM f value.2)
   fold f initial value :=
     TensorStruct.fold f (TensorStruct.fold f initial value.1) value.2
+  mapAtM f role path value := do
+    pure (← TensorStruct.mapAtM f role (path.push "fst") value.1,
+      ← TensorStruct.mapAtM f role (path.push "snd") value.2)
+  foldAt f role path initial value :=
+    TensorStruct.foldAt f role (path.push "snd")
+      (TensorStruct.foldAt f role (path.push "fst") initial value.1) value.2
 
 instance {α : Type} [TensorStruct α] : TensorStruct (Array α) where
   map f arr := arr.map (TensorStruct.map f)
   mapM f arr := arr.mapM (TensorStruct.mapM f)
   fold f init arr := arr.foldl (fun acc x => TensorStruct.fold f acc x) init
+  mapAtM f role path arr := arr.mapIdxM fun i x => TensorStruct.mapAtM f role (path.pushIndex i) x
+  foldAt f role path init arr :=
+    (arr.foldl (fun (acc, i) x => (TensorStruct.foldAt f role (path.pushIndex i) acc x, i + 1)) (init, 0)).1
 
 instance {α : Type} [TensorStruct α] : TensorStruct (List α) where
   map f l := l.map (TensorStruct.map f)
   mapM f l := l.mapM (TensorStruct.mapM f)
   fold f init l := l.foldl (fun acc x => TensorStruct.fold f acc x) init
+  mapAtM f role path l := l.mapIdxM fun i x => TensorStruct.mapAtM f role (path.pushIndex i) x
+  foldAt f role path init l :=
+    (l.foldl (fun (acc, i) x => (TensorStruct.foldAt f role (path.pushIndex i) acc x, i + 1)) (init, 0)).1
 
 instance {n : Nat} {α : Type} [TensorStruct α] : TensorStruct (Vector α n) where
   map f v := v.map (TensorStruct.map f)
   mapM f v := v.mapM (TensorStruct.mapM f)
   fold f init v := v.foldl (fun acc x => TensorStruct.fold f acc x) init
+  mapAtM f role path v := v.mapIdxM fun i x => TensorStruct.mapAtM f role (path.pushIndex i) x
+  foldAt f role path init v :=
+    (v.foldl (fun (acc, i) x => (TensorStruct.foldAt f role (path.pushIndex i) acc x, i + 1)) (init, 0)).1
 
 instance {α : Type} [TensorStruct α] : TensorStruct (Option α) where
   map f opt := opt.map (TensorStruct.map f)
@@ -304,18 +372,28 @@ instance {α : Type} [TensorStruct α] : TensorStruct (Option α) where
   fold f init opt := match opt with
     | some x => TensorStruct.fold f init x
     | none => init
+  mapAtM f role path opt := match opt with
+    | some x => do return some (← TensorStruct.mapAtM f role path x)
+    | none => return none
+  foldAt f role path init opt := match opt with
+    | some x => TensorStruct.foldAt f role path init x
+    | none => init
 
 /-- Static values are completely skipped during TensorStruct traversal -/
 instance {α : Type} : TensorStruct (Static α) where
   map _ s := s
   mapM _ s := pure s
   fold _ init _ := init
+  mapAtM _ _ _ s := pure s
+  foldAt _ _ _ init _ := init
 
 /-- Frozen tensors are traversed (for forward pass) but can be filtered out for gradients -/
 instance {σ : StaticSpec} : TensorStruct (Frozen σ) where
   map f fr := { tensor := TensorStruct.map f fr.tensor }
   mapM f fr := do pure { tensor := ← TensorStruct.mapM f fr.tensor }
   fold f init fr := TensorStruct.fold f init fr.tensor
+  mapAtM f _ path fr := do pure { tensor := ← f .frozen path fr.tensor }
+  foldAt f _ path init fr := f .frozen path fr.tensor init
 
 /-! ## TensorStruct Instances for Basic Types
 
@@ -327,41 +405,57 @@ instance : TensorStruct Unit where
   map _ u := u
   mapM _ u := pure u
   fold _ init _ := init
+  mapAtM _ _ _ u := pure u
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct Bool where
   map _ b := b
   mapM _ b := pure b
   fold _ init _ := init
+  mapAtM _ _ _ b := pure b
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct Float where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct UInt8 where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct UInt64 where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct Nat where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct Int where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 instance : TensorStruct String where
   map _ s := s
   mapM _ s := pure s
   fold _ init _ := init
+  mapAtM _ _ _ s := pure s
+  foldAt _ _ _ init _ := init
 
 /-! ## Capability-aware traversals
 

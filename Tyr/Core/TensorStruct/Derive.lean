@@ -63,7 +63,12 @@ structure MyLayer where
 instance : TensorStruct MyLayer where
   map f l := { weight := TensorStruct.map f l.weight, bias := TensorStruct.map f l.bias, config := l.config }
   mapM f l := do pure { weight := ← TensorStruct.mapM f l.weight, bias := ← TensorStruct.mapM f l.bias, config := l.config }
-  fold f init l := TensorStruct.fold f (TensorStruct.fold f init l.bias) l.weight
+  fold f init l := TensorStruct.fold f (TensorStruct.fold f init l.weight) l.bias
+  mapAtM f role path l := do
+    pure { weight := ← TensorStruct.mapAtM f role (path.push "weight") l.weight,
+           bias := ← TensorStruct.mapAtM f role (path.push "bias") l.bias, config := l.config }
+  foldAt f role path init l :=
+    TensorStruct.foldAt f role (path.push "bias") (TensorStruct.foldAt f role (path.push "weight") init l.weight) l.bias
 ```
 -/
 
@@ -108,6 +113,21 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
     let fnameId := mkIdent fname
     foldExpr ← `(TensorStruct.fold f $foldExpr x.$fnameId)
 
+  let label (fname : Name) : String := match fname with
+    | .str _ s => s
+    | .num _ n => toString n
+    | .anonymous => "_"
+  -- `mapAtM` and `foldAt`: as `mapM` and `fold`, every field below its name.
+  let mapAtMBinds ← fieldNames.mapM fun fname => do
+    let fnameId := mkIdent fname
+    let name : TSyntax `term := Lean.quote (label fname)
+    `(doElem| let $fnameId ← TensorStruct.mapAtM f role (_root_.Tyr.TensorLeafPath.push path $name) x.$fnameId)
+  let mut foldAtExpr ← `(init)
+  for fname in fieldNames do
+    let fnameId := mkIdent fname
+    let name : TSyntax `term := Lean.quote (label fname)
+    foldAtExpr ← `(TensorStruct.foldAt f role (_root_.Tyr.TensorLeafPath.push path $name) $foldAtExpr x.$fnameId)
+
   -- Parameters of the structure, bound by every generated declaration.
   let (binderStxs, appliedType) ← liftTermElabM do
     Meta.forallTelescopeReducing indInfo.type fun params _ => do
@@ -132,6 +152,7 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
   let helper (suffix : String) :=
     mkIdent (`_root_ ++ privateToUserName typeName ++ Name.mkSimple s!"tensorStruct{suffix}")
   let (mapFn, mapMFn, foldFn) := (helper "Map", helper "MapM", helper "Fold")
+  let (mapAtMFn, foldAtFn) := (helper "MapAtM", helper "FoldAt")
   elabCommand (← `(command|
     @[noinline] private def $mapFn $[$binderStxs]*
         (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.Tensor σ → _root_.Tyr.Tensor σ)
@@ -149,10 +170,27 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
         (init : β) (x : $appliedType) : β :=
       $foldExpr))
   elabCommand (← `(command|
+    @[noinline] private def $mapAtMFn $[$binderStxs]* {m : Type → Type} [Monad m]
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.TensorLeafRole → _root_.Tyr.TensorLeafPath →
+          _root_.Tyr.Tensor σ → m (_root_.Tyr.Tensor σ))
+        (role : _root_.Tyr.TensorLeafRole) (path : _root_.Tyr.TensorLeafPath)
+        (x : $appliedType) : m $appliedType := do
+      $[$mapAtMBinds:doElem]*
+      pure { $[$mapMFields:structInstField],* }))
+  elabCommand (← `(command|
+    @[noinline] private def $foldAtFn $[$binderStxs]* {β : Type}
+        (f : ∀ {σ : _root_.Tyr.StaticSpec}, _root_.Tyr.TensorLeafRole → _root_.Tyr.TensorLeafPath →
+          _root_.Tyr.Tensor σ → β → β)
+        (role : _root_.Tyr.TensorLeafRole) (path : _root_.Tyr.TensorLeafPath)
+        (init : β) (x : $appliedType) : β :=
+      $foldAtExpr))
+  elabCommand (← `(command|
     instance $[$binderStxs]* : TensorStruct $appliedType where
       map f x := $mapFn f x
       mapM f x := $mapMFn f x
-      fold f init x := $foldFn f init x))
+      fold f init x := $foldFn f init x
+      mapAtM f role path x := $mapAtMFn f role path x
+      foldAt f role path init x := $foldAtFn f role path init x))
 
 /-- Derive constrained traversal independently of structural traversal. Each
 field contributes its own capability requirement, resolved only when the
@@ -272,14 +310,13 @@ def mkTensorStructHandler (typeNames : Array Name) : CommandElabM Bool := do
   return true
 
 /-- Unified deriving handler for full Tyr model support.
-    Registers TensorStruct, ToTensorStructSchema, and TensorStructFlatten. -/
+    Registers TensorStruct and ToTensorStructSchema. -/
 def mkModelHandler (typeNames : Array Name) : CommandElabM Bool := do
   if typeNames.isEmpty then return false
 
   -- Call individual handlers
   let _ ← mkTensorStructHandler typeNames
   let _ ← mkToTensorStructSchemaHandler typeNames
-  let _ ← mkTensorStructFlattenHandler typeNames
 
   return true
 

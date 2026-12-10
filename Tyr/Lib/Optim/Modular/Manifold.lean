@@ -211,6 +211,15 @@ instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) (hasBias : Bool
   fold f init lin :=
     TensorStruct.fold f
       (TensorStruct.fold f init (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
+  mapAtM f role path lin := do
+    let w ← TensorStruct.mapAtM f role (path.push "weight")
+      (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    let bias ← TensorStruct.mapAtM f role (path.push "bias") lin.bias
+    pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
+  foldAt f role path init lin :=
+    TensorStruct.foldAt f role (path.push "bias")
+      (TensorStruct.foldAt f role (path.push "weight") init
+        (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
 
 instance [VectorManifoldCarrier V device] (n : Nat) : TensorStruct (ManifoldVectorParam (device := device) V n) where
   map f p := {
@@ -221,6 +230,11 @@ instance [VectorManifoldCarrier V device] (n : Nat) : TensorStruct (ManifoldVect
     let v ← TensorStruct.mapM f (VectorManifoldCarrier.toVector (device := device) p.value)
     pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
   fold f init p := TensorStruct.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
+  mapAtM f role path p := do
+    let v ← TensorStruct.mapAtM f role (path.push "value") (VectorManifoldCarrier.toVector (device := device) p.value)
+    pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
+  foldAt f role path init p :=
+    TensorStruct.foldAt f role (path.push "value") init (VectorManifoldCarrier.toVector (device := device) p.value)
 
 instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
     [TensorStructFor.Fact (P ⟨#[out_dim, in_dim], .Float32, device⟩)]

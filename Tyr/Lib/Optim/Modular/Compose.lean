@@ -43,6 +43,13 @@ instance [TensorStruct M₁] [TensorStruct M₂] : TensorStruct (Sequential M₁
   fold f init s :=
     let acc := TensorStruct.fold f init s.first
     TensorStruct.fold f acc s.second
+  mapAtM f role path s := do
+    let first' ← TensorStruct.mapAtM f role (path.push "first") s.first
+    let second' ← TensorStruct.mapAtM f role (path.push "second") s.second
+    pure ⟨first', second'⟩
+  foldAt f role path init s :=
+    let acc := TensorStruct.foldAt f role (path.push "first") init s.first
+    TensorStruct.foldAt f role (path.push "second") acc s.second
 
 derive_tensor_struct_for Sequential
 

@@ -90,6 +90,8 @@ instance customTraversal : TensorStruct CustomTraversal where
   map f value := ⟨f value.tensor⟩
   mapM f value := do pure ⟨← f value.tensor⟩
   fold f initial value := f value.tensor initial
+  mapAtM f role path value := do pure ⟨← f role (path.push "tensor") value.tensor⟩
+  foldAt f role path initial value := f role (path.push "tensor") value.tensor initial
 
 derive_tensor_struct_for CustomTraversal
 

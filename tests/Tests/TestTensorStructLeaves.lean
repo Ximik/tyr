@@ -2,7 +2,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.Typed.Ops
 import LeanTest
 
-namespace Tests.TensorStructFlatten
+namespace Tests.TensorStructLeaves
 
 open Tyr
 open LeanTest
@@ -111,8 +111,8 @@ private def leavesAllclose (lhs rhs : Array TensorLeafValue) : Bool := Id.run do
   return true
 
 @[test]
-def testTensorStructFlattenDiffOnlyUsesDifferentiableLeafOrder : IO Unit := do
-  let leaves := TensorStructFlatten.flatten templateOuter .diffOnly
+def testTensorStructLeavesDiffOnlyUsesDifferentiableLeafOrder : IO Unit := do
+  let leaves := TensorStruct.leaves templateOuter .diffOnly
   LeanTest.assertEqual leaves.size 3
     "diffOnly flattening should keep only differentiable tensor leaves."
   let expectedRoles : Array TensorLeafRole := #[.diff, .diff, .diff]
@@ -123,8 +123,8 @@ def testTensorStructFlattenDiffOnlyUsesDifferentiableLeafOrder : IO Unit := do
     s!"diffOnly flattening should preserve declaration-order tensor shapes, got {reprStr (leafShapes leaves)}"
 
 @[test]
-def testTensorStructFlattenDiffAndFrozenIncludesForwardOnlyLeaves : IO Unit := do
-  let leaves := TensorStructFlatten.flatten templateOuter .diffAndFrozen
+def testTensorStructLeavesDiffAndFrozenIncludesForwardOnlyLeaves : IO Unit := do
+  let leaves := TensorStruct.leaves templateOuter .diffAndFrozen
   LeanTest.assertEqual leaves.size 6
     "diffAndFrozen flattening should include forward-only frozen tensor leaves."
   let expectedRoles : Array TensorLeafRole := #[
@@ -151,8 +151,8 @@ def testTensorStructFlattenDiffAndFrozenIncludesForwardOnlyLeaves : IO Unit := d
 @[test]
 def testTensorStructRebuildFromDiffOnlyReplacesOnlyDiffLeaves : IO Unit := do
   let rebuilt ← IO.ofExcept <|
-    TensorStructFlatten.rebuildFrom templateOuter
-      (TensorStructFlatten.flatten replacementOuter .diffOnly)
+    TensorStruct.replaceLeaves templateOuter
+      (TensorStruct.leaves replacementOuter .diffOnly)
       .diffOnly
   LeanTest.assertTrue (rebuilt.flag == templateOuter.flag)
     "Rebuilding from diffOnly leaves should preserve static fields from the template."
@@ -160,15 +160,15 @@ def testTensorStructRebuildFromDiffOnlyReplacesOnlyDiffLeaves : IO Unit := do
     "Rebuilding from diffOnly leaves should preserve nested static fields from the template."
   LeanTest.assertTrue
     (leavesAllclose
-      (TensorStructFlatten.flatten rebuilt .diffAndFrozen)
-      (TensorStructFlatten.flatten expectedDiffOnlyRebuild .diffAndFrozen))
+      (TensorStruct.leaves rebuilt .diffAndFrozen)
+      (TensorStruct.leaves expectedDiffOnlyRebuild .diffAndFrozen))
     "Rebuilding from diffOnly leaves should update only differentiable tensors."
 
 @[test]
 def testTensorStructRebuildFromDiffAndFrozenReplacesAllSelectedLeaves : IO Unit := do
   let rebuilt ← IO.ofExcept <|
-    TensorStructFlatten.rebuildFrom templateOuter
-      (TensorStructFlatten.flatten replacementOuter .diffAndFrozen)
+    TensorStruct.replaceLeaves templateOuter
+      (TensorStruct.leaves replacementOuter .diffAndFrozen)
       .diffAndFrozen
   LeanTest.assertTrue (rebuilt.flag == templateOuter.flag)
     "Rebuilding from diffAndFrozen leaves should still preserve static fields from the template."
@@ -176,15 +176,15 @@ def testTensorStructRebuildFromDiffAndFrozenReplacesAllSelectedLeaves : IO Unit 
     "Rebuilding from diffAndFrozen leaves should still preserve nested static fields from the template."
   LeanTest.assertTrue
     (leavesAllclose
-      (TensorStructFlatten.flatten rebuilt .diffAndFrozen)
-      (TensorStructFlatten.flatten expectedDiffAndFrozenRebuild .diffAndFrozen))
+      (TensorStruct.leaves rebuilt .diffAndFrozen)
+      (TensorStruct.leaves expectedDiffAndFrozenRebuild .diffAndFrozen))
     "Rebuilding from diffAndFrozen leaves should update differentiable and frozen tensors."
 
 @[test]
 def testTensorStructRebuildRejectsShapeMismatch : IO Unit := do
-  let diffLeaves := TensorStructFlatten.flatten replacementOuter .diffOnly
+  let diffLeaves := TensorStruct.leaves replacementOuter .diffOnly
   let badLeaves := diffLeaves.set! 0 (TensorLeafValue.ofTensor .diff (Tensor.full #[8] 1.0))
-  match TensorStructFlatten.rebuildFrom templateOuter badLeaves .diffOnly with
+  match TensorStruct.replaceLeaves templateOuter badLeaves .diffOnly with
   | .ok _ =>
       LeanTest.fail "Rebuild should reject tensor leaves whose shapes do not match the template."
   | .error err =>
@@ -193,9 +193,9 @@ def testTensorStructRebuildRejectsShapeMismatch : IO Unit := do
 
 @[test]
 def testTensorStructRebuildRejectsMissingAndExtraLeaves : IO Unit := do
-  let diffLeaves := TensorStructFlatten.flatten replacementOuter .diffOnly
+  let diffLeaves := TensorStruct.leaves replacementOuter .diffOnly
   let missingLeaves := diffLeaves.extract 0 2
-  match TensorStructFlatten.rebuildFrom templateOuter missingLeaves .diffOnly with
+  match TensorStruct.replaceLeaves templateOuter missingLeaves .diffOnly with
   | .ok _ =>
       LeanTest.fail "Rebuild should reject missing tensor leaves."
   | .error err =>
@@ -203,7 +203,7 @@ def testTensorStructRebuildRejectsMissingAndExtraLeaves : IO Unit := do
         s!"Missing-leaf diagnostics should point at the first missing path, got: {err}"
 
   let extraLeaves := diffLeaves.push (TensorLeafValue.ofTensor .diff (Tensor.full #[1] 0.0))
-  match TensorStructFlatten.rebuildFrom templateOuter extraLeaves .diffOnly with
+  match TensorStruct.replaceLeaves templateOuter extraLeaves .diffOnly with
   | .ok _ =>
       LeanTest.fail "Rebuild should reject extra tensor leaves after consuming the template shape."
   | .error err =>
@@ -226,19 +226,19 @@ def testTypedModelTraversalAndRebuildPreserveFullSpec : IO Unit := do
   let mapped ← TensorStruct.mapM (fun tensor => pure tensor) original
   LeanTest.assertEqual (TensorStruct.count mapped) 2
     "Generic typed leaves should participate in the derived Model traversal."
-  let leaves := TensorStructFlatten.flatten mapped
+  let leaves := TensorStruct.leaves mapped
   LeanTest.assertTrue ((leaves.map (·.dtype)) == #[.Float32, .Int64])
     "Flattening must retain each leaf's dtype."
   let some first := leaves[0]? | LeanTest.fail "Missing first typed parameter leaf."
   LeanTest.assertTrue (first.payload.1.device == .CPU)
     "Flattening must retain the pinned device policy."
-  let rebuilt ← IO.ofExcept (TensorStructFlatten.rebuildFrom original leaves)
-  LeanTest.assertTrue (leavesAllclose leaves (TensorStructFlatten.flatten rebuilt))
+  let rebuilt ← IO.ofExcept (TensorStruct.replaceLeaves original leaves)
+  LeanTest.assertTrue (leavesAllclose leaves (TensorStruct.leaves rebuilt))
     "Typed heterogeneous parameters must round-trip through flatten/rebuild."
 
 private def expectWeightRebuildError (leaf : TensorLeafValue) (detail : String) : IO Unit := do
-  let leaves := (TensorStructFlatten.flatten mixedParams).set! 0 leaf
-  match TensorStructFlatten.rebuildFrom mixedParams leaves with
+  let leaves := (TensorStruct.leaves mixedParams).set! 0 leaf
+  match TensorStruct.replaceLeaves mixedParams leaves with
   | .ok _ => LeanTest.fail s!"Rebuild accepted invalid {detail}."
   | .error message =>
       LeanTest.assertTrue (message.containsSubstr "weight" && message.containsSubstr detail)
@@ -246,9 +246,9 @@ private def expectWeightRebuildError (leaf : TensorLeafValue) (detail : String) 
 
 @[test]
 def testFrozenRebuildRejectsDTypeMismatch : IO Unit := do
-  let leaves := (TensorStructFlatten.flatten templateOuter).set! 2
+  let leaves := (TensorStruct.leaves templateOuter).set! 2
     (TensorLeafValue.ofTensor .frozen (Tensor.fullInt #[4] 1))
-  match TensorStructFlatten.rebuildFrom templateOuter leaves with
+  match TensorStruct.replaceLeaves templateOuter leaves with
   | .ok _ => LeanTest.fail "Frozen tensor reconstruction accepted a different dtype."
   | .error message =>
       LeanTest.assertTrue (message.containsSubstr "inner.cache" && message.containsSubstr "dtype")
@@ -262,4 +262,4 @@ def testTypedRebuildRejectsShapeDTypeAndRole : IO Unit := do
     (TensorLeafValue.ofTensor .frozen mixedParams.weight) "role"
   expectWeightRebuildError (TensorLeafValue.ofTensor .diff (Tensor.zeros #[3])) "shape"
 
-end Tests.TensorStructFlatten
+end Tests.TensorStructLeaves

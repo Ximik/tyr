@@ -39,6 +39,8 @@ instance : TensorStruct LayerType where
   map _ x := x
   mapM _ x := pure x
   fold _ init _ := init
+  mapAtM _ _ _ x := pure x
+  foldAt _ _ _ init _ := init
 
 /-- Default layer schedule: full attention at layers 0, 4, 8, ... (i % 4 == 0),
     sliding-window attention elsewhere. -/
