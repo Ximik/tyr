@@ -10,7 +10,7 @@ import Tyr.Model.VAE.AttnBlock
 import Tyr.Model.VAE.Upsample
 import Tyr.Model.VAE.Decoder
 import Tyr.Model.VAE.Weights
-import Tyr.IO.Log
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Model.VAE.DTypes
 import Tyr.Model.VAE.ConfigIO
 
@@ -76,18 +76,22 @@ def loadAutoEncoder (dir : System.FilePath) (device : Device := .CPU) :
     IO (Σ dtypes : AutoEncoderDTypes, AutoEncoder (device := device) dtypes) := do
   let configPath := (dir / "config.json")
   let eps ← IO.ofExcept ((batchNormEps (← ConfigJson.parseFile configPath)).mapError (s!"{configPath}: " ++ ·))
-  let path := (dir / "diffusion_pytorch_model.safetensors")
-  let compute ← (← SafeTensors.Source.open path).load "post_quant_conv.weight" #[32, 32, 1, 1] device
-  let mean ← (← SafeTensors.Source.open path).load "bn.running_mean" #[128] device
-  let variance ← (← SafeTensors.Source.open path).load "bn.running_var" #[128] device
-  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? compute.1 mean.1 variance.1)
-  let decoder ← loadDecoderAtDType (dtype := dtypes.compute.val) path device
-  let bn_running_mean ← IO.ofExcept (mean.atDType? dtypes.mean)
-  let bn_running_var ← IO.ofExcept (variance.atDType? dtypes.variance.val)
-  pure ⟨dtypes, {
-    decoder
-    bn_running_mean := bn_running_mean.detach
-    bn_running_var := bn_running_var.detach
-    bn_eps := ⟨eps⟩ }⟩
+  let src ← SafeTensors.Source.open (dir / "diffusion_pytorch_model.safetensors")
+  let stored (name : String) : IO DType :=
+    match src.spec? name with
+    | some spec => pure spec.dtype
+    | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
+  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? (← stored "post_quant_conv.weight")
+    (← stored "bn.running_mean") (← stored "bn.running_var"))
+  let plan : SafeTensors.PlanM device (SafeTensors.Build (AutoEncoder (device := device) dtypes)) := do
+    let decoder ← decoderPlan (dtype := dtypes.compute.val)
+    let mean ← SafeTensors.PlanM.tensor "bn.running_mean" ⟨#[128], dtypes.mean⟩
+    let variance ← SafeTensors.PlanM.tensor "bn.running_var" ⟨#[128], dtypes.variance.val⟩
+    return return {
+      decoder := ← decoder
+      bn_running_mean := (← mean).detach
+      bn_running_var := (← variance).detach
+      bn_eps := ⟨eps⟩ }
+  pure ⟨dtypes, ← SafeTensors.execute src device plan⟩
 
 end Tyr.VAE

@@ -1,6 +1,6 @@
 import Tyr.Core.Typed
 import Tyr.Model.SileroVAD
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import LeanTest
 
 open Tyr
@@ -58,23 +58,23 @@ def testSileroVADLoadPretrainedIfAvailable : IO Unit := do
   else
     pure ()
 
-private def expectSileroLoadError (path detail : String) : IO Unit := do
+private def expectSileroLoadError (path : String) (fragments : Array String) : IO Unit := do
   let failure ← try
     let _ ← SileroVAD.load path
     pure none
   catch error => pure (some error.toString)
   let some message := failure | throw (IO.userError "Expected SileroVAD loading to fail")
-  for fragment in #["SileroVAD", "stft_conv.weight", detail] do
+  for fragment in fragments do
     LeanTest.assertTrue (message.containsSubstr fragment)
       s!"Loading error must retain '{fragment}', got: {message}"
 
 @[test]
 def testSileroVADLoadingPreservesFileErrors : IO Unit :=
     IO.FS.withTempDir fun dir => do
-  expectSileroLoadError (dir / "missing.safetensors").toString "no such file or directory"
+  expectSileroLoadError (dir / "missing.safetensors").toString #["no such file or directory"]
   let path := (dir / "missing-weight.safetensors").toString
   (Tensor.zeros #[1]).saveSafeTensor path "other.weight"
-  expectSileroLoadError path "not found"
+  expectSileroLoadError path #["missing 'stft_conv.weight'"]
 
 @[test]
 def testSileroVADLoadingPreservesLayoutErrors : IO Unit :=
@@ -82,7 +82,7 @@ def testSileroVADLoadingPreservesLayoutErrors : IO Unit :=
   let path := (dir / "wrong-layout.safetensors").toString
   -- Same element count as [258, 1, 256]: loading must not silently reshape it.
   (Tensor.zeros #[258, 256, 1]).saveSafeTensor path "stft_conv.weight"
-  expectSileroLoadError path "Expected shape"
+  expectSileroLoadError path #["'stft_conv.weight': expected shape"]
 
 /-- Small deterministic full-model checkpoint, using the same in-test
 SafeTensors byte fixture pattern as the other model loading regressions. -/

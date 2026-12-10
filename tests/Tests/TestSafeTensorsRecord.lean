@@ -192,7 +192,7 @@ def testSafeTensorsRecordSingle : IO Unit := do
     "the record should expose nested typed tensor fields"
   let linear ← SafeTensors.execute src .CPU (SingleSafe.WeightsLinear.plan "linear")
   LeanTest.assertTrue (linear.weight.runtimeShape == #[2, 3]) "a subtree should load on its own"
-  Tests.assertThrows (discard <| src.loadAs "linear.weight" ⟨#[2, 3], .BFloat16⟩) (some "Expected dtype")
+  Tests.assertThrows (discard <| src.loadAs "linear.weight" ⟨#[2, 3], .BFloat16⟩) (some "expected dtype")
 
 @[test]
 def testSafeTensorsRecordSharded : IO Unit := do

@@ -4,7 +4,7 @@
   HuggingFace `config.json` loader for poolside Laguna causal-LM.
 -/
 import Tyr.Model.Laguna.Config
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.IO.ConfigJson
 import Tyr.Lib.Tokenizer.ConfigJson
 open Tyr.Tokenizer

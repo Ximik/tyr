@@ -2,7 +2,7 @@ import LeanTest
 import Tyr.Core.TensorStruct.Cast
 import Tyr.Core.Typed.Neural
 import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 
 namespace Tests.DTypeConversions
 

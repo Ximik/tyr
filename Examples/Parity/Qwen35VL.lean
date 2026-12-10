@@ -10,7 +10,7 @@
 import Examples.Parity.LM
 import Tyr.Model.Qwen35.VLConfigIO
 import Tyr.Model.Qwen35.VLWeights
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 
 namespace Examples.Parity.Qwen35VL
 

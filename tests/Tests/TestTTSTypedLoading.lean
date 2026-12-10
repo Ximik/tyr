@@ -152,7 +152,7 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
     IO.FS.withTempDir fun dir => do
       writeCheckpoint dir true true true { dtypeOverrides := #[(name, false)] }
       Tests.assertThrows (Qwen3TTSForConditionalGeneration.loadSharded dir.toString cfg .CPU)
-        (some "Expected dtype")
+        (some "expected dtype")
 
 @[test] def testTTSLoadingRejectsMalformedOptionalEntries : IO Unit := do
   for (name, shape) in #[
@@ -162,7 +162,7 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
     IO.FS.withTempDir fun dir => do
       writeCheckpoint dir true true false { shapeOverrides := #[(name, shape)] }
       Tests.assertThrows (Qwen3TTSForConditionalGeneration.loadSharded dir.toString cfg .CPU)
-        (some "Expected shape")
+        (some "expected shape")
 
 @[test] def testTTSLoadingRejectsPartiallyMissingProjection : IO Unit := do
   for missing in #["talker.code_predictor.small_to_mtp_projection.weight",
@@ -204,7 +204,7 @@ example (cfg : Qwen3TTSConfig) (dtypes : DTypeLayout)
       speaker := true, speakerBF16 := false,
       dtypeOverrides := #[("speaker_encoder.fc.weight", true)] }
     Tests.assertThrows (Qwen3TTSForConditionalGeneration.loadSharded dir.toString baseCfg .CPU)
-      (some "Expected dtype")
+      (some "expected dtype")
 
 @[test] def testTTSLoadingAllowsAbsentQKNorms : IO Unit := do
   IO.FS.withTempDir fun dir => do

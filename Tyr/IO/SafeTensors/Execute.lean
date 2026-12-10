@@ -5,7 +5,7 @@ import Tyr.IO.SafeTensors.Plan
 /-! Running a plan: one executor for every loader.
 
 `execute` runs the plan against the header and fails with all its problems if
-there are any, among them a dtype the plan needs zeros of and the device
+there are any, among them a dtype the plan needs zeros or ones of and the device
 cannot make; tensors of the checkpoint the plan does not use are not read.
 Only then does it read: items in batches of about a gibibyte of stored bytes,
 each batch in one native call, each item's step applied as soon as its batch
@@ -16,7 +16,7 @@ copy (`RawTensor.safeTensorsLoad`). -/
 namespace Tyr.SafeTensors
 
 private def storedOf (item : Item) : Array Stored :=
-  item.inputs.filterMap fun | .stored stored => some stored | .zeros _ => none
+  item.inputs.filterMap fun | .stored stored => some stored | _ => none
 
 /-- The stored bytes one native call reads: enough for the reads of a batch to
 run back to back, and a bound on what a step's inputs hold at once. -/
@@ -37,13 +37,15 @@ private def batches (items : Array Item) : Array (Array Item) := Id.run do
   if !current.isEmpty then out := out.push current
   return out
 
-/-- The dtypes `items` need zeros of that `device` cannot make. -/
+/-- The dtypes `items` need zeros or ones of that `device` cannot make. -/
 private def missingConstants (items : Array Item) (device : Device) : IO (Array LoadError) := do
   let mut seen : Array DType := #[]
   let mut errors := #[]
   for item in items do
     for input in item.inputs do
-      let .zeros spec := input | continue
+      let spec ← match input with
+        | .zeros spec | .ones spec => pure spec
+        | .stored _ => continue
       if seen.contains spec.dtype then continue
       seen := seen.push spec.dtype
       try discard <| spec.dtype.acquireConstantSupport device
@@ -54,6 +56,11 @@ private def zerosOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
   let support ← spec.dtype.acquireConstantSupport device
   let _ := support.down
   return (Tensor.zerosFor ⟨spec.shape, spec.dtype, device⟩).raw
+
+private def onesOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
+  let support ← spec.dtype.acquireConstantSupport device
+  let _ := support.down
+  return (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).raw
 
 /-- Load what `plan` declares from `src` onto `device` and build its value. -/
 def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (Build α)) : IO α := do
@@ -70,6 +77,7 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
       for input in item.inputs do
         match input with
         | .zeros spec => inputs := inputs.push (← zerosOn spec device)
+        | .ones spec => inputs := inputs.push (← onesOn spec device)
         | .stored _ =>
           let some raw := loaded[0]?
             | throw <| IO.userError s!"{src.path}: {item.names}: the native load returned too few tensors"
@@ -81,5 +89,20 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
   let some value := build.run values
     | throw <| IO.userError s!"{src.path}: the plan recorded no error, yet a part of it has no value"
   return value
+
+namespace Source
+
+/-- The one tensor `name` of `src` on `device`, in the dtype it is stored in. -/
+def load (src : Source) (name : String) (shape : Shape) (device : Device := .CPU) :
+    IO (SomeDTypeTensor shape device) :=
+  execute src device (PlanM.tensorAnyOf #[name] shape)
+
+/-- The one tensor `name` of `src` on `device`, required to be stored with
+shape and dtype `spec`. -/
+def loadAs (src : Source) (name : String) (spec : TensorSpec) (device : Device := .CPU) :
+    IO (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  execute src device (PlanM.tensor name spec)
+
+end Source
 
 end Tyr.SafeTensors

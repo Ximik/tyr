@@ -5,9 +5,8 @@
   Supports both single-file and sharded SafeTensors layouts.
 -/
 import Tyr.Core.Typed
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
-import Tyr.Core.Quantization.FP8
+import Tyr.IO.SafeTensors.Execute
+import Tyr.IO.SafeTensors.FP8
 import Tyr.Model.Qwen25Omni.Config
 import Tyr.Model.Qwen3.Model
 import Tyr.Model.Qwen.Model
@@ -17,8 +16,8 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen25Omni
 
 variable {device : Device}
-open Tyr.Quantization (dequantizeFP8 checkFP8Blocks)
-open Tyr.SafeTensors (Source)
+open Tyr.SafeTensors (Source PlanM Build execute)
+open Tyr.SafeTensors.PlanM
 
 private def nameCandidates (name : String) : Array String :=
   let out : Array String := #[]
@@ -35,91 +34,77 @@ private def nameCandidates (name : String) : Array String :=
   else
     out
 
-private def loadLinearWeight (src : Source) (baseName : String) (outDim inDim : Nat)
-    (device : Device := .CPU) : IO (Tensor { device := device, shape := #[outDim, inDim], dtype := .Float32 }) := do
-  let some b := (nameCandidates baseName).find? (fun b => src.contains s!"{b}.weight")
-    | throw <| IO.userError s!"Failed to load linear weight: {baseName}"
-  let ⟨_, w⟩ ← src.load s!"{b}.weight" #[outDim, inDim] device
-  let scaleName := s!"{b}.weight_scale_inv"
-  match ← src.load? scaleName #[outDim / 128, inDim / 128] device with
-  | some ⟨_, s⟩ =>
-    let ⟨hBlocks⟩ ← checkFP8Blocks scaleName outDim inDim
-    return dequantizeFP8 w s hBlocks
-  | none => return w.toFloat32
+/-- The first of `names` in Float32, whatever dtype it is stored in. -/
+private def float32Plan (names : Array String) (shape : Shape) :
+    PlanM device (Build (Tensor { device := device, shape := shape, dtype := .Float32 })) :=
+  tensorOf names ⟨shape, .Float32⟩ (cast := true)
 
-private def loadBias (src : Source) (baseName : String) (dim : Nat)
-    (device : Device := .CPU) : IO (Tensor { device := device, shape := #[dim], dtype := .Float32 }) := do
-  let ⟨_, b⟩ ← src.load (← src.resolve (nameCandidates s!"{baseName}.bias")) #[dim] device
-  pure (Tensor.detach b.toFloat32)
+private def linearWeightPlan (baseName : String) (outDim inDim : Nat) :
+    PlanM device (Build (Tensor { device := device, shape := #[outDim, inDim], dtype := .Float32 })) := do
+  let bases := nameCandidates baseName
+  let some b ← bases.findM? fun b => present s!"{b}.weight"
+    | abort (.missing (bases.map (· ++ ".weight")))
+  linearOrFP8 s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim .Float32 (cast := true)
 
-private def loadAttention (src : Source) (layerIdx : Nat)
-    (hidden_size num_heads num_kv_heads head_dim : Nat)
-    (device : Device := .CPU) : IO (GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads head_dim) := do
+private def attentionPlan (layerIdx : Nat) (hidden_size num_heads num_kv_heads head_dim : Nat) :
+    PlanM device (Build (GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads head_dim)) := do
   let p := s!"model.layers.{layerIdx}.self_attn"
-  let qProj ← loadLinearWeight (device := device) src s!"{p}.q_proj" (num_heads * head_dim) hidden_size
-  let kProj ← loadLinearWeight (device := device) src s!"{p}.k_proj" (num_kv_heads * head_dim) hidden_size
-  let vProj ← loadLinearWeight (device := device) src s!"{p}.v_proj" (num_kv_heads * head_dim) hidden_size
-  let oProj ← loadLinearWeight (device := device) src s!"{p}.o_proj" hidden_size (num_heads * head_dim)
-  let qNorm ← (src.find? (nameCandidates s!"{p}.q_norm.weight")).mapM (src.load · #[head_dim] device)
-  let kNorm ← (src.find? (nameCandidates s!"{p}.k_norm.weight")).mapM (src.load · #[head_dim] device)
-  let qBias ← loadBias (device := device) src s!"{p}.q_proj" (num_heads * head_dim)
-  let kBias ← loadBias (device := device) src s!"{p}.k_proj" (num_kv_heads * head_dim)
-  let vBias ← loadBias (device := device) src s!"{p}.v_proj" (num_kv_heads * head_dim)
-  pure {
-    q_proj := Tensor.detach qProj
-    k_proj := Tensor.detach kProj
-    v_proj := Tensor.detach vProj
-    o_proj := Tensor.detach oProj
-    q_norm := qNorm.map (fun ⟨_, w⟩ => Tensor.detach w.toFloat32)
-    k_norm := kNorm.map (fun ⟨_, w⟩ => Tensor.detach w.toFloat32)
-    q_bias := some qBias
-    k_bias := some kBias
-    v_bias := some vBias
-  }
+  let qProj ← linearWeightPlan s!"{p}.q_proj" (num_heads * head_dim) hidden_size
+  let kProj ← linearWeightPlan s!"{p}.k_proj" (num_kv_heads * head_dim) hidden_size
+  let vProj ← linearWeightPlan s!"{p}.v_proj" (num_kv_heads * head_dim) hidden_size
+  let oProj ← linearWeightPlan s!"{p}.o_proj" hidden_size (num_heads * head_dim)
+  let qNorm ← tensorOf? (nameCandidates s!"{p}.q_norm.weight") ⟨#[head_dim], .Float32⟩ (cast := true)
+  let kNorm ← tensorOf? (nameCandidates s!"{p}.k_norm.weight") ⟨#[head_dim], .Float32⟩ (cast := true)
+  let qBias ← float32Plan (nameCandidates s!"{p}.q_proj.bias") #[num_heads * head_dim]
+  let kBias ← float32Plan (nameCandidates s!"{p}.k_proj.bias") #[num_kv_heads * head_dim]
+  let vBias ← float32Plan (nameCandidates s!"{p}.v_proj.bias") #[num_kv_heads * head_dim]
+  return do
+    let qNorm ← qNorm.mapM id
+    let kNorm ← kNorm.mapM id
+    return {
+      q_proj := Tensor.detach (← qProj)
+      k_proj := Tensor.detach (← kProj)
+      v_proj := Tensor.detach (← vProj)
+      o_proj := Tensor.detach (← oProj)
+      q_norm := qNorm.map Tensor.detach
+      k_norm := kNorm.map Tensor.detach
+      q_bias := some (Tensor.detach (← qBias))
+      k_bias := some (Tensor.detach (← kBias))
+      v_bias := some (Tensor.detach (← vBias)) }
 
-private def loadMLP (src : Source) (layerIdx : Nat)
-    (hidden_size intermediate_size : Nat)
-    (device : Device := .CPU) : IO (Qwen.QwenMLP (device := device) hidden_size intermediate_size) := do
+private def mlpPlan (layerIdx : Nat) (hidden_size intermediate_size : Nat) :
+    PlanM device (Build (Qwen.QwenMLP (device := device) hidden_size intermediate_size)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
-  let gate ← loadLinearWeight (device := device) src s!"{p}.gate_proj" intermediate_size hidden_size
-  let up ← loadLinearWeight (device := device) src s!"{p}.up_proj" intermediate_size hidden_size
-  let down ← loadLinearWeight (device := device) src s!"{p}.down_proj" hidden_size intermediate_size
-  pure {
-    gate_proj := Tensor.detach gate
-    up_proj := Tensor.detach up
-    down_proj := Tensor.detach down
-  }
+  let gate ← linearWeightPlan s!"{p}.gate_proj" intermediate_size hidden_size
+  let up ← linearWeightPlan s!"{p}.up_proj" intermediate_size hidden_size
+  let down ← linearWeightPlan s!"{p}.down_proj" hidden_size intermediate_size
+  return return {
+    gate_proj := Tensor.detach (← gate)
+    up_proj := Tensor.detach (← up)
+    down_proj := Tensor.detach (← down) }
 
-private def loadRMSNorm (src : Source) (name : String) (dim : Nat)
-    (device : Device := .CPU) : IO (RMSNorm (device := device) dim) := do
-  let ⟨_, w⟩ ← src.load (← src.resolve (nameCandidates s!"{name}.weight")) #[dim] device
-  pure { weight := Tensor.detach w.toFloat32, eps := ⟨1e-6⟩ }
+private def rmsNormPlan (name : String) (dim : Nat) : PlanM device (Build (RMSNorm (device := device) dim)) := do
+  let w ← float32Plan (nameCandidates s!"{name}.weight") #[dim]
+  return return { weight := Tensor.detach (← w), eps := ⟨1e-6⟩ }
 
-private def loadLayer (src : Source) (layerIdx : Nat) (cfg : Config)
-    (device : Device := .CPU) : IO (Qwen.QwenLayer (device := device) cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim cfg.intermediate_size) := do
+private def layerPlan (layerIdx : Nat) (cfg : Config) :
+    PlanM device (Build (Qwen.QwenLayer (device := device) cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim cfg.intermediate_size)) := do
   let p := s!"model.layers.{layerIdx}"
-  let inputNorm ← loadRMSNorm (device := device) src s!"{p}.input_layernorm" cfg.hidden_size
-  let selfAttn ← loadAttention (device := device) src layerIdx cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim
-  let postNorm ← loadRMSNorm (device := device) src s!"{p}.post_attention_layernorm" cfg.hidden_size
-  let mlp ← loadMLP (device := device) src layerIdx cfg.hidden_size cfg.intermediate_size
-  pure {
-    input_layernorm := inputNorm
-    self_attn := selfAttn
-    post_attention_layernorm := postNorm
-    mlp := mlp
-  }
+  let inputNorm ← rmsNormPlan s!"{p}.input_layernorm" cfg.hidden_size
+  let selfAttn ← attentionPlan layerIdx cfg.hidden_size cfg.num_attention_heads cfg.num_key_value_heads cfg.head_dim
+  let postNorm ← rmsNormPlan s!"{p}.post_attention_layernorm" cfg.hidden_size
+  let mlp ← mlpPlan layerIdx cfg.hidden_size cfg.intermediate_size
+  return return {
+    input_layernorm := ← inputNorm
+    self_attn := ← selfAttn
+    post_attention_layernorm := ← postNorm
+    mlp := ← mlp }
 
-private def loadThinkerModel (src : Source) (cfg : Config)
-    (device : Device := .CPU) : IO (Qwen.Qwen3Model (device := device) cfg) := do
-  let ⟨_, embed⟩ ← src.load (← src.resolve (nameCandidates "model.embed_tokens.weight")) #[cfg.vocab_size, cfg.hidden_size] device
-  let embed := Tensor.detach embed.toFloat32
-
-  let layers ← Vector.ofFnM fun (i : Fin cfg.num_hidden_layers) => do
-    let layer ← loadLayer (device := device) src i cfg
-    pure layer
-
-  let norm ← loadRMSNorm (device := device) src "model.norm" cfg.hidden_size
-  pure { embed_tokens := embed, layers := layers, norm := norm }
+private def thinkerModelPlan (cfg : Config) : PlanM device (Build (Qwen.Qwen3Model (device := device) cfg)) := do
+  let embed ← float32Plan (nameCandidates "model.embed_tokens.weight") #[cfg.vocab_size, cfg.hidden_size]
+  let layers ← vector fun (i : Fin cfg.num_hidden_layers) => layerPlan i cfg
+  let norm ← rmsNormPlan "model.norm" cfg.hidden_size
+  return return { embed_tokens := Tensor.detach (← embed), layers := ← layers, norm := ← norm }
 
 /-- Qwen2.5-Omni thinker text model (causal LM). -/
 abbrev Qwen25OmniForCausalLM := Qwen3.Qwen3ForCausalLM (device := device)
@@ -132,19 +117,23 @@ private def lmHeadCandidates : Array String := #[
   "model.lm_head.weight"
 ]
 
+/-- The Qwen2.5-Omni thinker text model. Its head is the token embedding
+when the checkpoint has no `lm_head.weight`. -/
+def plan (cfg : Config := Config.qwen25omni_3B) :
+    PlanM device (Build (Qwen25OmniForCausalLM (device := device) cfg)) := do
+  let model ← thinkerModelPlan cfg
+  let head? ← tensorOf? lmHeadCandidates ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩ (cast := true)
+  return do
+    let model ← model
+    match head? with
+    | some head => return { model, lmHead := Tensor.detach (← head), tieWordEmbeddings := false }
+    | none => return { model, lmHead := Tensor.detach model.embed_tokens, tieWordEmbeddings := true }
+
 /-- Load Qwen2.5-Omni thinker text model from a SafeTensors file or a
     directory of shards. -/
 def load (path : System.FilePath) (cfg : Config := Config.qwen25omni_3B)
     (device : Device := .CPU) : IO (Qwen25OmniForCausalLM (device := device) cfg) := do
-  let src ← Source.open path
-  let model ← loadThinkerModel (device := device) src cfg
-  let lmHeadOpt ← (src.find? lmHeadCandidates).mapM (src.load · #[cfg.vocab_size, cfg.hidden_size] device)
-  let (lmHead, tieWordEmbeddings) ←
-    match lmHeadOpt with
-    | some ⟨_, w⟩ => pure (Tensor.detach w.toFloat32, false)
-    | none => do
-      pure (Tensor.detach model.embed_tokens, true)
-  pure { model := model, lmHead := lmHead, tieWordEmbeddings := tieWordEmbeddings }
+  execute (← Source.open path) device (plan cfg)
 
 end Qwen25OmniForCausalLM
 

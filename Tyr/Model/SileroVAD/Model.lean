@@ -8,7 +8,7 @@
   - Final speech-probability head
 -/
 import Tyr.Core.Typed
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
@@ -47,15 +47,6 @@ private def linear2d {batch inDim outDim : Nat}
     (w : Tensor { device := device, shape := #[outDim, inDim], dtype := .Float32 })
     (b : Tensor { device := device, shape := #[outDim], dtype := .Float32 }) : Tensor { device := device, shape := #[batch, outDim], dtype := .Float32 } :=
   addBias2d (Tensor.linear x w) b
-
-private def loadWeight (path : System.FilePath) (name : String) (shape : Shape) (device : Device := .CPU) : IO (Tensor { device := device, shape := shape, dtype := .Float32 }) := do
-  try
-    let stored ← (← SafeTensors.Source.open path).load name shape device
-    -- The checkpoint retains its exact dtype until this model's explicit
-    -- Float32 inference policy is applied through the checked conversion.
-    pure (stored.2.castDType .Float32)
-  catch error =>
-    throw <| IO.userError s!"SileroVAD tensor '{name}': {error}"
 
 private def reflectIndex (n : Nat) (hn : 1 < n) (i : Nat) : Fin n :=
   if h : i % (2 * n - 2) < n then
@@ -148,40 +139,46 @@ def init (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
     finalConvBias
   }
 
+/-- The weights of a Silero-VAD tiny checkpoint, each converted to Float32
+from the dtype it is stored in. -/
+def plan : SafeTensors.PlanM device (SafeTensors.Build (SileroVAD (device := device))) := do
+  let weight (name : String) (shape : Shape) :=
+    SafeTensors.PlanM.tensorOf (device := device) #[name] ⟨shape, .Float32⟩ (cast := true)
+  let stftConvWeight ← weight "stft_conv.weight" #[258, 1, 256]
+  let conv1Weight ← weight "conv1.weight" #[128, 129, 3]
+  let conv1Bias ← weight "conv1.bias" #[128]
+  let conv2Weight ← weight "conv2.weight" #[64, 128, 3]
+  let conv2Bias ← weight "conv2.bias" #[64]
+  let conv3Weight ← weight "conv3.weight" #[64, 64, 3]
+  let conv3Bias ← weight "conv3.bias" #[64]
+  let conv4Weight ← weight "conv4.weight" #[128, 64, 3]
+  let conv4Bias ← weight "conv4.bias" #[128]
+  let lstmWeightIH ← weight "lstm_cell.weight_ih" #[512, 128]
+  let lstmWeightHH ← weight "lstm_cell.weight_hh" #[512, 128]
+  let lstmBiasIH ← weight "lstm_cell.bias_ih" #[512]
+  let lstmBiasHH ← weight "lstm_cell.bias_hh" #[512]
+  let finalConvWeight ← weight "final_conv.weight" #[1, 128, 1]
+  let finalConvBias ← weight "final_conv.bias" #[1]
+  return return {
+    stftConvWeight := Tensor.detach (← stftConvWeight)
+    conv1Weight := Tensor.detach (← conv1Weight)
+    conv1Bias := Tensor.detach (← conv1Bias)
+    conv2Weight := Tensor.detach (← conv2Weight)
+    conv2Bias := Tensor.detach (← conv2Bias)
+    conv3Weight := Tensor.detach (← conv3Weight)
+    conv3Bias := Tensor.detach (← conv3Bias)
+    conv4Weight := Tensor.detach (← conv4Weight)
+    conv4Bias := Tensor.detach (← conv4Bias)
+    lstmWeightIH := Tensor.detach (← lstmWeightIH)
+    lstmWeightHH := Tensor.detach (← lstmWeightHH)
+    lstmBiasIH := Tensor.detach (← lstmBiasIH)
+    lstmBiasHH := Tensor.detach (← lstmBiasHH)
+    finalConvWeight := Tensor.detach (← finalConvWeight)
+    finalConvBias := Tensor.detach (← finalConvBias) }
+
 /-- Load pretrained Silero-VAD tiny safetensors checkpoint. -/
 def load (path : System.FilePath) (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
-  let stftConvWeight ← loadWeight (device := device) path "stft_conv.weight" #[258, 1, 256]
-  let conv1Weight ← loadWeight (device := device) path "conv1.weight" #[128, 129, 3]
-  let conv1Bias ← loadWeight (device := device) path "conv1.bias" #[128]
-  let conv2Weight ← loadWeight (device := device) path "conv2.weight" #[64, 128, 3]
-  let conv2Bias ← loadWeight (device := device) path "conv2.bias" #[64]
-  let conv3Weight ← loadWeight (device := device) path "conv3.weight" #[64, 64, 3]
-  let conv3Bias ← loadWeight (device := device) path "conv3.bias" #[64]
-  let conv4Weight ← loadWeight (device := device) path "conv4.weight" #[128, 64, 3]
-  let conv4Bias ← loadWeight (device := device) path "conv4.bias" #[128]
-  let lstmWeightIH ← loadWeight (device := device) path "lstm_cell.weight_ih" #[512, 128]
-  let lstmWeightHH ← loadWeight (device := device) path "lstm_cell.weight_hh" #[512, 128]
-  let lstmBiasIH ← loadWeight (device := device) path "lstm_cell.bias_ih" #[512]
-  let lstmBiasHH ← loadWeight (device := device) path "lstm_cell.bias_hh" #[512]
-  let finalConvWeight ← loadWeight (device := device) path "final_conv.weight" #[1, 128, 1]
-  let finalConvBias ← loadWeight (device := device) path "final_conv.bias" #[1]
-  pure {
-    stftConvWeight := Tensor.detach stftConvWeight
-    conv1Weight := Tensor.detach conv1Weight
-    conv1Bias := Tensor.detach conv1Bias
-    conv2Weight := Tensor.detach conv2Weight
-    conv2Bias := Tensor.detach conv2Bias
-    conv3Weight := Tensor.detach conv3Weight
-    conv3Bias := Tensor.detach conv3Bias
-    conv4Weight := Tensor.detach conv4Weight
-    conv4Bias := Tensor.detach conv4Bias
-    lstmWeightIH := Tensor.detach lstmWeightIH
-    lstmWeightHH := Tensor.detach lstmWeightHH
-    lstmBiasIH := Tensor.detach lstmBiasIH
-    lstmBiasHH := Tensor.detach lstmBiasHH
-    finalConvWeight := Tensor.detach finalConvWeight
-    finalConvBias := Tensor.detach finalConvBias
-  }
+  SafeTensors.execute (← SafeTensors.Source.open path) device plan
 
 private def lstmCellStep
     (m : (SileroVAD (device := device)))

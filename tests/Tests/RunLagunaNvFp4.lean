@@ -10,7 +10,7 @@
   Ground truth generator: tests/Tests/fixtures/laguna/gen_nvfp4_fixtures.py
 -/
 import Tyr.Core.Torch
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Core.Quantization.NVFP4
 
 open Tyr.Quantization

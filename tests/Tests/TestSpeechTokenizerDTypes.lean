@@ -80,7 +80,7 @@ private def writeAnchors (path : System.FilePath) (computeShape : Array Nat)
     IO.FS.withTempDir fun dir => do
   let path := dir / "mixed.safetensors"
   writeAnchors path #[2] false false true
-  let layout ← SpeechTokenizerDTypes.load path.toString "compute" #[2] "usage" "sum" .CPU
+  let layout ← SpeechTokenizerDTypes.load (← SafeTensors.Source.open path) "compute" "usage" "sum"
   LeanTest.assertEqual layout.compute.val .Float32
   LeanTest.assertEqual layout.usage .Float32
   LeanTest.assertEqual layout.sum .BFloat16
@@ -89,17 +89,12 @@ private def writeAnchors (path : System.FilePath) (computeShape : Array Nat)
   LeanTest.assertEqual checked.raw.dtype .BFloat16
   LeanTest.assertEqual checked.runtimeShape #[2048, 256]
 
-@[test] def testSpeechCodebookLoaderRejectsShapeAndPrecisionMismatch : IO Unit :=
+@[test] def testSpeechCodebookLoaderRejectsPrecisionMismatch : IO Unit :=
     IO.FS.withTempDir fun dir => do
   let path := dir / "invalid.safetensors"
   writeAnchors path #[2] true false true
   Tests.assertThrows
-    (SpeechTokenizerDTypes.load path.toString "compute" #[2] "usage" "sum" .CPU)
+    (do SpeechTokenizerDTypes.load (← SafeTensors.Source.open path) "compute" "usage" "sum")
     (some "Speech tokenizer codebook 'sum': Codebook division produces")
-  let shapePath := dir / "shape.safetensors"
-  writeAnchors shapePath #[2] false false true #[1]
-  Tests.assertThrows
-    (SpeechTokenizerDTypes.load shapePath.toString "compute" #[2] "usage" "sum" .CPU)
-    (some "Expected shape")
 
 end Tests.SpeechTokenizerDTypes

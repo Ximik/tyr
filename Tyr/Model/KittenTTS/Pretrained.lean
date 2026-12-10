@@ -1,5 +1,5 @@
 import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 /-
   Tyr/Model/KittenTTS/Pretrained.lean
 
@@ -63,7 +63,8 @@ def loadVoiceStyle (bundle : PretrainedBundle) (voice : String) (phonemeCount : 
     : IO (Tensor { shape := #[1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device }) := do
   let voicePath ← Pretrained.voicePath bundle.modelDir voice
   let table : Tensor { shape := #[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } ←
-    (← SafeTensors.Source.open voicePath).loadAs "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩ bundle.device
+    SafeTensors.execute (← SafeTensors.Source.open voicePath) bundle.device
+      (SafeTensors.PlanM.tensor "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩)
   let idx := voiceIndexOfPhonemeCount phonemeCount
   let style : Tensor { shape := #[1, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } :=
     Tensor.slice table 0 idx 1 (_bounds := by simp [idx, voiceIndexOfPhonemeCount]; omega)

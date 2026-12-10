@@ -178,11 +178,7 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
 /-- The model dtype: `dtype?`, or else the stored dtype of the embeddings. -/
 def modelDType (src : Source) (dtype? : Option RealFloatingDType) : IO RealFloatingDType := do
   if let some dtype := dtype? then return dtype
-  let some name := src.find? (nameCandidates "model.embed_tokens.weight")
-    | throw <| IO.userError s!"{src.path}: no token embedding (model.embed_tokens.weight)"
-  let some spec := src.spec? name | throw <| IO.userError s!"{src.path}: no stored spec for {name}"
-  let floating ← IO.ofExcept spec.dtype.realFloating?
-  return ⟨spec.dtype, floating.down.valid⟩
+  src.floatingDType (nameCandidates "model.embed_tokens.weight")
 
 /-- Load Qwen3.5 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or

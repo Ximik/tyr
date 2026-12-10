@@ -91,49 +91,18 @@ def contains (src : Source) (name : String) : Bool :=
 def find? (src : Source) (names : Array String) : Option String :=
   names.find? src.contains
 
-def resolve (src : Source) (names : Array String) : IO String :=
-  match src.find? names with
-  | some name => return name
-  | none => throw <| IO.userError s!"SafeTensors: none of {names} in {src.path}"
+/-- The dtype the first of `names` present is stored in, which must be a
+standard real floating dtype. -/
+def floatingDType (src : Source) (names : Array String) : IO RealFloatingDType := do
+  let some name := src.find? names | throw <| IO.userError s!"{src.path}: none of {names}"
+  let some stored := src.tensors[name]? | throw <| IO.userError s!"{src.path}: no tensor '{name}'"
+  match RealFloatingDType.ofDType? stored.dtype with
+  | .ok dtype => pure dtype
+  | .error err => throw <| IO.userError s!"{src.path}: '{name}': {err}"
 
 /-- Stored dtype and shape, without reading the tensor. -/
 def spec? (src : Source) (name : String) : Option TensorSpec :=
   src.tensors[name]?.map fun stored => { shape := stored.shape, dtype := stored.dtype }
-
-private def fail {α : Type} (src : Source) (name message : String) : IO α :=
-  throw <| IO.userError s!"SafeTensors tensor '{name}' in {src.path}: {message}"
-
-private def read (src : Source) (name : String) (stored : Stored) (shape : Shape) (device : Device) :
-    IO (Tensor ⟨shape, stored.dtype, device⟩) := do
-  if stored.shape != shape then
-    src.fail name s!"Expected shape {shape}, got {stored.shape}"
-  let loaded ← RawTensor.safeTensorsLoad #[stored] device
-  let some raw := loaded[0]? | src.fail name "the native load returned nothing"
-  return Tensor.ofRaw! raw
-
-/-- Load `name` with its stored dtype; `none` only when the checkpoint has no such tensor. -/
-def load? (src : Source) (name : String) (shape : Shape) (device : Device := .CPU) :
-    IO (Option (SomeDTypeTensor shape device)) := do
-  let some stored := src.tensors[name]? | return none
-  return some ⟨stored.dtype, ← src.read name stored shape device⟩
-
-def load (src : Source) (name : String) (shape : Shape) (device : Device := .CPU) :
-    IO (SomeDTypeTensor shape device) := do
-  let some tensor ← src.load? name shape device | src.fail name "not found"
-  return tensor
-
-/-- Like `load?`, additionally requiring the stored dtype to be `spec.dtype`. -/
-def loadAs? (src : Source) (name : String) (spec : TensorSpec) (device : Device := .CPU) :
-    IO (Option (Tensor ⟨spec.shape, spec.dtype, device⟩)) := do
-  let some stored := src.tensors[name]? | return none
-  if h : stored.dtype = spec.dtype then
-    return some (h ▸ (← src.read name stored spec.shape device))
-  src.fail name s!"Expected dtype {spec.dtype}, got {stored.dtype}"
-
-def loadAs (src : Source) (name : String) (spec : TensorSpec) (device : Device := .CPU) :
-    IO (Tensor ⟨spec.shape, spec.dtype, device⟩) := do
-  let some tensor ← src.loadAs? name spec device | src.fail name "not found"
-  return tensor
 
 end Source
 

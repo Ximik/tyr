@@ -3,8 +3,7 @@
 
   Pretrained weight loading for the Gemma 4 multimodal wrapper.
 -/
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Model.Gemma4.Weights
 import Tyr.Model.Gemma4.Multimodal
 import Tyr.Core.Util
@@ -13,16 +12,11 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source)
+open Tyr.SafeTensors (Source PlanM Build execute)
+open Tyr.SafeTensors.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
-private def requireLinear {outDim inDim : Nat} (dtype : DType)
-    (layer : Σ stored : DType, Gemma4VisionLinear (device := device) outDim inDim stored) :
-    IO (Gemma4VisionLinear (device := device) outDim inDim dtype) :=
-  if h : layer.1 = dtype then pure (h ▸ layer.2)
-  else throw (IO.userError s!"Gemma4 vision linear expected {dtype}, got {layer.1}")
 
 private def visionTensorNameCandidates (name : String) : Array String :=
   Id.run do
@@ -43,123 +37,108 @@ private def visionParameterNameCandidates (name : String) : Array String :=
           out := out.pushUnique cand
     out
 
-private def loadVisionParameter {s : Shape}
-    (src : Source)
-    (name : String)
-    : IO (SomeDTypeTensor (s) device) := do
-  src.load (← src.resolve (visionParameterNameCandidates name)) s device
+/-- The scalar `name` as a `Float`, if the checkpoint has it. -/
+private def scalarPlan (name : String) : PlanM device (Build (Option Float)) := do
+  match ← tensorAnyOf? (device := device) (visionTensorNameCandidates name) #[] with
+  | some t => return return (Tensor.toFloatArray (← t).2)[0]?
+  | none => return pure none
 
-private def tryLoadVisionScalar (src : Source) (name : String) : IO (Option Float) := do
-  let t? ← ((src.find? (visionTensorNameCandidates name)).mapM (src.load · #[] .CPU))
-  match t? with
-  | some t =>
-    let vals := Tensor.toFloatArray t.2
-    pure (vals[0]?)
-  | none =>
-    pure none
+private def visionLinearPlan (name : String) (outDim inDim : Nat) (dtype : DType) :
+    PlanM device (Build (Gemma4VisionLinear (device := device) outDim inDim dtype)) := do
+  let w ← tensorOf (visionParameterNameCandidates name) ⟨#[outDim, inDim], dtype⟩
+  let inputMin ← scalarPlan s!"{name}.input_min"
+  let inputMax ← scalarPlan s!"{name}.input_max"
+  let outputMin ← scalarPlan s!"{name}.output_min"
+  let outputMax ← scalarPlan s!"{name}.output_max"
+  return return {
+    weight := Tensor.detach (← w)
+    input_min := ← inputMin
+    input_max := ← inputMax
+    output_min := ← outputMin
+    output_max := ← outputMax }
 
-private def tryLoadVisionParameter {s : Shape}
-    (src : Source)
-    (name : String)
-    : IO (Option (SomeDTypeTensor (s) device)) :=
-  ((src.find? (visionParameterNameCandidates name)).mapM (src.load · s device))
+private def visionRMSNormPlan (name : String) (dim : Nat) (eps : Float) :
+    PlanM device (Build (Gemma4RMSNorm (device := device) dim)) := do
+  let w ← tensorAnyOf (visionParameterNameCandidates name) #[dim]
+  return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored (← w)) eps
 
-private def loadVisionLinear (src : Source) (name : String) (outDim inDim : Nat)
-    : IO (Σ dtype : DType, Gemma4VisionLinear (device := device) outDim inDim dtype) := do
-  let w ← loadVisionParameter (s := #[outDim, inDim]) src name
-  let inputMin ← tryLoadVisionScalar src s!"{name}.input_min"
-  let inputMax ← tryLoadVisionScalar src s!"{name}.input_max"
-  let outputMin ← tryLoadVisionScalar src s!"{name}.output_min"
-  let outputMax ← tryLoadVisionScalar src s!"{name}.output_max"
-  pure ⟨w.1, {
-    weight := Tensor.detach w.2
-    input_min := inputMin
-    input_max := inputMax
-    output_min := outputMin
-    output_max := outputMax
-  }⟩
-
-private def loadVisionRMSNorm (src : Source) (name : String) (dim : Nat) (eps : Float)
-    : IO (Gemma4RMSNorm (device := device) dim) := do
-  let w ← loadVisionParameter (s := #[dim]) src name
-  pure (Gemma4RMSNorm.fromCheckpointWeight (freezeStored w) eps)
-
-private def loadVisionAttention (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    : IO (Gemma4VisionAttention (dtype := dtype) (device := device) cfg) := do
+private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) :
+    PlanM device (Build (Gemma4VisionAttention (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.vision_tower.encoder.layers.{layerIdx}.self_attn"
-  pure {
-    q_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.q_proj" cfg.hidden_size cfg.hidden_size))
-    k_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.k_proj" cfg.hidden_size cfg.hidden_size))
-    v_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.v_proj" cfg.hidden_size cfg.hidden_size))
-    o_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.o_proj" cfg.hidden_size cfg.hidden_size))
-    q_norm := (← loadVisionRMSNorm src s!"{p}.q_norm" cfg.head_dim cfg.rms_norm_eps)
-    k_norm := (← loadVisionRMSNorm src s!"{p}.k_norm" cfg.head_dim cfg.rms_norm_eps)
-  }
+  let q ← visionLinearPlan s!"{p}.q_proj" cfg.hidden_size cfg.hidden_size dtype
+  let k ← visionLinearPlan s!"{p}.k_proj" cfg.hidden_size cfg.hidden_size dtype
+  let v ← visionLinearPlan s!"{p}.v_proj" cfg.hidden_size cfg.hidden_size dtype
+  let o ← visionLinearPlan s!"{p}.o_proj" cfg.hidden_size cfg.hidden_size dtype
+  let qNorm ← visionRMSNormPlan s!"{p}.q_norm" cfg.head_dim cfg.rms_norm_eps
+  let kNorm ← visionRMSNormPlan s!"{p}.k_norm" cfg.head_dim cfg.rms_norm_eps
+  return return {
+    q_proj := ← q, k_proj := ← k, v_proj := ← v, o_proj := ← o
+    q_norm := ← qNorm, k_norm := ← kNorm }
 
-private def loadVisionMLP (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    : IO (Gemma4VisionMLP (dtype := dtype) (device := device) cfg) := do
+private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) :
+    PlanM device (Build (Gemma4VisionMLP (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.vision_tower.encoder.layers.{layerIdx}.mlp"
-  pure {
-    gate_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.gate_proj" cfg.intermediate_size cfg.hidden_size))
-    up_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.up_proj" cfg.intermediate_size cfg.hidden_size))
-    down_proj := (← requireLinear dtype (← loadVisionLinear src s!"{p}.down_proj" cfg.hidden_size cfg.intermediate_size))
-  }
+  let gate ← visionLinearPlan s!"{p}.gate_proj" cfg.intermediate_size cfg.hidden_size dtype
+  let up ← visionLinearPlan s!"{p}.up_proj" cfg.intermediate_size cfg.hidden_size dtype
+  let down ← visionLinearPlan s!"{p}.down_proj" cfg.hidden_size cfg.intermediate_size dtype
+  return return { gate_proj := ← gate, up_proj := ← up, down_proj := ← down }
 
-private def loadVisionBlock (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    : IO (Gemma4VisionBlock (dtype := dtype) (device := device) cfg) := do
+private def visionBlockPlan (cfg : VisionConfig) (layerIdx : Nat) :
+    PlanM device (Build (Gemma4VisionBlock (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.vision_tower.encoder.layers.{layerIdx}"
-  pure {
-    input_layernorm := (← loadVisionRMSNorm src s!"{p}.input_layernorm" cfg.hidden_size cfg.rms_norm_eps)
-    post_attention_layernorm := (← loadVisionRMSNorm src s!"{p}.post_attention_layernorm" cfg.hidden_size cfg.rms_norm_eps)
-    pre_feedforward_layernorm := (← loadVisionRMSNorm src s!"{p}.pre_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps)
-    post_feedforward_layernorm := (← loadVisionRMSNorm src s!"{p}.post_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps)
-    self_attn := (← loadVisionAttention src cfg layerIdx)
-    mlp := (← loadVisionMLP src cfg layerIdx)
-  }
+  let inputNorm ← visionRMSNormPlan s!"{p}.input_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let postAttention ← visionRMSNormPlan s!"{p}.post_attention_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let preFeedforward ← visionRMSNormPlan s!"{p}.pre_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let postFeedforward ← visionRMSNormPlan s!"{p}.post_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let attention ← visionAttentionPlan (dtype := dtype) cfg layerIdx
+  let mlp ← visionMLPPlan (dtype := dtype) cfg layerIdx
+  return return {
+    input_layernorm := ← inputNorm
+    post_attention_layernorm := ← postAttention
+    pre_feedforward_layernorm := ← preFeedforward
+    post_feedforward_layernorm := ← postFeedforward
+    self_attn := ← attention
+    mlp := ← mlp }
 
-private def loadVisionPatchEmbedder (src : Source) (cfg : VLConfig)
-    : IO (Σ dtype : DType, Gemma4VisionPatchEmbedder (device := device) cfg dtype) := do
-  let inputProj ←
-    loadVisionLinear
-      src
-      "model.vision_tower.patch_embedder.input_proj"
-      cfg.vision_config.hidden_size
-      (VisionConfig.patchDim cfg.vision_config)
-  let posEmbed ←
-    src.load (← src.resolve (visionTensorNameCandidates "model.vision_tower.patch_embedder.position_embedding_table")) #[2, cfg.vision_config.position_embedding_size, cfg.vision_config.hidden_size] device
-  pure ⟨inputProj.1, {
-    input_proj := inputProj.2
-    position_embedding_table := Tensor.detach posEmbed.2.toFloat32
-  }⟩
+private def patchEmbedderNames : Array String :=
+  visionParameterNameCandidates "model.vision_tower.patch_embedder.input_proj"
 
-private def loadVisionModel (src : Source) (cfg : VLConfig) : IO (Σ dtype : RealFloatingDType, Gemma4VisionModel (device := device) cfg dtype.val) := do
-  let patchEmbedder ← loadVisionPatchEmbedder src cfg
-  let dtype := patchEmbedder.1
-  let floating ← IO.ofExcept dtype.realFloating?
-  let _ := floating.down
-  let blocks ← Vector.ofFnM fun (i : Fin cfg.vision_config.num_hidden_layers) =>
-    loadVisionBlock src cfg.vision_config i
-  let stdBias ← tryLoadVisionParameter (s := #[cfg.vision_config.hidden_size]) src "model.vision_tower.std_bias"
-  let stdScale ← tryLoadVisionParameter (s := #[cfg.vision_config.hidden_size]) src "model.vision_tower.std_scale"
-  pure ⟨RealFloatingDType.ofDType dtype, {
-    patch_embedder := patchEmbedder.2
-    blocks := blocks
-    std_bias := stdBias.map (Tensor.detach ·.2.toFloat32)
-    std_scale := stdScale.map (Tensor.detach ·.2.toFloat32)
-  }⟩
+private def projectorNames : Array String :=
+  visionParameterNameCandidates "model.embed_vision.embedding_projection"
 
-private def loadVisionProjector (src : Source) (cfg : VLConfig)
-    : IO (Σ dtype : RealFloatingDType, Gemma4MultimodalEmbedder (device := device) cfg dtype.val) := do
-  let embedProj ←
-    loadVisionParameter
-      (s := #[cfg.text_config.hidden_size, cfg.vision_config.hidden_size])
-      src
-      "model.embed_vision.embedding_projection"
-  let floating ← IO.ofExcept embedProj.1.realFloating?
-  let _ := floating.down
-  pure ⟨RealFloatingDType.ofDType embedProj.1, { embedding_projection := Tensor.detach embedProj.2 }⟩
+/-- The vision tower at `dtype`, the stored dtype of its linear weights. -/
+private def visionModelPlan (cfg : VLConfig) (dtype : DType) :
+    PlanM device (Build (Gemma4VisionModel (device := device) cfg dtype)) := do
+  let inputProj ← visionLinearPlan "model.vision_tower.patch_embedder.input_proj"
+    cfg.vision_config.hidden_size (VisionConfig.patchDim cfg.vision_config) dtype
+  let posEmbed ← tensorOf (visionTensorNameCandidates "model.vision_tower.patch_embedder.position_embedding_table")
+    ⟨#[2, cfg.vision_config.position_embedding_size, cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+  let blocks ← vector fun (i : Fin cfg.vision_config.num_hidden_layers) =>
+    visionBlockPlan (dtype := dtype) cfg.vision_config i
+  let stdBias ← tensorOf? (visionParameterNameCandidates "model.vision_tower.std_bias")
+    ⟨#[cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+  let stdScale ← tensorOf? (visionParameterNameCandidates "model.vision_tower.std_scale")
+    ⟨#[cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+  return return {
+    patch_embedder := { input_proj := ← inputProj, position_embedding_table := Tensor.detach (← posEmbed) }
+    blocks := ← blocks
+    std_bias := (← stdBias.mapM id).map Tensor.detach
+    std_scale := (← stdScale.mapM id).map Tensor.detach }
 
 namespace Gemma4ForConditionalGeneration
+
+/-- The multimodal model: the text model at `textDType` (weights cast to it
+when `cast`), the vision tower and the projector at their stored dtypes. -/
+def plan (cfg : VLConfig) (textDType visionDType projectorDType : DType) (cast : Bool) :
+    PlanM device (Build (Gemma4ForConditionalGeneration (device := device) cfg textDType visionDType projectorDType)) := do
+  let visionTower ← visionModelPlan cfg visionDType
+  let projection ← tensorOf projectorNames
+    ⟨#[cfg.text_config.hidden_size, cfg.vision_config.hidden_size], projectorDType⟩
+  let languageModel ← Gemma4ForCausalLM.plan cfg.text_config textDType cast
+  return return {
+    vision_tower := ← visionTower
+    embed_vision := { embedding_projection := Tensor.detach (← projection) }
+    language_model := ← languageModel }
 
 /-- Load Gemma 4 multimodal model from a SafeTensors file or a directory of shards. -/
 def load (path : System.FilePath) (cfg : VLConfig := {}) (device : Device := .CPU)
@@ -167,14 +146,11 @@ def load (path : System.FilePath) (cfg : VLConfig := {}) (device : Device := .CP
     : IO (Σ textDType : RealFloatingDType, Σ visionDType : RealFloatingDType, Σ projectorDType : RealFloatingDType,
       Gemma4ForConditionalGeneration (device := device) cfg textDType.val visionDType.val projectorDType.val) := do
   let src ← Source.open path
-  let visionTower ← loadVisionModel src cfg
-  let visionProjector ← loadVisionProjector src cfg
-  let languageModel ← Gemma4ForCausalLM.load (device := device) path cfg.text_config textDType?
-  pure ⟨languageModel.1, visionTower.1, visionProjector.1, {
-    vision_tower := visionTower.2
-    embed_vision := visionProjector.2
-    language_model := languageModel.2
-  }⟩
+  let textDType ← Gemma4ForCausalLM.modelDType src textDType?
+  let visionDType ← src.floatingDType patchEmbedderNames
+  let projectorDType ← src.floatingDType projectorNames
+  let model ← execute src device (plan cfg textDType.val visionDType.val projectorDType.val textDType?.isSome)
+  pure ⟨textDType, visionDType, projectorDType, model⟩
 
 end Gemma4ForConditionalGeneration
 

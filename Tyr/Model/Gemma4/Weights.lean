@@ -271,6 +271,13 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
       lmHead
       tieWordEmbeddings := cfg.tie_word_embeddings }
 
+/-- The dtype the text model is loaded at: `dtype?`, or else the stored dtype
+of the embeddings. -/
+def modelDType (src : Source) (dtype? : Option RealFloatingDType) : IO RealFloatingDType :=
+  match dtype? with
+  | some dtype => pure dtype
+  | none => src.floatingDType (parameterNameCandidates "model.language_model.embed_tokens")
+
 /-- Load Gemma 4 model from a SafeTensors file or a directory of shards. The
 model dtype is `dtype?`, every weight of that dtype cast to it once here, or
 else the stored dtype of the embeddings, which every such weight must have. -/
@@ -278,15 +285,7 @@ def load (path : System.FilePath) (cfg : Config := Config.gemma4_E4B) (device : 
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path
-  let dtype ← match dtype? with
-    | some dtype => pure dtype
-    | none => do
-      let embedNames := parameterNameCandidates "model.language_model.embed_tokens"
-      let some name := src.find? embedNames
-        | throw <| IO.userError s!"{path}: none of {embedNames}"
-      let some spec := src.spec? name | throw <| IO.userError s!"{path}: no stored spec for {name}"
-      let floating ← IO.ofExcept spec.dtype.realFloating?
-      pure ⟨spec.dtype, floating.down.valid⟩
+  let dtype ← modelDType src dtype?
   let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome)
   pure ⟨dtype, model⟩
 

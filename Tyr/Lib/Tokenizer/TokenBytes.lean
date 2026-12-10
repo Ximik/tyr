@@ -8,7 +8,7 @@
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Indices
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.IO.SafeTensors.File
 
 namespace Tyr.Tokenizer

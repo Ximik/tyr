@@ -14,7 +14,7 @@
   (16 quantizers, 1024 latent dim, 2x convnext upsample, 4 decoder blocks).
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Execute
 import Tyr.Model.Qwen3TTS.SpeechTokenizerDTypes
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.RMSNorm
@@ -26,6 +26,9 @@ open Tyr.Module
 namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : SpeechTokenizerDTypes}
+
+open Tyr.SafeTensors (Source PlanM Build execute)
+open Tyr.SafeTensors.PlanM
 
 open Lean
 
@@ -106,12 +109,11 @@ end SpeechTokenizer12HzConfig
 
 /-! ## Decoder parameters -/
 
-private def loadFrozen {dtype : DType} (path : System.FilePath) (name : String) (s : Shape)
-    : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
-  let packed ← (← SafeTensors.Source.open path).load name s device
-  match packed.atDType? dtype with
-  | .ok t => pure (Tensor.detach t)
-  | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
+/-- The tensor `name` at `dtype`, as stored. -/
+private def frozenPlan {dtype : DType} (name : String) (s : Shape) :
+    PlanM device (Build (Tensor { shape := s, dtype := dtype, device := device })) := do
+  let t ← tensor name ⟨s, dtype⟩
+  return return Tensor.detach (← t)
 
 private def addBias3d {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := dtypes.compute.val, device := device })
@@ -234,176 +236,178 @@ structure SpeechTokenizer12HzDecoder (dtypes : SpeechTokenizerDTypes := float32S
 
 namespace SpeechTokenizer12HzDecoder
 
-private def loadCodebook (weightsPath : System.FilePath) (namePrefix : String) : IO (QuantizerCodebook (device := device) (dtypes := dtypes)) := do
-  let clusterUsage ← loadFrozen (dtype := dtypes.usage) weightsPath s!"{namePrefix}.cluster_usage" #[2048]
-  let embeddingSum ← loadFrozen (dtype := dtypes.sum) weightsPath s!"{namePrefix}.embedding_sum" #[2048, 256]
-  pure { clusterUsage, embeddingSum }
+private def codebookPlan (namePrefix : String) : PlanM device (Build (QuantizerCodebook (device := device) (dtypes := dtypes))) := do
+  let clusterUsage ← frozenPlan (dtype := dtypes.usage) s!"{namePrefix}.cluster_usage" #[2048]
+  let embeddingSum ← frozenPlan (dtype := dtypes.sum) s!"{namePrefix}.embedding_sum" #[2048, 256]
+  return return {
+    clusterUsage := ← clusterUsage
+    embeddingSum := ← embeddingSum }
 
-private def loadRVQ (weightsPath : System.FilePath) (namePrefix : String) (nCodebooks : Nat) : IO (RVQDecode (device := device) (dtypes := dtypes) (count := nCodebooks)) := do
-  let outputProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.output_proj.weight" #[512, 256, 1]
-  let indices : Vector Nat nCodebooks := Vector.range nCodebooks
-  let codebooks ← indices.mapM fun i =>
-    loadCodebook (device := device) (dtypes := dtypes) weightsPath s!"{namePrefix}.vq.layers.{i}._codebook"
-  pure { outputProj, codebooks }
+private def rVQPlan (namePrefix : String) (nCodebooks : Nat) : PlanM device (Build (RVQDecode (device := device) (dtypes := dtypes) (count := nCodebooks))) := do
+  let outputProj ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.output_proj.weight" #[512, 256, 1]
+  let codebooks ← vector fun (i : Fin nCodebooks) =>
+    codebookPlan (device := device) (dtypes := dtypes) s!"{namePrefix}.vq.layers.{i}._codebook"
+  return return {
+    outputProj := ← outputProj
+    codebooks := ← codebooks }
 
-private def loadTransformerLayer (weightsPath : System.FilePath) (i : Nat) : IO (DecoderTransformerLayer (device := device) (dtypes := dtypes)) := do
+private def transformerLayerPlan (i : Nat) : PlanM device (Build (DecoderTransformerLayer (device := device) (dtypes := dtypes))) := do
   let p := s!"decoder.pre_transformer.layers.{i}"
-  let inputLayernormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.weight" #[512]
-  let qProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.q_proj.weight" #[1024, 512]
-  let kProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.k_proj.weight" #[1024, 512]
-  let vProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.v_proj.weight" #[1024, 512]
-  let oProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.o_proj.weight" #[512, 1024]
-  let selfAttnLayerScale ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn_layer_scale.scale" #[512]
-  let postAttentionLayernormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.post_attention_layernorm.weight" #[512]
-  let gateProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp.gate_proj.weight" #[1024, 512]
-  let upProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp.up_proj.weight" #[1024, 512]
-  let downProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp.down_proj.weight" #[512, 1024]
-  let mlpLayerScale ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp_layer_scale.scale" #[512]
-  pure {
-    inputLayernormWeight
-    qProj
-    kProj
-    vProj
-    oProj
-    selfAttnLayerScale
-    postAttentionLayernormWeight
-    gateProj
-    upProj
-    downProj
-    mlpLayerScale
-  }
+  let inputLayernormWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.input_layernorm.weight" #[512]
+  let qProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.q_proj.weight" #[1024, 512]
+  let kProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.k_proj.weight" #[1024, 512]
+  let vProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.v_proj.weight" #[1024, 512]
+  let oProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.o_proj.weight" #[512, 1024]
+  let selfAttnLayerScale ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn_layer_scale.scale" #[512]
+  let postAttentionLayernormWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.post_attention_layernorm.weight" #[512]
+  let gateProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp.gate_proj.weight" #[1024, 512]
+  let upProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp.up_proj.weight" #[1024, 512]
+  let downProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp.down_proj.weight" #[512, 1024]
+  let mlpLayerScale ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp_layer_scale.scale" #[512]
+  return return {
+    inputLayernormWeight := ← inputLayernormWeight
+    qProj := ← qProj
+    kProj := ← kProj
+    vProj := ← vProj
+    oProj := ← oProj
+    selfAttnLayerScale := ← selfAttnLayerScale
+    postAttentionLayernormWeight := ← postAttentionLayernormWeight
+    gateProj := ← gateProj
+    upProj := ← upProj
+    downProj := ← downProj
+    mlpLayerScale := ← mlpLayerScale }
 
-private def loadUpsampleConvNeXt (weightsPath : System.FilePath) (namePrefix : String) : IO (UpsampleConvNeXtBlock (device := device) (dtypes := dtypes)) := do
-  let dwconvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.dwconv.conv.weight" #[1024, 1, 7]
-  let dwconvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.dwconv.conv.bias" #[1024]
-  let normWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.norm.weight" #[1024]
-  let normBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.norm.bias" #[1024]
-  let pwconv1Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.pwconv1.weight" #[4096, 1024]
-  let pwconv1Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.pwconv1.bias" #[4096]
-  let pwconv2Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.pwconv2.weight" #[1024, 4096]
-  let pwconv2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.pwconv2.bias" #[1024]
-  let gamma ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.gamma" #[1024]
-  pure {
-    dwconvWeight
-    dwconvBias
-    normWeight
-    normBias
-    pwconv1Weight
-    pwconv1Bias
-    pwconv2Weight
-    pwconv2Bias
-    gamma
-  }
+private def upsampleConvNeXtPlan (namePrefix : String) : PlanM device (Build (UpsampleConvNeXtBlock (device := device) (dtypes := dtypes))) := do
+  let dwconvWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.dwconv.conv.weight" #[1024, 1, 7]
+  let dwconvBias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.dwconv.conv.bias" #[1024]
+  let normWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.norm.weight" #[1024]
+  let normBias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.norm.bias" #[1024]
+  let pwconv1Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.pwconv1.weight" #[4096, 1024]
+  let pwconv1Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.pwconv1.bias" #[4096]
+  let pwconv2Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.pwconv2.weight" #[1024, 4096]
+  let pwconv2Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.pwconv2.bias" #[1024]
+  let gamma ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.gamma" #[1024]
+  return return {
+    dwconvWeight := ← dwconvWeight
+    dwconvBias := ← dwconvBias
+    normWeight := ← normWeight
+    normBias := ← normBias
+    pwconv1Weight := ← pwconv1Weight
+    pwconv1Bias := ← pwconv1Bias
+    pwconv2Weight := ← pwconv2Weight
+    pwconv2Bias := ← pwconv2Bias
+    gamma := ← gamma }
 
-private def loadUpsampleStage (weightsPath : System.FilePath) (idx : Nat) : IO (UpsampleStage (device := device) (dtypes := dtypes)) := do
+private def upsampleStagePlan (idx : Nat) : PlanM device (Build (UpsampleStage (device := device) (dtypes := dtypes))) := do
   let p := s!"decoder.upsample.{idx}"
-  let transConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.conv.weight" #[1024, 1024, 2]
-  let transConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.conv.bias" #[1024]
-  let convNeXt ← loadUpsampleConvNeXt weightsPath s!"{p}.1"
-  pure { transConvWeight, transConvBias, convNeXt }
+  let transConvWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.0.conv.weight" #[1024, 1024, 2]
+  let transConvBias ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.0.conv.bias" #[1024]
+  let convNeXt ← upsampleConvNeXtPlan s!"{p}.1"
+  return return {
+    transConvWeight := ← transConvWeight
+    transConvBias := ← transConvBias
+    convNeXt := ← convNeXt }
 
-private def loadResidualUnit (weightsPath : System.FilePath) (namePrefix : String) (dim dilation : Nat)
-    : IO (DecoderResidualUnit (device := device) (dtypes := dtypes) dim dilation) := do
-  let act1Alpha ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act1.alpha" #[dim]
-  let act1Beta ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act1.beta" #[dim]
-  let conv1Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.conv1.conv.weight" #[dim, dim, 7]
-  let conv1Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.conv1.conv.bias" #[dim]
-  let act2Alpha ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act2.alpha" #[dim]
-  let act2Beta ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.act2.beta" #[dim]
-  let conv2Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.conv2.conv.weight" #[dim, dim, 1]
-  let conv2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.conv2.conv.bias" #[dim]
-  pure {
-    act1Alpha
-    act1Beta
-    conv1Weight
-    conv1Bias
-    act2Alpha
-    act2Beta
-    conv2Weight
-    conv2Bias
-  }
+private def residualUnitPlan (namePrefix : String) (dim dilation : Nat)
+    : PlanM device (Build (DecoderResidualUnit (device := device) (dtypes := dtypes) dim dilation)) := do
+  let act1Alpha ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.act1.alpha" #[dim]
+  let act1Beta ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.act1.beta" #[dim]
+  let conv1Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.conv1.conv.weight" #[dim, dim, 7]
+  let conv1Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.conv1.conv.bias" #[dim]
+  let act2Alpha ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.act2.alpha" #[dim]
+  let act2Beta ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.act2.beta" #[dim]
+  let conv2Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.conv2.conv.weight" #[dim, dim, 1]
+  let conv2Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.conv2.conv.bias" #[dim]
+  return return {
+    act1Alpha := ← act1Alpha
+    act1Beta := ← act1Beta
+    conv1Weight := ← conv1Weight
+    conv1Bias := ← conv1Bias
+    act2Alpha := ← act2Alpha
+    act2Beta := ← act2Beta
+    conv2Weight := ← conv2Weight
+    conv2Bias := ← conv2Bias }
 
-private def loadDecoderBlock
-    (weightsPath : System.FilePath)
+private def decoderBlockPlan
     (idx : Nat)
     (inDim outDim upRate : Nat)
-    : IO (DecoderBlock (device := device) (dtypes := dtypes) inDim outDim upRate) := do
+    : PlanM device (Build (DecoderBlock (device := device) (dtypes := dtypes) inDim outDim upRate)) := do
   let p := s!"decoder.decoder.{idx}.block"
-  let snakeAlpha ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.alpha" #[inDim]
-  let snakeBeta ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.0.beta" #[inDim]
-  let transWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.1.conv.weight" #[inDim, outDim, 2 * upRate]
-  let transBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.1.conv.bias" #[outDim]
-  let res1 ← loadResidualUnit weightsPath s!"{p}.2" outDim 1
-  let res2 ← loadResidualUnit weightsPath s!"{p}.3" outDim 3
-  let res3 ← loadResidualUnit weightsPath s!"{p}.4" outDim 9
-  pure { snakeAlpha, snakeBeta, transWeight, transBias, res1, res2, res3 }
+  let snakeAlpha ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.0.alpha" #[inDim]
+  let snakeBeta ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.0.beta" #[inDim]
+  let transWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.1.conv.weight" #[inDim, outDim, 2 * upRate]
+  let transBias ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.1.conv.bias" #[outDim]
+  let res1 ← residualUnitPlan s!"{p}.2" outDim 1
+  let res2 ← residualUnitPlan s!"{p}.3" outDim 3
+  let res3 ← residualUnitPlan s!"{p}.4" outDim 9
+  return return {
+    snakeAlpha := ← snakeAlpha
+    snakeBeta := ← snakeBeta
+    transWeight := ← transWeight
+    transBias := ← transBias
+    res1 := ← res1
+    res2 := ← res2
+    res3 := ← res3 }
+
+/-- The decoder, reporting `outputSampleRate` and `decodeUpsampleRate`. -/
+private def plan (outputSampleRate decodeUpsampleRate : Nat) :
+    PlanM device (Build (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes))) := do
+  let rvqFirst ← rVQPlan "decoder.quantizer.rvq_first" 1
+  let rvqRest ← rVQPlan "decoder.quantizer.rvq_rest" 15
+  let preConvWeight ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_conv.conv.weight" #[1024, 512, 3]
+  let preConvBias ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_conv.conv.bias" #[1024]
+  let preTransformerInputProj ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_transformer.input_proj.weight" #[512, 1024]
+  let preTransformerInputBias ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_transformer.input_proj.bias" #[512]
+  let preTransformerLayers ← vector fun (i : Fin 8) => transformerLayerPlan (dtypes := dtypes) i
+  let preTransformerNormWeight ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_transformer.norm.weight" #[512]
+  let preTransformerOutputProj ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_transformer.output_proj.weight" #[1024, 512]
+  let preTransformerOutputBias ← frozenPlan (dtype := dtypes.compute.val) "decoder.pre_transformer.output_proj.bias" #[1024]
+  let upsample0 ← upsampleStagePlan 0
+  let upsample1 ← upsampleStagePlan 1
+  let decoderConv0Weight ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.0.conv.weight" #[1536, 1024, 7]
+  let decoderConv0Bias ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.0.conv.bias" #[1536]
+  let decoderBlock1 ← decoderBlockPlan 1 1536 768 8
+  let decoderBlock2 ← decoderBlockPlan 2 768 384 5
+  let decoderBlock3 ← decoderBlockPlan 3 384 192 4
+  let decoderBlock4 ← decoderBlockPlan 4 192 96 3
+  let finalSnakeAlpha ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.5.alpha" #[96]
+  let finalSnakeBeta ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.5.beta" #[96]
+  let finalConvWeight ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.6.conv.weight" #[1, 96, 7]
+  let finalConvBias ← frozenPlan (dtype := dtypes.compute.val) "decoder.decoder.6.conv.bias" #[1]
+  return return {
+    rvqFirst := ← rvqFirst
+    rvqRest := ← rvqRest
+    preConvWeight := ← preConvWeight
+    preConvBias := ← preConvBias
+    preTransformerInputProj := ← preTransformerInputProj
+    preTransformerInputBias := ← preTransformerInputBias
+    preTransformerLayers := ← preTransformerLayers
+    preTransformerNormWeight := ← preTransformerNormWeight
+    preTransformerOutputProj := ← preTransformerOutputProj
+    preTransformerOutputBias := ← preTransformerOutputBias
+    upsample0 := ← upsample0
+    upsample1 := ← upsample1
+    decoderConv0Weight := ← decoderConv0Weight
+    decoderConv0Bias := ← decoderConv0Bias
+    decoderBlock1 := ← decoderBlock1
+    decoderBlock2 := ← decoderBlock2
+    decoderBlock3 := ← decoderBlock3
+    decoderBlock4 := ← decoderBlock4
+    finalSnakeAlpha := ← finalSnakeAlpha
+    finalSnakeBeta := ← finalSnakeBeta
+    finalConvWeight := ← finalConvWeight
+    finalConvBias := ← finalConvBias
+    outputSampleRate
+    decodeUpsampleRate }
 
 /-- Load decoder weights from `speech_tokenizer` directory. -/
 def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzDecoder (device := device) dtypes) := do
   let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
-
-  let weightsPath := (speechTokenizerDir / "model.safetensors")
-  let dtypes ← SpeechTokenizerDTypes.load weightsPath "decoder.pre_conv.conv.weight" #[1024, 512, 3]
-    "decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage" "decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum" device
-
-  let rvqFirst ← loadRVQ weightsPath "decoder.quantizer.rvq_first" 1
-  let rvqRest ← loadRVQ weightsPath "decoder.quantizer.rvq_rest" 15
-
-  let preConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_conv.conv.weight" #[1024, 512, 3]
-  let preConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_conv.conv.bias" #[1024]
-
-  let preTransformerInputProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_transformer.input_proj.weight" #[512, 1024]
-  let preTransformerInputBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_transformer.input_proj.bias" #[512]
-
-  let preTransformerLayers ← Vector.ofFnM fun (i : Fin 8) => loadTransformerLayer weightsPath i
-
-  let preTransformerNormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_transformer.norm.weight" #[512]
-  let preTransformerOutputProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_transformer.output_proj.weight" #[1024, 512]
-  let preTransformerOutputBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.pre_transformer.output_proj.bias" #[1024]
-
-  let upsample0 ← loadUpsampleStage weightsPath 0
-  let upsample1 ← loadUpsampleStage weightsPath 1
-
-  let decoderConv0Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.0.conv.weight" #[1536, 1024, 7]
-  let decoderConv0Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.0.conv.bias" #[1536]
-
-  let decoderBlock1 ← loadDecoderBlock weightsPath 1 1536 768 8
-  let decoderBlock2 ← loadDecoderBlock weightsPath 2 768 384 5
-  let decoderBlock3 ← loadDecoderBlock weightsPath 3 384 192 4
-  let decoderBlock4 ← loadDecoderBlock weightsPath 4 192 96 3
-
-  let finalSnakeAlpha ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.5.alpha" #[96]
-  let finalSnakeBeta ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.5.beta" #[96]
-  let finalConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.6.conv.weight" #[1, 96, 7]
-  let finalConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "decoder.decoder.6.conv.bias" #[1]
-
-  let dec : (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes)) := {
-    rvqFirst
-    rvqRest
-    preConvWeight
-    preConvBias
-    preTransformerInputProj
-    preTransformerInputBias
-    preTransformerLayers
-    preTransformerNormWeight
-    preTransformerOutputProj
-    preTransformerOutputBias
-    upsample0
-    upsample1
-    decoderConv0Weight
-    decoderConv0Bias
-    decoderBlock1
-    decoderBlock2
-    decoderBlock3
-    decoderBlock4
-    finalSnakeAlpha
-    finalSnakeBeta
-    finalConvWeight
-    finalConvBias
-    outputSampleRate := cfg.outputSampleRate
-    decodeUpsampleRate := cfg.decodeUpsampleRate
-  }
-  pure ⟨dtypes, dec⟩
+  let src ← Source.open (speechTokenizerDir / "model.safetensors")
+  let dtypes ← SpeechTokenizerDTypes.load src "decoder.pre_conv.conv.weight"
+    "decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage"
+    "decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum"
+  pure ⟨dtypes, ← execute src device (plan (dtypes := dtypes) cfg.outputSampleRate cfg.decodeUpsampleRate)⟩
 
 private def decodeCodebook {batch frames : Nat}
     (cb : (QuantizerCodebook (device := device) (dtypes := dtypes)))

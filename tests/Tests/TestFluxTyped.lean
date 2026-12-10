@@ -167,6 +167,6 @@ private def writeFluxCheckpoint (path : System.FilePath) (bf16 : Bool)
   let mixedPath := dir / "mixed.safetensors"
   writeFluxCheckpoint mixedPath false "txt_in.weight"
   Tests.assertThrows (loadFluxModel mixedPath.toString cfg)
-    (some "Expected dtype")
+    (some "expected dtype")
 
 end Tests.FluxTyped

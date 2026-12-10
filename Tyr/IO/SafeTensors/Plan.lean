@@ -25,7 +25,7 @@ inductive LoadError where
   /-- `name` is quantized in blocks of `block` along each axis, and its shape
   is not a whole number of blocks. -/
   | partialBlocks (name : String) (stored : Shape) (block : Nat)
-  /-- The plan needs zeros of `dtype`, which the device cannot make. -/
+  /-- The plan needs zeros or ones of `dtype`, which the device cannot make. -/
   | constants (dtype : DType) (reason : String)
   deriving Repr, BEq
 
@@ -35,15 +35,16 @@ def LoadError.toString : LoadError → String
   | .shape name expected stored => s!"'{name}': expected shape {expected}, stored {stored}"
   | .dtype name expected stored => s!"'{name}': expected dtype {expected}, stored {stored}"
   | .partialBlocks name stored block => s!"'{name}': shape {stored} is not whole blocks of {block}"
-  | .constants needed reason => s!"no zeros of {needed} on the device: {reason}"
+  | .constants needed reason => s!"no constants of {needed} on the device: {reason}"
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
 
 /-- An input of a step: a stored tensor of an expected shape and dtype, or
-zeros the executor makes. -/
+zeros or ones the executor makes. -/
 inductive Input where
   | stored (name : String) (spec : TensorSpec)
   | zeros (spec : TensorSpec)
+  | ones (spec : TensorSpec)
 
 /-- What one result of a plan is made of: its inputs, and the value made of
 their tensors once they are on `device`. Steps combine as an applicative, so
@@ -67,6 +68,10 @@ def stored (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.sha
 /-- Zeros of shape and dtype `spec`. -/
 def zeros (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
   { inputs := #[.zeros spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+
+/-- Ones of shape and dtype `spec`. -/
+def ones (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.ones spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 instance : Applicative (Step device) where
   pure a := { inputs := #[], run := fun _ => some a }
@@ -102,6 +107,7 @@ end Step
 inductive Resolved where
   | stored (stored : Stored)
   | zeros (spec : TensorSpec)
+  | ones (spec : TensorSpec)
 
 /-- One result of a plan: its inputs and the step that makes one tensor from
 their tensors (`none` if they are too few). `names` are the stored tensors
@@ -198,6 +204,7 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
   for input in step.inputs do
     match input with
     | .zeros spec => resolved := resolved.push (.zeros spec)
+    | .ones spec => resolved := resolved.push (.ones spec)
     | .stored name spec =>
       names := names.push name
       if let some stored ← check name spec then resolved := resolved.push (.stored stored)
@@ -223,16 +230,19 @@ def tensorOf (names : Array String) (spec : TensorSpec) (cast : Bool := false) :
   else
     tensor name spec
 
-/-- The first of `names` the checkpoint has, as `tensor`; `none` if none is. -/
-def tensorOf? (names : Array String) (spec : TensorSpec) :
+/-- `tensorOf`, `none` if the checkpoint has none of `names`. -/
+def tensorOf? (names : Array String) (spec : TensorSpec) (cast : Bool := false) :
     PlanM device (Option (Build (Tensor ⟨spec.shape, spec.dtype, device⟩))) := do
-  match ← firstPresent? names with
-  | some name => return some (← tensor name spec)
-  | none => return none
+  if (← firstPresent? names).isNone then return none
+  return some (← tensorOf names spec cast)
 
 /-- Zeros of shape and dtype `spec`, read from no stored tensor. -/
 def zeros (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
   step (.zeros spec)
+
+/-- Ones of shape and dtype `spec`, read from no stored tensor. -/
+def ones (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
+  step (.ones spec)
 
 /-- The first of `names` the checkpoint has, with shape `shape` and the dtype
 it is stored in. -/
@@ -260,6 +270,16 @@ def select {α β : Type} (b : Bool) (onFalse : PlanM device (Build α)) (onTrue
   match b with
   | false => return Select.ofFalse <$> (← onFalse)
   | true => return Select.ofTrue <$> (← onTrue)
+
+/-- Plan a `Vector`, position by position. -/
+def vector {n : Nat} {α : Type} (f : Fin n → PlanM device (Build α)) : PlanM device (Build (Vector α n)) := do
+  let builds ← Vector.ofFnM f
+  return builds.mapM id
+
+/-- Plan an `Array` of `n` values, position by position. -/
+def array {α : Type} (n : Nat) (f : Fin n → PlanM device (Build α)) : PlanM device (Build (Array α)) := do
+  let builds ← vector f
+  return return (← builds).toArray
 
 /-- Plan a `DVector`, position by position. -/
 def dvector {n : Nat} {α : Fin n → Type} (f : (i : Fin n) → PlanM device (Build (α i))) :
