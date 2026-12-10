@@ -7,14 +7,23 @@ without erasing those indices.
 
 ## Traversal contract
 
-The three methods have the following signatures:
+The methods have the following signatures:
 
 ```lean
 class TensorStruct (α : Type) where
   map : (∀ {σ}, Tensor σ → Tensor σ) → α → α
   mapM {m : Type → Type} [Monad m] : (∀ {σ}, Tensor σ → m (Tensor σ)) → α → m α
   fold {β : Type} : (∀ {σ}, Tensor σ → β → β) → β → α → β
+  mapAtM {m : Type → Type} [Monad m] :
+    (∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → m (Tensor σ)) →
+    TensorLeafRole → TensorLeafPath → α → m α
+  foldAt {β : Type} :
+    (∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → β → β) →
+    TensorLeafRole → TensorLeafPath → β → α → β
 ```
+
+`mapAtM` and `foldAt` are `mapM` and `fold` in which every leaf comes with its
+role and its path. Every instance defines all five.
 
 Combining two trees leaf by leaf is a separate class, with the leaf evidence of
 `TensorStructFor P`:
@@ -56,18 +65,23 @@ def initialized : LinearParameters 3 2 := {
 example : TensorStruct.count initialized = 2 := rfl
 ```
 
-The handler delegates each field to its own instance. Each field must therefore
-have a suitable traversal instance. `deriving Model` additionally derives
-`ToTensorStructSchema` and `TensorStructFlatten`.
-Generated schemas retain tensor metadata and distinguish parameter participation.
+- The handler delegates each field to its own instance, so each field needs one.
+- A structure's type parameter `α` adds the requirement `[TensorStruct α]`.
+- An inductive type with several constructors, without indices or recursion, is derived too; only `TensorStruct` is generated for it.
+- A structure also gets `TensorStructFor`, `TensorStructZip` and casts between its parameterizations.
 
-`TensorStructFlatten.flatten` lists the tensor leaves, each with its path of
-field names and container positions. `deriving TensorStructBuild` gives the
-converse for a type that determines its own structure (tensors, `Select`,
-`When`, `DVector` and structures of them, not `Array`, `List` or `Option`):
-`TensorStructBuild.build` constructs the value by asking for each leaf by
-path. A function from paths to names turns the pair into loading and saving a
-checkpoint under another naming scheme.
+## Leaf paths
+
+- A path names a leaf: a field by its name, a position in a container by its number.
+- A constructor of a type with several is named before its fields: `<constructor>.<field>`.
+- An unnamed constructor field is named by its position.
+- `Select` names its branch: `ofFalse` or `ofTrue`.
+- `Option` names nothing: the leaves of `some x` are at the paths of `x`.
+- A pair names its halves `fst` and `snd`.
+- A role is `diff` or `frozen`; `Frozen` gives its leaf the role `frozen`.
+- `TensorStruct.leaves x` lists the leaves with their roles and paths, in traversal order.
+- `TensorStruct.replaceLeaves template leaves` puts a list back; it fails unless every leaf has the role, shape, dtype and device of the leaf it replaces.
+- `deriving TensorStructBuild` builds a value from its type alone, asking for each leaf by role and path; it exists for types that determine their own structure (tensors, `Select`, `When`, `DVector` and structures of them, not `Array`, `List` or `Option`).
 
 ## Containers and traversal policies
 
@@ -127,7 +141,7 @@ preserved. Dtype and device changes happen together in one native conversion.
 Validation and native conversion errors report the affected field or index.
 
 Import `Tyr.Core.TensorStruct.Cast` for supported leaf and container conversions.
-`deriving TensorStruct` and `deriving Model` automatically provide casts between
+`deriving TensorStruct` automatically provides casts between
 parameterizations of the same record. Each corresponding field must have a
 `TensorTreeCast` instance; ordinary `map` and `mapM` still preserve every leaf's
 complete specification. Conversion happens only when `castTo` is explicitly called.
@@ -143,13 +157,10 @@ values require a manual cast instance.
 
 ## Persistence and AD
 
-`Tyr.Checkpoint.saveParams` traverses a tree to write its leaves.
-`loadParams` uses a template tree to supply each leaf's full specification and
-loads exact stored shapes. Stored tensor-count, dtype, and shape mismatches are
-errors. The caller can choose whether loaded tensors become trainable parameters.
-
-Schema and flattening support lives in `Tyr.Core.TensorStruct.Schema`. See
-[serialization](../serialization.md).
+- `Tyr.Checkpoint.saveParams` writes the leaves of a tree to one SafeTensors file, each named by its path.
+- `loadParams` matches the stored tensors to the leaves of a template by name; the template gives every shape, dtype and device.
+- A missing leaf, an extra stored tensor, a wrong shape or a wrong dtype is an error.
+- The caller chooses whether loaded tensors become trainable parameters.
 
 ## Related guides
 

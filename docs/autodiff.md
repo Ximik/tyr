@@ -23,5 +23,5 @@ and [optimization.md](optimization.md).
 
 - [core/tensors.md](core/tensors.md) — `torch.autograd` FFI bindings
 - [core/tensorstruct.md](core/tensorstruct.md) — parameter-tree traversal (`TensorStruct.grads`, `zeroGrads`)
-- [modules.md](modules.md) — layers and the `deriving Model` pipeline
+- [modules.md](modules.md) — layers and the `deriving TensorStruct` pipeline
 - [optimization.md](optimization.md) — optimizers and training loops built on the FFI path

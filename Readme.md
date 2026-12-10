@@ -244,8 +244,8 @@ let (batch, iter') ← iter.next
 
 ### Generated SafeTensors records
 
-`GenerateSafeTensorsRecord` prints a typed record for the tensors of a checkpoint,
-which is kept in Git as an ordinary source file:
+`GenerateSafeTensorsRecord` prints a typed record for the tensors of a checkpoint
+and a plan for loading it; the output is kept in Git as an ordinary source file:
 
 ```sh
 lake exe GenerateSafeTensorsRecord /path/to/model_dir_or_file ModelWeights > ModelWeights.lean
@@ -257,13 +257,14 @@ import ModelWeights
 open Tyr
 
 def inspectWeights : IO Unit := do
-  let src ← safetensors.Source.open "/path/to/model_dir_or_file"
+  let src ← SafeTensors.Source.open "/path/to/model_dir_or_file"
   -- Records follow the dotted tensor names; field types carry shape and dtype.
-  let weights ← ModelWeights.Weights.load src ""
+  -- The plan is checked against the header before any tensor is read.
+  let weights ← Checkpoint.execute src .CPU (ModelWeights.Weights.plan "")
   let qProj := weights.model.layers[0]!.self_attn.q_proj.weight
   IO.println s!"q_proj shape: {qProj.runtimeShape}"
-  -- Each record type loads its own subtree.
-  let model ← ModelWeights.WeightsModel.load src "model"
+  -- Each record type plans its own subtree.
+  let model ← Checkpoint.execute src .CPU (ModelWeights.WeightsModel.plan "model")
   IO.println s!"loaded subtree"
 ```
 

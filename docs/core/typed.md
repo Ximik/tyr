@@ -475,7 +475,7 @@ same declaration order and delegates each field to its cast instance. For
 `castTo`, metadata validation failures and caught native conversion exceptions
 produce IO errors containing the field or element path.
 
-For parameterizations of one record, `deriving TensorStruct` (or `deriving Model`)
+For parameterizations of one record, `deriving TensorStruct`
 automatically supplies the cast traversal. A record such as `Weights dtype device`
 can therefore use `castTo (Weights .BFloat16 .CPU) source` without a separate
 derivation command. Each paired field must support the conversion; static
