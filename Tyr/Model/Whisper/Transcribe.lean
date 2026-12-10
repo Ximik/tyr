@@ -1188,7 +1188,7 @@ private def maybeAppendTailRescue
         else
           pure ((cur ++ " " ++ tailText).trimAscii.toString)
 
-def loadFromPretrainedDir (modelDir : String) (device : Device) : IO WhisperBundle := do
+def loadFromPretrainedDir (modelDir : System.FilePath) (device : Device) : IO WhisperBundle := do
   let cfg ← WhisperConfig.loadFromPretrainedDir modelDir {}
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
   let preprocessor ←
@@ -1429,7 +1429,7 @@ def transcribeWav
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (pre : Audio.LogMelConfig)
     (hMel : pre.featureSize = cfg.numMelBins)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (language : String := "en")
     (noTimestamps : Bool := true)
     (decodeOpts : WhisperDecodeOptions := {})

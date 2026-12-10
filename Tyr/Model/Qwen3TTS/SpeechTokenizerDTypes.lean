@@ -1,6 +1,6 @@
 import Tyr.Model.Qwen3TTS.DTypes
 import Tyr.Core.Typed.Ops
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Tyr.Qwen3TTS
 
@@ -45,14 +45,14 @@ def ofDTypes? (compute usage sum : DType) : Except String SpeechTokenizerDTypes 
     else
       throw s!"Codebook division produces {promoted.divideResult}, but codec weights require {compute.val}"
 
-/-- Read the precision anchors; every other field is subsequently checked
-against these roles by the model loader. No checkpoint tensor is converted. -/
-def load (path computeName : String) (computeShape : Shape)
-    (usageName sumName : String) (device : Device) : IO SpeechTokenizerDTypes := do
-  let compute ← (← SafeTensors.Source.open path).load computeName computeShape device
-  let usage ← (← SafeTensors.Source.open path).load usageName #[2048] device
-  let sum ← (← SafeTensors.Source.open path).load sumName #[2048, 256] device
-  match ofDTypes? compute.1 usage.1 sum.1 with
+/-- The precision anchors, as the checkpoint's header stores them; every other
+tensor is checked against these roles by the model's plan. No tensor is read. -/
+def load (src : SafeTensors.Source) (computeName usageName sumName : String) : IO SpeechTokenizerDTypes := do
+  let stored (name : String) : IO DType :=
+    match src.spec? name with
+    | some spec => pure spec.dtype
+    | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
+  match ofDTypes? (← stored computeName) (← stored usageName) (← stored sumName) with
   | .ok dtypes => pure dtypes
   | .error message => throw <| IO.userError s!"Speech tokenizer codebook '{sumName}': {message}"
 

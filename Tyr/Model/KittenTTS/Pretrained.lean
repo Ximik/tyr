@@ -1,46 +1,31 @@
-import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Record
+import Tyr.Lib.Checkpoint.Plan
 /-
   Tyr/Model/KittenTTS/Pretrained.lean
 
-  Resolve/load KittenTTS-compatible Kokoro checkpoints in safetensors from either:
-  - a local model directory, or
-  - a HuggingFace repo id.
+  Load KittenTTS-compatible Kokoro checkpoints in safetensors from a model
+  directory.
 -/
-import Tyr.IO.Hub
 import Tyr.Model.KittenTTS.ConfigIO
 import Tyr.Model.KittenTTS.Weights
-import Tyr.IO.Log
+import Tyr.IO.Path
 open Tyr.Path
 
 namespace Tyr.KittenTTS.Pretrained
 
-open Tyr.Hub
-
-def defaultRepoId : String := "hexgrad/Kokoro-82M"
-
-/-- A local model directory with `config.json`, or a HuggingFace repo id resolved to one. -/
-def resolvePretrainedDir (source : String) (opts : Hub.DownloadOptions := {}) : IO String := do
-  let sourceExpanded ← expandHome source
-  if ← System.FilePath.isDir sourceExpanded then
-    if !(← System.FilePath.pathExists s!"{sourceExpanded}/config.json") then
-      throw <| IO.userError s!"Missing config.json in {sourceExpanded}"
-    pure sourceExpanded
-  else
-    Hub.resolvePretrainedDir source { opts with includeTokenizer := false }
-
-def ensureVoiceSafetensors (source revision modelDir voice : String) : IO String := do
+/-- The voice file `voice` names: a path ending in `.safetensors`, relative to
+`modelDir` unless absolute or under `~`, or else `voices/<voice>.safetensors`
+in `modelDir`. -/
+def voicePath (modelDir : System.FilePath) (voice : String) : IO System.FilePath := do
   let normalized :=
     if voice.endsWith ".safetensors" then voice else s!"voices/{voice}.safetensors"
-  let localPath :=
-    if normalized.startsWith "/" || normalized.startsWith "~" then
-      normalized
-    else
-      s!"{modelDir}/{normalized}"
-  let localPath ← expandHome localPath
-  if !(← System.FilePath.pathExists localPath) && source != modelDir then
-    ensureRemoteFile source revision normalized localPath
-  pure localPath
+  let path : System.FilePath :=
+    if normalized.startsWith "/" || normalized.startsWith "~" then normalized
+    else modelDir / normalized
+  let path ← expandHome path
+  unless ← path.pathExists do
+    throw <| IO.userError s!"voice file not found: {path}"
+  pure path
 
 end Tyr.KittenTTS.Pretrained
 
@@ -48,18 +33,13 @@ namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open Tyr.Log
-open Tyr.Hub
 
 structure PretrainedBundle where
   cfg : KittenTTSConfig
   device : Device
   model : Model (device := device) cfg
   vocab : VocabMap
-  modelDir : String
-  source : String
-  revision : String
-  cacheDir : String
+  modelDir : System.FilePath
 
 private def encodePhonemeIds (vocab : VocabMap) (phonemes : String) : Array UInt64 :=
   Id.run do
@@ -81,9 +61,10 @@ def inputIdsFromPhonemes (bundle : PretrainedBundle) (phonemes : String) : Array
 
 def loadVoiceStyle (bundle : PretrainedBundle) (voice : String) (phonemeCount : Nat)
     : IO (Tensor { shape := #[1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device }) := do
-  let voicePath ← Pretrained.ensureVoiceSafetensors bundle.source bundle.revision bundle.modelDir voice
+  let voicePath ← Pretrained.voicePath bundle.modelDir voice
   let table : Tensor { shape := #[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } ←
-    (← SafeTensors.Source.open voicePath).loadAs "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩ bundle.device
+    Checkpoint.execute (← SafeTensors.Source.open voicePath) bundle.device
+      (Checkpoint.PlanM.tensor "voice" ⟨#[510, 1, KittenTTSConfig.fullStyleDim bundle.cfg], .Float32⟩)
   let idx := voiceIndexOfPhonemeCount phonemeCount
   let style : Tensor { shape := #[1, 1, KittenTTSConfig.fullStyleDim bundle.cfg], dtype := .Float32, device := bundle.device } :=
     Tensor.slice table 0 idx 1 (_bounds := by simp [idx, voiceIndexOfPhonemeCount]; omega)
@@ -101,13 +82,14 @@ def synthesizePhonemesToFile
     (bundle : PretrainedBundle)
     (phonemes : String)
     (voice : String)
-    (outPath : String)
+    (outPath : System.FilePath)
     (speed : Float := 1.0)
     : IO (KittenTTSOutput (device := bundle.device)) := do
   let out ← bundle.synthesizePhonemes phonemes voice speed
   let outPath ← expandHome outPath
-  ensureParentDir outPath
-  if outPath.endsWith ".safetensors" then
+  if let some parent := outPath.parent then
+    if !parent.toString.isEmpty then IO.FS.createDirAll parent
+  if outPath.extension == some "safetensors" then
     Tensor.saveSafeTensor out.audio.2 outPath "audio"
   else
     Tensor.saveWav out.audio.2 outPath bundle.cfg.sampleRate
@@ -117,21 +99,17 @@ end PretrainedBundle
 
 namespace Model
 
+/-- Load the checkpoint in `modelDir`: `model.safetensors`, and the vocabulary
+of `config.json`. -/
 def loadFromPretrained
     (device : Device)
-    (source : String := Pretrained.defaultRepoId)
-    (defaults : KittenTTSConfig := {})
-    (revision : String := "main")
-    (cacheDir : String := Hub.defaultCacheDir)
-    (log : Handlers := {})
+    (modelDir : System.FilePath)
     : IO PretrainedBundle := do
-  let modelDir ← Pretrained.resolvePretrainedDir source { revision := revision, cacheDir := cacheDir }
-  let cfg0 ← KittenTTSConfig.loadFromPretrainedDir modelDir defaults
-  let loaded ← Model.loadAutoConfig s!"{modelDir}/model.safetensors" device cfg0 log
+  let loaded ← Model.load (modelDir / "model.safetensors") device
   let cfg := loaded.cfg
   let vocab ← loadVocabFromPretrainedDir modelDir cfg.nToken
   let model := loaded.model
-  pure { cfg, device := loaded.device, model, vocab, modelDir, source, revision, cacheDir }
+  pure { cfg, device := loaded.device, model, vocab, modelDir }
 
 end Model
 

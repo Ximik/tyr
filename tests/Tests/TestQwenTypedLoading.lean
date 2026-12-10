@@ -43,12 +43,12 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 omni tied : Bool) : IO
     fields := fields ++ [(name, Json.mkObj [
       ("dtype", toJson (if bf16 then "BF16" else "F32")),
       ("shape", toJson shape), ("data_offsets", toJson #[start, data.size])])]
-    index := index ++ [(name, toJson "model.safetensors")]
+    index := index ++ [(name, toJson "model-00001-of-00001.safetensors")]
   let header := (Json.mkObj fields).compress.toUTF8
   let mut size := ByteArray.empty
   for i in [:8] do
     size := size.push ((header.size.toUInt64 >>> (i * 8).toUInt64).toUInt8)
-  IO.FS.writeBinFile (dir / "model.safetensors") (size ++ header ++ data)
+  IO.FS.writeBinFile (dir / "model-00001-of-00001.safetensors") (size ++ header ++ data)
   IO.FS.writeFile (dir / "model.safetensors.index.json")
     (Json.mkObj [("weight_map", Json.mkObj index)]).compress
 
@@ -60,7 +60,7 @@ def testQwenTypedSingleAndShardedLoading : IO Unit := do
         IO.FS.withTempDir fun dir => do
           writeCheckpoint dir bf16 omni tied
           for sharded in [false, true] do
-            let path := if sharded then dir.toString else (dir / "model.safetensors").toString
+            let path := if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString
             let model ← if omni then Qwen25Omni.Qwen25OmniForCausalLM.load path cfg
               else Qwen3.Qwen3ForCausalLM.load path cfg
             LeanTest.assertEqual model.tieWordEmbeddings tied

@@ -5,169 +5,143 @@
 -/
 import Tyr.Model.Whisper.TypedOps
 import Tyr.Core.TensorStruct
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Whisper.Model
 open Tyr.Module
 
 namespace Tyr.Whisper
 
 variable {device : Device}
-open Tyr.Log
-private def loadWeight (dtype : DType) (modelDir name : String) (shape : Shape)
-    (device : Device) : IO (Tensor { shape, dtype := dtype, device }) := do
-  let packed ← (← SafeTensors.Source.open modelDir).load name shape device
-  IO.ofExcept (packed.atDType? dtype)
 
-private def loadOptional (dtype : DType) (modelDir name : String) (shape : Shape)
-    (device : Device) : IO (Option (Tensor { shape, dtype := dtype, device })) := do
-  match ← (← SafeTensors.Source.open modelDir).load? name shape device with
-  | none => pure none
-  | some packed => pure (some (← IO.ofExcept (packed.atDType? dtype)))
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
-private def loadLayerNormSharded (modelDir : String) (namePrefix : String) (dim : Nat) (eps : Float)
-    (dtype : DType) (device : Device := .CPU) : IO (LayerNorm (device := device) dim dtype) := do
-  let weight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.weight" #[dim]
-  let bias ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.bias" #[dim]
-  pure { weight := Tensor.detach weight, bias := Tensor.detach bias, eps := ⟨eps⟩ }
+/-- The tensor `name` with shape `shape` at `dtype`. -/
+private def weightPlan (dtype : DType) (name : String) (shape : Shape) :
+    PlanM device (Build (Tensor { shape, dtype := dtype, device })) :=
+  tensor name ⟨shape, dtype⟩
 
-private def loadAttentionSharded
-    (modelDir : String)
-    (namePrefix : String)
-    (dModel nHeads : Nat)
-    (dtype : DType) (device : Device := .CPU) : IO (WhisperAttention (device := device) (dtype := dtype) dModel nHeads) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
-  let qProjWeight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.q_proj.weight" #[dModel, dModel]
-  let kProjWeight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.k_proj.weight" #[dModel, dModel]
-  let vProjWeight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.v_proj.weight" #[dModel, dModel]
-  let outProjWeight ← loadWeight (device := device) dtype modelDir s!"{namePrefix}.out_proj.weight" #[dModel, dModel]
-  let qProjBias ←
-    match (← loadOptional (device := device) dtype modelDir s!"{namePrefix}.q_proj.bias" #[dModel]) with
-    | some b => pure b
-    | none => pure (Tensor.castLike qProjWeight (zerosFor (dtype := dtype) (device := device) #[dModel]))
-  let kProjBias ←
-    match (← loadOptional (device := device) dtype modelDir s!"{namePrefix}.k_proj.bias" #[dModel]) with
-    | some b => pure b
-    | none => pure (Tensor.castLike kProjWeight (zerosFor (dtype := dtype) (device := device) #[dModel]))
-  let vProjBias ←
-    match (← loadOptional (device := device) dtype modelDir s!"{namePrefix}.v_proj.bias" #[dModel]) with
-    | some b => pure b
-    | none => pure (Tensor.castLike vProjWeight (zerosFor (dtype := dtype) (device := device) #[dModel]))
-  let outProjBias ←
-    match (← loadOptional (device := device) dtype modelDir s!"{namePrefix}.out_proj.bias" #[dModel]) with
-    | some b => pure b
-    | none => pure (Tensor.castLike outProjWeight (zerosFor (dtype := dtype) (device := device) #[dModel]))
-  pure {
-    qProjWeight := Tensor.detach qProjWeight
-    qProjBias := Tensor.detach qProjBias
-    kProjWeight := Tensor.detach kProjWeight
-    kProjBias := Tensor.detach kProjBias
-    vProjWeight := Tensor.detach vProjWeight
-    vProjBias := Tensor.detach vProjBias
-    outProjWeight := Tensor.detach outProjWeight
-    outProjBias := Tensor.detach outProjBias
-  }
+/-- The bias `name`, or zeros when the checkpoint has none. -/
+private def biasPlan (dtype : DType) (name : String) (dim : Nat) :
+    PlanM device (Build (Tensor { shape := #[dim], dtype := dtype, device })) := do
+  if ← present name then weightPlan dtype name #[dim] else zeros ⟨#[dim], dtype⟩
 
-private def loadEncoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : WhisperConfig)
-    (dtype : DType) (device : Device := .CPU) : IO (WhisperEncoderLayer (device := device) (dtype := dtype) cfg) := do
+private def layerNormPlan (namePrefix : String) (dim : Nat) (eps : Float) (dtype : DType) :
+    PlanM device (Build (LayerNorm (device := device) dim dtype)) := do
+  let weight ← weightPlan dtype s!"{namePrefix}.weight" #[dim]
+  let bias ← weightPlan dtype s!"{namePrefix}.bias" #[dim]
+  return return { weight := Tensor.detach (← weight), bias := Tensor.detach (← bias), eps := ⟨eps⟩ }
+
+private def attentionPlan (namePrefix : String) (dModel nHeads : Nat) (dtype : DType) :
+    PlanM device (Build (WhisperAttention (device := device) (dtype := dtype) dModel nHeads)) := do
+  let qProjWeight ← weightPlan dtype s!"{namePrefix}.q_proj.weight" #[dModel, dModel]
+  let kProjWeight ← weightPlan dtype s!"{namePrefix}.k_proj.weight" #[dModel, dModel]
+  let vProjWeight ← weightPlan dtype s!"{namePrefix}.v_proj.weight" #[dModel, dModel]
+  let outProjWeight ← weightPlan dtype s!"{namePrefix}.out_proj.weight" #[dModel, dModel]
+  let qProjBias ← biasPlan dtype s!"{namePrefix}.q_proj.bias" dModel
+  let kProjBias ← biasPlan dtype s!"{namePrefix}.k_proj.bias" dModel
+  let vProjBias ← biasPlan dtype s!"{namePrefix}.v_proj.bias" dModel
+  let outProjBias ← biasPlan dtype s!"{namePrefix}.out_proj.bias" dModel
+  return return {
+    qProjWeight := Tensor.detach (← qProjWeight)
+    qProjBias := Tensor.detach (← qProjBias)
+    kProjWeight := Tensor.detach (← kProjWeight)
+    kProjBias := Tensor.detach (← kProjBias)
+    vProjWeight := Tensor.detach (← vProjWeight)
+    vProjBias := Tensor.detach (← vProjBias)
+    outProjWeight := Tensor.detach (← outProjWeight)
+    outProjBias := Tensor.detach (← outProjBias) }
+
+private def encoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) :
+    PlanM device (Build (WhisperEncoderLayer (device := device) (dtype := dtype) cfg)) := do
   let p := s!"model.encoder.layers.{layerIdx}"
-  let selfAttn ← loadAttentionSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn" cfg.dModel cfg.encoderAttentionHeads
-  let selfAttnLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn_layer_norm" cfg.dModel cfg.layerNormEps
-  let fc1Weight ← loadWeight (device := device) dtype modelDir s!"{p}.fc1.weight" #[cfg.encoderFfnDim, cfg.dModel]
-  let fc1Bias ← loadWeight (device := device) dtype modelDir s!"{p}.fc1.bias" #[cfg.encoderFfnDim]
-  let fc2Weight ← loadWeight (device := device) dtype modelDir s!"{p}.fc2.weight" #[cfg.dModel, cfg.encoderFfnDim]
-  let fc2Bias ← loadWeight (device := device) dtype modelDir s!"{p}.fc2.bias" #[cfg.dModel]
-  let finalLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir s!"{p}.final_layer_norm" cfg.dModel cfg.layerNormEps
-  pure {
-    selfAttn
-    selfAttnLayerNorm
-    fc1Weight := Tensor.detach fc1Weight
-    fc1Bias := Tensor.detach fc1Bias
-    fc2Weight := Tensor.detach fc2Weight
-    fc2Bias := Tensor.detach fc2Bias
-    finalLayerNorm
-  }
+  let selfAttn ← attentionPlan s!"{p}.self_attn" cfg.dModel cfg.encoderAttentionHeads dtype
+  let selfAttnLayerNorm ← layerNormPlan s!"{p}.self_attn_layer_norm" cfg.dModel cfg.layerNormEps dtype
+  let fc1Weight ← weightPlan dtype s!"{p}.fc1.weight" #[cfg.encoderFfnDim, cfg.dModel]
+  let fc1Bias ← weightPlan dtype s!"{p}.fc1.bias" #[cfg.encoderFfnDim]
+  let fc2Weight ← weightPlan dtype s!"{p}.fc2.weight" #[cfg.dModel, cfg.encoderFfnDim]
+  let fc2Bias ← weightPlan dtype s!"{p}.fc2.bias" #[cfg.dModel]
+  let finalLayerNorm ← layerNormPlan s!"{p}.final_layer_norm" cfg.dModel cfg.layerNormEps dtype
+  return return {
+    selfAttn := ← selfAttn
+    selfAttnLayerNorm := ← selfAttnLayerNorm
+    fc1Weight := Tensor.detach (← fc1Weight)
+    fc1Bias := Tensor.detach (← fc1Bias)
+    fc2Weight := Tensor.detach (← fc2Weight)
+    fc2Bias := Tensor.detach (← fc2Bias)
+    finalLayerNorm := ← finalLayerNorm }
 
-private def loadDecoderLayerSharded (modelDir : String) (layerIdx : Nat) (cfg : WhisperConfig)
-    (dtype : DType) (device : Device := .CPU) : IO (WhisperDecoderLayer (device := device) (dtype := dtype) cfg) := do
+private def decoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) :
+    PlanM device (Build (WhisperDecoderLayer (device := device) (dtype := dtype) cfg)) := do
   let p := s!"model.decoder.layers.{layerIdx}"
-  let selfAttn ← loadAttentionSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn" cfg.dModel cfg.decoderAttentionHeads
-  let selfAttnLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir s!"{p}.self_attn_layer_norm" cfg.dModel cfg.layerNormEps
-  let encoderAttn ← loadAttentionSharded (dtype := dtype) (device := device) modelDir s!"{p}.encoder_attn" cfg.dModel cfg.decoderAttentionHeads
-  let encoderAttnLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir s!"{p}.encoder_attn_layer_norm" cfg.dModel cfg.layerNormEps
-  let fc1Weight ← loadWeight (device := device) dtype modelDir s!"{p}.fc1.weight" #[cfg.decoderFfnDim, cfg.dModel]
-  let fc1Bias ← loadWeight (device := device) dtype modelDir s!"{p}.fc1.bias" #[cfg.decoderFfnDim]
-  let fc2Weight ← loadWeight (device := device) dtype modelDir s!"{p}.fc2.weight" #[cfg.dModel, cfg.decoderFfnDim]
-  let fc2Bias ← loadWeight (device := device) dtype modelDir s!"{p}.fc2.bias" #[cfg.dModel]
-  let finalLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir s!"{p}.final_layer_norm" cfg.dModel cfg.layerNormEps
-  pure {
-    selfAttn
-    selfAttnLayerNorm
-    encoderAttn
-    encoderAttnLayerNorm
-    fc1Weight := Tensor.detach fc1Weight
-    fc1Bias := Tensor.detach fc1Bias
-    fc2Weight := Tensor.detach fc2Weight
-    fc2Bias := Tensor.detach fc2Bias
-    finalLayerNorm
-  }
+  let selfAttn ← attentionPlan s!"{p}.self_attn" cfg.dModel cfg.decoderAttentionHeads dtype
+  let selfAttnLayerNorm ← layerNormPlan s!"{p}.self_attn_layer_norm" cfg.dModel cfg.layerNormEps dtype
+  let encoderAttn ← attentionPlan s!"{p}.encoder_attn" cfg.dModel cfg.decoderAttentionHeads dtype
+  let encoderAttnLayerNorm ← layerNormPlan s!"{p}.encoder_attn_layer_norm" cfg.dModel cfg.layerNormEps dtype
+  let fc1Weight ← weightPlan dtype s!"{p}.fc1.weight" #[cfg.decoderFfnDim, cfg.dModel]
+  let fc1Bias ← weightPlan dtype s!"{p}.fc1.bias" #[cfg.decoderFfnDim]
+  let fc2Weight ← weightPlan dtype s!"{p}.fc2.weight" #[cfg.dModel, cfg.decoderFfnDim]
+  let fc2Bias ← weightPlan dtype s!"{p}.fc2.bias" #[cfg.dModel]
+  let finalLayerNorm ← layerNormPlan s!"{p}.final_layer_norm" cfg.dModel cfg.layerNormEps dtype
+  return return {
+    selfAttn := ← selfAttn
+    selfAttnLayerNorm := ← selfAttnLayerNorm
+    encoderAttn := ← encoderAttn
+    encoderAttnLayerNorm := ← encoderAttnLayerNorm
+    fc1Weight := Tensor.detach (← fc1Weight)
+    fc1Bias := Tensor.detach (← fc1Bias)
+    fc2Weight := Tensor.detach (← fc2Weight)
+    fc2Bias := Tensor.detach (← fc2Bias)
+    finalLayerNorm := ← finalLayerNorm }
 
-private def loadModelSharded (modelDir : String) (cfg : WhisperConfig) (dtype : DType) (device : Device)
-    (encoderConv1Weight : Tensor { shape := #[cfg.dModel, cfg.numMelBins, 3], dtype := dtype, device }) :
-    IO (WhisperModel (device := device) (dtype := dtype) cfg) := do
-  let encoderConv1Bias ← loadWeight (device := device) dtype modelDir "model.encoder.conv1.bias" #[cfg.dModel]
-  let encoderConv2Weight ← loadWeight (device := device) dtype modelDir "model.encoder.conv2.weight" #[cfg.dModel, cfg.dModel, 3]
-  let encoderConv2Bias ← loadWeight (device := device) dtype modelDir "model.encoder.conv2.bias" #[cfg.dModel]
+private def modelPlan (cfg : WhisperConfig) (dtype : DType) :
+    PlanM device (Build (WhisperModel (device := device) (dtype := dtype) cfg)) := do
+  let encoderConv1Weight ← weightPlan dtype "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3]
+  let encoderConv1Bias ← weightPlan dtype "model.encoder.conv1.bias" #[cfg.dModel]
+  let encoderConv2Weight ← weightPlan dtype "model.encoder.conv2.weight" #[cfg.dModel, cfg.dModel, 3]
+  let encoderConv2Bias ← weightPlan dtype "model.encoder.conv2.bias" #[cfg.dModel]
   let encoderPositionalEmbedding ←
-    loadWeight (device := device) dtype modelDir "model.encoder.embed_positions.weight" #[cfg.maxSourcePositions, cfg.dModel]
-
-  let encoderLayers ← Vector.ofFnM fun (i : Fin cfg.encoderLayers) =>
-    loadEncoderLayerSharded (dtype := dtype) (device := device) modelDir i cfg
-  let encoderLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir "model.encoder.layer_norm" cfg.dModel cfg.layerNormEps
-
-  let decoderTokenEmbedding ←
-    loadWeight (device := device) dtype modelDir "model.decoder.embed_tokens.weight" #[cfg.vocabSize, cfg.dModel]
+    weightPlan dtype "model.encoder.embed_positions.weight" #[cfg.maxSourcePositions, cfg.dModel]
+  let encoderLayers ← vector fun (i : Fin cfg.encoderLayers) => encoderLayerPlan i cfg dtype
+  let encoderLayerNorm ← layerNormPlan "model.encoder.layer_norm" cfg.dModel cfg.layerNormEps dtype
+  let decoderTokenEmbedding ← weightPlan dtype "model.decoder.embed_tokens.weight" #[cfg.vocabSize, cfg.dModel]
   let decoderPositionalEmbedding ←
-    loadWeight (device := device) dtype modelDir "model.decoder.embed_positions.weight" #[cfg.maxTargetPositions, cfg.dModel]
-
-  let decoderLayers ← Vector.ofFnM fun (i : Fin cfg.decoderLayers) =>
-    loadDecoderLayerSharded (dtype := dtype) (device := device) modelDir i cfg
-  let decoderLayerNorm ← loadLayerNormSharded (dtype := dtype) (device := device) modelDir "model.decoder.layer_norm" cfg.dModel cfg.layerNormEps
-
-  pure {
-    encoderConv1Weight := Tensor.detach encoderConv1Weight
-    encoderConv1Bias := Tensor.detach encoderConv1Bias
-    encoderConv2Weight := Tensor.detach encoderConv2Weight
-    encoderConv2Bias := Tensor.detach encoderConv2Bias
-    encoderPositionalEmbedding := Tensor.detach encoderPositionalEmbedding
-    encoderLayers
-    encoderLayerNorm
-    decoderTokenEmbedding := Tensor.detach decoderTokenEmbedding
-    decoderPositionalEmbedding := Tensor.detach decoderPositionalEmbedding
-    decoderLayers
-    decoderLayerNorm
-  }
+    weightPlan dtype "model.decoder.embed_positions.weight" #[cfg.maxTargetPositions, cfg.dModel]
+  let decoderLayers ← vector fun (i : Fin cfg.decoderLayers) => decoderLayerPlan i cfg dtype
+  let decoderLayerNorm ← layerNormPlan "model.decoder.layer_norm" cfg.dModel cfg.layerNormEps dtype
+  return return {
+    encoderConv1Weight := Tensor.detach (← encoderConv1Weight)
+    encoderConv1Bias := Tensor.detach (← encoderConv1Bias)
+    encoderConv2Weight := Tensor.detach (← encoderConv2Weight)
+    encoderConv2Bias := Tensor.detach (← encoderConv2Bias)
+    encoderPositionalEmbedding := Tensor.detach (← encoderPositionalEmbedding)
+    encoderLayers := ← encoderLayers
+    encoderLayerNorm := ← encoderLayerNorm
+    decoderTokenEmbedding := Tensor.detach (← decoderTokenEmbedding)
+    decoderPositionalEmbedding := Tensor.detach (← decoderPositionalEmbedding)
+    decoderLayers := ← decoderLayers
+    decoderLayerNorm := ← decoderLayerNorm }
 
 namespace WhisperForConditionalGeneration
 
-def loadSharded (modelDir : String) (cfg : WhisperConfig) (device : Device)
-    (log : Handlers := {}) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
-  log.onInfo s!"Loading Whisper weights from {modelDir}..."
-  let ⟨dtype, encoderConv1Weight⟩ ← (← SafeTensors.Source.open modelDir).load
-    "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3] device
-  let floating ← IO.ofExcept (DType.realFloating? dtype)
-  let _ := floating.down
-  let model ← loadModelSharded (dtype := dtype) (device := device) modelDir cfg encoderConv1Weight
-  let projOut ←
-    match (← loadOptional (device := device) dtype modelDir "proj_out.weight" #[cfg.vocabSize, cfg.dModel]) with
-    | some w => pure (Tensor.detach w)
-    | none =>
-      log.onInfo "  proj_out.weight not found; tying output projection to decoder token embeddings."
-      pure model.decoderTokenEmbedding
-  log.onInfo s!"Whisper target device: {repr device}"
-  pure ⟨RealFloatingDType.ofDType dtype, { model, projOut }⟩
+/-- The model at `dtype`. Its output projection is the decoder's token
+embedding when the checkpoint has no `proj_out.weight`. -/
+def plan (cfg : WhisperConfig) (dtype : DType) :
+    PlanM device (Build (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
+  let model ← modelPlan cfg dtype
+  let projOut? ← tensorOf? #["proj_out.weight"] ⟨#[cfg.vocabSize, cfg.dModel], dtype⟩
+  return do
+    let model ← model
+    match projOut? with
+    | some w => return { model, projOut := Tensor.detach (← w) }
+    | none => return { model, projOut := model.decoderTokenEmbedding }
 
+/-- Load the checkpoint in `modelDir` at the stored dtype of its first convolution. -/
+def loadSharded (modelDir : System.FilePath) (cfg : WhisperConfig) (device : Device) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
+  let src ← Source.open modelDir
+  let dtype ← src.floatingDType #["model.encoder.conv1.weight"]
+  pure ⟨dtype, ← execute src device (plan cfg dtype.val)⟩
 
 end WhisperForConditionalGeneration
 

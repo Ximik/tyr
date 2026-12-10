@@ -7,15 +7,14 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
-import Tyr.IO.Log
 import Tyr.Model.KittenTTS.Checkpoint
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.KittenTTS.Model
 
 namespace Tyr.KittenTTS
 
 variable {device : Device}
 
-open Tyr.Log
 
 private structure LoadedCheckpointWeights where
   bert : KokoroCheckpoint.WeightsBert
@@ -41,11 +40,6 @@ private def getOrThrow {α} (xs : Array α) (idx : Nat) (msg : String) : IO α :
   match xs[idx]? with
   | some x => pure x
   | none => throw <| IO.userError msg
-
-private def warnShapeOverride (log : Handlers) (field : String) (cfgValue actualValue : Nat) : IO Unit := do
-  if cfgValue != actualValue then
-    log.onWarn s!"Checkpoint overrides {field}: config={cfgValue}, checkpoint={actualValue}"
-  pure ()
 
 private def linearFromTensors {inDim outDim : Nat}
     (weight : Tensor { shape := #[outDim, inDim], dtype := .Float32, device := device })
@@ -292,11 +286,8 @@ private def loadDurationEncoderFromCheckpoint
 
 private def loadProsodyPredictorFromCheckpoint
     (weights : KokoroCheckpoint.WeightsPredictor)
-    (log : Handlers := {})
     : IO (ProsodyPredictor (device := device) kokoro) := do
-  log.onInfo "  predictor.text_encoder..."
   let durationEncoder ← loadDurationEncoderFromCheckpoint weights.text_encoder
-  log.onInfo "  predictor.lstm..."
   let lstm :=
     biLSTMFromTensors
       (← onDevice weights.lstm.weight_ih_l0)
@@ -307,12 +298,10 @@ private def loadProsodyPredictorFromCheckpoint
       (← onDevice weights.lstm.weight_hh_l0_reverse)
       (← onDevice weights.lstm.bias_ih_l0_reverse)
       (← onDevice weights.lstm.bias_hh_l0_reverse)
-  log.onInfo "  predictor.duration_proj..."
   let durationProj : LinearNorm (device := device) kokoro.hiddenDim kokoro.maxDur :=
     linearFromTensors
       (← onDevice weights.duration_proj.linear_layer.weight)
       (← onDevice weights.duration_proj.linear_layer.bias)
-  log.onInfo "  predictor.shared..."
   let shared :=
     biLSTMFromTensors
       (← onDevice weights.shared.weight_ih_l0)
@@ -323,7 +312,6 @@ private def loadProsodyPredictorFromCheckpoint
       (← onDevice weights.shared.weight_hh_l0_reverse)
       (← onDevice weights.shared.bias_ih_l0_reverse)
       (← onDevice weights.shared.bias_hh_l0_reverse)
-  log.onInfo "  predictor.F0 blocks..."
   let f0Blk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
     conv1 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv1.weight_v) (← onDevice weights.f0.i0.conv1.weight_g) (← onDevice weights.f0.i0.conv1.bias)
     conv2 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv2.weight_v) (← onDevice weights.f0.i0.conv2.weight_g) (← onDevice weights.f0.i0.conv2.bias)
@@ -346,7 +334,6 @@ private def loadProsodyPredictorFromCheckpoint
     norm2 := ← adaIN1dFromLinear (← onDevice weights.f0.i2.norm2.fc.weight) (← onDevice weights.f0.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
-  log.onInfo "  predictor.N blocks..."
   let nBlk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
     conv1 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv1.weight_v) (← onDevice weights.n.i0.conv1.weight_g) (← onDevice weights.n.i0.conv1.bias)
     conv2 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv2.weight_v) (← onDevice weights.n.i0.conv2.weight_g) (← onDevice weights.n.i0.conv2.bias)
@@ -369,7 +356,6 @@ private def loadProsodyPredictorFromCheckpoint
     norm2 := ← adaIN1dFromLinear (← onDevice weights.n.i2.norm2.fc.weight) (← onDevice weights.n.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
-  log.onInfo "  predictor output projections..."
   pure {
     durationEncoder
     lstm
@@ -409,7 +395,8 @@ private def loadGeneratorFromCheckpoint
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i0, "decoder.generator.resblocks.0")
         (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i1, "decoder.generator.resblocks.1")
-          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")))
+          (.cons hBlock2 (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")
+            (.nil (by omega))))
   }
   let stage1 : GeneratorStage (device := device) kokoro 1 (by omega) := {
     up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i1.weight_v) (← onDevice weights.ups.i1.weight_g) (← onDevice weights.ups.i1.bias)
@@ -418,12 +405,13 @@ private def loadGeneratorFromCheckpoint
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i3, "decoder.generator.resblocks.3")
         (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i4, "decoder.generator.resblocks.4")
-          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")))
+          (.cons hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")
+            (.nil (by omega))))
   }
   let convPost := wnConv1dFromWeightNorm (← onDevice weights.conv_post.weight_v) (← onDevice weights.conv_post.weight_g) (← onDevice weights.conv_post.bias)
   pure {
     source
-    stages := .cons (by omega) stage0 (.last (by omega) stage1)
+    stages := .cons (by omega) stage0 (.cons (by omega) stage1 (.nil (by omega)))
     convPost
     window := ← onDevice (Tensor.hannWindow kokoro.generator.genIstftNFft)
   }
@@ -481,78 +469,29 @@ private def loadDecoderFromCheckpoint
     generator
   }
 
-private def loadCheckpointWeights (path : String) (log : Handlers := {}) : IO LoadedCheckpointWeights := do
-  let src := SafeTensors.Source.ofHandle (← SafeTensors.openHandle path)
-  log.onInfo "Loading ALBERT backbone..."
-  let bert ← KokoroCheckpoint.WeightsBert.load src "bert"
-  log.onInfo "Loading ALBERT projection..."
-  let bertEncoder ← KokoroCheckpoint.WeightsBertencoder.load src "bert_encoder"
-  log.onInfo "Loading prosody predictor..."
-  let predictor ← KokoroCheckpoint.WeightsPredictor.load src "predictor"
-  log.onInfo "Loading text encoder..."
-  let textEncoder ← KokoroCheckpoint.WeightsTextencoder.load src "text_encoder"
-  log.onInfo "Loading decoder/vocoder..."
-  let decoder ← KokoroCheckpoint.WeightsDecoder.load src "decoder"
-  pure { bert, bertEncoder, predictor, textEncoder, decoder }
-
-/-- Check a `config.json` configuration once against `KittenTTSConfig.kokoroV1`.
-    Sizes the checkpoint layout overrides are warned about; every other value
-    must agree. -/
-private def checkKokoroV1 (cfg : KittenTTSConfig) (log : Handlers := {}) : IO Unit := do
-  let model := kokoro
-  for (field, configured, expected) in [
-      ("plbert.num_hidden_layers", cfg.plbert.numHiddenLayers, model.plbert.numHiddenLayers),
-      ("plbert.num_attention_heads", cfg.plbert.numAttentionHeads, model.plbert.numAttentionHeads),
-      ("plbert.hidden_size", cfg.plbert.hiddenSize, model.plbert.hiddenSize),
-      ("plbert.intermediate_size", cfg.plbert.intermediateSize, model.plbert.intermediateSize),
-      ("plbert.max_position_embeddings", cfg.plbert.maxPositionEmbeddings, model.plbert.maxPositionEmbeddings),
-      ("plbert.embedding_size", cfg.plbert.embeddingSize, model.plbert.embeddingSize),
-      ("plbert.inner_group_num", cfg.plbert.innerGroupNum, model.plbert.innerGroupNum),
-      ("plbert.num_hidden_groups", cfg.plbert.numHiddenGroups, model.plbert.numHiddenGroups),
-      ("plbert.type_vocab_size", cfg.plbert.typeVocabSize, model.plbert.typeVocabSize),
-      ("istftnet.gen_istft_hop_size", cfg.generator.genIstftHopSize, model.generator.genIstftHopSize),
-      ("sample_rate", cfg.sampleRate, model.sampleRate)] do
-    unless configured == expected do
-      throw <| IO.userError s!"KittenTTS {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
-  for (field, configured, expected) in [
-      ("upsample_rates", cfg.generator.stages.map (·.rate), model.generator.stages.map (·.rate)),
-      ("upsample_kernel_sizes", cfg.generator.stages.map (·.kernel), model.generator.stages.map (·.kernel)),
-      ("resblock_kernel_sizes", cfg.generator.resblocks.map (·.kernel), model.generator.resblocks.map (·.kernel))] do
-    unless configured == expected do
-      throw <| IO.userError s!"KittenTTS istftnet {field}={configured} does not match the Kokoro v1 checkpoint ({expected})"
-  let configuredDilations := cfg.generator.resblocks.map (·.dilations.toArray)
-  let expectedDilations := model.generator.resblocks.map (·.dilations.toArray)
-  unless configuredDilations == expectedDilations do
-    throw <| IO.userError
-      s!"KittenTTS istftnet resblock_dilation_sizes={configuredDilations} does not match the Kokoro v1 checkpoint ({expectedDilations})"
-  unless cfg.plbert.layerNormEps == model.plbert.layerNormEps do
-    throw <| IO.userError
-      s!"KittenTTS plbert.layer_norm_eps={cfg.plbert.layerNormEps} does not match the Kokoro v1 checkpoint ({model.plbert.layerNormEps})"
-  warnShapeOverride log "hiddenDim" cfg.hiddenDim model.hiddenDim
-  warnShapeOverride log "nToken" cfg.nToken model.nToken
-  warnShapeOverride log "textEncoderKernelSize" cfg.textEncoderKernelSize model.textEncoderKernelSize
-  warnShapeOverride log "nLayer" cfg.nLayer model.nLayer
-  warnShapeOverride log "maxDur" cfg.maxDur model.maxDur
-  warnShapeOverride log "styleDim" cfg.styleDim model.styleDim
-  warnShapeOverride log "asrResDim" cfg.asrResDim model.asrResDim
-  warnShapeOverride log "maxConvDim" cfg.maxConvDim model.maxConvDim
-  warnShapeOverride log "decoderOutDim" (KittenTTSConfig.decoderChannels cfg) (KittenTTSConfig.decoderChannels model)
-  warnShapeOverride log "generator.upsampleInitialChannel" cfg.generator.upsampleInitialChannel model.generator.upsampleInitialChannel
-  warnShapeOverride log "generator.genIstftNFft" cfg.generator.genIstftNFft model.generator.genIstftNFft
-  warnShapeOverride log "generator.harmonicCount" cfg.generator.harmonicCount model.generator.harmonicCount
+private def loadCheckpointWeights (path : System.FilePath) : IO LoadedCheckpointWeights := do
+  let src ← SafeTensors.Source.open path
+  let plan : Checkpoint.PlanM .CPU (Checkpoint.Build LoadedCheckpointWeights) := do
+    let bert ← KokoroCheckpoint.WeightsBert.plan "bert"
+    let bertEncoder ← KokoroCheckpoint.WeightsBertencoder.plan "bert_encoder"
+    let predictor ← KokoroCheckpoint.WeightsPredictor.plan "predictor"
+    let textEncoder ← KokoroCheckpoint.WeightsTextencoder.plan "text_encoder"
+    let decoder ← KokoroCheckpoint.WeightsDecoder.plan "decoder"
+    return return {
+      bert := ← bert, bertEncoder := ← bertEncoder, predictor := ← predictor
+      textEncoder := ← textEncoder, decoder := ← decoder }
+  Checkpoint.execute src .CPU plan
 
 private def buildModelFromCheckpointWeights
     (weights : LoadedCheckpointWeights)
-    (log : Handlers := {})
     (device : Device := .CPU)
     : IO (Model (device := device) kokoro) := do
   let bert ← loadKittenAlbertFromCheckpoint weights.bert
   let bertEncoder : LinearNorm (device := device) kokoro.plbert.hiddenSize kokoro.hiddenDim :=
     linearFromTensors (← onDevice weights.bertEncoder.weight) (← onDevice weights.bertEncoder.bias)
-  let predictor ← loadProsodyPredictorFromCheckpoint weights.predictor log
+  let predictor ← loadProsodyPredictorFromCheckpoint weights.predictor
   let textEncoder ← loadTextEncoderFromCheckpoint weights.textEncoder
   let decoder ← loadDecoderFromCheckpoint weights.decoder
-  log.onInfo s!"KittenTTS target device: {repr device}"
   pure { bert, bertEncoder, predictor, textEncoder, decoder }
 
 namespace Model
@@ -562,12 +501,9 @@ structure Loaded where
   device : Device
   model : Model (device := device) cfg
 
-def loadAutoConfig (path : String) (device : Device) (cfg : KittenTTSConfig := {})
-    (log : Handlers := {}) : IO Loaded := do
-  log.onInfo s!"Loading KittenTTS weights from {path}..."
-  checkKokoroV1 cfg log
-  let weights ← loadCheckpointWeights path log
-  let model ← buildModelFromCheckpointWeights weights log device
+def load (path : System.FilePath) (device : Device) : IO Loaded := do
+  let weights ← loadCheckpointWeights path
+  let model ← buildModelFromCheckpointWeights weights device
   pure { cfg := kokoro, device, model }
 
 end Model

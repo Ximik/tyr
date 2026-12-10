@@ -82,18 +82,7 @@ end Conv2dParams
 inductive Shortcut (in_ch out_ch : Nat) (dtype : DType := .Float32) where
   | identity (h : in_ch = out_ch)
   | conv (h : in_ch ≠ out_ch) (c : Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)
-
-instance {in_ch out_ch : Nat} {dtype : DType} :
-    TensorStruct (Shortcut (device := device) in_ch out_ch dtype) where
-  map f
-    | .identity h => .identity h
-    | .conv h c => .conv h (TensorStruct.map f c)
-  mapM f
-    | .identity h => pure (.identity h)
-    | .conv h c => do pure (.conv h (← TensorStruct.mapM f c))
-  fold f init
-    | .identity _ => init
-    | .conv _ c => TensorStruct.fold f init c
+  deriving TensorStruct
 
 instance {P : StaticSpec → Prop} {in_ch out_ch : Nat} {dtype : DType}
     [TensorStructFor P (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch 1 0)] :

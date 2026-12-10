@@ -5,7 +5,7 @@
 -/
 import Tests.Assertions
 import Tyr.Core.Typed.Neural
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Examples.NanoChat.GPT
 import LeanTest
 

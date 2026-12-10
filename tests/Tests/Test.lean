@@ -1,5 +1,5 @@
 import Tyr
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Examples.GPT.GPT
 import Examples.GPT.Train
 import LeanTest

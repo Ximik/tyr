@@ -25,7 +25,7 @@ def transposeAttention {b s h d : Nat} {dt : DType} (x : Tensor { device := devi
 
 def fromAttention {b h s d : Nat} {dt : DType} (x : Tensor { device := device, shape := #[b, h, s, d], dtype := dt }) : Tensor { device := device, shape := #[b, s, h, d], dtype := dt } := x.transpose 1 2
 
-def saveImagePPM {b h w : Nat} (image : Tensor { dtype := dtype, device := device, shape := #[b, 3, h, w] }) (path : String) : IO Unit :=
-  RawTensor.savePPM (image.to .CPU).raw path
+def saveImagePPM {b h w : Nat} (image : Tensor { dtype := dtype, device := device, shape := #[b, 3, h, w] }) (path : System.FilePath) : IO Unit :=
+  RawTensor.savePPM (image.to .CPU).raw path.toString
 
 end Tyr.Flux

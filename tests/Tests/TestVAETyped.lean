@@ -139,17 +139,16 @@ private def writeConvCheckpoint (path : System.FilePath) (bf16 wrongShape : Bool
   let mixedPath := dir / "mixed.safetensors"
   writeConvCheckpoint mixedPath false false true
   Tests.assertThrows (loadConv2d mixedPath.toString "conv" 1 1 3 1)
-    (some "Expected dtype")
-  -- The sharded reader enumerates every safetensors file in its directory.
-  -- Keep this checkpoint separate from the independent single-file fixtures.
+    (some "expected dtype")
+  -- A shard set's index must name every tensor of its shards.
   let shardedDir := dir / "wrong-shape-sharded"
   IO.FS.createDirAll shardedDir
   writeConvCheckpoint (shardedDir / "invalid.safetensors") false true
   IO.FS.writeFile (shardedDir / "model.safetensors.index.json")
-    "{\"weight_map\":{\"conv.weight\":\"invalid.safetensors\"}}"
+    "{\"weight_map\":{\"conv.weight\":\"invalid.safetensors\",\"conv.bias\":\"invalid.safetensors\"}}"
   Tests.assertThrows
     (do discard <| (← SafeTensors.Source.open shardedDir.toString).load "conv.weight" #[1, 1, 3, 3])
-    (some "Expected shape")
+    (some "expected shape")
 
 @[test] def testVAEGroupNormDeviceFailureIsRecoverable : IO Unit := do
   -- Rejected before allocation; does not depend on hardware.

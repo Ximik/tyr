@@ -32,9 +32,11 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.Typed.Indices
 import Tyr.Core.FFI.Laguna
-import Tyr.Model.Laguna.NvFp4
+import Tyr.Core.Quantization.NVFP4
 
 namespace Tyr.Laguna
+
+open Tyr.Quantization
 
 variable {device : Device}
 /-- Whether `device` is a CUDA device, which the fused kernel requires. -/

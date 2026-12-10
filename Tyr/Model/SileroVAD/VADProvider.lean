@@ -28,7 +28,7 @@ private def toChunks (audio : Array Float) : Array (Array Float) :=
       out
 
 def initSileroProvider
-    (weightsPath : String)
+    (weightsPath : System.FilePath)
     (threshold : Float := 0.5)
     (minSilenceDurationMs : Nat := 100)
     (speechPadMs : Nat := 30)

@@ -11,6 +11,7 @@ import Tyr.Model.KittenTTS.TypedOps
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
+import Tyr.Core.TensorStruct.Indexed
 import Tyr.Model.KittenTTS.Config
 import Tyr.Lib.Module.Init
 import Tyr.Core.Typed.Indices
@@ -781,17 +782,7 @@ end DurationEncoder
 inductive Shortcut (inC outC : Nat) where
   | identity (h : inC = outC)
   | conv (c : WNConv1dParams (device := device) inC outC 1 1 0 1)
-
-instance {inC outC : Nat} : TensorStruct (Shortcut (device := device) inC outC) where
-  map f
-    | .identity h => .identity h
-    | .conv c => .conv (TensorStruct.map f c)
-  mapM f
-    | .identity h => pure (.identity h)
-    | .conv c => do pure (.conv (← TensorStruct.mapM f c))
-  fold f init
-    | .identity _ => init
-    | .conv c => TensorStruct.fold f init c
+  deriving TensorStruct
 
 namespace Shortcut
 
@@ -1154,73 +1145,36 @@ abbrev GeneratorResBlock (g : GeneratorConfig) (styleDim channels j : Nat) (hj :
   GeneratorAdaINResBlock (device := device) styleDim channels (g.resKernel j hj)
     (g.resDilation j hj 0) (g.resDilation j hj 1) (g.resDilation j hj 2)
 
-/-- The residual blocks `j, j+1, …` of a generator stage; never empty. -/
-inductive StageResBlocks (g : GeneratorConfig) (styleDim channels : Nat) : Nat → Type where
-  | last {j : Nat} (hj : j < g.resblocks.size)
-      (blk : GeneratorResBlock (device := device) g styleDim channels j hj) : StageResBlocks g styleDim channels j
-  | cons {j : Nat} (hj : j < g.resblocks.size)
-      (blk : GeneratorResBlock (device := device) g styleDim channels j hj)
-      (rest : StageResBlocks g styleDim channels (j + 1)) : StageResBlocks g styleDim channels j
+/-- The residual blocks of a generator stage, one for each entry of the
+configuration's `resblocks`. -/
+abbrev StageResBlocks (g : GeneratorConfig) (styleDim channels : Nat) :=
+  DVector fun (j : Fin g.resblocks.size) => GeneratorResBlock (device := device) g styleDim channels j.val j.isLt
 
 namespace StageResBlocks
 
 variable {g : GeneratorConfig} {styleDim channels : Nat}
 
-def map (f : ∀ {σ}, Tensor σ → Tensor σ) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j → StageResBlocks (device := device) g styleDim channels j
-  | _, .last hj b => .last hj (TensorStruct.map f b)
-  | _, .cons hj b r => .cons hj (TensorStruct.map f b) (map f r)
-
-def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ)) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j → m (StageResBlocks (device := device) g styleDim channels j)
-  | _, .last hj b => do pure (.last hj (← TensorStruct.mapM f b))
-  | _, .cons hj b r => do pure (.cons hj (← TensorStruct.mapM f b) (← mapM f r))
-
-def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j → β
-  | _, .last _ b => TensorStruct.fold f init b
-  | _, .cons _ b r => fold f (TensorStruct.fold f init b) r
-
-instance {j : Nat} : TensorStruct (StageResBlocks (device := device) g styleDim channels j) where
-  map f x := map f x
-  mapM f x := mapM f x
-  fold f init x := fold f init x
-
 def init (g : GeneratorConfig) (styleDim channels : Nat) (device : Device := .CPU) :
-    (j : Nat) → j < g.resblocks.size → IO (StageResBlocks (device := device) g styleDim channels j)
-  | j, hj => do
-    let blk ← GeneratorAdaINResBlock.init (device := device) styleDim channels (g.resKernel j hj)
-      (g.resDilation j hj 0) (g.resDilation j hj 1) (g.resDilation j hj 2)
-    if hNext : j + 1 < g.resblocks.size then
-      pure (.cons hj blk (← init g styleDim channels device (j + 1) hNext))
-    else
-      pure (.last hj blk)
-termination_by j => g.resblocks.size - j
-
-private def accumulate {frames : Nat} [NeZero channels]
-    (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
-    (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
-    (hf : 0 < frames)
-    (acc : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device }) (count : Nat) :
-    {j : Nat} → StageResBlocks (device := device) g styleDim channels j →
-      Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device } × Nat
-  | _, .last hj b => (acc + b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj), count + 1)
-  | _, .cons hj b r =>
-    accumulate x style hf (acc + b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj)) (count + 1) r
+    IO (StageResBlocks (device := device) g styleDim channels) :=
+  DVector.From.ofFnM (fun j => GeneratorAdaINResBlock.init (device := device) styleDim channels
+    (g.resKernel j.val j.isLt) (g.resDilation j.val j.isLt 0) (g.resDilation j.val j.isLt 1)
+    (g.resDilation j.val j.isLt 2)) 0
 
 /-- Mean of the block outputs, summed left to right. -/
-def forwardMean {frames j : Nat} [NeZero channels]
-    (blocks : StageResBlocks (device := device) g styleDim channels j)
+def forwardMean {frames : Nat} [NeZero channels]
+    (blocks : StageResBlocks (device := device) g styleDim channels)
     (x : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, styleDim], dtype := .Float32, device := device })
     (hf : 0 < frames)
     : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device } :=
-  let (sum, count) :=
-    match blocks with
-    | .last hj b => (b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj), 1)
-    | .cons hj b r =>
-      accumulate x style hf (b.forward x style hf (g.resKernel_odd hj) (g.resDilations_pos hj)) 1 r
-  sum / count.toFloat
+  match blocks with
+  | .nil h => absurd g.resblocksNonempty (by omega)
+  | .cons h first rest =>
+    let (sum, count) := rest.foldl
+      (fun (acc : Tensor { shape := #[1, channels, frames], dtype := .Float32, device := device } × Nat) j b =>
+        (acc.1 + b.forward x style hf (g.resKernel_odd j.isLt) (g.resDilations_pos j.isLt), acc.2 + 1))
+      (first.forward x style hf (g.resKernel_odd h) (g.resDilations_pos h), 1)
+    sum / count.toFloat
 
 end StageResBlocks
 
@@ -1311,7 +1265,7 @@ structure GeneratorStage (cfg : KittenTTSConfig) (i : Nat) (hi : i < cfg.generat
     (GeneratorConfig.noisePadding cfg.generator i) 1
   noiseRes : GeneratorAdaINResBlock (device := device) cfg.styleDim
     (GeneratorConfig.stageOutChannels cfg.generator i) (GeneratorConfig.noiseResKernel cfg.generator i) 1 3 5
-  resBlocks : StageResBlocks (device := device) cfg.generator cfg.styleDim (GeneratorConfig.stageOutChannels cfg.generator i) 0
+  resBlocks : StageResBlocks (device := device) cfg.generator cfg.styleDim (GeneratorConfig.stageOutChannels cfg.generator i)
   deriving TensorStruct
 
 structure GeneratorStageDebugOutput where
@@ -1346,7 +1300,7 @@ def init (cfg : KittenTTSConfig) (i : Nat) (hi : i < cfg.generator.stages.size) 
     noiseConv := ← WNConv1dParams.init (device := device) (GeneratorConfig.stftFeatureChannels g) outC
       (GeneratorConfig.noiseKernel g i) (GeneratorConfig.noiseStride g i) (GeneratorConfig.noisePadding g i) 1
     noiseRes := ← GeneratorAdaINResBlock.init (device := device) cfg.styleDim outC (GeneratorConfig.noiseResKernel g i) 1 3 5
-    resBlocks := ← StageResBlocks.init (device := device) g cfg.styleDim outC 0 g.resblocksNonempty
+    resBlocks := ← StageResBlocks.init g cfg.styleDim outC device
   }
 
 def forward {i baseFrames : Nat} {hi : i < cfg.generator.stages.size}
@@ -1389,69 +1343,42 @@ def forward {i baseFrames : Nat} {hi : i < cfg.generator.stages.size}
 
 end GeneratorStage
 
-/-- Generator stages `i, i+1, …` through the last configured stage. -/
-inductive GeneratorStages (cfg : KittenTTSConfig) : Nat → Type where
-  | last {i : Nat} (h : i + 1 = cfg.generator.stages.size)
-      (stage : GeneratorStage (device := device) cfg i (by omega)) : GeneratorStages cfg i
-  | cons {i : Nat} (h : i + 1 < cfg.generator.stages.size)
-      (stage : GeneratorStage (device := device) cfg i (by omega)) (rest : GeneratorStages cfg (i + 1)) : GeneratorStages cfg i
+/-- The upsample stages of the generator, one for each entry of the
+configuration's `stages`. -/
+abbrev GeneratorStages (cfg : KittenTTSConfig) :=
+  DVector fun (i : Fin cfg.generator.stages.size) => GeneratorStage (device := device) cfg i.val i.isLt
 
 namespace GeneratorStages
 
-def map (f : ∀ {σ}, Tensor σ → Tensor σ) :
-    {i : Nat} → GeneratorStages (device := device) cfg i → GeneratorStages (device := device) cfg i
-  | _, .last h s => .last h (TensorStruct.map f s)
-  | _, .cons h s r => .cons h (TensorStruct.map f s) (map f r)
-
-def mapM {m : Type → Type} [Monad m] (f : ∀ {σ}, Tensor σ → m (Tensor σ)) :
-    {i : Nat} → GeneratorStages (device := device) cfg i → m (GeneratorStages (device := device) cfg i)
-  | _, .last h s => do pure (.last h (← TensorStruct.mapM f s))
-  | _, .cons h s r => do pure (.cons h (← TensorStruct.mapM f s) (← mapM f r))
-
-def fold {β : Type} (f : ∀ {σ}, Tensor σ → β → β) (init : β) :
-    {i : Nat} → GeneratorStages (device := device) cfg i → β
-  | _, .last _ s => TensorStruct.fold f init s
-  | _, .cons _ s r => fold f (TensorStruct.fold f init s) r
-
-instance {i : Nat} : TensorStruct (GeneratorStages (device := device) cfg i) where
-  map f x := map f x
-  mapM f x := mapM f x
-  fold f init x := fold f init x
-
-def init (cfg : KittenTTSConfig) (device : Device := .CPU) :
-    (i : Nat) → i < cfg.generator.stages.size → IO (GeneratorStages (device := device) cfg i)
-  | i, hi => do
-    let stage ← GeneratorStage.init (device := device) cfg i hi
-    if hNext : i + 1 < cfg.generator.stages.size then
-      pure (.cons hNext stage (← init cfg device (i + 1) hNext))
-    else
-      pure (.last (by omega) stage)
-termination_by i => cfg.generator.stages.size - i
+def init (cfg : KittenTTSConfig) (device : Device := .CPU) : IO (GeneratorStages (device := device) cfg) :=
+  DVector.From.ofFnM (fun i => GeneratorStage.init cfg i.val i.isLt device) 0
 
 /-- Run stages `i, …`, returning the last stage's output and every stage's debug capture. -/
 def run {baseFrames : Nat} (hb : 0 < baseFrames)
     (har : Tensor { shape := #[1, GeneratorConfig.stftFeatureChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device })
     (style : Tensor { shape := #[1, cfg.styleDim], dtype := .Float32, device := device }) :
-    {i : Nat} → GeneratorStages (device := device) cfg i →
+    {i : Nat} → i < cfg.generator.stages.size →
+      DVector.From (fun (k : Fin cfg.generator.stages.size) => GeneratorStage (device := device) cfg k.val k.isLt) i →
       Tensor { shape := #[1, GeneratorConfig.stageInChannels cfg.generator i, GeneratorConfig.stageInFrames cfg.generator baseFrames i], dtype := .Float32, device := device } →
       Tensor { shape := #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } ×
         Array (GeneratorStageDebugOutput (device := device))
-  | i, .last h st, x =>
+  | _, hi, .nil h, _ => absurd hi (by omega)
+  | i, _, .cons _ st rest, x =>
     let (y, d) := st.forward hb x har style
-    (y.reshape #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames]
-      (by rw [cfg.generator.finalChannels_last h]
-          simp only [GeneratorConfig.stageOutFrames, if_neg (show ¬ (i + 1 < cfg.generator.stages.size) by omega)]), #[d])
-  | _, .cons h st rest, x =>
-    let (y, d) := st.forward hb x har style
-    let (out, ds) := run hb har style rest
-      (y.reshape _ (by rw [cfg.generator.mid_frames baseFrames h]; rfl))
-    (out, #[d] ++ ds)
+    if hNext : i + 1 < cfg.generator.stages.size then
+      let (out, ds) := run hb har style hNext rest
+        (y.reshape _ (by rw [cfg.generator.mid_frames baseFrames hNext]; rfl))
+      (out, #[d] ++ ds)
+    else
+      (y.reshape #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames]
+        (by rw [cfg.generator.finalChannels_last (i := i) (by omega)]
+            simp only [GeneratorConfig.stageOutFrames, if_neg hNext]), #[d])
 
 end GeneratorStages
 
 structure Generator (cfg : KittenTTSConfig) where
   source : SourceModuleHnNSF (device := device) cfg
-  stages : GeneratorStages (device := device) cfg 0
+  stages : GeneratorStages (device := device) cfg
   convPost : WNConv1dParams (device := device) (GeneratorConfig.finalChannels cfg.generator) (cfg.generator.genIstftNFft + 2) 7 1 3 1
   window : Tensor { shape := #[cfg.generator.genIstftNFft], dtype := .Float32, device := device }
   deriving TensorStruct
@@ -1504,7 +1431,7 @@ private def buildHarFeatures {baseFrames : Nat}
 
 def init (cfg : KittenTTSConfig) (device : Device := .CPU) : IO (Generator (device := device) cfg) := do
   let source ← SourceModuleHnNSF.init (device := device) cfg
-  let stages ← GeneratorStages.init (device := device) cfg 0 cfg.generator.stagesNonempty
+  let stages ← GeneratorStages.init cfg device
   let convPost ← WNConv1dParams.init (device := device) (GeneratorConfig.finalChannels cfg.generator) (cfg.generator.genIstftNFft + 2) 7 1 3 1
   let window := (Tensor.hannWindow cfg.generator.genIstftNFft).to device
   pure { source, stages, convPost, window }
@@ -1533,7 +1460,7 @@ def debugForward {baseFrames : Nat}
     x.reshape _ (by
       simp only [KittenTTSConfig.decoderChannels, cfg.decoderMatchesGenerator, cfg.generator.stageInChannels_zero,
         GeneratorConfig.stageInFrames, cfg.generator.prefix_zero, Nat.mul_one])
-  let (xFinal, stageOutputs) := m.stages.run hb har style x0
+  let (xFinal, stageOutputs) := GeneratorStages.run hb har style cfg.generator.stagesNonempty m.stages x0
   let postIn : Tensor { shape := #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } := leakyRelu xFinal 0.01
   let post : Tensor { shape := #[1, cfg.generator.genIstftNFft + 2, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
     (m.convPost.forward postIn).reshape _

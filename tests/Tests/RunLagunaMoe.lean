@@ -10,10 +10,12 @@
 
   Ground truth generator: tests/Tests/fixtures/laguna/gen_moe_fixtures.py
 -/
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
 import Tyr.Core.Typed.Indices
+
+open Tyr.Quantization
 
 open Tyr
 

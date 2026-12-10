@@ -122,8 +122,8 @@ def VLConfig.parseJson
 namespace VLConfig
 
 def loadFromFiles
-    (configPath : String)
-    (processorPath : Option String := none)
+    (configPath : System.FilePath)
+    (processorPath : Option System.FilePath := none)
     (defaults : VLConfig := {})
     : IO VLConfig := do
   let root ← parseFile configPath
@@ -133,10 +133,10 @@ def loadFromFiles
     | none => pure none
   IO.ofExcept (VLConfig.parseJson root processorRoot? defaults)
 
-def loadFromPretrainedDir (modelDir : String) (defaults : VLConfig := {}) : IO VLConfig :=
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig :=
   loadFromFiles
-    s!"{modelDir}/config.json"
-    (some s!"{modelDir}/processor_config.json")
+    (modelDir / "config.json")
+    (some (modelDir / "processor_config.json"))
     defaults
 
 end VLConfig

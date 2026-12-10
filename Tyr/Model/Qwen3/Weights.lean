@@ -4,38 +4,34 @@
   Pretrained weight loading for standalone Qwen3 causal-LM.
 -/
 import Tyr.Core.Typed
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen.Weights
 import Tyr.Model.Qwen3.Model
 
 namespace Tyr.Qwen3
 
 variable {device : Device}
-open Tyr.Log
 open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 namespace Qwen3ForCausalLM
 
-/-- Load Qwen3 causal-LM from a SafeTensors file or a directory of shards.
-    Falls back to tied embeddings if `lm_head.weight` is absent. -/
-def load (path : String) (cfg : Config := Config.qwen3_4B)
-    (log : Handlers := {})
+/-- The Qwen3 causal-LM. Its head is the token embedding when the checkpoint
+has no `lm_head.weight`. -/
+def plan (cfg : Config := Config.qwen3_4B) : PlanM device (Build (Qwen3ForCausalLM (device := device) cfg)) := do
+  let model ← Qwen.qwen3ModelPlan cfg true
+  let head? ← tensorOf? #["lm_head.weight"] ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩ (cast := true)
+  return do
+    let model ← model
+    match head? with
+    | some head => return { model, lmHead := Tensor.detach (← head), tieWordEmbeddings := false }
+    | none => return { model, lmHead := model.embed_tokens, tieWordEmbeddings := true }
+
+/-- Load Qwen3 causal-LM from a SafeTensors file or a directory of shards. -/
+def load (path : System.FilePath) (cfg : Config := Config.qwen3_4B)
     (device : Device := .CPU) : IO (Qwen3ForCausalLM (device := device) cfg) := do
-  log.onInfo s!"Loading Qwen3ForCausalLM from {path}..."
-  let src ← Source.open path
-  let model ← Qwen.loadQwen3Model (device := device) src cfg true log
-
-  let lmHeadOpt ← src.load? "lm_head.weight" #[cfg.vocab_size, cfg.hidden_size] device
-  let (lmHead, tieWordEmbeddings) ←
-    match lmHeadOpt with
-    | some ⟨_, w⟩ => pure (Tensor.detach w.toFloat32, false)
-    | none => do
-      log.onInfo "  lm_head.weight not found; using tied embeddings."
-      pure (model.embed_tokens, true)
-
-  log.onInfo "Loaded Qwen3ForCausalLM weights."
-  pure { model, lmHead, tieWordEmbeddings }
+  execute (← Source.open path) device (plan cfg)
 
 end Qwen3ForCausalLM
 

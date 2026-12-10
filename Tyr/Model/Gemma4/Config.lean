@@ -5,6 +5,7 @@
   Covers the public Gemma 4 family checkpoints routed through the text
   submodel of the official multimodal repos.
 -/
+import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.FFI.Basic
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Tokenizer.Types
@@ -15,7 +16,7 @@ namespace Tyr.Gemma4
 inductive LayerType where
   | slidingAttention
   | fullAttention
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, TensorStruct
 
 namespace LayerType
 
@@ -28,11 +29,6 @@ def ofString? (s : String) : Option LayerType :=
     none
 
 end LayerType
-
-instance : TensorStruct LayerType where
-  map _ x := x
-  mapM _ x := pure x
-  fold _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, and so is the last layer. -/
 def defaultLayerTypes (numLayers interval : Nat) : Array LayerType :=

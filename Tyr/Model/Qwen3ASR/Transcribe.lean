@@ -653,7 +653,7 @@ def transcribeWav
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (forcedAligner : Option Qwen3ForcedAligner := none)
     (context : String := "")
     (language : Option String := none)
@@ -815,17 +815,10 @@ def transcribeAudioSources
 
 namespace Qwen3ForcedAligner
 
+/-- Load the checkpoint in `modelDir` with its tokenizer and preprocessor. -/
 def loadFromPretrained
-    (source : String)
-    (device : Device)
-    (revision : String := "main")
-    (cacheDir : String := Hub.defaultCacheDir) : IO Qwen3ForcedAligner := do
-  let modelDir ← Pretrained.resolvePretrainedDir source {
-    revision := revision
-    cacheDir := cacheDir
-    includeTokenizer := true
-    includePreprocessor := true
-  }
+    (modelDir : System.FilePath)
+    (device : Device) : IO Qwen3ForcedAligner := do
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
   if !ThinkerConfig.isForcedAligner cfg.thinkerConfig then
     throw <| IO.userError
@@ -994,7 +987,7 @@ def transcribeWav
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (preprocessor : Audio.LogMelConfig)
     (hMel : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (forcedAligner : Option Qwen3ForcedAligner := none)
     (context : String := "")
     (language : Option String := none)

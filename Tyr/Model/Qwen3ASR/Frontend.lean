@@ -5,6 +5,7 @@
   waveform, normalized to a 16 kHz mono waveform.
 -/
 import Tyr.IO.Audio
+import Tyr.IO.Http
 import Tyr.Lib.Audio.Waveform
 import Tyr.Lib.Text.Base64
 
@@ -15,7 +16,7 @@ open Tyr.Audio
 /-- Unified ASR audio input surface, matching upstream-style entry forms. -/
 inductive ASRAudioInput where
   /-- Local filesystem audio path (WAV PCM16 currently supported by Lean frontend). -/
-  | wavPath (path : String)
+  | wavPath (path : System.FilePath)
   /-- HTTP/HTTPS URL to audio content (downloaded then decoded as WAV PCM16). -/
   | url (value : String)
   /-- Base64-encoded audio payload (raw base64 or data URL), decoded as WAV PCM16. -/
@@ -76,26 +77,14 @@ private def decodeBase64Bytes (input : String) : Except String ByteArray := do
     throw "base64 payload is empty"
   Text.Base64.decode? s0
 
-private def ensureParentDir (path : String) : IO Unit := do
-  match System.FilePath.parent ⟨path⟩ with
-  | some parent =>
-      if parent.toString != "" && parent.toString != "." then
-        IO.FS.createDirAll parent
-  | none => pure ()
-
 private def downloadToFile (url : String) (dest : String) : IO Unit := do
-  ensureParentDir dest
-  let tmp := s!"{dest}.tmp"
-  let out ← IO.Process.output {
-    cmd := "curl"
-    args := #["-fL", "--retry", "3", "--retry-delay", "1", "-o", tmp, url]
-  }
-  if out.exitCode == 0 then
-    IO.FS.rename ⟨tmp⟩ ⟨dest⟩
-  else
-    if (← System.FilePath.pathExists ⟨tmp⟩) then
-      IO.FS.removeFile ⟨tmp⟩
-    throw <| IO.userError s!"Failed to download audio URL (exit={out.exitCode}): {url}\n{out.stderr}"
+  let tmp : System.FilePath := s!"{dest}.tmp"
+  try
+    let _ ← Http.download url tmp (attempts := 3)
+  catch err =>
+    if ← tmp.pathExists then IO.FS.removeFile tmp
+    throw <| IO.userError s!"Failed to download audio URL {url}: {err}"
+  IO.FS.rename tmp ⟨dest⟩
 
 private def mkTempWavPath (tag : String) : IO String := do
   let nonce ← IO.rand 0 2147483647

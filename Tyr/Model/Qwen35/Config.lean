@@ -4,6 +4,7 @@
   Configuration for the standalone Qwen3.5 text causal-LM implementation.
   Includes dense and MoE variants plus hybrid layer scheduling.
 -/
+import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.FFI.Basic
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Tokenizer.Types
@@ -14,7 +15,7 @@ namespace Tyr.Qwen35
 inductive LayerType where
   | linearAttention
   | fullAttention
-  deriving Repr, BEq
+  deriving Repr, BEq, TensorStruct
 
 namespace LayerType
 
@@ -28,11 +29,6 @@ def ofString? (s : String) : Option LayerType :=
     none
 
 end LayerType
-
-instance : TensorStruct LayerType where
-  map _ x := x
-  mapM _ x := pure x
-  fold _ init _ := init
 
 /-- Hybrid schedule: every `interval`th layer is full attention, the rest linear attention. -/
 def defaultLayerTypes (numLayers interval : Nat) : Array LayerType :=
