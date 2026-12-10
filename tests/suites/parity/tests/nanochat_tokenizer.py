@@ -1,4 +1,4 @@
-"""nanochat's tokenizer (`nanochat/tokenizer.py`) at the manifest's commit:
+"""nanochat's tokenizer (`nanochat/tokenizer.py`) at the lock's commit:
 rustbpe training on the case's corpus (the listed files of the upstream source
 tree plus `extra_texts`), and tiktoken encoding and decoding, and the byte count of each token, with the
 reference's trained tokenizer, which tyr loads from its `.tiktoken` file. The

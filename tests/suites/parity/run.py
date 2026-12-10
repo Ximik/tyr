@@ -8,7 +8,8 @@ test names an environment, `envs/<name>.txt`; its stages run in the venv
 use and reinstalled when their lock changes. `HF_TOKEN`, for gated
 repositories, is read from the environment or the repository's `.env`. Steps:
 1. the venvs of the selected tests;
-2. their weights, downloaded and checked (`lib/weights.py`);
+2. their weights, fetched and verified against `weights.lock.json` by the
+   `Fetch` executable;
 3. `lake build` of their probes, with the checkout's Lake configuration;
 4. for each device: each case's reference, then tyr, each in its own process,
    then the test's checks.
@@ -59,7 +60,6 @@ if "--stage" not in sys.argv[1:]:
 
 from common import env  # noqa: E402
 from lib import timing  # noqa: E402
-from lib import weights as weight_files  # noqa: E402
 from lib.compare import worst  # noqa: E402
 
 STAGES = ("reference", "tyr")
@@ -127,13 +127,18 @@ def prepare_envs(tests: dict, root: Path) -> tuple[dict[str, Path], dict[str, st
 
 def fetch_weights(tests: dict, root: Path) -> dict[str, str]:
     """Errors by weights key; an empty map means every test's weights are in place."""
+    keys = sorted({m.TEST.weights_for(stage) for m in tests.values() for stage in STAGES} - {None})
+    if not keys:
+        return {}
+    build = subprocess.run(["lake", "build", "Fetch"], cwd=REPO, capture_output=True, text=True)
+    if build.returncode != 0:
+        print(build.stdout + build.stderr, file=sys.stderr, flush=True)
+        return {key: f"weights {key}: lake build Fetch failed" for key in keys}
     errors = {}
-    keys = {m.TEST.weights_for(stage) for m in tests.values() for stage in STAGES} - {None}
-    for key in sorted(keys):
-        try:
-            weight_files.fetch(key, root)
-        except Exception as error:
-            errors[key] = f"weights {key}: {error}"
+    for key in keys:
+        result = subprocess.run(["lake", "exe", "Fetch", key, str(root / key)], cwd=REPO)
+        if result.returncode != 0:
+            errors[key] = f"weights {key}: Fetch exited with {result.returncode}"
             print(errors[key], file=sys.stderr, flush=True)
     return errors
 
@@ -153,7 +158,7 @@ def build_probes(tests: dict) -> tuple[dict[str, str], str]:
 
 def run_case(module, python: Path, case: str, device: str, dtype: str, weights: Path, case_dir: Path) -> dict:
     """The case's result; `seconds` holds each stage's wall time, also on ERROR.
-    `python` is the test's venv; `weights` the directory holding every manifest key."""
+    `python` is the test's venv; `weights` the directory holding every lock key."""
     seconds: dict[str, float] = {}
     parts: dict[str, dict] = {}
     try:

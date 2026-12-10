@@ -8,6 +8,7 @@
 import Tyr.Lib.Data.Loader
 import Tyr.Lib.Tokenizer
 import Tyr.IO.Path
+import Tyr.IO.Parquet
 
 namespace Examples.NanoChat.Data
 
@@ -21,13 +22,16 @@ def baseDir : IO System.FilePath := do
 
 def dataDir (base : System.FilePath) : System.FilePath := base / "base_data_climbmix"
 
+/-- The lock of the datasets NanoChat downloads. -/
+def dataLock : System.FilePath := "data.lock.json"
+
 inductive Split where
   | train
   | val
   deriving Repr, BEq
 
 /-- All shards but the last for training, the last for validation. -/
-def splitFiles (files : Array String) : Split → Array String
+def splitFiles {α : Type} (files : Array α) : Split → Array α
   | .train => files.extract 0 (files.size - 1)
   | .val => files.extract (files.size - 1) files.size
 
@@ -36,11 +40,11 @@ of `world`: documents in batches of 128 encoded with BOS first, a buffer of
 1000 documents. -/
 def loader (base : System.FilePath) (tok : Tokenizer.BPETokenizer) (split : Split) (rank : Nat) (world : PosNat)
     (resumeAfter : Option DocumentPosition := none) : IO BestFit := do
-  let files := splitFiles (← Data.Parquet.listParquetFiles (dataDir base).toString) split
+  let files := splitFiles (← Tyr.Parquet.listFiles (dataDir base)) split
   if files.isEmpty then
     throw <| IO.userError s!"no {reprStr split} parquet files in {dataDir base}"
   let some bos := tok.specialId? "<|bos|>" | throw <| IO.userError "the tokenizer has no <|bos|>"
-  pure { stream := DocumentStream.new files rank world ⟨128, by decide⟩ resumeAfter
+  pure { stream := DocumentStream.new (files.map (·.toString)) rank world ⟨128, by decide⟩ resumeAfter
          encode := Tokenizer.encode tok, bos, bufferSize := ⟨1000, by decide⟩ }
 
 /-- `rows` training rows: inputs are all tokens but the last, targets all but the first. -/

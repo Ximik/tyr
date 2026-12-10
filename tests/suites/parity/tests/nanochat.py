@@ -1,5 +1,5 @@
 """Logits, loss and bits per byte (`evaluate_bpb`) of the GPT of
-karpathy/nanochat at the manifest's commit (`lib/nanochat.py`). The byte
+karpathy/nanochat at the lock's commit (`lib/nanochat.py`). The byte
 counts per token are random, with zeros; the reference passes them on in
 `token_bytes.safetensors`."""
 

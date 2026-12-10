@@ -4,7 +4,6 @@
   Text generation demo for Qwen2.5-Omni thinker checkpoints (3B/7B),
   resolved by local path or HuggingFace repo id.
 -/
-import Tyr.IO.Hub
 import Tyr.Model.Qwen25Omni.Config
 import Tyr.Model.Qwen25Omni.ConfigIO
 import Tyr.Model.Qwen25Omni.Weights
@@ -21,22 +20,19 @@ open Examples.ModelRunner
 namespace Examples.Qwen25Omni
 
 structure Args where
-  source : String := "Qwen/Qwen2.5-Omni-3B"
-  revision : String := "main"
-  cacheDir : String := Hub.defaultCacheDir
+  weights : WeightsArgs := {}
   device? : Option String := none
   prompt : String := "Give a concise definition of a dependent type."
-  promptFile : Option String := none
+  promptFile : Option System.FilePath := none
   batchSize : Nat := 1
   maxNewTokens : Nat := 64
   showHelp : Bool := false
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
-  | "--source" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest => parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest => parseArgsLoop rest { acc with cacheDir := v }
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
   | "--prompt" :: v :: rest => parseArgsLoop rest { acc with prompt := v }
   | "--prompt-file" :: v :: rest => parseArgsLoop rest { acc with promptFile := some v }
@@ -50,9 +46,7 @@ private def parseArgs (xs : List String) : IO Args :=
 
 private def printHelp : IO Unit := do
   IO.println "Usage: lake exe Qwen25OmniRunHF [options]"
-  IO.println "  --source <path-or-repo>      Local model dir or HF repo id (default: Qwen/Qwen2.5-Omni-3B)"
-  IO.println "  --revision <rev>             HF revision/branch/tag (default: main)"
-  IO.println "  --cache-dir <path>           Local cache for downloaded files"
+  for line in WeightsArgs.help do IO.println line
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
@@ -69,8 +63,10 @@ private def encodePromptToIds
   let text := Tyr.Qwen.Tokenizer.chatTemplate prompt
   (Tyr.Tokenizer.ByteLevelBPETokenizer.encodeText tok text).map (fun t => t.toUInt64)
 
-private def defaultConfigForSource (source : String) : Config :=
-  if source.contains "-7B" then Config.qwen25omni_7B
+/-- The preset whose values fill keys `config.json` omits, chosen by the
+model directory's name. -/
+private def defaultConfigForSource (modelDir : System.FilePath) : Config :=
+  if modelDir.toLower.contains "-7b" then Config.qwen25omni_7B
   else Config.qwen25omni_3B
 
 private def runBatches
@@ -99,18 +95,14 @@ def runMain (argv : List String) : IO UInt32 := do
 
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda[:n]>")
   let device ← Device.acquireNamed deviceName
-  let modelDir ← Hub.resolvePretrainedDir args.source {
-    revision := args.revision
-    cacheDir := args.cacheDir
-    includeTokenizer := true
-  }
+  let modelDir ← args.weights.resolve
   IO.println s!"Resolved model dir: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
 
-  let cfgDefaults := defaultConfigForSource args.source
+  let cfgDefaults := defaultConfigForSource modelDir
   let cfg ← Config.loadFromPretrainedDir modelDir cfgDefaults
   let model ← Qwen25OmniForCausalLM.load modelDir cfg (device := device)
 

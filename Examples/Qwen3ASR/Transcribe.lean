@@ -1,19 +1,18 @@
-import Tyr.IO.Hub
+import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR
 import Tyr.Model.Qwen3ASR.StreamModel
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 
 open Tyr.Qwen3ASR
+open Examples.ModelRunner (WeightsArgs)
 
 namespace Examples.Qwen3ASR
 
 structure Args where
   device? : Option String := none
-  source : String := "weights/qwen3-asr-0.6b"
-  alignerSource : Option String := none
-  revision : String := "main"
-  cacheDir : String := Tyr.Hub.defaultCacheDir
-  wavPath : String := "MLKDream.wav"
+  weights : WeightsArgs := {}
+  alignerWeights : WeightsArgs := {}
+  wavPath : System.FilePath := "MLKDream.wav"
   language : Option String := none
   returnTimeStamps : Bool := false
   streamOutput : Bool := false
@@ -55,19 +54,17 @@ private def parseStreamDecodeModeArg (name : String) (v : String) : IO Streaming
     throw <| IO.userError s!"Invalid {name}: {v} (expected rolling|full)"
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
-  | "--source" :: v :: rest =>
-      parseArgsLoop rest { acc with source := v }
-  | "--aligner-source" :: v :: rest =>
-      parseArgsLoop rest { acc with alignerSource := some v }
-  | "--model-dir" :: v :: rest =>
-      parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest =>
-      parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest =>
-      parseArgsLoop rest { acc with cacheDir := v }
+  | "--aligner-model-dir" :: v :: rest =>
+      parseArgsLoop rest { acc with alignerWeights := { acc.alignerWeights with modelDir := some v } }
+  | "--aligner-weights" :: v :: rest =>
+      parseArgsLoop rest { acc with alignerWeights := { acc.alignerWeights with key := some v } }
+  | "--aligner-weights-dir" :: v :: rest =>
+      parseArgsLoop rest { acc with alignerWeights := { acc.alignerWeights with weightsDir := some v } }
   | "--wav-path" :: v :: rest =>
       parseArgsLoop rest { acc with wavPath := v }
   | "--language" :: v :: rest =>
@@ -89,11 +86,10 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--help" :: _ =>
       IO.println "Usage: lake exe Qwen3ASRTranscribe [options]"
       IO.println "  --device <name>          cpu, mps, cuda or cuda:<n> (required)"
-      IO.println "  --source <path-or-repo>  Local model dir or HF repo id"
-      IO.println "  --aligner-source <src>   Optional forced-aligner model dir/repo id"
-      IO.println "  --model-dir <path>       Alias for --source (backward compatible)"
-      IO.println "  --revision <rev>         HF revision/branch/tag (default: main)"
-      IO.println "  --cache-dir <path>       Local cache for downloaded files"
+      for line in WeightsArgs.help do IO.println line
+      IO.println "  --aligner-model-dir <dir>    Forced-aligner model directory"
+      IO.println "  --aligner-weights <key>      Forced-aligner entry of the lock"
+      IO.println "  --aligner-weights-dir <dir>  Where the forced-aligner entry is fetched"
       IO.println "  --wav-path <path>        WAV path to transcribe"
       IO.println "  --language <name>        Optional forced language (e.g. English)"
       IO.println "  --return-timestamps      Enable forced-alignment timestamps"
@@ -123,13 +119,13 @@ private def uiPrintInline (s : String) : IO Unit := do
 private def transcribeWavStreamed
     {device : Tyr.Device}
     {dtype : Tyr.RealFloatingDType}
-    (modelDir : String)
+    (modelDir : System.FilePath)
     {cfg : Qwen3ASRConfig}
     (model : Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype.val) cfg)
     (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
     (pre : Tyr.Audio.LogMelConfig)
     (hMel : pre.featureSize = cfg.thinkerConfig.audioConfig.numMelBins)
-    (wavPath : String)
+    (wavPath : System.FilePath)
     (language : Option String)
     (maxNewTokens : Nat)
     (chunkSec : Float)
@@ -209,12 +205,7 @@ def runMain (argv : List String) : IO UInt32 := do
   let args ← parseArgs argv
   let ⟨hBatch⟩ ← if h : ∀ k ∈ args.maxInferenceBatchSize, 0 < k then pure (PLift.up h) else
     throw <| IO.userError "--max-inference-batch-size must be positive"
-  let modelDir ← Pretrained.resolvePretrainedDir args.source {
-    revision := args.revision
-    cacheDir := args.cacheDir
-    includeTokenizer := true
-    includePreprocessor := true
-  }
+  let modelDir ← args.weights.resolve
   IO.println s!"Resolved model dir: {modelDir}"
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
@@ -226,11 +217,11 @@ def runMain (argv : List String) : IO UInt32 := do
   let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device
   IO.println s!"Qwen3-ASR target device: {repr model.thinker.lmHead.device}"
   let forcedAligner ←
-    match args.alignerSource with
-    | some src =>
-      pure (some (← Qwen3ForcedAligner.loadFromPretrained src device args.revision args.cacheDir))
-    | none =>
+    if args.alignerWeights.modelDir.isNone && args.alignerWeights.key.isNone then
       pure none
+    else
+      let alignerDir ← { args.alignerWeights with lock := args.weights.lock }.resolve
+      pure (some (← Qwen3ForcedAligner.loadFromPretrained alignerDir device))
   let out ←
     if args.streamOutput && !args.returnTimeStamps && forcedAligner.isNone then
       transcribeWavStreamed

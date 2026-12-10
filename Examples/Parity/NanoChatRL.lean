@@ -30,7 +30,7 @@ structure Request where
   deriving FromJson
 
 def ordered (base : System.FilePath) (split : String) (order : Array Nat) : IO (Dataset Tasks.Example) := do
-  let data ← Tasks.loadRows base "openai/gsm8k" "main" split Tasks.gsm8kOfRow?
+  let data ← Tasks.loadPreparedRows base "openai/gsm8k" "main" split Tasks.gsm8kOfRow?
   Dataset.ofArray <$> order.mapM fun i =>
     if h : i < data.size then pure (data.get ⟨i, h⟩) else throw <| IO.userError s!"GSM8K {split} has no row {i}"
 

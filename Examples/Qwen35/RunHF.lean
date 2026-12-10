@@ -4,7 +4,6 @@
   Text generation demo for Qwen3.5/Qwen3.6 models resolved by local path or
   HuggingFace repo id.
 -/
-import Tyr.IO.Hub
 import Tyr.Model.Qwen35.Config
 import Tyr.Model.Qwen35.ConfigIO
 import Tyr.Model.Qwen35.Model
@@ -28,14 +27,12 @@ open Examples.ModelRunner
 namespace Examples.Qwen35
 
 structure Args where
-  source : String := "tiny-random/qwen3.5"
-  revision : String := "main"
-  cacheDir : String := Hub.defaultCacheDir
+  weights : WeightsArgs := {}
   device? : Option String := none
   prompt : String := "Give a concise definition of a dependent type."
-  promptFile : Option String := none
-  imagePath : Option String := none
-  videoPath : Option String := none
+  promptFile : Option System.FilePath := none
+  imagePath : Option System.FilePath := none
+  videoPath : Option System.FilePath := none
   batchSize : Nat := 1
   maxNewTokens : Nat := 32
   stream : Bool := false
@@ -45,11 +42,10 @@ structure Args where
   showHelp : Bool := false
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
+  if let some (rest, weights) := WeightsArgs.parse? xs acc.weights then
+    return ← parseArgsLoop rest { acc with weights }
   match xs with
   | [] => pure acc
-  | "--source" :: v :: rest => parseArgsLoop rest { acc with source := v }
-  | "--revision" :: v :: rest => parseArgsLoop rest { acc with revision := v }
-  | "--cache-dir" :: v :: rest => parseArgsLoop rest { acc with cacheDir := v }
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
   | "--prompt" :: v :: rest => parseArgsLoop rest { acc with prompt := v }
   | "--prompt-file" :: v :: rest => parseArgsLoop rest { acc with promptFile := some v }
@@ -69,9 +65,7 @@ private def parseArgs (xs : List String) : IO Args :=
 
 private def printHelp : IO Unit := do
   IO.println "Usage: lake exe Qwen35RunHF [options]"
-  IO.println "  --source <path-or-repo>      Local model dir or HF repo id (default: tiny-random/qwen3.5)"
-  IO.println "  --revision <rev>             HF revision/branch/tag (default: main)"
-  IO.println "  --cache-dir <path>           Local cache for downloaded files"
+  for line in WeightsArgs.help do IO.println line
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
@@ -191,11 +185,7 @@ def runMain (argv : List String) : IO UInt32 := do
   let useMultimodal := args.multimodal || hasMedia
   if hasMedia && !args.multimodal then
     IO.println "Info: enabling multimodal mode because --image/--video was provided."
-  let modelDir ← Hub.resolvePretrainedDir args.source {
-    revision := args.revision
-    cacheDir := args.cacheDir
-    includeTokenizer := true
-  }
+  let modelDir ← args.weights.resolve
   IO.println s!"Model directory: {modelDir}"
   IO.println s!"Using device: {deviceToString device}"
 

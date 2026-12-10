@@ -14,7 +14,7 @@ open Lean Tyr Tyr.Laguna
 
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let weights := args.weights.toString
-  let cfg ← Config.loadFromPretrainedDir weights
+  let cfg ← Config.loadFromPretrainedDir weights (packed := onCuda device)
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let ⟨dtype, model⟩ ← part device "load" (LagunaForCausalLM.load weights cfg device)
   unless DType.ofString? inputs.request.dtype == some dtype.val do

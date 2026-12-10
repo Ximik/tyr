@@ -9,6 +9,7 @@ import Examples.NanoChat.Cli
 import Examples.NanoChat.Data
 import Examples.NanoChat.Tokenizer
 import Tyr.Lib.Tokenizer.TokenBytes
+import Tyr.IO.Parquet
 
 namespace Examples.NanoChat.TokTrain
 
@@ -17,13 +18,13 @@ open Tyr Tyr.Tokenizer Examples.NanoChat
 /-- The training shards' documents, row group by row group, until their
 characters (each cut to `docCap`) exceed `maxChars`. -/
 def documents (base : System.FilePath) (a : Tokenizer.TrainArgs) : IO (Array String) := do
-  let files := Data.splitFiles (← Data.Parquet.listParquetFiles (Data.dataDir base).toString) .train
+  let files := Data.splitFiles (← Tyr.Parquet.listFiles (Data.dataDir base)) .train
   let mut docs := #[]
   let mut chars := 0
   for path in files do
-    let groups := (← Data.Parquet.getParquetMetadata path).numRowGroups
+    let groups := (← Tyr.Parquet.getParquetMetadata path.toString).numRowGroups
     for g in [:groups] do
-      let batch := (← Data.Parquet.readRowGroup path g "text").documents
+      let batch := (← Tyr.Parquet.readRowGroup path g "text").documents
       docs := docs ++ batch
       chars := batch.foldl (fun c d => c + min d.length a.docCap) chars
       if chars > a.maxChars then return docs
