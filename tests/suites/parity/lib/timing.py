@@ -6,6 +6,10 @@ from contextlib import contextmanager
 
 PARTS: dict[str, dict[str, float]] = {}
 
+# How many warm runs on the fast path the stage times (`run.py --speed`); 0
+# for none.
+SPEED_RUNS = 0
+
 
 def _sync(device: str) -> None:
     if device == "cuda":

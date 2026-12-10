@@ -1,6 +1,6 @@
 """Run the parity tests here, the same way locally and in the Modal image.
 
-    python tests/suites/parity/run.py [--tests a,b] [--device cpu|cuda ...]
+    python tests/suites/parity/run.py [--tests a,b] [--device cpu|cuda ...] [--speed [N]]
 
 Runs itself in the venv `<envs>/orchestrator` from `requirements.txt`. Each
 test names an environment, `envs/<name>.txt`; its stages run in the venv
@@ -21,7 +21,9 @@ stage wrote to its `stats.json`: each part's seconds and, from a probe, its
 value-update copies), `build.log`,
 `run.json`. Exits 1 if any case is
 FAIL or ERROR. `--prepare` does only steps 1 to 3 and exits 1 if any of them
-failed.
+failed. `--speed N` (5 without N) makes the stages of the tests that support it
+also time N warm runs on each side's fast path as the parts `speed_generate_1`
+to `speed_generate_N`.
 
 A test module in `tests/` defines `TEST` (`lib.test.Test`), `CHECKS` (callables
 `(case_dir, device) -> {"verdict", ...}` with distinct `name`s) and
@@ -90,6 +92,7 @@ def malformed(tests: dict) -> list[str]:
 def run_stage(args) -> None:
     module = importlib.import_module(f"tests.{args.test}")
     out = Path(args.out)
+    timing.SPEED_RUNS = args.speed
     getattr(module, args.stage)(
         PARITY / "cases" / f"{args.case}.json", Path(args.weights), args.device[0], args.dtype, out,
     )
@@ -156,13 +159,14 @@ def build_probes(tests: dict) -> tuple[dict[str, str], str]:
     return errors, log
 
 
-def run_case(module, python: Path, case: str, device: str, dtype: str, weights: Path, case_dir: Path) -> dict:
+def run_case(module, python: Path, case: str, device: str, dtype: str, weights: Path, case_dir: Path,
+             speed: int) -> dict:
     """The case's result; `seconds` holds each stage's wall time, also on ERROR.
     `python` is the test's venv; `weights` the directory holding every lock key."""
     seconds: dict[str, float] = {}
     parts: dict[str, dict] = {}
     try:
-        return run_stages(module, python, case, device, dtype, weights, case_dir, seconds, parts) | {
+        return run_stages(module, python, case, device, dtype, weights, case_dir, speed, seconds, parts) | {
             "seconds": seconds, "parts": parts}
     except Exception:
         return {"verdict": "ERROR", "error": traceback.format_exc(), "seconds": seconds, "parts": parts}
@@ -176,7 +180,7 @@ def run_check(check, case_dir: Path, device: str) -> dict:
 
 
 def run_stages(module, python: Path, case: str, device: str, dtype: str, weights: Path, case_dir: Path,
-               seconds: dict[str, float], parts: dict[str, dict]) -> dict:
+               speed: int, seconds: dict[str, float], parts: dict[str, dict]) -> dict:
     for stage in STAGES:
         key = module.TEST.weights_for(stage)
         start = time.monotonic()
@@ -184,7 +188,7 @@ def run_stages(module, python: Path, case: str, device: str, dtype: str, weights
             code = subprocess.run(
                 [str(python), __file__, "--stage", stage, "--test", module.TEST.name, "--case", case,
                  "--device", device, "--dtype", dtype, "--weights", str(weights / key) if key else "",
-                 "--out", str(case_dir / stage)],
+                 "--out", str(case_dir / stage), *(["--speed", str(speed)] if speed else [])],
                 stdout=log, stderr=subprocess.STDOUT,
             ).returncode
         seconds[stage] = round(time.monotonic() - start, 1)
@@ -215,7 +219,7 @@ def report(result: dict) -> str:
 
 
 def run_device(tests: dict, pythons: dict[str, Path], device: str, failures: dict[str, str], build_log: str,
-               weights_root: Path, out: Path, sha: str) -> bool:
+               weights_root: Path, out: Path, sha: str, speed: int) -> bool:
     """Run every selected test on `device`; whether all cases passed or tied."""
     out.mkdir(parents=True)
     (out / "build.log").write_text(build_log)
@@ -232,7 +236,8 @@ def run_device(tests: dict, pythons: dict[str, Path], device: str, failures: dic
             if failure:
                 result = {"verdict": "ERROR", "error": failure}
             else:
-                result = run_case(module, pythons[module.TEST.env], case, device, dtype, weights_root, case_dir)
+                result = run_case(module, pythons[module.TEST.env], case, device, dtype, weights_root, case_dir,
+                                  speed)
             (case_dir / "result.json").write_text(json.dumps(result, indent=2))
             verdicts[name][case] = result["verdict"]
             print(f"{device} {name} {case}: {result['verdict']} ({report(result)})", flush=True)
@@ -257,6 +262,8 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=REPO / "output" / "results" / "parity")
     parser.add_argument("--envs", type=Path, default=DEFAULT_VENVS, help="where the venvs live")
     parser.add_argument("--prepare", action="store_true", help="only the venvs, weights and probe builds")
+    parser.add_argument("--speed", type=int, nargs="?", const=5, default=0, metavar="N",
+                        help="also time N warm runs on each side's fast path (5 without N)")
     parser.add_argument("--stage", choices=STAGES, help=argparse.SUPPRESS)
     parser.add_argument("--test", help=argparse.SUPPRESS)
     parser.add_argument("--case", help=argparse.SUPPRESS)
@@ -298,7 +305,7 @@ def main() -> int:
     for device in args.device or detect_devices():
         out = args.out / sha / ("cpu" if device == "cpu" else "gpu")
         shutil.rmtree(out, ignore_errors=True)
-        ok = run_device(tests, pythons, device, failures, build_log, args.weights, out, sha) and ok
+        ok = run_device(tests, pythons, device, failures, build_log, args.weights, out, sha, args.speed) and ok
     return 0 if ok else 1
 
 

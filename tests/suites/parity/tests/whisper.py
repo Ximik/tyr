@@ -1,6 +1,6 @@
 import json
 
-from lib import audio, lm, probe
+from lib import audio, lm, probe, timing
 from lib.compare import LmTokens, TensorsClose
 from lib.test import Test
 
@@ -27,7 +27,9 @@ def reference(case, weights, device, dtype, out):
     _, samples = audio.read(audio.case_audio(case))
     prompt = json.loads(case.read_text())["prompt"]
     mel = WhisperFeatureExtractor.from_pretrained(weights)(samples, sampling_rate=16000, return_tensors="pt").input_features
-    model = WhisperForConditionalGeneration.from_pretrained(weights, dtype=getattr(torch, dtype)).to(device).eval()
+    with timing.part("load", device):
+        model = WhisperForConditionalGeneration.from_pretrained(
+            weights, dtype=getattr(torch, dtype), device_map=device).eval()
 
     tokens, logits, margins = [], [], []
     with torch.inference_mode():
@@ -45,6 +47,10 @@ def reference(case, weights, device, dtype, out):
                 break
             output = model(encoder_outputs=(encoder,), decoder_input_ids=token[:, None],
                            past_key_values=output.past_key_values, use_cache=True)
+
+    if timing.SPEED_RUNS:
+        lm.fast_generate(model, device, input_features=mel.to(device, getattr(torch, dtype)),
+                         return_timestamps=False)
 
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").write_text(json.dumps({"tokens": torch.stack(tokens, 1).tolist()}))

@@ -48,6 +48,8 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
         raise RuntimeError("`generate` chose a token that is not the argmax of its unprocessed logits")
     margins = [step.topk(2, dim=-1).values for step in logits]
     margins = [top2[:, 0] - top2[:, 1] for top2 in margins]
+    if timing.SPEED_RUNS:
+        lm.fast_generate(model, device, **inputs)
 
     with timing.part("write", device):
         out.mkdir(parents=True, exist_ok=True)
