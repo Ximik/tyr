@@ -45,7 +45,12 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     | grid => throw <| IO.userError s!"image grid {grid} is not one frame"
   let features ← part device "vision" (model.getImageFeatures cfg (pixels.castDType dtype.val) grids)
   let ⟨_, generated⟩ ← part device "generate" (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features))
-  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features)))
+  let logits ← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features))
+  -- The image is encoded again: the reference's `generate` encodes it too.
+  speedPart args device do
+    let features ← model.getImageFeatures cfg (pixels.castDType dtype.val) grids
+    model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features)
+  LM.output inputs.seq generated logits
 
 end Examples.Parity.Qwen35VL
 

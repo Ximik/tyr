@@ -62,18 +62,25 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     throw <| IO.userError s!"a {rows}x{cols} grid from {positions.size} patches"
   let src ← SafeTensors.Source.open images.tensors
   let patchDim := VisionConfig.patchDim cfg.vision_config
-  let pixels ← src.loadAs "pixel_values" ⟨#[1, positions.size, patchDim], .Float32⟩ device
-  let flat : Tensor { device := device, shape := #[positions.size, patchDim], dtype := .Float32 } :=
-    Tensor.reshape pixels #[positions.size, patchDim]
-  let valid : Tensor { device := device, shape := #[rows * cols, patchDim], dtype := .Float32 } :=
-    Tensor.slice flat 0 0 (rows * cols) (_bounds := by simpa using hGrid)
-  let grid : Tensor { device := device, shape := #[rows, cols, patchDim], dtype := .Float32 } :=
-    Tensor.reshape valid #[rows, cols, patchDim]
+  let loadGrid : IO (Tensor { device := device, shape := #[rows, cols, patchDim], dtype := .Float32 }) := do
+    let pixels ← src.loadAs "pixel_values" ⟨#[1, positions.size, patchDim], .Float32⟩ device
+    let flat : Tensor { device := device, shape := #[positions.size, patchDim], dtype := .Float32 } :=
+      Tensor.reshape pixels #[positions.size, patchDim]
+    let valid : Tensor { device := device, shape := #[rows * cols, patchDim], dtype := .Float32 } :=
+      Tensor.slice flat 0 0 (rows * cols) (_bounds := by simpa using hGrid)
+    pure (Tensor.reshape valid #[rows, cols, patchDim])
   let ⟨hFits⟩ ← Gemma4ForConditionalGeneration.gridFits cfg rows cols
-  let features := model.getImageFeatures cfg (grid.castDType dtype.val) hFits
+  let features := model.getImageFeatures cfg ((← loadGrid).castDType dtype.val) hFits
   let imageFeatures := some ⟨_, features⟩
   let ⟨_, generated⟩ ← part device "generate" (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] imageFeatures)
-  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced imageFeatures))
+  let logits ← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced imageFeatures)
+  -- The image is encoded again: the reference's `generate` encodes it too. The
+  -- pixels are read again so that the encoding takes a new tensor and cannot
+  -- be the value `features` above.
+  speedPart args device do
+    let features := model.getImageFeatures cfg ((← loadGrid).castDType dtype.val) hFits
+    model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some ⟨_, features⟩)
+  LM.output inputs.seq generated logits
 
 end Examples.Parity.Gemma4VL
 

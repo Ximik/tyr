@@ -33,6 +33,7 @@ def reference(model, case: Path, device: str, out: Path) -> None:
         mask[i, width - len(p):] = 1
     ids, mask = ids.to(device), mask.to(device)
     positions = (mask.cumsum(-1) - 1).clamp(min=0)
+    prompt_mask = mask
 
     tokens, logits, margins = [], [], []
     with timing.part("generate", device), torch.inference_mode():
@@ -54,6 +55,9 @@ def reference(model, case: Path, device: str, out: Path) -> None:
                 past_key_values=output.past_key_values, use_cache=True,
             )
 
+    if timing.SPEED_RUNS:
+        fast_generate(model, device, input_ids=ids, attention_mask=prompt_mask)
+
     with timing.part("write", device):
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps({"tokens": torch.stack(tokens, 1).tolist()}))
@@ -62,6 +66,23 @@ def reference(model, case: Path, device: str, out: Path) -> None:
              "margin": torch.stack(margins, 1).cpu().contiguous()},
             str(out / "tensors.safetensors"),
         )
+
+
+def fast_generate(model, device: str, **inputs) -> None:
+    """`model.generate` on `inputs` for `STEPS` greedy tokens on Hugging Face's
+    fast path: once as the part `speed_warmup`, then `timing.SPEED_RUNS` times as
+    the parts `speed_generate_1` and on. The fast path is a static KV cache, with
+    which `generate` compiles the model's forward itself on CUDA and not on CPU."""
+    import torch
+
+    kwargs = inputs | {"max_new_tokens": STEPS, "min_new_tokens": STEPS, "do_sample": False,
+                       "cache_implementation": "static"}
+    with torch.inference_mode():
+        with timing.part("speed_warmup", device):
+            model.generate(**kwargs)
+        for run in range(1, timing.SPEED_RUNS + 1):
+            with timing.part(f"speed_generate_{run}", device):
+                model.generate(**kwargs)
 
 
 def tyr(probe_name: str, case: Path, weights: Path, device: str, dtype: str, out: Path) -> None:

@@ -74,7 +74,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   }
   let ⟨hMel⟩ ← if h : pre.featureSize = cfg.numMelBins then pure (PLift.up h) else
     throw <| IO.userError s!"feature_size {pre.featureSize} is not num_mel_bins {cfg.numMelBins}"
-  let ⟨dtype, model⟩ ← WhisperForConditionalGeneration.loadSharded weights cfg device
+  let ⟨dtype, model⟩ ← part device "load" (WhisperForConditionalGeneration.loadSharded weights cfg device)
   unless DType.ofString? request.dtype == some dtype.val do
     throw <| IO.userError s!"the checkpoint loads as {dtype.val}; the request asks for '{request.dtype}'"
   have : DType.RealFloating dtype.val := inferInstance
@@ -108,6 +108,14 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     (fun index _ => pure (request.forced.getD index 0)) #[] #[]
   let logits ← IO.ofExcept <|
     Tensor.catMany? (forcedLogits.map Tensor.packShape) 1 #[1, steps, cfg.vocabSize]
+  -- From the features on, as the reference's `generate`.
+  speedPart args device do
+    let encoder ← model.encode (frames := frames) mel features.framesPos
+    let cross := model.precomputeCrossCaches encoder
+    let fresh ← WhisperForConditionalGeneration.allocSelfKVCachesIO (cfg := cfg) (dtype := dtype.val) 1 cap device hpos
+    let (first, prompted) := model.decodeWithCache promptIds cross fresh (by omega) hcap
+    run model cross hcap prompted first request.max_new_tokens
+      (fun _ logits => argmaxToken cfg.vocabSize.property logits) #[] #[]
   pure {
     json := Json.mkObj [("tokens", toJson #[tokens])]
     tensors := #[

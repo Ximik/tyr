@@ -23,7 +23,7 @@ open Lean Tyr Tyr.Qwen3ASR
 
 structure Request where
   dtype : String
-  audios : Array String
+  audios : Array System.FilePath
   language : String
   max_new_tokens : Nat
   forced : Array (Array Nat)
@@ -75,6 +75,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let tokens := (Array.range k).map fun b => flat.extract (b * outSeq + inputs.seq) ((b + 1) * outSeq)
   let logits ← part device "forced"
     (model.thinker.forcedLogitsByStep inputs.inputIds features (some inputs.featureMask) forced (pad := inputs.pad))
+  speedPart args device
+    (model.generateGreedy inputs.inputIds features (some inputs.featureMask) request.max_new_tokens #[] (pad := inputs.pad))
   pure {
     json := Json.mkObj [("prompt", toJson (rows.flatMap (·.ids.map (·.val)))), ("tokens", toJson tokens)]
     tensors := #[
