@@ -1,14 +1,14 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
-import Tyr.IO.Log
+import Tyr.IO.SafeTensors.Source
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson
 
 /-!
-# Tyr.IO.Checkpoint
+# Tyr.Lib.Checkpoint.Snapshot
 
-`Tyr.IO.Checkpoint` provides model-agnostic checkpoint persistence based on `TensorStruct`.
+`Tyr.Lib.Checkpoint.Snapshot` provides model-agnostic checkpoint persistence based on `TensorStruct`.
 It enables saving and restoring parameter trees (and mirrored optimizer trees) without
 model-specific serialization code.
 
@@ -29,7 +29,6 @@ custom binary formats or distributed snapshot orchestration.
 namespace Tyr.Checkpoint
 
 open Tyr
-open Tyr.Log
 
 /-- Checkpoint metadata. Version 2 persists the exact IEEE-754 loss bits. -/
 structure CheckpointMeta where
@@ -68,7 +67,7 @@ private def writeFileAtomic (path : System.FilePath) (content : String) : IO Uni
     try IO.FS.removeDirAll scratch catch _ => pure ()
 
 /-- Write versioned, lossless metadata by atomically replacing the file. -/
-def saveCheckpointMeta (m : CheckpointMeta) (path : String) : IO Unit := do
+def saveCheckpointMeta (m : CheckpointMeta) (path : System.FilePath) : IO Unit := do
   let encoded : MetadataV2 := {
     version := 2, iteration := m.iteration, optimCount := m.optimCount
     bestValLossBits := m.bestValLoss.toBits, trainLossBits := m.trainLoss.toBits
@@ -102,7 +101,7 @@ private def parseLegacyMeta (content : String) : Except String CheckpointMeta :=
   pure { iteration, bestValLoss, trainLoss, optimCount }
 
 /-- Read version 2 metadata or validated legacy key=value metadata. -/
-def loadCheckpointMeta (path : String) : IO CheckpointMeta := do
+def loadCheckpointMeta (path : System.FilePath) : IO CheckpointMeta := do
   let content ← IO.FS.readFile path
   let parsed : Except String CheckpointMeta := do
     if content.trimAscii.toString.startsWith "{" then
@@ -122,90 +121,130 @@ def loadCheckpointMeta (path : String) : IO CheckpointMeta := do
 /-- Pin one committed snapshot directory for a multi-file read. Flat legacy
 directories are returned unchanged. Use the returned directory for every file
 in the read rather than resolving the pointer again between files. -/
-def resolveSnapshot (dir : String) (pointer : String := "CURRENT") : IO String := do
-  let manifest : System.FilePath := (System.FilePath.mk dir) / pointer
+def resolveSnapshot (dir : System.FilePath) (pointer : String := "CURRENT") : IO System.FilePath := do
+  let manifest : System.FilePath := dir / pointer
   if !(← manifest.pathExists) then return dir
   let name := (← IO.FS.readFile manifest).trimAscii.toString
   if !name.startsWith "snapshot-" || name.contains '/' || name.contains '\\' || name.contains '.' then
     throw <| IO.userError s!"Invalid checkpoint snapshot pointer: {manifest}"
-  let snapshot := (System.FilePath.mk dir) / ".snapshots" / name
+  let snapshot := dir / ".snapshots" / name
   if !(← snapshot.isDir) then
     throw <| IO.userError s!"Missing checkpoint snapshot: {snapshot}"
-  pure snapshot.toString
+  pure snapshot
 
 /-- Publish an immutable snapshot only after its writer completes. Previous
 snapshots remain readable by concurrent loaders. This gives atomic visibility,
 not a power-loss durability guarantee; old snapshots can be pruned offline. -/
-def publishSnapshot (dir : String) (pointer : String)
-    (write : String → IO Unit) : IO Unit := do
-  let (name, snapshot) ← newPrivateDir ((System.FilePath.mk dir) / ".snapshots")
+def publishSnapshot (dir : System.FilePath) (pointer : String)
+    (write : System.FilePath → IO Unit) : IO Unit := do
+  let (name, snapshot) ← newPrivateDir (dir / ".snapshots")
   try
-    write snapshot.toString
-    writeFileAtomic ((System.FilePath.mk dir) / pointer) name
+    write snapshot
+    writeFileAtomic (dir / pointer) name
   catch e =>
     IO.FS.removeDirAll snapshot
     throw e
 
 /-- Check whether a committed checkpoint has metadata. -/
-def checkpointExists (dir : String) : IO Bool := do
+def checkpointExists (dir : System.FilePath) : IO Bool := do
   let snapshot ← resolveSnapshot dir
-  System.FilePath.pathExists (snapshot ++ "/meta.txt")
+  (snapshot / "meta.txt").pathExists
 
 /-! ## TensorStruct-based Save/Load
 
-These functions use the TensorStruct typeclass to generically save and load
-any model structure containing tensors. Tensors are saved with auto-generated
-sequential names based on traversal order.
+A tree of tensors is stored in a SafeTensors file under a root name: every
+leaf is the tensor `<root>.<path>`, its path written with dots, fields by name
+and container positions by number. One file can hold several trees under
+different roots. Loading checks the file against a template leaf by leaf, by
+name, so a field that was renamed, added or removed is an error, not a tensor
+read into another field.
 -/
 
-/-- Save all tensors in a TensorStruct to a directory with a namePrefix -/
+private def leafName (root : String) (path : TensorLeafPath) : String :=
+  path.segments.foldl (init := root) fun name segment =>
+    match segment with
+    | .field field => s!"{name}.{field}"
+    | .index index => s!"{name}.{index}"
+
+/-- The leaves of `x` with their names under `root`. -/
+private def namedLeaves [TensorStruct α] (x : α) (root : String) : Array (String × RawTensor) :=
+  TensorStruct.foldAt (fun _ path tensor leaves => leaves.push (leafName root path, tensor.raw)) .diff {} #[] x
+
+private structure Wanted where
+  name : String
+  shape : Shape
+  dtype : DType
+  device : Device
+
+/-- The tree under `root` in `src`, with the shapes, dtypes and devices of
+`template`. Fails, naming every problem, unless the tensors under `root` are
+exactly the leaves of `template` with their shapes and dtypes. -/
+private def loadTree [TensorStruct α] (src : SafeTensors.Source) (root : String) (template : α) : IO α := do
+  let wanted : Array Wanted := TensorStruct.foldAt (fun {σ} _ path _ acc =>
+    acc.push { name := leafName root path, shape := σ.shape, dtype := σ.dtype, device := σ.device }) .diff {} #[] template
+  let mut problems : Array String := #[]
+  let mut reads : Array (Wanted × SafeTensors.Stored) := #[]
+  for leaf in wanted do
+    match src.tensors[leaf.name]? with
+    | none => problems := problems.push s!"missing '{leaf.name}'"
+    | some stored =>
+      if stored.shape != leaf.shape then
+        problems := problems.push s!"'{leaf.name}': shape mismatch: expected {leaf.shape}, stored {stored.shape}"
+      else if stored.dtype != leaf.dtype then
+        problems := problems.push s!"'{leaf.name}': dtype mismatch: expected {leaf.dtype}, stored {stored.dtype}"
+      else
+        reads := reads.push (leaf, stored)
+  let names : Std.HashSet String := wanted.foldl (fun names leaf => names.insert leaf.name) {}
+  for (name, _) in src.tensors do
+    if (name == root || name.startsWith s!"{root}.") && !names.contains name then
+      problems := problems.push s!"'{name}' is not in the model"
+  unless problems.isEmpty do
+    let shown := problems.qsort (· < ·) |>.extract 0 20
+    let more := if problems.size > 20 then s!"\n  … {problems.size - 20} more" else ""
+    throw <| IO.userError
+      s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate shown.toList}{more}"
+  let mut loaded : Std.HashMap String RawTensor := {}
+  let devices : Array Device := reads.foldl (fun devices (leaf, _) =>
+    if devices.contains leaf.device then devices else devices.push leaf.device) #[]
+  for device in devices do
+    let group := reads.filter (·.1.device == device)
+    let tensors ← RawTensor.safeTensorsLoad (group.map (·.2)) device
+    for ((leaf, _), tensor) in group.zip tensors do
+      loaded := loaded.insert leaf.name tensor
+  TensorStruct.mapAtM (m := IO) (fun _ path _ => do
+    let name := leafName root path
+    let some raw := loaded[name]? | throw <| IO.userError s!"{src.path}: '{name}' was not read"
+    pure (Tensor.ofRaw! raw)) .diff {} template
+
+/-- The tree stored under `root` in the SafeTensors file `file`. The template
+fixes every shape and dtype and selects the destination devices. -/
+def loadParamsIn [TensorStruct α] (file : System.FilePath) (root : String) (template : α)
+    (asParameters : Bool := true) : IO α := do
+  let result ← loadTree (← SafeTensors.Source.open file) root template
+  if asParameters then TensorStruct.makeLeafParams result else pure (TensorStruct.detach result)
+
+/-- Save every tensor of `params` to `<dir>/<namePrefix>.safetensors` under
+the root `namePrefix`. -/
 def saveParams [TensorStruct α]
     (params : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO Unit := do
   IO.FS.createDirAll dir
-  let indexRef ← IO.mkRef 0
-  let _ ← TensorStruct.fold (fun {σ} (t : Tensor σ) (acc : IO Unit) => do
-    acc
-    let idx ← indexRef.get
-    let path := s!"{dir}/{namePrefix}_{idx}.pt"
-    Tensor.saveTensor t path
-    indexRef.set (idx + 1)
-  ) (pure ()) params
-  let finalIdx ← indexRef.get
-  IO.FS.writeFile s!"{dir}/{namePrefix}_count.txt" (toString finalIdx)
-  log.onInfo s!"Saved {finalIdx} tensors to {dir}"
+  RawTensor.saveSafeTensors (dir / s!"{namePrefix}.safetensors") (namedLeaves params namePrefix)
 
-/-- Load all tensors in a TensorStruct from a directory with a namePrefix.
+/-- Load what `saveParams` saved in `dir` under `namePrefix`.
     The template fixes every shape and dtype and selects the destination devices. -/
 def loadParams [TensorStruct α]
     (template : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     (asParameters : Bool := true)
-    : IO α := do
-  let countPath : System.FilePath := s!"{dir}/{namePrefix}_count.txt"
-  if ← countPath.pathExists then
-    let countText ← IO.FS.readFile countPath
-    let some storedCount := countText.trimAscii.toString.toNat?
-      | throw <| IO.userError s!"Invalid checkpoint tensor count: {countPath}"
-    let expectedCount := TensorStruct.fold (fun {_s} _ (n : Nat) => n + 1) 0 template
-    if storedCount != expectedCount then
-      throw <| IO.userError s!"Checkpoint tensor count mismatch: expected {expectedCount}, stored {storedCount}"
-  let indexRef ← IO.mkRef 0
-  let result ← TensorStruct.mapM (fun {σ} (_expected : Tensor σ) => do
-    let idx ← indexRef.get
-    let path := s!"{dir}/{namePrefix}_{idx}.pt"
-    let t ← Tensor.loadTensorOn σ path
-    indexRef.set (idx + 1)
-    pure t
-  ) template
-  let finalIdx ← indexRef.get
-  log.onInfo s!"Loaded {finalIdx} tensors from {dir}"
-  if asParameters then TensorStruct.makeLeafParams result else pure (TensorStruct.detach result)
+    : IO α :=
+  loadParamsIn (dir / s!"{namePrefix}.safetensors") namePrefix template asParameters
+
+/-- The file of a snapshot that holds its tensors. -/
+def stateFile (snapshot : System.FilePath) : System.FilePath := snapshot / "state.safetensors"
 
 /-- Save full checkpoint (params + metadata) -/
 def saveCheckpoint [TensorStruct α]
@@ -213,85 +252,76 @@ def saveCheckpoint [TensorStruct α]
     (iteration : Nat)
     (bestValLoss : Float)
     (trainLoss : Float)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO Unit := do
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot namePrefix log
-    saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot ++ "/meta.txt")
-  log.onInfo s!"Checkpoint saved at iteration {iteration}"
+    RawTensor.saveSafeTensors (stateFile snapshot) (namedLeaves params namePrefix)
+    saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot / "meta.txt")
 
 /-- Load checkpoint (params + metadata) -/
 def loadCheckpoint [TensorStruct α]
     (template : α)
-    (dir : String)
+    (dir : System.FilePath)
     (namePrefix : String := "param")
-    (log : Handlers := {})
     : IO (α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
-  let m ← loadCheckpointMeta (snapshot ++ "/meta.txt")
-  let params ← loadParams template snapshot namePrefix log
-  log.onInfo s!"Checkpoint loaded from iteration {m.iteration}"
+  let m ← loadCheckpointMeta (snapshot / "meta.txt")
+  let params ← loadParamsIn (stateFile snapshot) namePrefix template
   return (params, m)
 
 /-! ## Optimizer State Checkpointing
 
-For optimizer states that mirror the model structure (like Adam's mu/nu),
-use saveParams/loadParams with different namePrefixes.
+Optimizer states that mirror the model structure (like Adam's mu/nu) are
+trees under their own roots, `optim_mu` and `optim_nu`.
 -/
 
 /-- Save optimizer state (for optimizers with matching structure like Adam) -/
 def saveOptimizerState [TensorStruct α]
     (mu nu : α)
     (count : Nat)
-    (dir : String)
-    (log : Handlers := {})
+    (dir : System.FilePath)
     : IO Unit := do
   publishSnapshot dir "OPTIMIZER_CURRENT" fun snapshot => do
-    saveParams mu snapshot "optim_mu" log
-    saveParams nu snapshot "optim_nu" log
-    IO.FS.writeFile (snapshot ++ "/optim_count.txt") (toString count)
-  log.onInfo s!"Optimizer state saved to {dir}"
+    RawTensor.saveSafeTensors (stateFile snapshot) (namedLeaves mu "optim_mu" ++ namedLeaves nu "optim_nu")
+    IO.FS.writeFile (snapshot / "optim_count.txt") (toString count)
 
 /-- Load optimizer state -/
 def loadOptimizerState [TensorStruct α]
     (template : α)
-    (dir : String)
-    (log : Handlers := {})
+    (dir : System.FilePath)
     : IO (α × α × Nat) := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
-  let mu ← loadParams template snapshot "optim_mu" log false
-  let nu ← loadParams template snapshot "optim_nu" log false
-  let countStr ← IO.FS.readFile (snapshot ++ "/optim_count.txt")
+  let src ← SafeTensors.Source.open (stateFile snapshot)
+  let mu := TensorStruct.detach (← loadTree src "optim_mu" template)
+  let nu := TensorStruct.detach (← loadTree src "optim_nu" template)
+  let countStr ← IO.FS.readFile (snapshot / "optim_count.txt")
   let some count := countStr.trimAscii.toString.toNat?
     | throw <| IO.userError "Invalid optimizer step count"
-  log.onInfo s!"Optimizer state loaded from {dir} (count={count})"
   return (mu, nu, count)
 
 /-- Check if optimizer state exists -/
-def optimStateExists (dir : String) : IO Bool := do
+def optimStateExists (dir : System.FilePath) : IO Bool := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
-  System.FilePath.pathExists (snapshot ++ "/optim_count.txt")
+  System.FilePath.pathExists (snapshot / "optim_count.txt")
 
 /-- Atomically save model parameters, Adam moments, count, and metadata together.
 Use this API when a training resume must observe one consistent optimizer step. -/
 def saveTrainingCheckpoint [TensorStruct α] (params mu nu : α)
-    (metadata : CheckpointMeta) (dir : String) (log : Handlers := {}) : IO Unit :=
+    (metadata : CheckpointMeta) (dir : System.FilePath) : IO Unit :=
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot "param" log
-    saveParams mu snapshot "optim_mu" log
-    saveParams nu snapshot "optim_nu" log
-    saveCheckpointMeta metadata (snapshot ++ "/meta.txt")
+    RawTensor.saveSafeTensors (stateFile snapshot)
+      (namedLeaves params "param" ++ namedLeaves mu "optim_mu" ++ namedLeaves nu "optim_nu")
+    saveCheckpointMeta metadata (snapshot / "meta.txt")
 
 /-- Resolve the committed snapshot once before restoring all training state. -/
-def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : String)
-    (log : Handlers := {}) : IO (α × α × α × CheckpointMeta) := do
+def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : System.FilePath) : IO (α × α × α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
-  let metadata ← loadCheckpointMeta (snapshot ++ "/meta.txt")
-  let params ← loadParams template snapshot "param" log
-  let mu ← loadParams template snapshot "optim_mu" log false
-  let nu ← loadParams template snapshot "optim_nu" log false
+  let metadata ← loadCheckpointMeta (snapshot / "meta.txt")
+  let src ← SafeTensors.Source.open (stateFile snapshot)
+  let params ← TensorStruct.makeLeafParams (← loadTree src "param" template)
+  let mu := TensorStruct.detach (← loadTree src "optim_mu" template)
+  let nu := TensorStruct.detach (← loadTree src "optim_nu" template)
   pure (params, mu, nu, metadata)
 
 end Tyr.Checkpoint
