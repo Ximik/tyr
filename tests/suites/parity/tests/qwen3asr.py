@@ -43,7 +43,7 @@ def reference(case, weights, device, dtype, out):
             for path in audios(case)]
     torch_dtype = getattr(torch, dtype)
     with timing.part("load", device):
-        model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype).to(device).eval()
+        model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype, device_map=device).eval()
 
     width = max(r["input_ids"].shape[1] for r in rows)
     frames = max(r["input_features"].shape[-1] for r in rows)
@@ -61,6 +61,7 @@ def reference(case, weights, device, dtype, out):
     prompt, mask = prompt.to(device), mask.to(device)
     features, features_mask = features.to(device, torch_dtype), features_mask.to(device)
     positions = (mask.cumsum(-1) - 1).clamp(min=0)
+    prompt_mask = mask
 
     tokens, logits, margins = [], [], []
     with timing.part("encoder", device), torch.inference_mode():
@@ -83,6 +84,10 @@ def reference(case, weights, device, dtype, out):
             positions = positions[:, -1:] + 1
             output = model(input_ids=token[:, None], attention_mask=mask, position_ids=positions,
                            past_key_values=output.past_key_values, use_cache=True)
+
+    if timing.SPEED_RUNS:
+        lm.fast_generate(model, device, input_ids=prompt, input_features=features,
+                         input_features_mask=features_mask, attention_mask=prompt_mask)
 
     with timing.part("write", device):
         out.mkdir(parents=True, exist_ok=True)

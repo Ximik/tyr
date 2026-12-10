@@ -21,7 +21,9 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device cfg.vocab_size
   let model ← part device "load" (Qwen25OmniForCausalLM.load weights cfg device)
   let ⟨_, generated⟩ ← part device "generate" (model.generateGreedy inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad))
-  LM.output inputs.seq generated (← part device "forced" (model.forcedLogitsByStep inputs.prompts inputs.forced inputs.pad))
+  let logits ← part device "forced" (model.forcedLogitsByStep inputs.prompts inputs.forced inputs.pad)
+  speedPart args device (model.generateGreedy inputs.prompts inputs.request.max_new_tokens (pad := inputs.pad))
+  LM.output inputs.seq generated logits
 
 end Examples.Parity.Qwen25Omni
 
