@@ -1,23 +1,13 @@
 import Tyr.IO.SafeTensors.File
-import Tyr.IO.SafeTensors.Schema
 import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Record
 
 /-!
 # Tyr.IO.SafeTensors
 
-`Tyr.IO.SafeTensors` is the umbrella import for SafeTensors integration in Tyr.
-It combines checkpoint loading with runtime schema and metadata support.
+The SafeTensors file format.
 
-## Major Components
-
-- `Tyr.IO.SafeTensors.File`: header parsing and writing, and per-file and
-  per-directory header caches.
-- `Tyr.IO.SafeTensors.Source`: a checkpoint (one file or a shard directory) and
-  its loaders, checked against the header before any bytes are read.
-- `Tyr.IO.SafeTensors.Schema`: runtime schema parsing and typed metadata surface.
-
-## Scope
-
-Use this module when working with checkpoint schema introspection and typed loading.
-Low-level tensor runtime operations remain in `Tyr.Core.Torch`.
+- `Tyr.IO.SafeTensors.File`: one file: its header, parsed and validated, and writing.
+- `Tyr.IO.SafeTensors.Source`: a checkpoint: one file or a directory of shards, and one table of its tensors.
+- `Tyr.IO.SafeTensors.Record`: the tensors of a checkpoint as a list and as a typed record.
 -/

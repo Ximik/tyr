@@ -1,8 +1,8 @@
 import LeanTest
 import Tyr.Core.TensorStruct.Cast
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Record
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Tests.DTypeConversions
 

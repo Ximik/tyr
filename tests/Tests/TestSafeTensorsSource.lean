@@ -1,6 +1,6 @@
 import LeanTest
 import Tests.Assertions
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen.Weights
 
 namespace Tests.SafeTensorsSource
@@ -48,18 +48,16 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   source.saveSafeTensor path "weight"
   writeIndex dir [("weight", "layout.safetensors")]
   for src in #[← Source.open path, ← Source.open dir.toString] do
-    Tests.assertThrows (src.load "weight" #[3, 2]) (some "Expected shape")
-    Tests.assertThrows (src.load? "weight" #[3, 2]) (some "Expected shape")
-    Tests.assertThrows (src.load "weight" #[6]) (some "Expected shape")
-    Tests.assertThrows (src.loadAs? "weight" ⟨#[6], .Float32⟩) (some "Expected shape")
+    Tests.assertThrows (src.load "weight" #[3, 2]) (some "expected shape")
+    Tests.assertThrows (src.load "weight" #[6]) (some "expected shape")
+    Tests.assertThrows (src.loadAs "weight" ⟨#[6], .Float32⟩) (some "expected shape")
 
 @[test] def testSourceRejectsStoredDTypeMismatch : IO Unit :=
     IO.FS.withTempDir fun dir => do
   let path := (dir / "weights.safetensors").toString
   (Tensor.fromFloatArray #[2, 3]).saveSafeTensor path "weight"
   let src ← Source.open path
-  Tests.assertThrows (src.loadAs "weight" ⟨#[2], .BFloat16⟩) (some "Expected dtype")
-  Tests.assertThrows (src.loadAs? "weight" ⟨#[2], .BFloat16⟩) (some "Expected dtype")
+  Tests.assertThrows (src.loadAs "weight" ⟨#[2], .BFloat16⟩) (some "expected dtype")
   let loaded ← src.loadAs "weight" ⟨#[2], .Float32⟩
   LeanTest.assertEqual (loaded.toFloatArray) #[2, 3]
 
@@ -73,21 +71,20 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
     "a scalar is stored with shape []"
   let scalar ← src.loadAs "global_scale" ⟨#[], .Float32⟩
   LeanTest.assertEqual ((scalar.reshape #[1]).toFloatArray) #[0.5]
-  Tests.assertThrows (src.load "global_scale" #[1]) (some "Expected shape")
+  Tests.assertThrows (src.load "global_scale" #[1]) (some "expected shape")
 
 @[test] def testSourceOptionalMissingAndReadErrors : IO Unit :=
     IO.FS.withTempDir fun dir => do
   let path := (dir / "weights.safetensors").toString
   (Tensor.fromFloatArray #[2, 3]).saveSafeTensor path "weight"
   writeIndex dir [("weight", "weights.safetensors")]
-  LeanTest.assertTrue (← (← Source.open path).load? "absent" #[2]).isNone
-  LeanTest.assertTrue (← (← Source.open path).loadAs? "absent" ⟨#[2], .Float32⟩).isNone
+  LeanTest.assertTrue (!(← Source.open path).contains "absent")
   let sharded ← Source.open dir.toString
-  LeanTest.assertTrue (← sharded.load? "absent" #[2]).isNone
-  let some packed ← sharded.load? "weight" #[2] | throw (IO.userError "expected stored weight")
+  LeanTest.assertTrue ((sharded.spec? "absent").isNone)
+  let packed ← sharded.load "weight" #[2]
   LeanTest.assertEqual packed.1 .Float32
   LeanTest.assertEqual (packed.2.toFloatArray) #[2, 3]
-  Tests.assertThrows (sharded.load "absent" #[2]) (some "not found")
+  Tests.assertThrows (sharded.load "absent" #[2]) (some "missing")
   Tests.assertThrows (Source.open (dir / "absent.safetensors").toString)
     (some "no such file or directory")
   Tests.assertThrows (Source.open (dir / "absent").toString)
@@ -99,7 +96,7 @@ other `.safetensors` files in it are never read. -/
     (Tensor.fromFloatArray #[1]).saveSafeTensor (dir / "model-1.safetensors").toString "a"
     (Tensor.fromFloatArray #[2]).saveSafeTensor (dir / "model-2.safetensors").toString "b"
     (Tensor.fromFloatArray #[3]).saveSafeTensor (dir / "reference.safetensors").toString "c"
-    Tests.assertThrows (Source.open dir.toString) (some "No model.safetensors.index.json")
+    Tests.assertThrows (Source.open dir.toString) (some "has neither model.safetensors.index.json nor model.safetensors")
     writeIndex dir [("a", "model-1.safetensors"), ("b", "model-2.safetensors")]
     let src ← Source.open dir.toString
     LeanTest.assertEqual ((← src.loadAs "a" ⟨#[1], .Float32⟩).toFloatArray) #[1]
@@ -114,7 +111,7 @@ other `.safetensors` files in it are never read. -/
   IO.FS.withTempDir fun dir => do
     (Tensor.fromFloatArray #[1]).saveSafeTensor (dir / "model-1.safetensors").toString "a"
     writeIndex dir [("b", "model-1.safetensors")]
-    Tests.assertThrows (Source.open dir.toString) (some "not found in shard")
+    Tests.assertThrows (Source.open dir.toString) (some "where the index puts it")
 
 @[test] def testSourceCandidateNames : IO Unit :=
     IO.FS.withTempDir fun dir => do
@@ -123,8 +120,6 @@ other `.safetensors` files in it are never read. -/
   let src ← Source.open path
   LeanTest.assertEqual (src.find? #["weight", "model.weight"]) (some "model.weight")
   LeanTest.assertEqual (src.find? #["weight", "other"]) none
-  LeanTest.assertEqual (← src.resolve #["weight", "model.weight"]) "model.weight"
-  Tests.assertThrows (src.resolve #["weight", "other"]) (some "none of")
 
 @[test] def testQwenSourceRetainsExplicitFloat32Policy : IO Unit :=
     IO.FS.withTempDir fun dir => do
@@ -132,7 +127,7 @@ other `.safetensors` files in it are never read. -/
   let source := (Tensor.fromFloatArray #[1.5, -2.0]).castDType .BFloat16
   source.saveSafeTensor path "model.norm.weight"
   for src in #[← Source.open path, ← Source.open dir.toString] do
-    let norm ← Qwen.loadRMSNorm src "model.norm" 2
+    let norm ← Checkpoint.execute src .CPU (Qwen.rmsNormPlan "model.norm" 2)
     LeanTest.assertEqual norm.weight.raw.dtype .Float32
     LeanTest.assertEqual (norm.weight.toFloatArray) #[1.5, -2.0]
 
