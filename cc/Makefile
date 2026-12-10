@@ -174,6 +174,14 @@ endif
 endif
 endif
 
+# CUDA graphs (tyr_cuda_graph.cpp) need libtorch_cuda.
+ifeq ($(HAS_NVCC),1)
+ifneq ($(wildcard $(TORCH_LIBPATH)/libtorch_cuda.*),)
+EXTRA_CXX_FLAGS += -DTYR_HAS_TORCH_CUDA
+TORCH_CUDA_LINK_FLAGS := -ltorch_cuda -lc10_cuda
+endif
+endif
+
 # Clang-only warning flag (unsupported by GCC).
 ifneq ($(findstring clang,$(shell $(CXX) --version 2>/dev/null)),)
 EXTRA_CXX_FLAGS += -Winconsistent-missing-override
@@ -193,7 +201,8 @@ SRCS := \
 	tyr_media_stub.cpp\
 	tyr_parquet.cpp\
 	tyr_http.cpp\
-	tyr_archive.cpp
+	tyr_archive.cpp\
+	tyr_cuda_graph.cpp
 MM_SRCS :=
 ifeq ($(UNAME_S),Darwin)
 MM_SRCS += apple_mps.mm
