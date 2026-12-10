@@ -132,15 +132,15 @@ retain both the input and target dimensions and their Int64 dtype.
 ### Parquet
 
 `Tyr.Data.Parquet` (`Tyr/Core/FFI/Parquet.lean`) binds Apache Arrow
-through `@[extern]` declarations implemented in `cc/src/tyr_parquet.cpp`: `listParquetFiles`, `getParquetMetadata`,
+through `@[extern]` declarations implemented in `cc/src/tyr_parquet.cpp`: `getParquetMetadata`,
 `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson`.
 
-`Tyr.Download` shells out to `curl`/`unzip` with retry/backoff
-(`downloadWithRetry`, `Tyr/IO/Download.lean`) and downloads a Hugging Face
-dataset split's parquet export once (`ensureHubParquet`): the shards the
-hub's parquet API lists, then a `manifest.json` naming them, under a file
-lock. `Tyr.HuggingFace.loadHubDataset` (`Tyr/IO/HuggingFace.lean`) returns
-the split's rows as `Lean.Json`.
+Datasets are fetched through a lock (see [Serialization](serialization.md), Locks and Fetching):
+
+- `Tyr.Parquet.listFiles dir` lists the parquet files of a directory, sorted by name.
+- `Tyr.Data.HubDataset.fetch root entry subset split` fetches and verifies the dataset an entry pins and returns the parquet files of one split.
+- `Tyr.Data.HubDataset.prepared dir` returns the files a `manifest.json` in `dir` names, unverified.
+- `Tyr.Data.HubDataset.rows files` reads their rows as `Lean.Json`.
 
 ### Tasks, conversations, and mixtures
 
@@ -221,15 +221,15 @@ These serve streaming ASR, not training:
 | `DistributedDataGenerator.nextBatchGPT` | `(gen) (batchSize seqLen : Nat)`; GPT input/target batch | `Examples/GPT/GPTDataLoader.lean` |
 | `SequentialLoader.fromFile` / `SequentialBatchIterator.new` / `.next` | fixed-dim Shakespeare-style loading, `Tensor { shape := #[b, s], dtype := .Int64, device := .CPU }` batches | `Examples/GPT/GPTDataLoader.lean` |
 
-### Parquet / downloads — `Tyr.Data.Parquet`, `Tyr.Download`, `Tyr.HuggingFace`
+### Parquet and hub datasets — `Tyr.Parquet`, `Tyr.Data.HubDataset`
 
 | API | Signature | Location |
 | --- | --- | --- |
-| `listParquetFiles`, `getParquetMetadata`, `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson` | `@[extern]` opaque IO functions | `Tyr/Core/FFI/Parquet.lean` |
-| `downloadWithRetry` | `(url dest : String) (maxRetries := 5) (initialBackoffMs := 1000) (log := {}) : IO Bool` | `Tyr/IO/Download.lean` |
-| `ensureHubParquet` | `(dir : System.FilePath) (repoId subset split : String) (log := {}) : IO (Array System.FilePath)` | `Download.lean` |
-| `loadHubDataset` | `(base : System.FilePath) (repoId) (subset := "default") (split := "train") : IO (Array Lean.Json)` | `Tyr/IO/HuggingFace.lean` |
-| `loadJsonlFromFile` | `... : IO (Array Lean.Json)` | `HuggingFace.lean` |
+| `getParquetMetadata`, `readRowGroup`, `readParquetAsJson`, `readRowGroupAsJson` | `@[extern]` opaque IO functions | `Tyr/Core/FFI/Parquet.lean` |
+| `Parquet.listFiles` | `(dir : System.FilePath) : IO (Array System.FilePath)` | `Tyr/IO/Parquet.lean` |
+| `HubDataset.fetch` | `(root : System.FilePath) (entry : Fetch.Entry) (subset split : String) (token? := none) : IO (Array System.FilePath)` | `Tyr/Lib/Data/HubDataset.lean` |
+| `HubDataset.prepared` | `(dir : System.FilePath) : IO (Array System.FilePath)` | `HubDataset.lean` |
+| `HubDataset.rows` | `(files : Array System.FilePath) : IO (Array Lean.Json)` | `HubDataset.lean` |
 
 ### Tasks — `Tyr.Data.Task`, `Tyr.Data.TaskClass`
 

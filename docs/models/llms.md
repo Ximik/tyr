@@ -31,8 +31,8 @@ Each pretrained-capable family splits into the same files:
 - `Config.lean` — a config structure whose fields mirror HF `config.json` names (`hidden_size`, `num_key_value_heads`, …), plus presets (`Config.qwen35_9B`, `Config.gemma4_E4B`, …).
 - `ConfigIO.lean` — hand-rolled JSON parsing on `Lean.Data.Json`: `Config.loadFromFile`, `Config.loadFromPretrainedDir`. Qwen3 additionally validates invariants (head divisibility, nonzero dims) and throws `IO.userError` on violation (`Tyr/Model/Qwen3/ConfigIO.lean`).
 - `Model.lean` — the model structure, forwards, and generation loops.
-- `Weights.lean` — SafeTensors loading: `load path`, where `path` is a model directory (sharded via its index, or its `model.safetensors`) or a single `.safetensors` file. Loaded tensors are frozen via `reqGradFalse`; FP8 checkpoints are dequantized on load.
-- `Pretrained.lean` — `loadFromPretrained` built on `Tyr.IO.Hub.loadModelFromPretrained`, plus the explicit list of covered HF repo ids.
+- `Weights.lean` — the model's plan and `load path`, which runs it; `path` is a model directory (sharded via its index, or its `model.safetensors`) or a single `.safetensors` file. Every mismatch with the checkpoint is reported before data is read. FP8 checkpoints are dequantized on load.
+- `Pretrained.lean` — `loadFromPretrained modelDir`: reads the config of a model directory and loads its weights. Getting the directory is the caller's step (a local path, or a lock entry fetched with `Tyr.Fetch`).
 
 The model itself is a structure over a config value (Qwen3 shown, `Tyr/Model/Qwen3/Model.lean`):
 
@@ -162,7 +162,7 @@ Native kernels behind the layer forwards:
 
 ### Model utils (`Tyr.Model`)
 
-`Tyr/Lib/Module/Init.lean` holds `initWeight` (Kaiming-like `randn * sqrt(2 / fanIn)`, trainable) and `initBias`; `Tyr/Lib/Quantization/FP8.lean` holds FP8 blockwise dequantization `dequantizeFP8` / `dequantizeFP8Experts` (128×128 blocks, HF `weight_scale_inv` convention).
+`Tyr/Lib/Module/Init.lean` holds `initWeight` (Kaiming-like `randn * sqrt(2 / fanIn)`, trainable) and `initBias`; `Tyr/Core/Quantization/FP8.lean` holds FP8 blockwise dequantization `dequantizeFP8` / `dequantizeFP8Experts` (128×128 blocks, HF `weight_scale_inv` convention).
 
 ## Key APIs
 
@@ -177,7 +177,7 @@ Native kernels behind the layer forwards:
 | `tokenInSet` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Array UInt64 → Tensor { shape := #[n], dtype := .Bool, device := device }` boolean membership mask |
 | `applyFinishedEos` | `Tensor { shape := #[n], dtype := .Int64, device := device } → Tensor { shape := #[n], dtype := .Bool, device := device } → UInt64 → Tensor { shape := #[n], dtype := .Int64, device := device }` overwrite finished rows with EOS |
 
-### Model utils (`Tyr/Lib/Module/Init.lean`, `Tyr/Lib/Quantization/FP8.lean`, `Tyr.Model`)
+### Model utils (`Tyr/Lib/Module/Init.lean`, `Tyr/Core/Quantization/FP8.lean`)
 
 | Symbol | Signature |
 |---|---|
@@ -219,15 +219,18 @@ def generateFromEmbeds  -- same as `generate`, plus precomputed `inputsEmbeds`
 def generateUncached    -- same as `generate`; full re-forward reference
 def generateGreedy      -- same as `generate` minus the strategy argument
 
-def Qwen35ForCausalLM.load (path : String) (cfg : Config := Config.qwen35_9B)
-    (device : Device := Device.CPU) (log : Handlers := {}) : IO (Qwen35ForCausalLM (device := device) cfg)
+def Qwen35ForCausalLM.plan (cfg : Config) (dtype : DType) (cast : Bool) :
+    PlanM device (Build (Qwen35ForCausalLM (device := device) cfg dtype))
+def Qwen35ForCausalLM.load (path : System.FilePath) (cfg : Config := Config.qwen35_9B)
+    (device : Device := Device.CPU) (dtype? : Option RealFloatingDType := none) :
+    IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val)
 def Qwen35ForCausalLM.loadFromPretrained
-    (source : String) (defaults : Config := Config.qwen35_9B)
-    (revision : String := "main") (cacheDir : String := Hub.defaultCacheDir)
-    (device : Device := Device.CPU) : IO (Sigma (fun cfg => Qwen35ForCausalLM (device := device) cfg))
+    (modelDir : System.FilePath) (defaults : Config := Config.qwen35_9B)
+    (device : Device := Device.CPU) :
+    IO (Sigma (fun cfg => Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val))
 ```
 
-`loadFromPretrained` accepts a local directory or an HF repo id, downloads via `Tyr.IO.Hub`, parses `config.json` over the defaults, loads the weights from the model directory, and returns the config alongside the model as a `Sigma` (the config is only known at runtime). The covered repo ids are listed in `qwen35.hub.qwen35CollectionRepoIds` (`Qwen35/Pretrained.lean`). Qwen3.6 exposes the identical surface as `qwen36.Qwen36ForCausalLM` with `Config.qwen36_35B_A3B` defaults. The multimodal twins `Qwen35ForConditionalGeneration` / `Qwen36ForConditionalGeneration` have the same shape plus `getImageFeatures` / `getVideoFeatures`.
+`loadFromPretrained` takes a model directory, parses `config.json` over the defaults, loads the weights and returns the config, the model dtype and the model.
 
 ### Gemma 4 (`Tyr.Gemma4`)
 
@@ -240,7 +243,7 @@ Same pattern: `Gemma4ForCausalLM.generate` / `generateStream` / `generateFromEmb
 Reconstructed example (from `Examples/Qwen35/RunHF.lean`, built as `lake exe Qwen35RunHF`):
 
 ```lean
-import Tyr.IO.Hub
+import Tyr.IO.Fetch
 import Tyr.Model.Qwen35
 import Tyr.Model.Qwen35.Tokenizer
 import Examples.ModelRunner
@@ -248,11 +251,13 @@ import Examples.ModelRunner
 open Tyr Tyr.Inference Tyr.Qwen35
 
 def main : IO Unit := do
-  -- Local dir or HF repo id; downloads tokenizer files on demand.
-  let modelDir ← Hub.resolvePretrainedDir "Qwen/Qwen3.5-0.8B"
-    { revision := "main", cacheDir := Hub.defaultCacheDir, includeTokenizer := true }
+  -- The lock entry, fetched and verified into a directory.
+  let lock ← Fetch.Lock.read "weights.lock.json"
+  let entry ← IO.ofExcept (lock.entry "qwen3.5-0.8b")
+  let modelDir : System.FilePath := "output/cache/weights/qwen3.5-0.8b"
+  Fetch.fetch modelDir entry
   let cfg ← Config.loadFromPretrainedDir modelDir Config.qwen35_9B
-  let model ← Qwen35ForCausalLM.load modelDir cfg Device.CPU
+  let ⟨_, model⟩ ← Qwen35ForCausalLM.load modelDir cfg Device.CPU
 
   let tok ← Tyr.Qwen35.Tokenizer.loadTokenizer modelDir
   let encode (prompt : String) : IO (Array UInt64) :=
