@@ -244,16 +244,6 @@ static torch::Tensor tensorForValueUpdate(torch::Tensor tensor) {
   return tensor.clone();
 }
 
-// Used under NoGradGuard for cache/optimizer value updates. Cloning must not
-// silently turn a trainable parameter into a tensor with requires_grad=false.
-static torch::Tensor tensorForNoGradValueUpdate(torch::Tensor tensor) {
-  if (canReuseTensorValue(tensor)) return tensor;
-  countValueUpdateCopy(tensor);
-  auto result = tensor.clone();
-  result.requires_grad_(tensor.requires_grad());
-  return result;
-}
-
 static void checkCopyMetadata(const torch::Tensor& destination, const torch::Tensor& source) {
   TORCH_CHECK(destination.sizes() == source.sizes(), "copy: tensor shape mismatch");
   TORCH_CHECK(destination.scalar_type() == source.scalar_type(), "copy: tensor dtype mismatch");
@@ -1774,23 +1764,6 @@ lean_object* lean_torch_value_update_copies() {
 
 lean_object* lean_torch_value_update_copy_bytes() {
   return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copy_bytes.load(std::memory_order_relaxed)));
-}
-
-lean_object* lean_torch_copy_slice_io(lean_obj_arg input,
-  b_lean_obj_arg dim_obj, b_lean_obj_arg start_obj, b_lean_obj_arg src
-) {
-  OwnedLeanObject input_owner(input, lean_dec);
-  return tyr::ioCall("copySliceIO", [&] {
-    const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
-    const uint64_t start = tyr::natTo<int64_t>(start_obj, "start");
-    torch::NoGradGuard guard;
-    auto source = borrowTensor(src);
-    auto destination = takeTensor(input_owner.release());
-    const auto axis = checkSliceCopy(destination, source, dim, start);
-    auto result = tensorForNoGradValueUpdate(std::move(destination));
-    result.narrow(axis, static_cast<int64_t>(start), source.size(axis)).copy_(source);
-    return lean_io_result_mk_ok(giveTensor(std::move(result)));
-  });
 }
 
 // Stack multiple 1D tensors into 2D

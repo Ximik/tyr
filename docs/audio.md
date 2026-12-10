@@ -105,7 +105,7 @@ the async tone has finished (hazard documented at
 | `KVCache.lastKV` | The K and V of the last `n` filled positions |
 | `KVCache.expandBatchIO` | A cache of `n` rows, each a copy of a one-row cache |
 
-Appends use the tensors `copySliceIO` returns; an earlier cache or `lastKV` view
+Appends use the tensors `Tensor.sliceScatter` returns; an earlier cache or `lastKV` view
 keeps its values. Thread the returned cache into the next decode step.
 
 ### Recording with voice-activity detection
