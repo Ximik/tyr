@@ -6,6 +6,16 @@ SafeTensors files: an 8-byte little-endian header size, a JSON header giving
 each tensor's dtype, shape and byte range, then the tensor data. Lean parses
 and writes the header; `Tyr.Core.FFI.SafeTensors` only moves tensor bytes.
 Dtype names and element widths come from `DType.safeTensorFormat?`.
+
+A header is accepted only if it is a JSON object whose entries have a known
+dtype, a shape and a byte range inside the data buffer of exactly the length
+the shape and dtype give, and whose `__metadata__`, if present, maps strings
+to strings, and whose ranges do not overlap, as the format's specification
+requires. The specification also forbids bytes of the buffer that belong to no
+tensor and repeated names; Tyr accepts both on purpose.
+Reading a tensor needs only its own range, and a repeated name means what
+Lean's JSON parser makes of it, the last entry, rather than an error a reader
+would have to work around.
 -/
 
 namespace Tyr.SafeTensors
@@ -23,20 +33,21 @@ structure Entry where
   dataEnd : Nat
   deriving Repr
 
-/-- A parsed SafeTensors file. -/
-structure SafeTensorsHandle where
-  path : String
+/-- The parsed header of one SafeTensors file. -/
+structure FileHeader where
+  path : System.FilePath
   /-- File offset of the data section. -/
   dataOffset : Nat
   entries : Std.HashMap String Entry
+  /-- The header's `__metadata__`, empty if it has none. -/
+  metadata : Array (String × String)
 
 private def readU64LE? (bytes : ByteArray) (offset : Nat) : Option UInt64 :=
-  if h : offset + 8 > bytes.size then
+  if offset + 8 > bytes.size then
     none
   else
-    some <| (List.finRange 8).foldl
-      (fun acc i => acc |||
-        ((bytes[offset + i.val]'(by have := i.isLt; omega)).toUInt64 <<< (8 * i.val).toUInt64)) 0
+    some <| (List.range 8).foldl
+      (fun acc i => acc ||| (((bytes[offset + i]?).getD 0).toUInt64 <<< (8 * i).toUInt64)) 0
 
 private def readBytes (handle : IO.FS.Handle) (count : Nat) : IO ByteArray := do
   let mut bytes := ByteArray.empty
@@ -48,30 +59,46 @@ private def readBytes (handle : IO.FS.Handle) (count : Nat) : IO ByteArray := do
 
 private def parseEntry (name : String) (json : Json) (dataSize : Nat) : Except String Entry := do
   let some dtypeJson := (json.getObjVal? "dtype").toOption
-    | throw s!"SafeTensors entry '{name}' is missing 'dtype'"
+    | throw s!"entry '{name}' is missing 'dtype'"
   let .str tag := dtypeJson
-    | throw s!"SafeTensors entry '{name}' has non-string 'dtype'"
+    | throw s!"entry '{name}' has non-string 'dtype'"
   let some (dtype, width) := DType.all.findSome? fun dtype =>
       dtype.safeTensorFormat?.bind fun (t, w) => if t == tag then some (dtype, w) else none
-    | throw s!"SafeTensors entry '{name}' has unsupported dtype '{tag}'"
+    | throw s!"entry '{name}' has unsupported dtype '{tag}'"
   let some shapeJson := (json.getObjVal? "shape").toOption
-    | throw s!"SafeTensors entry '{name}' is missing 'shape'"
+    | throw s!"entry '{name}' is missing 'shape'"
   let some dims := (fromJson? shapeJson : Except String (Array Nat)).toOption
-    | throw s!"SafeTensors entry '{name}' has a malformed 'shape'"
+    | throw s!"entry '{name}' has a malformed 'shape'"
   let some offsetsJson := (json.getObjVal? "data_offsets").toOption
-    | throw s!"SafeTensors entry '{name}' is missing 'data_offsets'"
+    | throw s!"entry '{name}' is missing 'data_offsets'"
   let some #[dataStart, dataEnd] := (fromJson? offsetsJson : Except String (Array Nat)).toOption
-    | throw s!"SafeTensors entry '{name}' has malformed 'data_offsets'"
+    | throw s!"entry '{name}' has malformed 'data_offsets'"
   if dataStart > dataEnd then
-    throw s!"SafeTensors entry '{name}' has an invalid data_offsets range"
+    throw s!"entry '{name}' has an invalid data_offsets range"
   if dataEnd > dataSize then
-    throw s!"SafeTensors entry '{name}' exceeds the file's data section (truncated file)"
+    throw s!"entry '{name}' exceeds the file's data section (truncated file)"
   if dataEnd - dataStart != dims.foldl (· * ·) 1 * width then
-    throw s!"SafeTensors entry '{name}': data size mismatch (offset range {dataEnd - dataStart} bytes)"
+    throw s!"entry '{name}': data size mismatch (offset range {dataEnd - dataStart} bytes)"
   pure { dtype, shape := dims, dataStart, dataEnd }
 
+private def parseMetadata (json : Json) : Except String (Array (String × String)) := do
+  let .obj fields := json | throw "'__metadata__' is not an object"
+  fields.toArray.mapM fun (key, value) => do
+    let .str value := value | throw s!"'__metadata__' value of '{key}' is not a string"
+    pure (key, value)
+
+/-- No two nonempty ranges share a byte. -/
+private def checkOverlap (entries : Std.HashMap String Entry) : Except String Unit := do
+  let ranges := entries.toArray.filter (fun (_, e) => e.dataStart < e.dataEnd)
+    |>.qsort (fun a b => a.2.dataStart < b.2.dataStart)
+  let mut covered := 0
+  for (name, entry) in ranges do
+    if entry.dataStart < covered then
+      throw s!"entry '{name}' overlaps the data of another tensor"
+    covered := entry.dataEnd
+
 /-- Parse and validate the header of the SafeTensors file at `path`. -/
-def readHeader (path : String) : IO SafeTensorsHandle := do
+def readHeader (path : System.FilePath) : IO FileHeader := do
   let invalid (message : String) : IO.Error :=
     IO.userError s!"Invalid SafeTensors file '{path}': {message}"
   let handle ← IO.FS.Handle.mk path .read
@@ -80,7 +107,7 @@ def readHeader (path : String) : IO SafeTensorsHandle := do
   let headerSize := headerSize.toNat
   if headerSize > maxHeaderBytes then
     throw (invalid s!"header exceeds {maxHeaderBytes}-byte limit")
-  let fileSize := (← (System.FilePath.mk path).metadata).byteSize.toNat
+  let fileSize := (← path.metadata).byteSize.toNat
   if 8 + headerSize > fileSize then
     throw (invalid s!"header exceeds file size ({headerSize} bytes)")
   let headerBytes ← readBytes handle headerSize
@@ -88,29 +115,29 @@ def readHeader (path : String) : IO SafeTensorsHandle := do
     throw (invalid "truncated header")
   let some text := String.fromUTF8? headerBytes
     | throw (invalid "header is not UTF-8")
+  unless text.startsWith "{" do
+    throw (invalid "header does not start with '{'")
   let json ← match Json.parse text with
     | .ok json => pure json
     | .error err => throw (invalid s!"failed to parse header JSON: {err}")
   let .obj kvs := json
     | throw (invalid "header is not a JSON object")
   let dataOffset := 8 + headerSize
+  let dataSize := fileSize - dataOffset
   let mut entries : Std.HashMap String Entry := {}
+  let mut metadata := #[]
   for (name, entryJson) in kvs.toList do
-    if name != "__metadata__" then
-      match parseEntry name entryJson (fileSize - dataOffset) with
+    if name == "__metadata__" then
+      match parseMetadata entryJson with
+      | .ok m => metadata := m
+      | .error message => throw (invalid message)
+    else
+      match parseEntry name entryJson dataSize with
       | .ok entry => entries := entries.insert name entry
       | .error message => throw (invalid message)
-  pure { path, dataOffset, entries }
-
-initialize handleCache : IO.Ref (Std.HashMap String SafeTensorsHandle) ← IO.mkRef {}
-
-/-- The parsed header of `path`, read once per path and then reused. -/
-def openHandle (path : String) : IO SafeTensorsHandle := do
-  if let some handle := (← handleCache.get)[path]? then
-    return handle
-  let handle ← readHeader path
-  handleCache.modify (·.insert path handle)
-  pure handle
+  if let .error message := checkOverlap entries then
+    throw (invalid message)
+  pure { path, dataOffset, entries, metadata }
 
 private def hasWindowsDrivePrefix (path : String) : Bool :=
   match path.toList with
@@ -148,93 +175,76 @@ def readWeightMap (indexPath : System.FilePath) : IO (Array (String × String)) 
     out := out.push (name, file)
   pure out
 
-/-- Where a checkpoint tensor is stored. -/
-structure Stored where
-  /-- The file relative to the checkpoint directory; empty for a single-file checkpoint. -/
-  file : String
-  handle : SafeTensorsHandle
-  entry : Entry
-
-/-- Every tensor of one parsed file. -/
-def storedIn (handle : SafeTensorsHandle) (file : String := "") : Std.HashMap String Stored :=
-  handle.entries.fold (fun m name entry => m.insert name { file, handle, entry }) {}
-
-initialize modelDirCache : IO.Ref (Std.HashMap String (Std.HashMap String Stored)) ←
-  IO.mkRef {}
-
-/-- The tensors of a Hugging Face model directory: the shards listed by its
-`model.safetensors.index.json`, each tensor in its listed shard, or else its
-`model.safetensors`. No other file in the directory is read. -/
-def openModelDir (dir : String) : IO (Std.HashMap String Stored) := do
-  if let some tensors := (← modelDirCache.get)[dir]? then
-    return tensors
-  let root := System.FilePath.mk dir
-  let indexPath := root / "model.safetensors.index.json"
-  let tensors ←
-    if ← indexPath.pathExists then
-      let invalid (message : String) : IO.Error :=
-        IO.userError s!"Invalid SafeTensors index '{indexPath}': {message}"
-      let mut tensors : Std.HashMap String Stored := {}
-      for (name, file) in ← readWeightMap indexPath do
-        let path := root / file
-        unless ← path.pathExists do
-          throw (invalid s!"referenced shard does not exist: '{file}'")
-        if ← path.isDir then
-          throw (invalid s!"referenced shard is a directory: '{file}'")
-        let handle ← openHandle path.toString
-        let some entry := handle.entries[name]?
-          | throw (invalid s!"tensor '{name}' not found in shard '{file}'")
-        tensors := tensors.insert name { file, handle, entry }
-      pure tensors
-    else if ← (root / "model.safetensors").pathExists then
-      pure (storedIn (← openHandle (root / "model.safetensors").toString) "model.safetensors")
-    else
-      throw <| IO.userError s!"No model.safetensors.index.json or model.safetensors in {dir}"
-  modelDirCache.modify (·.insert dir tensors)
-  pure tensors
-
 end Tyr.SafeTensors
 
 namespace Tyr.RawTensor
 
 open Lean Tyr.SafeTensors
 
-/-- Write `tensors` to a new SafeTensors file at `path`, data in array order.
-Names must be nonempty and distinct. The header is padded with spaces to a
-multiple of 8 bytes. Headers read earlier from `path` are dropped from the
-caches, so a later open reads the new file. -/
-def saveSafeTensors (path : String) (tensors : Array (String × RawTensor)) : IO Unit := do
-  let mut entries : List (String × Json) := []
-  let mut lengths : Array UInt64 := #[]
-  let mut offset := 0
-  for (name, input) in tensors do
+/-- A tensor to write: its header fields, and its position among the tensors given. -/
+private structure Output where
+  name : String
+  tensor : RawTensor
+  tag : String
+  width : Nat
+  shape : Shape
+  length : Nat
+  index : Nat
+
+/-- The order of the data section: tensors of whole 64-byte blocks first, then
+the widest element first, then the order given. -/
+private def Output.before (a b : Output) : Bool :=
+  let whole (o : Output) := o.length % 64 == 0
+  if whole a != whole b then whole a
+  else if a.width != b.width then a.width > b.width
+  else a.index < b.index
+
+/-- Write `tensors` to the SafeTensors file at `path`, replacing it. Names must
+be nonempty and distinct. The header is padded with spaces so the data starts
+at a 64-byte boundary, and tensors whose byte size is a multiple of 64 come
+first, so each of them starts at a 64-byte boundary and reads back as a view;
+the rest follow, widest element first. The file is written under a temporary
+name and renamed, so a reader that mapped the old file keeps its bytes. -/
+def saveSafeTensors (path : System.FilePath) (tensors : Array (String × RawTensor)) : IO Unit := do
+  let mut names : Std.HashSet String := {}
+  let mut outputs : Array Output := #[]
+  for (name, tensor) in tensors do
     if name.isEmpty then
       throw <| IO.userError "SafeTensors save error: tensor name cannot be empty."
-    if entries.any (·.1 == name) then
+    if names.contains name then
       throw <| IO.userError s!"SafeTensors save error: tensor name '{name}' appears twice."
-    let some (tag, width) := input.dtype.safeTensorFormat?
+    let some (tag, width) := tensor.dtype.safeTensorFormat?
       | throw <| IO.userError s!"SafeTensors save error: unsupported dtype for tensor '{name}'."
-    let shape := input.runtimeShape
-    let length := shape.foldl (· * ·) 1 * width
-    entries := (name, Json.mkObj [("dtype", Json.str tag), ("shape", toJson shape),
-      ("data_offsets", toJson #[offset, offset + length])]) :: entries
-    lengths := lengths.push length.toUInt64
-    offset := offset + length
+    names := names.insert name
+    let shape := tensor.runtimeShape
+    outputs := outputs.push
+      { name, tensor, tag, width, shape, length := shape.foldl (· * ·) 1 * width, index := outputs.size }
+  let ordered := outputs.qsort Output.before
+  let mut entries : List (String × Json) := []
+  let mut offset := 0
+  for output in ordered do
+    entries := (output.name, Json.mkObj [("dtype", Json.str output.tag), ("shape", toJson output.shape),
+      ("data_offsets", toJson #[offset, offset + output.length])]) :: entries
+    offset := offset + output.length
   let header := (Json.mkObj entries).compress
-  let header := header.pushn ' ' ((8 - header.utf8ByteSize % 8) % 8)
-  safeTensorsWrite path header (tensors.map (·.2)) lengths
-  handleCache.modify (·.erase path)
-  modelDirCache.set {}
+  let header := header.pushn ' ' ((64 - (8 + header.utf8ByteSize) % 64) % 64)
+  let staging : System.FilePath := s!"{path}.{← IO.Process.getPID}.tmp"
+  try
+    safeTensorsWrite staging.toString header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
+    IO.FS.rename staging path
+  catch err =>
+    if ← staging.pathExists then IO.FS.removeFile staging
+    throw err
 
 /-- Write `input` as the only tensor of a new SafeTensors file at `path`. -/
-def saveSafeTensor (path name : String) (input : RawTensor) : IO Unit :=
+def saveSafeTensor (path : System.FilePath) (name : String) (input : RawTensor) : IO Unit :=
   saveSafeTensors path #[(name, input)]
 
 end Tyr.RawTensor
 
 namespace Tyr.Tensor
 
-def saveSafeTensor {σ : StaticSpec} (input : Tensor σ) (path name : String) : IO Unit :=
+def saveSafeTensor {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) (name : String) : IO Unit :=
   RawTensor.saveSafeTensor path name input.raw
 
 end Tyr.Tensor
