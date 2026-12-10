@@ -8,7 +8,7 @@ import Lean
 import Tyr.Core.Torch
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.DeriveCast
-import Tyr.Core.TensorStruct.Schema
+import Tyr.Core.TensorStruct.Leaves
 
 open Lean Elab Command Term Meta
 
@@ -406,21 +406,9 @@ def mkTensorStructHandler (typeNames : Array Name) : CommandElabM Bool := do
 
   return true
 
-/-- Unified deriving handler for full Tyr model support.
-    Registers TensorStruct and ToTensorStructSchema. -/
-def mkModelHandler (typeNames : Array Name) : CommandElabM Bool := do
-  if typeNames.isEmpty then return false
-
-  -- Call individual handlers
-  let _ ← mkTensorStructHandler typeNames
-  let _ ← mkToTensorStructSchemaHandler typeNames
-
-  return true
-
 -- Register the deriving handlers
 open Lean Elab Deriving in
 initialize
   registerDerivingHandler ``TensorStruct mkTensorStructHandler
-  registerDerivingHandler ``Model mkModelHandler
 
 end Tyr

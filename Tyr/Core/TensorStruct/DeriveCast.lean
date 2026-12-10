@@ -10,7 +10,7 @@ be instantiated structure types or aliases for them. Each field delegates to its
 own checked cast instance; static metadata is carried from the source.
 
 No destination model or tensor template is constructed. Ordinary
-`deriving TensorStruct` and `deriving Model` provide conversion between
+`deriving TensorStruct` provides conversion between
 parameterizations of the same record. This explicit command is for conversions
 between different record types.
 

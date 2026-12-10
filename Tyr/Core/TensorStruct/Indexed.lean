@@ -1,6 +1,6 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Cast
-import Tyr.Core.TensorStruct.Schema
+import Tyr.Core.TensorStruct.Leaves
 
 /-!
 # Index-determined containers
@@ -72,11 +72,6 @@ instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
   castAt path
     | .ofFalse x => return .ofFalse (← TensorTreeCast.castAt path x)
     | .ofTrue x => return .ofTrue (← TensorTreeCast.castAt path x)
-
-instance [ToTensorStructSchema α] [ToTensorStructSchema β] : ToTensorStructSchema (Select α β b) where
-  describeLeaves
-    | .ofFalse x, path => ToTensorStructSchema.describeLeaves x (path.push "ofFalse")
-    | .ofTrue x, path => ToTensorStructSchema.describeLeaves x (path.push "ofTrue")
 
 instance [TensorStructBuild α] [TensorStructBuild β] : TensorStructBuild (Select α β b) where
   buildAt leaf path := build b (TensorStructBuild.buildAt leaf (path.push "ofFalse"))
@@ -212,10 +207,6 @@ instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructFor P (α i
 instance {P : StaticSpec → Prop} {start : Nat} [∀ i, TensorStructZip P (α i)] :
     TensorStructZip P (From α start) where
   zipWith f xs ys := xs.zipWith (fun _ x y => TensorStructZip.zipWith f x y) ys
-
-instance {start : Nat} [∀ i, ToTensorStructSchema (α i)] : ToTensorStructSchema (From α start) where
-  describeLeaves xs path :=
-    xs.foldl (fun acc i x => acc ++ ToTensorStructSchema.describeLeaves x (path.pushIndex i.val)) #[]
 
 instance {start : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (From α start) where
   buildAt leaf path := ofFnM (fun i => TensorStructBuild.buildAt leaf (path.pushIndex i.val)) start

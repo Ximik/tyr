@@ -23,10 +23,6 @@ structure MappedRecord (size : Nat) where
   value : Tensor { shape := #[size], dtype := .Float32, device := device }
   deriving TensorStruct
 
-structure SchemaRecord (size : Nat) where
-  value : Tensor { shape := #[size], dtype := .Float32, device := device }
-  deriving ToTensorStructSchema
-
 structure FlattenRecord (size : Nat) where
   value : Tensor { shape := #[size], dtype := .Float32, device := device }
   deriving TensorStruct
@@ -34,11 +30,11 @@ structure FlattenRecord (size : Nat) where
 structure DeviceBlock (size : Nat) (dtype : DType) where
   weight : Tensor { shape := #[size], dtype, device := device }
   label : Static String
-  deriving Model
+  deriving TensorStruct
 
 structure DeviceModel (size : Nat) (dtype : DType) where
   blocks : Array (DeviceBlock (device := device) size dtype)
-  deriving Model
+  deriving TensorStruct
 
 derive_tensor_tree_cast {source target : Device} {size : Nat} :
   DeviceBlock (device := source) size .Float32 =>
@@ -49,9 +45,6 @@ derive_tensor_tree_cast {source target : Device} {size : Nat} :
   DeviceModel (device := target) size .Float64
 
 example {size : Nat} : TensorStruct (MappedRecord (device := device) size) :=
-  inferInstance
-
-example {size : Nat} : ToTensorStructSchema (SchemaRecord (device := device) size) :=
   inferInstance
 
 example {size : Nat} : TensorStruct (FlattenRecord (device := device) size) :=
@@ -77,11 +70,10 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
     { shape := #[3], dtype := .Float32, device := .CPU }).mulScalar value
   { blocks := #[{ weight, label := ⟨"parameters"⟩ }] }
 
-@[test] def testImplicitDeviceSchemaAndRebuild : IO Unit := do
+@[test] def testImplicitDeviceLeavesAndRebuild : IO Unit := do
   let original := cpuModel 2
   let mapped := TensorStruct.map (fun tensor => tensor.detach) original
-  let schema := ToTensorStructSchema.schema mapped
-  LeanTest.assertEqual schema.renderedLeafPaths #["blocks[0].weight", "blocks[0].label"]
+  LeanTest.assertEqual ((TensorStruct.leaves mapped).map fun leaf => toString leaf.path) #["blocks[0].weight"]
   let replacement := cpuModel 7
   let leaves := TensorStruct.leaves replacement
   LeanTest.assertEqual leaves.size 1

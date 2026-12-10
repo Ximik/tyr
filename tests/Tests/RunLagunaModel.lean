@@ -54,7 +54,7 @@ import Tyr.Model.Laguna.Model
 open Tyr
 
 variable {device : Device} {dtype : DType}
-open Tyr.Inference Tyr.Model
+open Tyr.Inference
 open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do

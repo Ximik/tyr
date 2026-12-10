@@ -12,7 +12,7 @@ structure Inner where
   bias : Tensor { shape := #[4], dtype := .Float32, device := .CPU }
   tag : Static String
   cache : Frozen { shape := #[4], dtype := .Float32, device := .CPU }
-  deriving Model
+  deriving TensorStruct
 
 structure Outer where
   weight : Tensor { shape := #[2, 4], dtype := .Float32, device := .CPU }
@@ -20,7 +20,7 @@ structure Outer where
   gates : Vector (Frozen { shape := #[1], dtype := .Float32, device := .CPU }) 2
   optScale : Option (Tensor { shape := #[3], dtype := .Float32, device := .CPU })
   flag : Bool
-  deriving Model
+  deriving TensorStruct
 
 set_option linter.unusedVariables false in
 example (wrongShape : Tensor { shape := #[3], dtype := .Float32, device := .CPU }) (wrongDType : Tensor { shape := #[4], dtype := .Int64, device := .CPU }) : True := by
@@ -214,7 +214,7 @@ def testTensorStructRebuildRejectsMissingAndExtraLeaves : IO Unit := do
 structure MixedParams where
   weight : Tensor { shape := #[2], dtype := .Float32, device := .CPU }
   indices : Tensor { shape := #[2], dtype := .Int64, device := .CPU }
-  deriving Model
+  deriving TensorStruct
 
 private def mixedParams : MixedParams := {
   weight := (Tensor.onesFor { shape := #[2], dtype := .Float32, device := .CPU }).mulScalar 3.0

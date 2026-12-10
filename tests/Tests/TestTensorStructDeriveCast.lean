@@ -68,7 +68,7 @@ private def input : Source := {
 
 structure UnifiedModel (dtype : DType) where
   weight : Tensor ⟨#[2], dtype, .CPU⟩
-  deriving Tyr.Model
+  deriving TensorStruct
 
 example (source : UnifiedModel .Float32) : IO (UnifiedModel .BFloat16) :=
   TensorStruct.castTo (UnifiedModel .BFloat16) source

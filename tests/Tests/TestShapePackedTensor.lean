@@ -1,5 +1,5 @@
 import Tests.Assertions
-import Tyr.Core.TensorStruct.Schema
+import Tyr.Core.TensorStruct.Leaves
 import Tyr.IO.Checkpoint
 import Tyr.Core.Typed.Neural
 import Tyr.Model.KittenTTS.TypedOps

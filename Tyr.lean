@@ -11,7 +11,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Cast
 import Tyr.Core.TensorStruct.DeriveCast
 import Tyr.Core.TensorStruct.Indexed
-import Tyr.Core.TensorStruct.Schema
+import Tyr.Core.TensorStruct.Leaves
 
 -- Neural network modules
 import Tyr.Lib.Module

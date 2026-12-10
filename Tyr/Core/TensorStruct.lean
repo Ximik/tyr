@@ -205,7 +205,6 @@ end TensorLeafPath
 /-- Differentiation role for one structural leaf. -/
 inductive TensorLeafRole where
   | diff
-  | static
   | frozen
   deriving Repr, BEq, DecidableEq
 
@@ -215,10 +214,6 @@ A typeclass for structures that contain tensors, enabling generic traversal
 and transformation of all tensors in the structure. This is similar to
 JAX's PyTree concept or Equinox's filtered transformations.
 -/
-
-/-- A marker class for deriving all Tyr structural instances at once.
-    Use `deriving Model` to derive TensorStruct and ToTensorStructSchema. -/
-class Model (α : Type)
 
 /-- A typeclass for structures that contain tensors.
     Allows generic traversal and transformation of all tensors in the structure. -/
