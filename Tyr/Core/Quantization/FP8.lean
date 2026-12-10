@@ -1,5 +1,5 @@
 /-
-  Tyr/Lib/Quantization/FP8.lean
+  Tyr/Core/Quantization/FP8.lean
 
   Blockwise FP8 dequantization.
 -/
