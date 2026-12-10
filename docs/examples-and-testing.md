@@ -149,7 +149,7 @@ and is the authoritative source for running them.
 | `Examples/Diffusion/` | Masked discrete diffusion on ASCII text, checkpoint save/load, terminal animation | `TrainDiffusion` |
 | `Examples/NanoChat/` | Port of karpathy/nanochat: dataset download, tokenizer training, base training with MuonAdamW (torchrun-capable), CORE and bits-per-byte eval, SFT, chat eval, RL on GSM8K, chat CLI with the calculator tool | `NanoChatDataset`, `NanoChatTokTrain`, `TrainNanoChat`, `NanoChatBaseEval`, `NanoChatSFT`, `NanoChatEval`, `NanoChatRL`, `NanoChatChat` |
 | `Examples/Flux/` | Flux Klein 4B image generation (text encode → diffusion → VAE decode) | `FluxDemo` |
-| `Examples/Qwen35/`, `Qwen25Omni/`, `Gemma4/` | Pretrained HF-hub inference with a shared CLI (`--source`, `--prompt[-file]`, `--image`, `--video`, `--batch-size`, `--max-new-tokens`, `--stream`, `--device`, ...) | `Qwen35RunHF`, `Qwen25OmniRunHF`, `Gemma4RunHF` |
+| `Examples/Qwen35/`, `Qwen25Omni/`, `Gemma4/` | Pretrained inference with a shared CLI (`--model-dir` or `--weights <lock key>`, `--prompt[-file]`, `--image`, `--video`, `--batch-size`, `--max-new-tokens`, `--stream`, `--device`, ...) | `Qwen35RunHF`, `Qwen25OmniRunHF`, `Gemma4RunHF` |
 | `Examples/Qwen3ASR/` | Speech transcription, live microphone streaming | `Qwen3ASRTranscribe`, `Qwen3ASRLiveMic`, `Qwen3ASRLiveMicTrueStream` |
 | `Examples/Qwen3TTS/` | Text-to-speech end to end | `Qwen3TTSEndToEnd` |
 | `Examples/Whisper/` | Whisper transcription (file and in-memory), voice-mode loop | `WhisperTranscribe`, `WhisperTranscribeInMem`, `WhisperVoiceMode` |
@@ -206,7 +206,7 @@ KittenTTS, Qwen3TTS, Qwen3ASR, SileroVAD), the SafeTensors type
 provider, checkpoints, manifolds/optimizers, and NanoChat tokenizer/tasks.
 
 No test file imports these modules directly (verified by grep): `Tyr.Core.FFI.AppleAudioInput`, `Tyr.Core.FFI.AppleAudioOutput`,
-`Tyr.IO.Hub`, `Tyr.RL`, `Tyr.Lib.Widget`, `Tyr.IO.Log`, `Tyr.Text`,
+`Tyr.RL`, `Tyr.Lib.Widget`, `Tyr.IO.Log`, `Tyr.Text`,
 `Tyr.Inference`. Coverage is thin (one or two files) for `Tyr.Lib.Distributed`,
 `Tyr.Lib.Distributed.Sharding`, and `Tyr.Lib.Data`. Multi-process collective behavior is
 tested on a two-rank Gloo group by `tests/Tests/TestDistributedValues.lean` (run by

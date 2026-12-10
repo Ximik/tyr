@@ -358,6 +358,8 @@ setup/result errors without leaks, and fatal callback errors in separate process
 | `tyr_distributed.cpp` | `lean_torch_dist_*` c10d wrappers (TCPStore, NCCL/Gloo, async work handles) | `Tyr/Core/FFI/Distributed.lean` |
 | `tyr_polar.cpp` | `lean_torch_xxt`, `ba_plus_cAA`, `newton_schulz_step`, `polar_express`, `muon_orthogonalize`, `cautious_update` | manifold/optimizer modules |
 | `tyr_parquet.cpp` | `lean_parquet_*` Arrow/Parquet readers | `Tyr/Core/FFI/Parquet.lean` |
+| `tyr_http.cpp` | `lean_tyr_http_download_once`, `lean_tyr_sha256_of_file`: HTTPS over cpp-httplib and Mbed TLS, root certificates compiled in | `Tyr/Core/FFI/Http.lean`, `Tyr/Core/FFI/Sha256.lean` |
+| `tyr_archive.cpp` | `lean_tyr_archive_extract_zip`, `lean_tyr_archive_extract_tar_gz` over miniz | `Tyr/Core/FFI/Archive.lean` |
 | `tyr_gated_delta.cpp` | `lean_torch_{chunk,recurrent}_gated_delta_rule` linear attention | `Tyr/Core/FFI/GatedDelta.lean` |
 | `apple_*.mm` (Darwin only) | MPS probing, VL image/video preprocessing, mic I/O | `Tyr/Core/FFI/AppleAudio*.lean` |
 | `tyr_media_stub.cpp` | non-Apple error stubs for the media entry points | same |
@@ -403,7 +405,9 @@ The Makefile takes every native dependency from `external/` — libtorch
 (`external/wheels/torch`), soxr (built from the `external/git/soxr` checkout without
 cmake), Gloo headers (`external/git/gloo`, pinned to the wheel's matching
 PyTorch submodule revision), Arrow/Parquet (`external/wheels/pyarrow`, linked by the file names the
-wheel provides, e.g. `libarrow.so.2500`), and the CUDA runtime and NCCL (`external/wheels/nvidia`, CUDA
+wheel provides, e.g. `libarrow.so.2500`), cpp-httplib, Mbed TLS and miniz (`external/git/`, built into
+static archives; Mbed TLS with its threading layer), the certifi root certificates (compiled into the
+library), and the CUDA runtime and NCCL (`external/wheels/nvidia`, CUDA
 variant only); `deps/fetch.sh` populates them. It probes only Lean
 (`lean --print-prefix`) and the CUDA toolkit (`nvcc`). GPU targets are a table
 in `cc/Makefile`: `GPU` (from `-Kgpu`) selects SASS —
@@ -518,7 +522,7 @@ External Lean packages can depend on Tyr via `require tyr from ...` in their
 - `scripts/nanochat/speedrun.sh` — nanochat's speedrun with Tyr's executables
   under `torchrun`.
 - Conventional-commit hooks and their checker live in `.githooks/`.
-- Python converters — `kokoro_to_safetensors.py`, `qwen3tts_*.py` (run them in
+- Python helpers — `qwen3tts_*.py` (run them in
   the repo's `.venv`, not a global Python).
 
 ## Key APIs
@@ -568,7 +572,7 @@ def nativeExample : IO Unit := do
   IO.println s!"values: {← y.toFloatArray}, random shape: {z.runtimeShape}"
   IO.println s!"live tensors: {← Tyr.get_live_tensors}"
 
-def loadCheckedWeight (path : String) : IO (Tensor { shape := #[768, 768], dtype := .Float32, device := .CPU }) := do
+def loadCheckedWeight (path : System.FilePath) : IO (Tensor { shape := #[768, 768], dtype := .Float32, device := .CPU }) := do
   let src ← safetensors.Source.open path
   src.loadAs "layer.weight" ⟨#[768, 768], .Float32⟩
 ```

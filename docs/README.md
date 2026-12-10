@@ -50,7 +50,7 @@ Two kinds of documentation exist:
 - [Data pipeline](data.md) — tokenizers, batch iterators (fixed-dim vs
   shape-erased), parquet/shard loading, task mixtures, streaming text.
 - [Autodiff](autodiff.md) — the `torch.autograd` FFI path.
-- [Modules](modules.md) — neural network layers, `deriving Model`, and the
+- [Modules](modules.md) — neural network layers, `deriving TensorStruct`, and the
   `Tyr/Lib/Optim/Modular` normed-module / LR-budget machinery.
 - [Optimization](optimization.md) — Optax-style `GradientTransformation`s,
   AdamW, Muon variants, Riemannian optimizers, schedulers, and the manifold
