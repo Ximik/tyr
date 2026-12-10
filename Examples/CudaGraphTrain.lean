@@ -1,0 +1,157 @@
+/-
+  Examples/CudaGraphTrain.lean
+
+  Experiment: whether a whole training step records as one CUDA graph, and what
+  replaying it gives.
+
+  1. A two-layer MLP step (forward, loss, `gradMany`, SGD written in place) run
+     op by op for `steps` batches, then recorded once and replayed on the same
+     batches from the same initial parameters: the losses of the two runs are
+     compared, and their times.
+  2. Dropout recorded in a graph: whether each replay draws a new mask.
+
+  `CudaGraphTrain [steps]`
+-/
+import Tyr.Core.FFI.CudaGraph
+import Tyr.Core.FFI.RawTensor
+import Tyr.Core.Torch
+
+namespace Examples.CudaGraphTrain
+
+open Tyr
+
+structure Params where
+  w1 : RawTensor
+  w2 : RawTensor
+
+def batch : Nat := 64
+def inDim : Nat := 512
+def hidden : Nat := 2048
+def outDim : Nat := 512
+def lr : Float := 1e-3
+
+/-- A trainable leaf of `shape` with values `randn * scale`. -/
+def leaf (shape : Shape) (scale : Float) (device : Device) : IO RawTensor := do
+  let values := RawTensor.mulScalar! (← RawTensor.randn shape false device) scale
+  RawTensor.setRequiresGrad values true
+
+/-- One step: the loss of `x` against `t`, and the parameters moved against
+their gradients in place. Returns the loss. -/
+def step (p : Params) (x t one : RawTensor) (dropout : Option Float) : IO RawTensor := do
+  let x ← CudaGraph.pass x
+  let h := RawTensor.relu! (RawTensor.mm! x p.w1)
+  let h ← match dropout with
+    | some rate => RawTensor.dropout h rate true
+    | none => pure h
+  let d := RawTensor.sub! (RawTensor.mm! h p.w2) t
+  let loss := RawTensor.mean! (RawTensor.mul! d d) none false
+  let grads ← RawTensor.gradMany loss #[p.w1, p.w2] one false false
+  let some g1 := grads[0]? | throw <| IO.userError "missing gradient"
+  let some g2 := grads[1]? | throw <| IO.userError "missing gradient"
+  CudaGraph.assign p.w1 (RawTensor.sub! p.w1 (RawTensor.mulScalar! g1 lr))
+  CudaGraph.assign p.w2 (RawTensor.sub! p.w2 (RawTensor.mulScalar! g2 lr))
+  pure loss
+
+def seconds (start : Nat) : IO Float := do
+  cudaSynchronize
+  return ((← IO.monoNanosNow) - start).toFloat / 1e9
+
+def maxAbsDiff (a b : Array Float) : Float :=
+  (a.zip b).foldl (fun m (x, y) => max m (x - y).abs) 0
+
+def training (device : Device) (steps : Nat) : IO Unit := do
+  let p0 : Params := { w1 := ← leaf #[inDim, hidden] 0.02 device, w2 := ← leaf #[hidden, outDim] 0.02 device }
+  let p : Params := { w1 := ← leaf #[inDim, hidden] 1 device, w2 := ← leaf #[hidden, outDim] 1 device }
+  let xs ← (Array.range steps).mapM fun _ => RawTensor.randn #[batch, inDim] false device
+  let ts ← (Array.range steps).mapM fun _ => RawTensor.randn #[batch, outDim] false device
+  let xBuf ← RawTensor.randn #[batch, inDim] false device
+  let tBuf ← RawTensor.randn #[batch, outDim] false device
+  let lossBuf := RawTensor.toDevice (RawTensor.zeros #[] false .CPU) device
+  let one := RawTensor.toDevice (RawTensor.ones #[] false .CPU) device
+  let reset : IO Unit := do
+    CudaGraph.assign p.w1 p0.w1
+    CudaGraph.assign p.w2 p0.w2
+
+  -- Warm-up, then op by op from `p0`.
+  reset
+  for (x, t) in (xs.zip ts).extract 0 3 do
+    CudaGraph.assign xBuf x
+    CudaGraph.assign tBuf t
+    discard <| step p xBuf tBuf one none
+  reset
+  cudaSynchronize
+  let mut eager : Array Float := #[]
+  let mut eagerSeconds := 0.0
+  for (x, t) in xs.zip ts do
+    CudaGraph.assign xBuf x
+    CudaGraph.assign tBuf t
+    cudaSynchronize
+    let start ← IO.monoNanosNow
+    let loss ← step p xBuf tBuf one none
+    CudaGraph.use loss
+    eagerSeconds := eagerSeconds + (← seconds start)
+    eager := eager.push (RawTensor.item! loss)
+
+  -- Recorded once, replayed on the same batches from `p0`.
+  reset
+  CudaGraph.captureBegin
+  let loss ← step p xBuf tBuf one none
+  CudaGraph.assign lossBuf loss
+  CudaGraph.captureEnd
+  IO.println "recorded one training step"
+  let mut graph : Array Float := #[]
+  let mut graphSeconds := 0.0
+  for (x, t) in xs.zip ts do
+    CudaGraph.assign xBuf x
+    CudaGraph.assign tBuf t
+    cudaSynchronize
+    let start ← IO.monoNanosNow
+    CudaGraph.replay
+    graphSeconds := graphSeconds + (← seconds start)
+    graph := graph.push (RawTensor.item! lossBuf)
+
+  IO.println s!"losses op by op: first {eager[0]?} last {eager.back?}"
+  IO.println s!"losses replayed: first {graph[0]?} last {graph.back?}"
+  IO.println s!"max |op by op - replayed| over {steps} losses: {maxAbsDiff eager graph}"
+  IO.println s!"op by op: {eagerSeconds * 1000 / steps.toFloat} ms per step"
+  IO.println s!"replayed: {graphSeconds * 1000 / steps.toFloat} ms per step"
+  IO.println s!"speed-up: {eagerSeconds / graphSeconds}x"
+
+  -- The same step with dropout: it records and replays, and the loss stays finite.
+  CudaGraph.captureBegin
+  let loss ← step p xBuf tBuf one (some 0.1)
+  CudaGraph.assign lossBuf loss
+  CudaGraph.captureEnd
+  for _ in [0:3] do CudaGraph.replay
+  cudaSynchronize
+  IO.println s!"training step with dropout replayed, loss {RawTensor.item! lossBuf}"
+
+def dropoutMasks (device : Device) : IO Unit := do
+  let n := 4096
+  let ones := RawTensor.toDevice (RawTensor.ones #[n] false .CPU) device
+  let out := RawTensor.toDevice (RawTensor.zeros #[n] false .CPU) device
+  CudaGraph.captureBegin
+  let dropped ← RawTensor.dropout (← CudaGraph.pass ones) 0.5 true
+  CudaGraph.assign out dropped
+  CudaGraph.captureEnd
+  CudaGraph.replay
+  let first := RawTensor.toDevice out .CPU
+  CudaGraph.replay
+  let second := RawTensor.toDevice out .CPU
+  cudaSynchronize
+  let kept := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! first 0.5) none false)
+  let differing := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! (RawTensor.abs! (RawTensor.sub! first second)) 0.5) none false)
+  IO.println s!"dropout: kept fraction of the first mask {kept} (expected about 0.5)"
+  IO.println s!"dropout: fraction of positions that differ between two replays {differing} (0 means the mask repeats)"
+
+def run (steps : Nat) : IO Unit := do
+  let device ← Device.acquire (.CUDA 0)
+  training device steps
+  dropoutMasks device
+
+end Examples.CudaGraphTrain
+
+def main (argv : List String) : IO UInt32 := do
+  let steps := (argv[0]?.bind String.toNat?).getD 100
+  Examples.CudaGraphTrain.run steps
+  return 0

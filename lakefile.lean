@@ -399,6 +399,12 @@ lean_exe Gemma4RunHF where
 
 /-! Parity probes run by `tests/suites/parity/run.py`: `Parity<Name>` is `Examples/Parity/<Name>.lean`. -/
 
+lean_exe CudaGraphDecode where
+  root := `Examples.CudaGraphDecode
+
+lean_exe CudaGraphTrain where
+  root := `Examples.CudaGraphTrain
+
 lean_exe ParityQwen3 where
   root := `Examples.Parity.Qwen3
   supportInterpreter := true

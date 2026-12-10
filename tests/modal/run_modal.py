@@ -56,7 +56,7 @@ BUILD = "/build"
 KEEP_BUILDS = 3
 TIMEOUT = 6 * 3600
 MACHINES = {"cpu": ("cpu", {"cpu": 16.0, "memory": 65536}),
-            "gpu": ("cuda", {"gpu": "H100", "cpu": 8.0, "memory": 65536})}
+            "gpu": ("cuda", {"gpu": os.environ.get("TYR_MODAL_GPU", "H100"), "cpu": 8.0, "memory": 65536})}
 
 
 def git(*args: str) -> str:
@@ -142,7 +142,7 @@ def build(sha: str, url: str, prepare: str | None, volumes: dict, **options) -> 
         "deps/fetch.sh cuda",
         # Any target fixes the configuration; this one needs neither libTyrC nor CUDA.
         "lake -R -Kcuda=/usr/local/cuda -Kgpu=H100 build GenerateFfiHeader",
-        "lake build",
+        f"lake build {os.environ.get('TYR_MODAL_TARGETS', '')}".strip(),
         *([f"({prepare})"] if prepare else []),
         f"mkdir -p {builds}",
         f"tar -cf {builds}/{sha}.tar.partial --exclude=./external --exclude=./output/cache --exclude=./output/results .",
