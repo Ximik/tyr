@@ -22,18 +22,9 @@ structure Handlers where
   onError : Sink := fun _ => pure ()
 ```
 
-All sinks default to no-ops, so the library-side pattern is to accept `(log : Handlers := {})` and call `log.onInfo ...` etc. — checkpointing is a typical example (`Tyr/IO/Checkpoint.lean`):
+All sinks default to no-ops. The training pipeline is the one consumer: its state carries the handlers (`logHandlers : Log.Handlers := {}` in `Tyr/Lib/Train/Pipeline.lean`) and reports stage starts and completions through them. Code that reads or writes files takes no handlers.
 
-```lean
-def saveParams [TensorStruct α]
-    (params : α)
-    (dir : String)
-    (namePrefix : String := "param")
-    (log : Handlers := {})
-    : IO Unit
-```
-
-`Handlers.combine` runs two handler sets in sequence, e.g. to tee output to both console and a log file. `Tyr.IO.Log` is re-exported by the root `Tyr.lean` (`Tyr.lean`). Consumers include `Tyr/IO/Checkpoint.lean`, the model weight loaders under `Tyr/Model/*/Weights.lean`, and the data/download code under `Tyr/Lib/Data/`.
+`Handlers.combine` runs two handler sets in sequence, e.g. to tee output to both console and a log file. `Tyr.IO.Log` is re-exported by the root `Tyr.lean` (`Tyr.lean`).
 
 ### Infoview widgets (`Tyr/Lib/Widget.lean`)
 
@@ -109,27 +100,13 @@ Both elaborate the term, evaluate it inside the Lean server via `Meta.evalExpr` 
 
 ### Wiring log handlers
 
-Reconstructed example (from `Tyr/IO/Checkpoint.lean` and `Examples/KittenTTSPretrained.lean`):
-
 ```lean
--- Library side: accept handlers with a silent default (Tyr/IO/Checkpoint.lean).
-def saveCheckpoint [TensorStruct α]
-    (params : α)
-    (iteration : Nat)
-    (bestValLoss : Float)
-    (trainLoss : Float)
-    (dir : String)
-    (namePrefix : String := "param")
-    (log : Handlers := {})
-    : IO Unit
-
--- Executable side: wire sinks to the console (Examples/KittenTTSPretrained.lean).
+-- Executable side: wire sinks to the console and hand them to the pipeline.
 let log : Tyr.Log.Handlers := {
   onInfo := IO.println
   onWarn := fun msg => IO.eprintln s!"warning: {msg}"
   onError := fun msg => IO.eprintln s!"error: {msg}"
 }
-let bundle ← Model.loadFromPretrained device source (log := log)
 ```
 
 ### Inspecting tensors and modules in the infoview

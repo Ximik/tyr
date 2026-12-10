@@ -2,7 +2,7 @@
 
 ## Purpose and when to use
 
-`Tyr/Lib/Module/` is the layer library: shape-indexed structures (`Linear`, `LayerNorm`, `RMSNorm`) whose parameters live in the `TensorStruct` tree, plus the `deriving TensorStruct` / `deriving Model` handlers that make your own model structures traversable. `Tyr/Lib/Optim/Modular/` is an optimization-theory layer on top: it implements the modular-norm framework from "Scalable Optimization in the Modular Norm" (NeurIPS 2024, arXiv:2405.14813), manifold-constrained linear layers (Stiefel/Grassmann/Orthogonal/Hyperbolic), low-rank metric factors with Woodbury solves, and a sensitivity-to-learning-rate budget compiler. Reach for `Tyr/Lib/Module` whenever you define a model; reach for `Tyr/Lib/Optim/Modular` when you want width/depth-robust learning rates or manifold-native updates.
+`Tyr/Lib/Module/` is the layer library: shape-indexed structures (`Linear`, `LayerNorm`, `RMSNorm`) whose parameters live in the `TensorStruct` tree, plus the `deriving TensorStruct` handler that makes your own model structures traversable. `Tyr/Lib/Optim/Modular/` is an optimization-theory layer on top: it implements the modular-norm framework from "Scalable Optimization in the Modular Norm" (NeurIPS 2024, arXiv:2405.14813), manifold-constrained linear layers (Stiefel/Grassmann/Orthogonal/Hyperbolic), low-rank metric factors with Woodbury solves, and a sensitivity-to-learning-rate budget compiler. Reach for `Tyr/Lib/Module` whenever you define a model; reach for `Tyr/Lib/Optim/Modular` when you want width/depth-robust learning rates or manifold-native updates.
 
 ## Architecture and main abstractions
 
@@ -44,10 +44,11 @@ structure RMSNorm (dim : UInt64) (dtype : DType := .Float32)
 
 ### Deriving parameter-tree instances
 
-`Tyr/Core/TensorStruct/Derive.lean` registers two deriving handlers (`Derive.lean`):
+`Tyr/Core/TensorStruct/Derive.lean` registers the deriving handler:
 
 - `deriving TensorStruct` — generates field-wise `map` / `mapM` / `fold` for a structure, and `zipWith` (`TensorStructZip`) for any leaf predicate whose field types all have one. Every field type must already have a `TensorStruct` instance; `Tyr/Core/TensorStruct.lean` provides them for `Tensor σ`, `Option α`, `Array α`, `List α`, `Vector α n`, `Static α`, `Frozen σ` and pairs `α × β`. Parametric structures (shape or type parameters) are supported.
-- `deriving Model` — one-shot derivation of `TensorStruct` + `ToTensorStructSchema` + `TensorStructFlatten` (`Derive.lean`; `Model` is a marker class at `Tyr/Core/TensorStruct.lean`, the two schema handlers come from `Tyr/Core/TensorStruct/Schema.lean`). Use it when the structure should also serialize/flatten, e.g. for checkpointing.
+- The handler also generates the traversal with roles and paths (`mapAtM`, `foldAt`), which names every leaf for checkpoints.
+- It accepts inductive types with several constructors, for which it generates `TensorStruct` only.
 
 ### Tyr/Lib/Optim/Modular: normed modules and budgets
 

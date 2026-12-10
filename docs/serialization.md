@@ -1,329 +1,140 @@
 # Weights and serialization
 
-## Purpose and when to use
+How tensors get from files into typed values and back. Everything here is in `Tyr.SafeTensors`, `Tyr.Fetch` and `Tyr.Checkpoint`.
 
-Tyr has three cooperating serialization subsystems, each aimed at a different job:
+## Files
+- The only container is SafeTensors: an 8-byte little-endian header size, a JSON header, the tensor data.
+- A header entry gives a tensor's dtype, shape and byte range.
+- A header is accepted only if every entry has a known dtype and a byte range of exactly the size its shape and dtype give, inside the data.
+- `__metadata__`, if present, must map strings to strings.
+- Overlapping byte ranges are rejected, as the format requires.
+- Unused bytes between tensors and repeated names are accepted; of a repeated name the last entry counts.
+- A header is at most 100 MiB.
 
-- `Tyr/IO/SafeTensors/` reads HuggingFace `.safetensors` checkpoints — single files,
-  sharded directories, and `model.safetensors.index.json` layouts — and can generate
-  shape-typed Lean loaders from a checkpoint at elaboration time. Use this for
-  pretrained weight loading.
-- `Tyr/IO/Hub.lean` resolves a local directory or a HuggingFace `repo_id` to a local
-  model directory, downloading and caching as needed. Use this as the front door
-  for `loadFromPretrained`-style APIs.
-- `Tyr/IO/Checkpoint.lean` persists training state — any `TensorStruct` parameter tree
-  plus mirrored Adam-style optimizer state — for resume. Use this for Tyr's own
-  training checkpoints, not for HF interop.
+## Layouts
+`Source.open path` reads the layout from the path by one sign:
 
-Everything below lives in three namespaces: `Tyr.SafeTensors`, `Tyr.Hub`, and
-`Tyr.Checkpoint`.
-
-## Architecture and main abstractions
-
-### Loading: `Source`
-
-`Tyr.IO.SafeTensors.File` parses and validates SafeTensors headers in Lean; native
-code (`Tyr.Core.FFI.SafeTensors`) only reads a tensor's byte range and writes
-tensor bytes. Headers are parsed once per file and per directory.
-
-`Tyr.IO.SafeTensors.Source` is the loading API. `Source.open path` accepts:
-
-- a `.safetensors` file;
-- a model directory with `model.safetensors.index.json` — only the shards its
-  `weight_map` lists are opened, and each listed tensor must be in its listed file;
-- a model directory without an index — its `model.safetensors`.
-
-Other `.safetensors` files in a model directory are never read.
-
-| API | Result |
+| Path | Checkpoint |
 | --- | --- |
-| `src.load name shape (device := .CPU)` | `IO (SomeDTypeTensor shape device)`, the stored dtype |
-| `src.load? name shape` | `none` only when the checkpoint has no such tensor |
-| `src.loadAs name ⟨shape, dtype⟩` / `loadAs?` | `Tensor ⟨shape, dtype, device⟩`; rejects any other stored dtype |
-| `src.find? names` / `src.resolve names` | the first candidate name present (`resolve` throws if none is) |
-| `src.spec? name` | stored shape and dtype, without reading the tensor |
+| a file | that file |
+| a directory with `model.safetensors.index.json` | the shards the index lists |
+| a directory with `model.safetensors` | that file |
+| a directory with both, or with neither | error |
 
-Shape and dtype are compared with the header before any bytes are read; a stored
-layout is never reshaped, and loading never casts. A present tensor with the wrong
-shape or dtype, an unreadable file, or a device error always throws, also from the
-`?` variants. Model families build candidate-name lists with `pushUnique`, e.g.
-with and without a `language_model.` prefix, and load with
-`src.load (← src.resolve names) shape device`.
+- No other file of a directory is read.
+- The index must agree with the shard headers: any tensor in a shard and not in the index, in the index and not in its shard, or in two shards is an error.
+- A component in a subdirectory is opened as its own `Source`.
+- Opening reads headers only. Nothing is cached between opens.
+- `src.contains`, `src.find?`, `src.spec?` and `src.floatingDType` answer from the header.
 
-`Tensor.saveSafeTensor tensor path name` writes one tensor under a named key;
-Lean builds the header. Training snapshots use the separate checkpoint APIs.
+## Plans
+A loader is a plan: a description, made against the header, of the tensors a model needs.
 
-### Runtime schema introspection
+- A loader is a function in `PlanM device`; it reads the header and declares results.
+- Declaring a result gives a `Build`: the typed value, available once the plan has run.
+- A loader returns the `Build` of its whole model.
+- Every problem is recorded and planning continues; nothing is read while planning.
+- A loader cannot make a `Build` fail. A `Build` has no value only when its part of the plan recorded an error.
 
-`Tyr/IO/SafeTensors/Schema.lean` builds a metadata surface on top of the FFI. The two
-central types (`Tyr/IO/SafeTensors/Schema.lean`):
+| Declaration | Result |
+| --- | --- |
+| `tensor name spec` | the stored tensor, required to have that shape and dtype |
+| `tensorOf names spec (cast)` | the first name present; with `cast`, converted from its stored dtype |
+| `tensorOf? names spec (cast)` | the same, `none` when no name is present |
+| `tensorAnyOf names shape` | the first name present, in its stored dtype |
+| `zeros spec`, `ones spec`, `eye n dtype` | a constant, read from no file |
+| `stack names elem dtype` | stored tensors stacked along a new first axis |
+| `step s` | one tensor computed from several inputs |
+| `vector f`, `array n f`, `dvector f`, `select b x y` | a container of results |
+| `expect name spec` | a check against the header; nothing is loaded |
+| `abort error` | a recorded error for this part of the plan |
 
-```lean
-structure TensorSchema where
-  name : String
-  dtype : DType
-  shape : Shape
-  /-- For directory sources this is the shard filename; for single-file sources it is empty. -/
-  sourceFile : String := ""
+- A `Step` combines its inputs as typed tensors: `f <$> Step.stored a specA <*> Step.zeros specB`.
+- A step's inputs are released as soon as its result exists.
 
-structure Schema where
-  source : String
-  sourceIsDirectory : Bool
-  tensors : Array TensorSchema
-```
+## Execution
+`execute src device plan` runs a plan.
 
-`introspect (source : String) : IO Schema` (`Tyr/IO/SafeTensors/Schema.lean`) is
-the central entry point. It accepts:
+- All recorded problems are reported together, before any tensor data is read.
+- A dtype of which the plan needs a constant and which the device cannot make is one of those problems.
+- A tensor the plan does not use is not read and is not an error.
+- Stored tensors are read in batches of about a gibibyte, each batch in one native call.
+- `src.load` and `src.loadAs` read one tensor through the same executor.
 
-- a single `.safetensors` file — parses the 8-byte little-endian header size and
-  the JSON header itself;
-- a model directory, opened exactly like `Source.open` (`openModelDir`): the shards
-  its `model.safetensors.index.json` lists, or else its `model.safetensors`. Index
-  shard paths must be relative `.safetensors` files inside the directory, and every
-  index entry is checked against the shard header.
+| Device | How a stored tensor arrives |
+| --- | --- |
+| CPU, data at a 64-byte boundary | a view of a private mapping of the file |
+| CPU, otherwise | a copy |
+| CUDA | read into pinned host memory, then transferred without blocking |
+| other | read into host memory, then transferred |
 
-Results are sorted by name.
+- A value update never writes into a view: it copies its destination first.
+- A file must not change while a view of it lives.
 
-### Generated records
+## Quantized weights
+- FP8 in 128×128 blocks: a weight with a second tensor holding the inverse scale of every block.
+- `linearOrFP8` and `expertsOrFP8` plan a weight that is either plain or FP8, as the header shows, at the requested dtype.
+- An FP8 weight whose shape is not whole blocks is a plan error.
+- NVFP4: two 4-bit values per byte, a scale per group of 16, a global scale per matrix.
+- `nvfp4Bank` plans NVFP4 matrices kept packed; `nvfp4Dense` dequantizes them as they are loaded.
 
-`lake exe GenerateSafeTensorsRecord <source> <Namespace>` prints a Lean module
-with a typed record for the tensors of `<source>` (a file or a model directory); the output is redirected into a source file and kept in
-Git. `Tyr.IO.SafeTensors.Record` builds the record as data (`Record.ofSchema`), and
-the tool in `Tools/` renders it.
+## Writing
+- `RawTensor.saveSafeTensors path tensors` writes one file; names must be nonempty and distinct.
+- The header is padded so the data starts at a 64-byte boundary.
+- Tensors whose byte size is a multiple of 64 come first, so each reads back as a view.
+- The file is written under a temporary name and renamed.
 
-Tensor names split on `.` form a hierarchy. Named segments become fields of
-`structure Weights<Segment>` records; a uniform run of numeric segments
-(`layers.0.*`, `layers.1.*`, ...) becomes an `Array` field; a non-uniform run
-becomes `i0`, `i1`, ... fields; non-contiguous numeric indices are an error.
-Each field's type carries the stored shape and dtype, and each record type has
+## Locks
+A lock pins files by SHA-256: `{"entries": {key: entry}}`.
 
-```lean
-def T.load (src : Source) (name : String) (device : Device := .CPU) : IO (T device)
-```
+| Entry field | Meaning |
+| --- | --- |
+| `"source": {"huggingface": repo, "revision": commit}` | file `name` is `<hub>/<repo>/resolve/<commit>/<name>` |
+| `"source": {"url": url}` | exactly one file, downloaded from `url` |
+| `"files": {name: sha256}` | every file of the entry |
+| `"unpack": true` | the files are archives; the directory holds their contents |
 
-which loads the subtree under the dotted prefix `name` (`""` for the root).
-KittenTTS uses one (`Tyr/Model/KittenTTS/Checkpoint.lean`); its checkpoint is
-published only as a PyTorch file, so the record is generated from the
-`model.safetensors` that `scripts/kokoro_to_safetensors.py` writes:
-`lake exe GenerateSafeTensorsRecord <dir>/model.safetensors Tyr.KittenTTS.KokoroCheckpoint`.
+- A dataset repository is named `datasets/<owner>/<name>`.
+- A revision is a full commit hash; there is no default.
+- A file name is relative and stays inside the entry's directory.
+- An archive is gzip-compressed tar or zip, told apart by its first bytes.
+- If everything unpacked lies in one top-level directory, the entry's directory holds what that one holds.
+- An archive entry with an absolute name, a `..` component or a link fails the extraction.
 
-### HuggingFace Hub resolution
+## Fetching
+`Fetch.fetch dir entry` makes `dir` hold the files of an entry.
 
-`Tyr/IO/Hub.lean` (namespace `Tyr.Hub`) is deliberately small and depends only on
-`Lean.Data.Json` and an external `curl` binary — no `Tyr.Core.Torch` import. The flow:
+- A file appears under its name only after its hash matched.
+- `.verified/<name>` records the hash a file was checked against; a verified file is not read again.
+- A download interrupted earlier continues where it stopped.
+- `select` narrows the entry to a nonempty subset of its file names.
+- Files are downloaded on a few parallel connections.
+- Concurrent fetches into one directory wait for each other.
+- `token?` is presented to the hub only; the library reads no environment variable.
+- Redirects are followed by hand: an `Authorization` header goes only to the origin it was given for.
+- Server certificates are checked against root certificates compiled into the library.
+- A refusal fails at once; a network failure, 429 and 5xx are retried with doubling pauses.
+- No other cache is read or written.
+- Library functions take every path as an argument; executables supply the defaults.
 
-```lean
-structure DownloadOptions where
-  revision : String := "main"
-  cacheDir : String := defaultCacheDir  -- "~/.cache/huggingface/tyr-models"
-  includeTokenizer : Bool := true
+## Generated records
+- `lake exe GenerateSafeTensorsRecord <source> <Namespace>` prints a module with a record type per group of tensors and a plan for each.
+- Dotted names form the hierarchy; a uniform run of numeric segments becomes an array.
+- A field's type carries the stored shape and dtype.
+- The output is kept in the repository.
 
-def resolvePretrainedDir (source : String) (opts : DownloadOptions := {})
-    (tokenizerFiles : Array String := #[]) : IO String
-```
-
-`resolvePretrainedDir` resolves in order (`Tyr/IO/Hub.lean`):
-
-1. an existing local directory is returned as-is;
-2. the standard HF hub cache is searched (`findCachedSnapshot?` scans
-   `$HF_HOME/hub` or `~/.cache/huggingface/hub` for
-   `models--<org>--<repo>` snapshots containing `config.json` plus weights);
-3. otherwise files are downloaded into the Tyr cache
-   `<cacheDir>/<org>__<repo>/<revision>`: `config.json` (required), weights via
-   `ensureModelWeights` (prefers `model.safetensors.index.json` + its shards,
-   falls back to a single `model.safetensors`), tokenizer files best-effort.
-
-Downloads shell out to `curl -fL --retry 3` with `.tmp`-file resume and an
-optional `HF_TOKEN` bearer header (`Tyr/IO/Hub.lean`). The generic entry point
-used by every `Tyr/Model/*/Pretrained.lean` is:
-
-```lean
-def loadModelFromPretrained
-    {Cfg : Type} {Model : Cfg → Type}
-    (source : String) (revision : String) (cacheDir : String)
-    (tokenizerFiles : Array String)
-    (loadConfig : String → Cfg → IO Cfg) (defaults : Cfg)
-    (load : String → (cfg : Cfg) → IO (Model cfg))
-    : IO (Sigma (fun cfg => Model cfg))
-```
-
-It resolves the directory, loads the config, passes the directory to `load`, and
-returns the config and model as a dependent pair.
-
-### Training checkpoints
-
-`Tyr/IO/Checkpoint.lean` (namespace `Tyr.Checkpoint`) is model-agnostic
-persistence over the `TensorStruct` class (see
-[TensorStruct](core/tensorstruct.md)):
-
-```lean
-structure CheckpointMeta where
-  iteration : Nat
-  bestValLoss : Float
-  trainLoss : Float
-  optimCount : Nat := 0
-
-def saveParams [TensorStruct α] (params : α) (dir : String)
-    (namePrefix : String := "param") (log : Handlers := {}) : IO Unit
-def loadParams [TensorStruct α] (template : α) (dir : String)
-    (namePrefix : String := "param") (log : Handlers := {})
-    (asParameters : Bool := true) : IO α
-```
-
-Checkpoint saves publish immutable directories under `.snapshots/` by atomically
-replacing a small `CURRENT` pointer after every tensor and metadata file has been
-written. Readers resolve that pointer once, so an interrupted overwrite cannot
-mix the previous and next checkpoint. Existing flat checkpoint directories remain
-readable. Old snapshots are retained for concurrent readers and may be pruned
-offline; this guarantees atomic visibility, not durability after power loss.
-
-Within each snapshot:
-
-- `{namePrefix}_{i}.pt` contains one tensor in `TensorStruct` traversal order.
-  Tensor shapes and dtypes are stored by LibTorch; shapes are checked against the
-  template and stored dtypes are preserved (including bf16 resumes with a freshly
-  initialized fp32 template). Parameter names are positional: changing traversal order can still
-  invalidate an old checkpoint.
-- `{namePrefix}_count.txt` records the tensor count for new saves; loading into a
-  shorter, empty, or longer parameter tree fails instead of silently dropping state.
-- `meta.txt` contains version 2 JSON, with required iteration and optimizer count
-  fields and exact IEEE-754 bit encodings for losses. This preserves tiny values,
-  signed zero, and infinity. Valid legacy `key=value` files remain readable;
-  missing or duplicate required fields are rejected.
-- `saveTrainingCheckpoint` stores parameters, Adam moments, count, and metadata in
-  one snapshot. `loadTrainingCheckpoint` restores them from a single resolved
-  snapshot, suitable for an exact training resume.
-- The standalone `saveOptimizerState` helper publishes its own
-  `OPTIMIZER_CURRENT` snapshot. Use the combined training API when model and
-  optimizer state must become visible together.
-
-Training formats with heterogeneous optimizer state can use `publishSnapshot`
-to write all artifacts into one private directory, then call `resolveSnapshot`
-once when loading. These callbacks use the same publication protocol as the
-combined Adam helper.
-
-NanoChat (`Examples/NanoChat/Checkpoint.lean`) does not use this protocol: for
-step `s` (six digits) it writes the model as `model_s.safetensors` under
-upstream's `state_dict` names, the metadata as `meta_s.json`, and each rank's
-optimizer state with `saveParams` in `optim_s_rank<r>/`.
-
-This is a Tyr-native format, not interchangeable with HF weights — note it is
-libtorch `.pt` persistence. `Tensor.saveSafeTensor` is available for single-tensor
-SafeTensors export.
-
-## Key APIs
-
-### SafeTensors schema (`Tyr.SafeTensors`, `Tyr/IO/SafeTensors/Schema.lean`)
-
-| API | Signature | Notes |
-| --- | --- | --- |
-| `introspect` | `String → IO Schema` | file or model dir |
-| `Schema.find?` | `Schema → String → Option TensorSchema` | exact-name lookup |
-| `TensorSchema.toSpec` | `TensorSchema → TensorSpec` | shape + dtype |
-
-### Hub (`Tyr.Hub`, `Tyr/IO/Hub.lean`)
-
-| API | Signature | Notes |
-| --- | --- | --- |
-| `defaultCacheDir` | `String` | `~/.cache/huggingface/tyr-models` |
-| `resolvePretrainedDir` | `String → DownloadOptions → Array String → IO String` | local dir, HF cache, or download |
-| `findCachedSnapshot?` | `String → (revision : String := "main") → IO (Option String)` | standard HF hub layout |
-| `shardFilesFromIndexFile` | `String → IO (Array String)` | unique shards from `weight_map` |
-| `ensureModelWeights` / `ensureTokenizerFiles` | `... → IO Unit` | explicit download steps |
-| `loadModelFromPretrained` | see signature above | generic `from_pretrained` |
-
-### Checkpoint (`Tyr.Checkpoint`, `Tyr/IO/Checkpoint.lean`)
-
-| API | Signature | Notes |
-| --- | --- | --- |
-| `saveParams` / `loadParams` | see above | positional `{prefix}_{i}.pt` tree |
-| `saveCheckpoint` | `(params : α) → (iteration : Nat) → (bestValLoss trainLoss : Float) → (dir : String) → ... → IO Unit` | params + `meta.txt` |
-| `loadCheckpoint` | `(template : α) → (dir : String) → ... → IO (α × CheckpointMeta)` | |
-| `saveOptimizerState` | `(mu nu : α) → (count : Nat) → (dir : String) → ... → IO Unit` | mirrored Adam trees |
-| `loadOptimizerState` | `(template : α) → (dir : String) → ... → IO (α × α × Nat)` | |
-| `saveTrainingCheckpoint` | `(params mu nu : α) → CheckpointMeta → String → ... → IO Unit` | one model + Adam snapshot |
-| `loadTrainingCheckpoint` | `(template : α) → String → ... → IO (α × α × α × CheckpointMeta)` | one pinned training state |
-| `publishSnapshot` / `resolveSnapshot` | `String → String → (String → IO Unit) → IO Unit` / `String → ... → IO String` | custom multi-file training formats |
-| `checkpointExists` / `optimStateExists` | `String → IO Bool` | probe for `meta.txt` / `optim_count.txt` |
-| `saveCheckpointMeta` / `loadCheckpointMeta` | `CheckpointMeta → String → IO Unit` / `String → IO CheckpointMeta` | `meta.txt` only |
-
-## Usage examples
-
-Reconstructed example (from `tests/Tests/TestSafeTensorsRecord.lean`):
-
-```lean
-import Tests.SafeTensorsRecords.Single
-
-open Tyr
-
-def demo : IO Unit := do
-  let src ← safetensors.Source.open "tests/Tests/fixtures/safetensors/single.safetensors"
-  let weights ← SingleSafe.Weights.load src ""
-  -- weights.linear.weight : Tensor ⟨#[2, 3], .Float32, .CPU⟩
-  IO.println s!"weight shape: {weights.linear.weight.runtimeShape}"
-```
-
-Reconstructed example (from `Tyr/Model/Qwen35/Pretrained.lean`):
-
-```lean
-/-- Load a text Qwen3.5 checkpoint from local dir or HF repo id. -/
-def Qwen35ForCausalLM.loadFromPretrained
-    (source : String)
-    (defaults : Config := Config.qwen35_9B)
-    (revision : String := "main")
-    (cacheDir : String := Hub.defaultCacheDir)
-    (device : Device := Device.CPU)
-    : IO (Sigma (fun cfg => Qwen35ForCausalLM (device := device) cfg)) := do
-  Hub.loadModelFromPretrained
-    source revision cacheDir hub.tokenizerFiles
-    (fun modelDir cfg => Config.loadFromPretrainedDir modelDir cfg)
-    defaults
-    (fun path cfg => Qwen35ForCausalLM.load path cfg device)
-
--- `loadFromPretrained "Qwen/Qwen3.5-0.8B"` downloads on first use;
--- `loadFromPretrained "./my-local-qwen-dir"` uses the directory directly.
-```
-
-Combined Adam checkpoint example:
-
-```lean
-open Tyr.Checkpoint
-
--- Publish the model and optimizer at the same training step.
-saveTrainingCheckpoint finalParams optState.mu optState.nu {
-  iteration := trainCfg.maxIters
-  bestValLoss := bestValLoss
-  trainLoss := 0.0
-  optimCount := optState.count
-} "checkpoints/gpt"
-
--- Resume: the template (freshly initialized params) supplies the shapes.
-def resume (initParams : α) [TensorStruct α] :
-    IO (α × α × α × CheckpointMeta) := do
-  loadTrainingCheckpoint initParams "checkpoints/gpt"
-```
-
-## Caveats
-
-- `introspect` reads only the eight-byte length prefix and JSON header of each
-  shard. Headers are limited to 100 MiB and checked against the file size before
-  allocation; tensor payloads are not read during schema discovery.
-- Generated `defaultSource` is the elaboration-time path string. Every generated
-  loader takes `source := defaultSource`, so pass the runtime path explicitly
-  when the weights live elsewhere (as KittenTTS does with `openHandle` +
-  `loadFromHandle`).
-- Tyr checkpoint trees are positional and template-driven. Shapes are checked,
-  but reordering same-shaped parameters requires an explicit migration.
-
-## Related guides
-
-- [Core tensors](core/tensors.md) — `Tensor σ`, `Shape`, `DType`, `Device`
-- [Typed tensors](core/typed.md) — `TensorSpec`, `Tensor`
-- [TensorStruct](core/tensorstruct.md) — the traversal class behind checkpointing
-- [Optimization](optimization.md) — the Adam state trees being persisted
-- [LLM models](models/llms.md), [Audio and speech models](models/audio-speech.md) —
-  per-family `Weights`/`Pretrained` modules built on these APIs
-- [FFI and build](ffi-and-build.md) — the `lean_torch_safetensors_*` C++ side
-
-Exhaustive per-symbol documentation is generated by doc-gen4 (see `docbuild/`);
-this chapter is a guide, not a symbol dump.
+## Training checkpoints
+- A snapshot is a directory published under `.snapshots/`; a `CURRENT` pointer names the latest.
+- The pointer is replaced atomically after the snapshot is complete, so a reader never sees a partial one.
+- A reader resolves the pointer once and reads one snapshot.
+- Earlier snapshots stay readable; they are pruned offline.
+- This gives atomic visibility, not durability after power loss.
+- A snapshot's tensors are one file, `state.safetensors`.
+- A tree of tensors is stored under a root name; a leaf is the tensor `<root>.<path>`.
+- A path is written with dots: fields by name, container positions by number, a constructor of a type with several by name.
+- The roots are `param`, `optim_mu` and `optim_nu`.
+- Loading matches leaves by name against a template, which gives every shape, dtype and device.
+- A missing leaf, an extra tensor under the root, a wrong shape or a wrong dtype is an error; all are reported together.
+- Reordered fields keep their values; a renamed field is an error.
+- `meta.txt` holds the iteration, the optimizer count and the exact bits of the losses.
+- `saveParams` writes one tree to `<prefix>.safetensors` outside the snapshot protocol.

@@ -70,7 +70,7 @@ next `lake -R`. The CPU/CUDA choice must match the fetched wheels, and the
 build stops with the command to run if it does not.
 
 `deps/fetch.sh` runs two fetchers. `deps/fetch_git.sh` checks out the git
-repos pinned by commit in `deps/git.lock` (soxr, gloo), fetching only
+repos pinned by commit in `deps/git.lock` (soxr, gloo, cpp-httplib, Mbed TLS, miniz, certifi), fetching only
 that commit. `deps/fetch_wheels.sh` unpacks the wheels pinned with sha256 in
 `deps/wheels.lock` (torch 2.10.0, pyarrow 25.0.1) into `external/wheels`; it
 fetches the variant named on the command line; `cuda` adds
