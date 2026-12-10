@@ -14,7 +14,7 @@
   - Decoder-side 25Hz architecture (DiT + BigVGAN) is handled separately.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen3TTS.DTypes
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
@@ -27,8 +27,9 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 open Lean
 

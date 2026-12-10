@@ -16,15 +16,16 @@
   - up_blocks numbered 0→3 (low index = low res), opposite of BFL's 3→0
 -/
 import Tyr.Model.VAE.TypedOps
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.VAE.Decoder
 
 namespace Tyr.VAE
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- GroupNorm parameters. -/
 def groupNormPlan [DType.RealFloating dtype] (name : String) (num_groups channels : Nat) :

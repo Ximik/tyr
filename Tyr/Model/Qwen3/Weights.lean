@@ -4,15 +4,16 @@
   Pretrained weight loading for standalone Qwen3 causal-LM.
 -/
 import Tyr.Core.Typed
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen.Weights
 import Tyr.Model.Qwen3.Model
 
 namespace Tyr.Qwen3
 
 variable {device : Device}
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 namespace Qwen3ForCausalLM
 

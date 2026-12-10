@@ -4,7 +4,7 @@
   Pretrained weight loading for Qwen3.5 multimodal wrapper.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen35.Weights
 import Tyr.Model.Qwen35.Multimodal
 
@@ -12,8 +12,9 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩

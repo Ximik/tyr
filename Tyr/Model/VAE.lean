@@ -10,7 +10,7 @@ import Tyr.Model.VAE.AttnBlock
 import Tyr.Model.VAE.Upsample
 import Tyr.Model.VAE.Decoder
 import Tyr.Model.VAE.Weights
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.VAE.DTypes
 import Tyr.Model.VAE.ConfigIO
 
@@ -83,15 +83,15 @@ def loadAutoEncoder (dir : System.FilePath) (device : Device := .CPU) :
     | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
   let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? (← stored "post_quant_conv.weight")
     (← stored "bn.running_mean") (← stored "bn.running_var"))
-  let plan : SafeTensors.PlanM device (SafeTensors.Build (AutoEncoder (device := device) dtypes)) := do
+  let plan : Checkpoint.PlanM device (Checkpoint.Build (AutoEncoder (device := device) dtypes)) := do
     let decoder ← decoderPlan (dtype := dtypes.compute.val)
-    let mean ← SafeTensors.PlanM.tensor "bn.running_mean" ⟨#[128], dtypes.mean⟩
-    let variance ← SafeTensors.PlanM.tensor "bn.running_var" ⟨#[128], dtypes.variance.val⟩
+    let mean ← Checkpoint.PlanM.tensor "bn.running_mean" ⟨#[128], dtypes.mean⟩
+    let variance ← Checkpoint.PlanM.tensor "bn.running_var" ⟨#[128], dtypes.variance.val⟩
     return return {
       decoder := ← decoder
       bn_running_mean := (← mean).detach
       bn_running_var := (← variance).detach
       bn_eps := ⟨eps⟩ }
-  pure ⟨dtypes, ← SafeTensors.execute src device plan⟩
+  pure ⟨dtypes, ← Checkpoint.execute src device plan⟩
 
 end Tyr.VAE

@@ -1,6 +1,6 @@
 import LeanTest
 import Tests.Assertions
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen.Weights
 
 namespace Tests.SafeTensorsSource
@@ -127,7 +127,7 @@ other `.safetensors` files in it are never read. -/
   let source := (Tensor.fromFloatArray #[1.5, -2.0]).castDType .BFloat16
   source.saveSafeTensor path "model.norm.weight"
   for src in #[← Source.open path, ← Source.open dir.toString] do
-    let norm ← SafeTensors.execute src .CPU (Qwen.rmsNormPlan "model.norm" 2)
+    let norm ← Checkpoint.execute src .CPU (Qwen.rmsNormPlan "model.norm" 2)
     LeanTest.assertEqual norm.weight.raw.dtype .Float32
     LeanTest.assertEqual (norm.weight.toFloatArray) #[1.5, -2.0]
 

@@ -3,7 +3,7 @@
 
   Pretrained weight loading for the Gemma 4 multimodal wrapper.
 -/
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Gemma4.Weights
 import Tyr.Model.Gemma4.Multimodal
 import Tyr.Core.Util
@@ -12,8 +12,9 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩

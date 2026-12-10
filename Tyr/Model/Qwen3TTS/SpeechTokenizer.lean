@@ -14,7 +14,7 @@
   (16 quantizers, 1024 latent dim, 2x convnext upsample, 4 decoder blocks).
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen3TTS.SpeechTokenizerDTypes
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.RMSNorm
@@ -27,8 +27,9 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : SpeechTokenizerDTypes}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 open Lean
 

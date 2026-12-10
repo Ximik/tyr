@@ -1,13 +1,20 @@
-import Tyr.IO.SafeTensors.Plan
+import Tyr.Lib.Checkpoint.Plan.Tensors
 import Tyr.Core.Quantization.FP8
+import Tyr.Core.Quantization.NVFP4
 
-/-! Plans for weights a checkpoint stores either as they are or FP8-quantized
-in 128×128 blocks, with the inverse scale of every block in a second tensor.
-Which of the two a weight is shows in the header: the scales are there or not. -/
+/-! Declarations of quantized weights.
 
-namespace Tyr.SafeTensors.PlanM
+FP8: a weight a checkpoint stores either as it is or quantized in 128×128
+blocks, with the inverse scale of every block in a second tensor. Which of the
+two a weight is shows in the header: the scales are there or not.
 
-open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts)
+NVFP4, as compressed-tensors stores it: for a matrix named `<prefix>`, the
+tensors `<prefix>.weight_packed`, `<prefix>.weight_scale` and
+`<prefix>.weight_global_scale`. -/
+
+namespace Tyr.Checkpoint.PlanM
+
+open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts NVFP4.Bank)
 
 variable {device : Device}
 
@@ -51,4 +58,29 @@ def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : D
         <$> Step.stored weight ⟨#[experts, outDim, inDim], weightDType⟩
         <*> Step.stored scale ⟨#[experts, outDim / 128, inDim / 128], scaleDType⟩)
 
-end Tyr.SafeTensors.PlanM
+private def names {count : Nat} (prefixes : Vector String count) (suffix : String) : Vector String count :=
+  prefixes.map (s!"{·}.{suffix}")
+
+/-- The NVFP4 matrices named `prefixes`, each `[outFeatures, inFeatures]`,
+stacked into one bank and left packed. -/
+def nvfp4Bank {count : Nat} (prefixes : Vector String count) (outFeatures inFeatures : Nat) :
+    PlanM device (Build (NVFP4.Bank (device := device) count outFeatures inFeatures)) := do
+  let packed ← stack (names prefixes "weight_packed") #[outFeatures, inFeatures / 2] .UInt8
+  let scale ← stack (names prefixes "weight_scale") #[outFeatures, inFeatures / 16] .Float8E4M3FN
+  let global ← stack (names prefixes "weight_global_scale") #[] .Float32
+  return return { packed := ← packed, scale := ← scale, global := ← global }
+
+/-- The NVFP4 matrices named `prefixes`, each `[outFeatures, inFeatures]`,
+dequantized as they are loaded into one tensor in `dtype`. A plan error
+unless `inFeatures` is whole groups of 16 values. -/
+def nvfp4Dense {count : Nat} (prefixes : Vector String count) (outFeatures inFeatures : Nat) (dtype : DType) :
+    PlanM device (Build (Tensor ⟨#[count, outFeatures, inFeatures], dtype, device⟩)) :=
+  if h16 : 16 ∣ inFeatures then
+    step ((fun packed scale global => NVFP4.Bank.dequant { packed, scale, global } h16 dtype)
+      <$> Step.stacked (names prefixes "weight_packed") #[outFeatures, inFeatures / 2] .UInt8
+      <*> Step.stacked (names prefixes "weight_scale") #[outFeatures, inFeatures / 16] .Float8E4M3FN
+      <*> Step.stacked (names prefixes "weight_global_scale") #[] .Float32)
+  else
+    abort (.partialBlocks s!"{prefixes.toArray}" #[count, outFeatures, inFeatures] 16)
+
+end Tyr.Checkpoint.PlanM

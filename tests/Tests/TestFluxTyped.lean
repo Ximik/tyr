@@ -1,5 +1,5 @@
 import Tyr.Model.Flux
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import LeanTest
 import Tests.Assertions
 

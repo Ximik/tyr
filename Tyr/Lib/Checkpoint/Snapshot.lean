@@ -6,9 +6,9 @@ import Lean.Data.Json
 import Lean.Data.Json.FromToJson
 
 /-!
-# Tyr.IO.Checkpoint
+# Tyr.Lib.Checkpoint.Snapshot
 
-`Tyr.IO.Checkpoint` provides model-agnostic checkpoint persistence based on `TensorStruct`.
+`Tyr.Lib.Checkpoint.Snapshot` provides model-agnostic checkpoint persistence based on `TensorStruct`.
 It enables saving and restoring parameter trees (and mirrored optimizer trees) without
 model-specific serialization code.
 

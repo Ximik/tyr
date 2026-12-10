@@ -14,7 +14,7 @@ import Tests.SafeTensorsRecords.Nested
 import Tests.SafeTensorsRecords.NonUniform
 import Tests.SafeTensorsRecords.Traversal
 import Tyr.IO.SafeTensors.Record
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import LeanTest
 
 open Tyr
@@ -30,7 +30,7 @@ example : True := by
   trivial
 
 @[test] def testSafeTensorsRecordTraversalCapabilities : IO Unit := do
-  let weights ← SafeTensors.execute (← SafeTensors.Source.open (fixture "traversal.safetensors")) .CPU (TraversalSafe.Weights.plan "")
+  let weights ← Checkpoint.execute (← SafeTensors.Source.open (fixture "traversal.safetensors")) .CPU (TraversalSafe.Weights.plan "")
   let doubled := TensorStruct.scale weights.weights 2.0
   LeanTest.assertEqual (doubled.left.toFloatArray) #[2.0, 4.0]
   LeanTest.assertEqual (doubled.right.toFloatArray) #[6.0]
@@ -187,16 +187,16 @@ def testSafeTensorsIntrospectionIndexPathSafety : IO Unit := do
 @[test]
 def testSafeTensorsRecordSingle : IO Unit := do
   let src ← SafeTensors.Source.open (fixture "single.safetensors")
-  let weights ← SafeTensors.execute src .CPU (SingleSafe.Weights.plan "")
+  let weights ← Checkpoint.execute src .CPU (SingleSafe.Weights.plan "")
   LeanTest.assertTrue (weights.linear.weight.runtimeShape == #[2, 3])
     "the record should expose nested typed tensor fields"
-  let linear ← SafeTensors.execute src .CPU (SingleSafe.WeightsLinear.plan "linear")
+  let linear ← Checkpoint.execute src .CPU (SingleSafe.WeightsLinear.plan "linear")
   LeanTest.assertTrue (linear.weight.runtimeShape == #[2, 3]) "a subtree should load on its own"
   Tests.assertThrows (discard <| src.loadAs "linear.weight" ⟨#[2, 3], .BFloat16⟩) (some "expected dtype")
 
 @[test]
 def testSafeTensorsRecordSharded : IO Unit := do
-  let weights ← SafeTensors.execute (← SafeTensors.Source.open (fixture "sharded")) .CPU (ShardedSafe.Weights.plan "")
+  let weights ← Checkpoint.execute (← SafeTensors.Source.open (fixture "sharded")) .CPU (ShardedSafe.Weights.plan "")
   LeanTest.assertTrue (weights.embed.weight.runtimeShape == #[2, 2]) "embed should load from its shard"
   LeanTest.assertTrue (weights.proj.bias.runtimeShape == #[3]) "bias should load from its shard"
 
@@ -207,7 +207,7 @@ def testSafeTensorsRecordIndexedHierarchy : IO Unit := do
   let direct1 ← src.loadAs "layers.1.weight" ⟨#[2], .Float32⟩
   LeanTest.assertTrue (tensorValues direct0.raw != tensorValues direct1.raw)
     "indexed fixture should use distinct tensor values across numeric siblings"
-  let weights ← SafeTensors.execute src .CPU (IndexedSafe.Weights.plan "")
+  let weights ← Checkpoint.execute src .CPU (IndexedSafe.Weights.plan "")
   LeanTest.assertEqual weights.layers.size 2 "numeric path segments should produce an array"
   let some layer0 := weights.layers[0]?
     | throw <| IO.userError "expected first indexed layer"
@@ -220,14 +220,14 @@ def testSafeTensorsRecordIndexedHierarchy : IO Unit := do
 
 @[test]
 def testSafeTensorsRecordNestedArrays : IO Unit := do
-  let weights ← SafeTensors.execute (← SafeTensors.Source.open (fixture "nested.safetensors")) .CPU (NestedSafe.Weights.plan "")
+  let weights ← Checkpoint.execute (← SafeTensors.Source.open (fixture "nested.safetensors")) .CPU (NestedSafe.Weights.plan "")
   let values := weights.blocks.map fun row => row.map fun item => item.weight.toFloatArray
   LeanTest.assertEqual values #[#[#[0.0], #[1.0], #[2.0]], #[#[10.0], #[11.0], #[12.0]]]
     "blocks.i.j.weight holds 10 * i + j"
 
 @[test]
 def testSafeTensorsRecordShardedIndexJson : IO Unit := do
-  let weights ← SafeTensors.execute (← SafeTensors.Source.open (fixture "indexed_dir")) .CPU (IndexedDirSafe.Weights.plan "")
+  let weights ← Checkpoint.execute (← SafeTensors.Source.open (fixture "indexed_dir")) .CPU (IndexedDirSafe.Weights.plan "")
   LeanTest.assertTrue (weights.embed.weight.runtimeShape == #[2, 2])
     "an index-backed record should load embed from its mapped shard"
   LeanTest.assertTrue (weights.proj.bias.runtimeShape == #[3])
@@ -235,7 +235,7 @@ def testSafeTensorsRecordShardedIndexJson : IO Unit := do
 
 @[test]
 def testSafeTensorsRecordNonUniformIndexedHierarchy : IO Unit := do
-  let weights ← SafeTensors.execute
+  let weights ← Checkpoint.execute
     (← SafeTensors.Source.open (fixture "provider_errors/nonuniform.safetensors")) .CPU (NonUniformSafe.Weights.plan "")
   LeanTest.assertTrue (weights.layers.i0.weight.runtimeShape == #[1])
     "non-uniform numeric siblings should become named index fields"
@@ -258,7 +258,7 @@ def testSafeTensorsRecordRejectsDtype : IO Unit := IO.FS.withTempDir fun dir => 
   let header := "{\"linear.weight\":{\"dtype\":\"I32\",\"shape\":[2,3],\"data_offsets\":[0,24]}}".toUTF8
   IO.FS.writeBinFile path
     (headerPrefix header.size.toUInt64 ++ header ++ ByteArray.mk (Array.replicate 24 0))
-  Tests.assertThrows (discard <| SafeTensors.execute (← SafeTensors.Source.open path) .CPU (SingleSafe.Weights.plan "")) (some "dtype")
+  Tests.assertThrows (discard <| Checkpoint.execute (← SafeTensors.Source.open path) .CPU (SingleSafe.Weights.plan "")) (some "dtype")
 
 /-- Equal element counts must not permit a different stored layout. -/
 @[test]

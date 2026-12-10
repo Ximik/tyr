@@ -49,7 +49,7 @@ import Tyr.IO.Parquet
 import Tyr.Lib.Inference.Generation
 
 -- Checkpointing
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint
 
 -- Pipeline orchestration
 import Tyr.Lib.Train.Pipeline
@@ -99,7 +99,7 @@ This root module re-exports the core, general-purpose surface area:
 - `Tyr.Core.FFI.Basic`: foundational tensor aliases and shared utilities.
 - `Tyr.Core.Torch`: low-level tensor operations and libtorch bindings.
 - `Tyr.Core.Typed`: tensor wrappers with static shape/dtype checks and checked raw boundaries.
-- `Tyr.IO.SafeTensors`: typed SafeTensors schema and loading support.
+- `Tyr.IO.SafeTensors`: the SafeTensors file format.
 - `Tyr.Core.TensorStruct`: generic traversal/mapping over tensor-containing structures.
 - `Tyr.Core.TensorStruct.Cast`: conversion to a destination tree of tensor types,
   with per-leaf dtype/device specifications and no allocated destination template.
@@ -109,7 +109,7 @@ This root module re-exports the core, general-purpose surface area:
 - `Tyr.Lib.Optim` (+ scheduler/dist variants): optimizers and learning-rate scheduling.
 - `Tyr.Lib.Distributed` and `Tyr.Lib.Distributed.Sharding`: distributed training and partitioning utilities.
 - `Tyr.Lib.Data`, `Tyr.Lib.Data.Loader`, `Tyr.Lib.Tokenizer`: data ingestion, batching, and tokenization.
-- `Tyr.IO.Checkpoint`: model/optimizer checkpoint save and restore.
+- `Tyr.Lib.Checkpoint`: plans for reading a checkpoint into typed values, and training snapshots.
 - `Tyr.Lib.Train.Pipeline`: training/inference orchestration helpers.
 
 ## Example

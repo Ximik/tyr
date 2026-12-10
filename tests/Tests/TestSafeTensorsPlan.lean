@@ -1,7 +1,6 @@
 import LeanTest
 import Tests.Assertions
-import Tyr.IO.SafeTensors.Execute
-import Tyr.IO.SafeTensors.NVFP4
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Core.Typed.Inplace
 
 /-! The SafeTensors container as Tyr writes and reads it, and plans run
@@ -10,8 +9,9 @@ against it. -/
 namespace Tests.SafeTensorsPlan
 
 open Tyr
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 private def u64 (n : Nat) : ByteArray :=
   ⟨(List.range 8).toArray.map fun i => (n >>> (8 * i)).toUInt8⟩

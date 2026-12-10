@@ -12,7 +12,7 @@
 -/
 import Examples.NanoChat.GPT
 import Examples.NanoChat.Optim
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Tyr.IO.SafeTensors.File
 import Tyr.Lib.Data.Loader
 import Tyr.Lib.Text.Decimal

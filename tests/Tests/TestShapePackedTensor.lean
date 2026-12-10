@@ -1,6 +1,6 @@
 import Tests.Assertions
 import Tyr.Core.TensorStruct.Leaves
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Tyr.Core.Typed.Neural
 import Tyr.Model.KittenTTS.TypedOps
 import LeanTest

@@ -2,7 +2,7 @@ import LeanTest
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 import Tests.SafeTensorsRecords.Single
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Tests.TensorDeviceDeriving
 
@@ -10,7 +10,7 @@ open Tyr
 
 -- A runtime-selected device is shared by a generated record and its loader.
 example (src : SafeTensors.Source) (device : Device) : IO (SingleSafe.Weights device) :=
-  SafeTensors.execute src device (SingleSafe.Weights.plan "")
+  Checkpoint.execute src device (SingleSafe.Weights.plan "")
 
 example (device : Device) (weights : SingleSafe.Weights device) :
     Tensor { shape := #[2, 3], dtype := .Float32, device } :=
@@ -101,7 +101,7 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
 
 @[test] def testGeneratedCheckpointDevice : IO Unit := do
   let src ← SafeTensors.Source.open "tests/Tests/fixtures/safetensors/single.safetensors"
-  let weights ← SafeTensors.execute src .CPU (SingleSafe.Weights.plan "")
+  let weights ← Checkpoint.execute src .CPU (SingleSafe.Weights.plan "")
   LeanTest.assertTrue (weights.linear.weight.device == .CPU)
   LeanTest.assertEqual (weights.linear.weight.toFloatArray) #[1, 2, 3, 4, 5, 6]
 

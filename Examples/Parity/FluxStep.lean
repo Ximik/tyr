@@ -12,7 +12,7 @@
 import Examples.Parity.Common
 import Tyr.Model.Flux
 import Tyr.Model.Flux.Weights
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.FluxStep
 

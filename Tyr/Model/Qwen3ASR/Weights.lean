@@ -5,7 +5,7 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen3ASR.Model
 open Tyr.Attention Tyr.Module
@@ -14,8 +14,9 @@ namespace Tyr.Qwen3ASR
 
 variable {device : Device}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- The weight `name` at the model dtype: its stored dtype must be `dtype`
 unless `cast`, which converts it once as it is loaded. -/

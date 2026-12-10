@@ -7,11 +7,11 @@
   - small-model per-layer input blocks (E2B/E4B)
   - dense and MoE feed-forward branches
 
-  The loader is a plan (`Tyr.IO.SafeTensors.Plan`). Weights smaller than the
+  The loader is a plan (`Tyr.Lib.Checkpoint.Plan`). Weights smaller than the
   largest layer's are zero-padded to it as they are loaded.
 -/
 import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Gemma4.Model
 import Tyr.Core.Util
 
@@ -19,8 +19,9 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source PlanM Build Step)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build Step)
+open Tyr.Checkpoint.PlanM
 
 private def tensorNameCandidates (name : String) : Array String :=
   Id.run do
@@ -286,7 +287,7 @@ def load (path : System.FilePath) (cfg : Config := Config.gemma4_E4B) (device : 
     : IO (Σ dtype : RealFloatingDType, Gemma4ForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path
   let dtype ← modelDType src dtype?
-  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome)
+  let model ← Checkpoint.execute src device (plan cfg dtype.val dtype?.isSome)
   pure ⟨dtype, model⟩
 
 end Gemma4ForCausalLM

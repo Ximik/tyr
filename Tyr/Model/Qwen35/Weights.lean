@@ -7,12 +7,11 @@
   (`<name>.weight` with `<name>.weight_scale_inv`, dequantized per weight as it
   is loaded).
 
-  The loader is a plan (`Tyr.IO.SafeTensors.Plan`).
+  The loader is a plan (`Tyr.Lib.Checkpoint.Plan`).
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Execute
-import Tyr.IO.SafeTensors.FP8
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen35.Model
 import Tyr.Core.Util
 
@@ -20,8 +19,9 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.SafeTensors (Source PlanM Build Step)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build Step)
+open Tyr.Checkpoint.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
@@ -189,7 +189,7 @@ def load (path : System.FilePath) (cfg : Config := Config.qwen35_9B)
     : IO (Σ dtype : RealFloatingDType, Qwen35ForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path
   let dtype ← modelDType src dtype?
-  let model ← SafeTensors.execute src device (plan cfg dtype.val dtype?.isSome)
+  let model ← Checkpoint.execute src device (plan cfg dtype.val dtype?.isSome)
   pure ⟨dtype, model⟩
 
 end Qwen35ForCausalLM

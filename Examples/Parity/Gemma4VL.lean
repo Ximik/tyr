@@ -11,7 +11,7 @@
 import Examples.Parity.LM
 import Tyr.Model.Gemma4.VLConfigIO
 import Tyr.Model.Gemma4.VLWeights
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.Gemma4VL
 

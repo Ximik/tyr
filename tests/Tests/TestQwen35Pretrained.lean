@@ -1,5 +1,5 @@
-import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Execute
+import Tyr.IO.SafeTensors.Record
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen35
 import LeanTest
 

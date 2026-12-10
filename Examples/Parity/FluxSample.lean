@@ -17,7 +17,7 @@ import Tyr.Model.Qwen3.ConfigIO
 import Tyr.Model.Flux
 import Tyr.Model.Flux.Weights
 import Tyr.Model.VAE
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.FluxSample
 

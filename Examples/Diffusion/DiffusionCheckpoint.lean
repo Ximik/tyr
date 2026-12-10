@@ -2,7 +2,7 @@
   Checkpoint System for Diffusion Model Training
 
   Provides save/load functionality for diffusion model parameters and optimizer state.
-  Follows the same pattern as Tyr/IO/Checkpoint.lean for GPT models.
+  Follows the same pattern as Tyr/Lib/Checkpoint/Snapshot.lean for GPT models.
 -/
 import Examples.Diffusion.Diffusion
 import Tyr.Core.TensorStruct

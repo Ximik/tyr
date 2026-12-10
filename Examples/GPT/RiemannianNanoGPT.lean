@@ -6,7 +6,7 @@
   Woodbury solve over the full parameter tree rather than flattening parameters
   by hand.
 -/
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Examples.GPT.Train
 import Tyr.Lib.Optim.RiemannianTreeSGD
 

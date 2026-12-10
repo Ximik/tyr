@@ -5,7 +5,7 @@
 -/
 import Tyr.Model.Whisper.TypedOps
 import Tyr.Core.TensorStruct
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Whisper.Model
 open Tyr.Module
 
@@ -13,8 +13,9 @@ namespace Tyr.Whisper
 
 variable {device : Device}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- The tensor `name` with shape `shape` at `dtype`. -/
 private def weightPlan (dtype : DType) (name : String) (shape : Shape) :

@@ -5,8 +5,7 @@
   Supports both single-file and sharded SafeTensors layouts.
 -/
 import Tyr.Core.Typed
-import Tyr.IO.SafeTensors.Execute
-import Tyr.IO.SafeTensors.FP8
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen25Omni.Config
 import Tyr.Model.Qwen3.Model
 import Tyr.Model.Qwen.Model
@@ -16,8 +15,9 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen25Omni
 
 variable {device : Device}
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 private def nameCandidates (name : String) : Array String :=
   let out : Array String := #[]

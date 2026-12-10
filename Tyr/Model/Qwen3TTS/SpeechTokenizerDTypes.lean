@@ -1,6 +1,6 @@
 import Tyr.Model.Qwen3TTS.DTypes
 import Tyr.Core.Typed.Ops
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Tyr.Qwen3TTS
 

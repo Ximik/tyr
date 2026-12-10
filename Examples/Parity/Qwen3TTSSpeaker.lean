@@ -8,7 +8,7 @@
 -/
 import Examples.Parity.Common
 import Tyr.Model.Qwen3TTS
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.Qwen3TTSSpeaker
 

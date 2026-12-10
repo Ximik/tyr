@@ -66,7 +66,6 @@ You can derive `ToModuleDisplay` for your own structures, then call
 `toModuleDisplayProps` and inspect the result with `#module`.
 
 ```lean
-import Tyr.Lib.Widget.Module
 
 open Tyr
 

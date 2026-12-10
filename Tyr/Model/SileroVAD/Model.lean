@@ -8,7 +8,7 @@
   - Final speech-probability head
 -/
 import Tyr.Core.Typed
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
@@ -141,9 +141,9 @@ def init (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
 
 /-- The weights of a Silero-VAD tiny checkpoint, each converted to Float32
 from the dtype it is stored in. -/
-def plan : SafeTensors.PlanM device (SafeTensors.Build (SileroVAD (device := device))) := do
+def plan : Checkpoint.PlanM device (Checkpoint.Build (SileroVAD (device := device))) := do
   let weight (name : String) (shape : Shape) :=
-    SafeTensors.PlanM.tensorOf (device := device) #[name] ⟨shape, .Float32⟩ (cast := true)
+    Checkpoint.PlanM.tensorOf (device := device) #[name] ⟨shape, .Float32⟩ (cast := true)
   let stftConvWeight ← weight "stft_conv.weight" #[258, 1, 256]
   let conv1Weight ← weight "conv1.weight" #[128, 129, 3]
   let conv1Bias ← weight "conv1.bias" #[128]
@@ -178,7 +178,7 @@ def plan : SafeTensors.PlanM device (SafeTensors.Build (SileroVAD (device := dev
 
 /-- Load pretrained Silero-VAD tiny safetensors checkpoint. -/
 def load (path : System.FilePath) (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
-  SafeTensors.execute (← SafeTensors.Source.open path) device plan
+  Checkpoint.execute (← SafeTensors.Source.open path) device plan
 
 private def lstmCellStep
     (m : (SileroVAD (device := device)))

@@ -1,6 +1,6 @@
 import Tyr.Core.Typed
 import Tyr.Model.SileroVAD
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import LeanTest
 
 open Tyr

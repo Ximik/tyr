@@ -5,7 +5,7 @@
   Maps HuggingFace flux.safetensors weight names to Tyr structure.
 -/
 import Tyr.Model.Flux.TypedOps
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Flux.Config
 import Tyr.Model.Flux.Model
 open Tyr.Module
@@ -14,8 +14,9 @@ namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- The weight `name` with shape `shape` at `dtype`. -/
 private def weightPlan (name : String) (shape : Shape) : PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=

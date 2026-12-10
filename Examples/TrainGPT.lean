@@ -5,7 +5,7 @@
   Uses the same data format as nanoGPT.
 -/
 import Tyr
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Examples.GPT.GPT
 import Examples.GPT.Train
 import Examples.GPT.GPTDataLoader

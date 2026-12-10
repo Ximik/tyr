@@ -8,7 +8,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
 import Tyr.Model.KittenTTS.Checkpoint
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.KittenTTS.Model
 
 namespace Tyr.KittenTTS
@@ -471,7 +471,7 @@ private def loadDecoderFromCheckpoint
 
 private def loadCheckpointWeights (path : System.FilePath) : IO LoadedCheckpointWeights := do
   let src ← SafeTensors.Source.open path
-  let plan : SafeTensors.PlanM .CPU (SafeTensors.Build LoadedCheckpointWeights) := do
+  let plan : Checkpoint.PlanM .CPU (Checkpoint.Build LoadedCheckpointWeights) := do
     let bert ← KokoroCheckpoint.WeightsBert.plan "bert"
     let bertEncoder ← KokoroCheckpoint.WeightsBertencoder.plan "bert_encoder"
     let predictor ← KokoroCheckpoint.WeightsPredictor.plan "predictor"
@@ -480,7 +480,7 @@ private def loadCheckpointWeights (path : System.FilePath) : IO LoadedCheckpoint
     return return {
       bert := ← bert, bertEncoder := ← bertEncoder, predictor := ← predictor
       textEncoder := ← textEncoder, decoder := ← decoder }
-  SafeTensors.execute src .CPU plan
+  Checkpoint.execute src .CPU plan
 
 private def buildModelFromCheckpointWeights
     (weights : LoadedCheckpointWeights)

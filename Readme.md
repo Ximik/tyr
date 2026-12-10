@@ -260,11 +260,11 @@ def inspectWeights : IO Unit := do
   let src ← SafeTensors.Source.open "/path/to/model_dir_or_file"
   -- Records follow the dotted tensor names; field types carry shape and dtype.
   -- The plan is checked against the header before any tensor is read.
-  let weights ← SafeTensors.execute src .CPU (ModelWeights.Weights.plan "")
+  let weights ← Checkpoint.execute src .CPU (ModelWeights.Weights.plan "")
   let qProj := weights.model.layers[0]!.self_attn.q_proj.weight
   IO.println s!"q_proj shape: {qProj.runtimeShape}"
   -- Each record type plans its own subtree.
-  let model ← SafeTensors.execute src .CPU (ModelWeights.WeightsModel.plan "model")
+  let model ← Checkpoint.execute src .CPU (ModelWeights.WeightsModel.plan "model")
   IO.println s!"loaded subtree"
 ```
 

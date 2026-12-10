@@ -1,6 +1,6 @@
 import Tyr.Core.FFI.Basic
 import Tyr.Core.FFI.ConstantSupport
-import Tyr.IO.SafeTensors.Plan
+import Tyr.Lib.Checkpoint.Plan.Tensors
 
 /-! Running a plan: one executor for every loader.
 
@@ -13,7 +13,9 @@ is in, so a step's inputs are released with their batch. On the CPU a stored
 tensor whose bytes start at a 64-byte boundary is a view of the file, not a
 copy (`RawTensor.safeTensorsLoad`). -/
 
-namespace Tyr.SafeTensors
+namespace Tyr.Checkpoint
+
+open Tyr.SafeTensors (Source Stored)
 
 private def storedOf (item : Item) : Array Stored :=
   item.inputs.filterMap fun | .stored stored => some stored | _ => none
@@ -97,7 +99,11 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
     | throw <| IO.userError s!"{src.path}: the plan recorded no error, yet a part of it has no value"
   return value
 
-namespace Source
+end Tyr.Checkpoint
+
+namespace Tyr.SafeTensors.Source
+
+open Tyr.Checkpoint
 
 /-- The one tensor `name` of `src` on `device`, in the dtype it is stored in. -/
 def load (src : Source) (name : String) (shape : Shape) (device : Device := .CPU) :
@@ -110,6 +116,4 @@ def loadAs (src : Source) (name : String) (spec : TensorSpec) (device : Device :
     IO (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
   execute src device (PlanM.tensor name spec)
 
-end Source
-
-end Tyr.SafeTensors
+end Tyr.SafeTensors.Source

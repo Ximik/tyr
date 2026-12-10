@@ -562,7 +562,7 @@ The checkpoint function checks stored shape and dtype before returning.
 ```lean
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Schema
+import Tyr.Lib.Checkpoint.Plan
 open Tyr
 
 def nativeExample : IO Unit := do

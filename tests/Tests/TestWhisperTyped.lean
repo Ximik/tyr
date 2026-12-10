@@ -1,5 +1,5 @@
 import Tyr.Model.Whisper
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import LeanTest
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 open Tyr.Module

@@ -11,8 +11,7 @@
   dequantization step.
 -/
 import Tyr.Core.Typed
-import Tyr.IO.SafeTensors.Execute
-import Tyr.IO.SafeTensors.FP8
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Model
 import Tyr.Model.Qwen.Embedder
@@ -21,8 +20,9 @@ open Tyr.Attention Tyr.Module
 namespace Tyr.Qwen
 
 variable {device : Device}
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- The tensor `name` in Float32, whatever dtype it is stored in. -/
 private def float32Plan (name : String) (shape : Shape) :

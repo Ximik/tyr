@@ -7,7 +7,7 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
-import Tyr.IO.SafeTensors.Execute
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen3TTS.Model
 open Tyr.Attention Tyr.Module
@@ -16,8 +16,9 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
-open Tyr.SafeTensors (Source PlanM Build execute)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 /-- The tensor `name` at the component dtype: its stored dtype must be the
 component's unless `cast`, which converts it once as it is loaded. -/

@@ -1,5 +1,5 @@
 import Tests.Assertions
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Tyr.Lib.Optim
 import Tyr.Core.TensorStruct.Derive
 import LeanTest

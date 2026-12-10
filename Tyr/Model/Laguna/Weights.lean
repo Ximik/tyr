@@ -44,13 +44,12 @@
   `mlp.experts.e_score_correction_bias` (HF remaps it on load). Both names
   are tried; the bias is optional (absent ⇒ no bias).
 
-  The loader is a plan (`Tyr.IO.SafeTensors.Plan`): every tensor is declared
+  The loader is a plan (`Tyr.Lib.Checkpoint.Plan`): every tensor is declared
   against the checkpoint's header, so a missing or misshapen tensor anywhere
   in the model is reported, with all others, before any data is read.
 -/
 import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Execute
-import Tyr.IO.SafeTensors.NVFP4
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Laguna.Model
 import Tyr.Core.Util
 
@@ -59,8 +58,9 @@ namespace Tyr.Laguna
 open Tyr.Quantization
 
 variable {device : Device}
-open Tyr.SafeTensors (Source PlanM Build)
-open Tyr.SafeTensors.PlanM
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build)
+open Tyr.Checkpoint.PlanM
 
 /-- Candidate names for one checkpoint tensor, tolerant of common
     wrapper prefixes (mirrors the Qwen35 loader). -/
@@ -221,7 +221,7 @@ def load (path : System.FilePath) (cfg : Config := Config.laguna_s_2_1)
     | throw <| IO.userError s!"{path}: no token embedding (model.embed_tokens.weight)"
   let some spec := src.spec? embed | throw <| IO.userError s!"{path}: no stored spec for {embed}"
   let floating ← IO.ofExcept (DType.realFloating? spec.dtype)
-  let model ← SafeTensors.execute src device (plan cfg spec.dtype)
+  let model ← Checkpoint.execute src device (plan cfg spec.dtype)
   pure ⟨⟨spec.dtype, floating.down.valid⟩, model⟩
 
 end LagunaForCausalLM
