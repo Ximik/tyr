@@ -32,19 +32,8 @@ We provide a `Sequential` wrapper to distinguish composition semantics.
 structure Sequential (M₁ M₂ : Type) where
   first : M₁
   second : M₂
+  deriving TensorStruct
 
-/-- TensorStruct for Sequential just combines the two modules -/
-instance [TensorStruct M₁] [TensorStruct M₂] : TensorStruct (Sequential M₁ M₂) where
-  map f s := ⟨TensorStruct.map f s.first, TensorStruct.map f s.second⟩
-  mapM f s := do
-    let first' ← TensorStruct.mapM f s.first
-    let second' ← TensorStruct.mapM f s.second
-    pure ⟨first', second'⟩
-  fold f init s :=
-    let acc := TensorStruct.fold f init s.first
-    TensorStruct.fold f acc s.second
-
-derive_tensor_struct_for Sequential
 
 /-! ## Sequential Composition
 
