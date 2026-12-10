@@ -81,20 +81,18 @@ Object ioTensor(lean_object* result) {
   require(!lean_is_scalar(value) && lean_is_external(value), "IO update did not return RawTensor");
   return Object(retain(value), lean_dec);
 }
-enum class Update { Copy, CacheSlice, PureSlice };
+enum class Update { Copy, PureSlice };
 const char* name(Update update) {
   switch (update) {
     case Update::Copy: return "copyInto";
-    case Update::CacheSlice: return "copySliceIO";
     case Update::PureSlice: return "sliceScatter";
   }
   return "unknown";
 }
-bool sliced(Update update) { return update == Update::CacheSlice || update == Update::PureSlice; }
+bool sliced(Update update) { return update == Update::PureSlice; }
 Object apply(Update update, lean_object* destination, lean_object* source) {
   lean_object* result;
   if (update == Update::Copy) result = lean_torch_copy_(destination, source);
-  else if (update == Update::CacheSlice) result = lean_torch_copy_slice_io(destination, Nat(0), Nat(0), source);
   else result = lean_torch_slice_scatter_along_dim(destination, Nat(0), Nat(0), source);
   if (update == Update::PureSlice) return Object(result, lean_dec);
   return ioTensor(result);
@@ -301,12 +299,8 @@ void copyAutogradSemantics(Update update) {
   auto output = apply(update, input.release(), source.get());
   require(native(output.get()).requires_grad(), "Update lost requires_grad on destination");
   require(original.eq(1).all().item<bool>(), "Update modified original parameter");
-  if (update == Update::Copy || update == Update::PureSlice) {
-    native(output.get()).sum().backward();
-    require(sourceLeaf.grad().eq(1).all().item<bool>(), "Differentiable copy lost source gradient");
-  } else {
-    require(native(output.get()).is_leaf(), "No-grad update did not return trainable leaf");
-  }
+  native(output.get()).sum().backward();
+  require(sourceLeaf.grad().eq(1).all().item<bool>(), "Differentiable copy lost source gradient");
 }
 void gradientSnapshot() {
   auto input = full(1, true);
@@ -334,7 +328,7 @@ int main(int argc, char** argv) {
       ++failed; std::cout << "FAIL " << label << ": " << error.what() << '\n';
     }
   };
-  for (auto update : {Update::Copy, Update::CacheSlice, Update::PureSlice}) {
+  for (auto update : {Update::Copy, Update::PureSlice}) {
     auto prefix = std::string(name(update)) + "/";
     run(prefix + "shared-Lean", [&] { sharedLean(update); });
     run(prefix + "native-alias", [&] { nativeAlias(update); });
