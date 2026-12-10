@@ -24,6 +24,8 @@ class NativeBuildTests(unittest.TestCase):
         self.cc = self.root / "cc"
         for directory in ("cc/src", "cc/include/nested", "cc/tools",
                           "external/git/soxr", "external/git/gloo/gloo",
+                          "external/git/cpp-httplib", "external/git/mbedtls/library",
+                          "external/git/certifi/certifi", "external/git/miniz",
                           "external/wheels/torch/lib", "external/wheels/pyarrow",
                           "external/wheels/torch/include/torch/csrc/api/include/torch",
                           "lean/include"):
@@ -34,6 +36,9 @@ class NativeBuildTests(unittest.TestCase):
         shutil.copy(REPO / "cc/tools/check_libstdcxx.sh", self.cc / "tools/check_libstdcxx.sh")
         (self.root / "external/git/soxr/CMakeLists.txt").touch()
         (self.root / "external/git/gloo/gloo/algorithm.h").touch()
+        for name in ("cpp-httplib/httplib.h", "mbedtls/library/ssl_tls.c",
+                     "certifi/certifi/cacert.pem", "miniz/miniz.c"):
+            (self.root / "external/git" / name).touch()
         (self.root / "external/wheels/torch/include/torch/csrc/api/include/torch/torch.h").touch()
         arrow_libs = (("libarrow.2500.dylib", "libparquet.2500.dylib") if sys.platform == "darwin"
                       else ("libarrow.so.2500", "libparquet.so.2500"))
@@ -44,8 +49,9 @@ class NativeBuildTests(unittest.TestCase):
         (self.cc / "src/probe.cpp").write_text(
             '#include "nested/config.h"\nextern "C" int lean_tyr_probe() { return VALUE; }\n')
         # Apple's ar requires at least one member even for this unused fixture archive.
-        (self.cc / "src/soxr_stub.cpp").write_text(
-            'extern "C" int fixture_soxr_stub() { return 0; }\n')
+        for stub in ("soxr", "mbedtls", "miniz"):
+            (self.cc / f"src/{stub}_stub.cpp").write_text(
+                f'extern "C" int fixture_{stub}_stub() {{ return 0; }}\n')
         self.obj = self.cc / "build/probe.o"
         extension = "dylib" if sys.platform == "darwin" else "so"
         self.library = self.cc / f"build/libTyrC.{extension}"
@@ -56,6 +62,7 @@ class NativeBuildTests(unittest.TestCase):
             "LEAN_HOME": str(self.root / "lean"), "CUDA_HOME": "",
             "OBJ_FILES": "build/probe.o", "SRCS": "probe.cpp", "CU_SRCS": "",
             "MM_SRCS": "", "SOXR_SRCS": "", "SOXR_OBJS": "build/soxr_stub.o", "GPU": "H100",
+            "MBEDTLS_OBJS": "build/mbedtls_stub.o", "MINIZ_OBJS": "build/miniz_stub.o",
             "DEP_FILES": "build/probe.d build/soxr_stub.d", "DYLIB_LINK_FLAGS": "",
         }
         defaults.update(variables)

@@ -53,6 +53,28 @@ ARROW_INC_FLAGS := -isystem $(ARROW_DIR)/include
 ARROW_LINK_FLAGS := $(ARROW_LIBS)
 
 
+# HTTP (cpp-httplib over Mbed TLS), root certificates (certifi's cacert.pem)
+# and archives (miniz), all from deps/git.lock and compiled into libTyrC.
+HTTPLIB_DIR := $(EXTERNAL_DIR)/git/cpp-httplib
+MBEDTLS_DIR := $(EXTERNAL_DIR)/git/mbedtls
+CERTIFI_DIR := $(EXTERNAL_DIR)/git/certifi
+MINIZ_DIR := $(EXTERNAL_DIR)/git/miniz
+MBEDTLS_CONFIG_FLAG := -DMBEDTLS_USER_CONFIG_FILE='"tyr_mbedtls_config.h"'
+MBEDTLS_BUILD_DIR := build/mbedtls
+MBEDTLS_LIB := $(MBEDTLS_BUILD_DIR)/libmbedtls.a
+MBEDTLS_SRCS := $(notdir $(wildcard $(MBEDTLS_DIR)/library/*.c))
+MBEDTLS_OBJS := $(addprefix $(MBEDTLS_BUILD_DIR)/obj/,$(MBEDTLS_SRCS:.c=.o))
+MBEDTLS_CFLAGS := -std=c99 -O2 -fPIC -I$(MBEDTLS_DIR)/include -I$(MBEDTLS_DIR)/library -Iinclude $(MBEDTLS_CONFIG_FLAG)
+MINIZ_BUILD_DIR := build/miniz
+MINIZ_LIB := $(MINIZ_BUILD_DIR)/libminiz.a
+MINIZ_SRCS := miniz miniz_tdef miniz_tinfl miniz_zip
+MINIZ_OBJS := $(addprefix $(MINIZ_BUILD_DIR)/obj/,$(addsuffix .o,$(MINIZ_SRCS)))
+MINIZ_DEFINES := -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_TIME
+MINIZ_CFLAGS := -std=gnu99 -O2 -fPIC -I$(MINIZ_DIR) -I$(MINIZ_BUILD_DIR) $(MINIZ_DEFINES)
+MINIZ_EXPORT_H := $(MINIZ_BUILD_DIR)/miniz_export.h
+CA_BUNDLE_SRC := build/tyr_ca_bundle.cpp
+
+
 
 # Config
 
@@ -169,7 +191,9 @@ SRCS := \
 	tyr_distributed.cpp\
 	tyr_polar.cpp\
 	tyr_media_stub.cpp\
-	tyr_parquet.cpp
+	tyr_parquet.cpp\
+	tyr_http.cpp\
+	tyr_archive.cpp
 MM_SRCS :=
 ifeq ($(UNAME_S),Darwin)
 MM_SRCS += apple_mps.mm
@@ -220,8 +244,8 @@ endif
 CPP_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(SRCS:.cpp=.o))
 MM_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(MM_SRCS:.mm=.o))
 CU_OBJ_FILES := $(patsubst $(SRC_DIR)/%.cu,$(OUT_DIR)/%.o,$(CU_SRCS))
-OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(LAGUNA_MOE_STUB_OBJ)
-DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d)
+OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(LAGUNA_MOE_STUB_OBJ) $(OUT_DIR)/tyr_ca_bundle.o
+DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIZ_OBJS:.o=.d)
 
 # Lean runtime library
 LEAN_LIB := $(LEAN_HOME)/lib/lean
@@ -258,6 +282,7 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 	-L$(TORCH_LIBPATH) -ltorch -ltorch_cpu -lc10 $(TORCH_CUDA_LINK_FLAGS) \
 	$(ARROW_LINK_FLAGS) \
 	-L$(SOXR_LIBPATH) -lsoxr \
+	$(MBEDTLS_LIB) $(MINIZ_LIB) \
 	$(CUDA_LIB_FLAGS) $(NCCL_LIB_FLAGS) \
 	$(DYLIB_RPATH_FLAGS) \
 	$(APPLE_FRAMEWORK_FLAGS)
@@ -270,7 +295,8 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 # every time; an unchanged timestamp leaves dependents alone).
 shell_quote = '$(subst ','"'"',$(1))'
 BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR ARROW_DIR \
-	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS \
+	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR \
+	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS \
 	TORCH_INC_FLAGS CUDA_INC_FLAGS NCCL_INC_FLAGS ARROW_INC_FLAGS \
 	GPU GPU_COMPUTE GPU_CODE HAS_NVCC HAS_CUDA_TOOLKIT \
 	CUDA_HOME CUDA_MAJOR_VERSION OBJ_FILES DYLIB_LINK_FLAGS
@@ -304,6 +330,9 @@ check-deps:
 		echo "Missing Gloo headers at $(GLOO_DIR). Run: deps/fetch.sh"; \
 		exit 1; \
 	fi
+	@for dep in $(HTTPLIB_DIR)/httplib.h $(MBEDTLS_DIR)/library/ssl_tls.c $(CERTIFI_DIR)/certifi/cacert.pem $(MINIZ_DIR)/miniz.c; do \
+		if [ ! -f "$$dep" ]; then echo "Missing $$dep. Run: deps/fetch.sh"; exit 1; fi; \
+	done
 	@if [ "$(words $(ARROW_LIBS))" != 2 ]; then \
 		echo "Missing the Arrow and Parquet libraries in $(ARROW_DIR). Run: deps/fetch.sh"; \
 		exit 1; \
@@ -311,7 +340,7 @@ check-deps:
 
 all: dylib
 
-dylib: check-deps soxr $(OUT_DIR)/$(DYLIB)
+dylib: check-deps soxr $(MBEDTLS_LIB) $(MINIZ_LIB) $(OUT_DIR)/$(DYLIB)
 
 soxr: check-deps $(SOXR_LIB)
 
@@ -351,16 +380,54 @@ $(SOXR_OBJ_DIR)/%.o: $(SOXR_DIR)/src/%.c $(SOXR_CONFIG) $(BUILD_FLAGS) $(TYR_MAK
 	$(MKPATH) $(SOXR_OBJ_DIR)
 	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(SOXR_CFLAGS)
 
+$(MBEDTLS_LIB): $(MBEDTLS_OBJS)
+	$(MKPATH) $(dir $@)
+	$(RMPATH) $@
+	$(AR) rcs $@ $(MBEDTLS_OBJS)
+
+$(MBEDTLS_BUILD_DIR)/obj/%.o: $(MBEDTLS_DIR)/library/%.c $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps
+	$(MKPATH) $(dir $@)
+	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(MBEDTLS_CFLAGS)
+
+$(MINIZ_EXPORT_H): | check-deps
+	$(MKPATH) $(MINIZ_BUILD_DIR)
+	@printf '%s\n' '#pragma once' '#define MINIZ_EXPORT' > $@
+
+$(MINIZ_LIB): $(MINIZ_OBJS)
+	$(MKPATH) $(dir $@)
+	$(RMPATH) $@
+	$(AR) rcs $@ $(MINIZ_OBJS)
+
+$(MINIZ_BUILD_DIR)/obj/%.o: $(MINIZ_DIR)/%.c $(MINIZ_EXPORT_H) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps
+	$(MKPATH) $(dir $@)
+	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(MINIZ_CFLAGS)
+
+# The root certificates as one C++ string. A raw string literal keeps the PEM
+# text unchanged; the generator is the shell, so the build needs no other tool.
+$(CA_BUNDLE_SRC): $(CERTIFI_DIR)/certifi/cacert.pem $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
+	@if grep -q ')PEM"' $<; then echo "$< contains the raw string delimiter"; exit 1; fi
+	@{ printf '%s\n' '#include <cstddef>' 'namespace tyr {' 'extern const char kCaBundle[] = R"PEM('; \
+		cat $<; \
+		printf '%s\n' ')PEM";' 'extern const std::size_t kCaBundleSize = sizeof(kCaBundle) - 1;' '}'; } > $@.new
+	@mv $@.new $@
+
+$(OUT_DIR)/tyr_ca_bundle.o: $(CA_BUNDLE_SRC) $(BUILD_FLAGS)
+	$(CXX) $(CXX_STD_FLAG) -o $@ -c $< -fPIC
+
+$(OUT_DIR)/tyr_http.o: CPP_DEP_INC_FLAGS := -I$(HTTPLIB_DIR) -I$(MBEDTLS_DIR)/include $(MBEDTLS_CONFIG_FLAG)
+$(OUT_DIR)/tyr_archive.o: CPP_DEP_INC_FLAGS := -I$(MINIZ_DIR) -I$(MINIZ_BUILD_DIR) $(MINIZ_DEFINES)
+$(OUT_DIR)/tyr_archive.o: $(MINIZ_EXPORT_H)
+
 $(OUT_DIR):
 	$(MKPATH) $@
 
-$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
+$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(MBEDTLS_LIB) $(MINIZ_LIB) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	$(CXX) $(SHARED_FLAG) -o $@ $(OBJ_FILES) $(DYLIB_LINK_FLAGS) $(DYLIB_EXPORT_FLAGS)
 	@$(TOOLS_DIR)/check_libstdcxx.sh $(CXX) $@
 
 $(OUT_DIR)/%.o : $(SRC_DIR)/%.cpp $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXX_STD_FLAG) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< -I$(HDR_DIR) -I$(LEAN_INCLUDE) $(TORCH_INC_FLAGS) $(CUDA_INC_FLAGS) $(NCCL_INC_FLAGS) $(ARROW_INC_FLAGS) $(SOXR_INC_FLAGS) $(EXTRA_CXX_FLAGS) -fPIC
+	$(CXX) $(CXX_STD_FLAG) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< -I$(HDR_DIR) -I$(LEAN_INCLUDE) $(TORCH_INC_FLAGS) $(CUDA_INC_FLAGS) $(NCCL_INC_FLAGS) $(ARROW_INC_FLAGS) $(SOXR_INC_FLAGS) $(CPP_DEP_INC_FLAGS) $(EXTRA_CXX_FLAGS) -fPIC
 
 $(OUT_DIR)/%.o : $(SRC_DIR)/%.mm $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	@mkdir -p $(dir $@)
@@ -377,3 +444,5 @@ $(OUT_DIR)/tyr_laguna_moe_stub.o : $(SRC_DIR)/tyr_laguna_moe.cu $(BUILD_FLAGS) $
 clean:
 	$(RMPATH) $(OUT_DIR)
 	$(RMPATH) $(SOXR_BUILD_DIR)
+	$(RMPATH) $(MBEDTLS_BUILD_DIR)
+	$(RMPATH) $(MINIZ_BUILD_DIR)

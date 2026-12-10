@@ -3,3 +3,10 @@
 soxr 8db9067a3d5f2a6777ac54eea08ecca78835419f https://github.com/steinbergmedia/soxr.git
 # Headers matching the Gloo submodule of the pinned PyTorch 2.10.0 wheel.
 gloo 54cbae0d3a67fa890b4c3d9ee162b7860315e341 https://github.com/pytorch/gloo.git
+# HTTP client: cpp-httplib v0.69.0 over Mbed TLS v3.6.8 (release tags carry the generated sources).
+cpp-httplib 22a57ffeba9f319d529ae8a1380773eaee591678 https://github.com/yhirose/cpp-httplib.git
+mbedtls 82e69999f91126589a28b70dd75b69fbcabe2711 https://github.com/Mbed-TLS/mbedtls.git
+# Root certificates for the HTTP client: certifi/cacert.pem of certifi 2026.10.19 (Mozilla's set).
+certifi 662df63d7906df66f1f07c0751a3dfe9da14d914 https://github.com/certifi/python-certifi.git
+# Deflate and zip reading for archive extraction: miniz 3.1.2.
+miniz 77d0dce8627735138c51770d1799a1ef48f2117d https://github.com/richgel999/miniz.git

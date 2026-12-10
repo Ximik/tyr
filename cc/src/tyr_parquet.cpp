@@ -90,42 +90,6 @@ static std::unique_ptr<parquet::arrow::FileReader> openParquetReader(const std::
     return reader;
 }
 
-// ============================================================================
-// FFI Implementation: lean_parquet_list_files
-// Lists all .parquet files in a directory, sorted by name.
-// ============================================================================
-
-lean_object* lean_parquet_list_files(b_lean_obj_arg dir_path) {
-    return tyr::ioCall("Parquet.listFiles", [&] {
-    std::string path = lean_string_cstr(dir_path);
-
-    // Check if directory exists
-    if (!fs::exists(path)) {
-        return tyr::ioErrorResult("Parquet.listFiles", "Directory does not exist: " + path);
-    }
-
-    if (!fs::is_directory(path)) {
-        return tyr::ioErrorResult("Parquet.listFiles", "Path is not a directory: " + path);
-    }
-
-    // Collect parquet files
-    std::vector<std::string> parquet_files;
-    try {
-        for (const auto& entry : fs::directory_iterator(path)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".parquet") {
-                parquet_files.push_back(entry.path().string());
-            }
-        }
-    } catch (const std::exception& e) {
-        return tyr::ioErrorResult("Parquet.listFiles", std::string("Error listing directory: ") + e.what());
-    }
-
-    // Sort for deterministic ordering
-    std::sort(parquet_files.begin(), parquet_files.end());
-
-    return mk_io_ok(mk_string_array(parquet_files));
-    });
-}
 
 // ============================================================================
 // FFI Implementation: lean_parquet_get_metadata
@@ -232,18 +196,6 @@ lean_object* lean_parquet_read_row_group(b_lean_obj_arg file_path, b_lean_obj_ar
     });
 }
 
-// ============================================================================
-// FFI Implementation: lean_parquet_file_exists
-// Checks if a file exists.
-// ============================================================================
-
-lean_object* lean_parquet_file_exists(b_lean_obj_arg file_path) {
-    return tyr::ioCall("Parquet.fileExists", [&] {
-    std::string path = lean_string_cstr(file_path);
-    bool exists = fs::exists(path) && fs::is_regular_file(path);
-    return mk_io_ok(lean_box(exists ? 1 : 0));
-    });
-}
 
 // ============================================================================
 // JSON Serialization Helpers for Parquet Data

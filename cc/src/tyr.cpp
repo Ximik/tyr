@@ -72,6 +72,7 @@
 #include <sstream>
 #include <string>
 #include <stdexcept>
+#include <deque>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -79,6 +80,12 @@
 #include <thread>
 #include <lean/lean.h>
 #include <torch/torch.h>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <ATen/ATen.h>
 #include "tyr_attention.h"
 #include "tyr_experts.h"
@@ -89,6 +96,7 @@
 #include <ATen/Generator.h>
 #include <ATen/Context.h>
 #include <c10/core/CPUAllocator.h>
+#include <c10/core/alignment.h>
 #if defined(__has_include)
 #if __has_include(<ATen/cuda/CUDAGeneratorImpl.h>)
 #include <ATen/cuda/CUDAGeneratorImpl.h>
@@ -2275,31 +2283,134 @@ extern "C" LEAN_EXPORT lean_object* lean_torch_convert_tensor(
 // SafeTensors files: Lean parses and writes the JSON header; native code only
 // moves tensor bytes.
 
-lean_object* lean_torch_safetensors_read(
-    b_lean_obj_arg path_obj, b_lean_obj_arg offset_obj, b_lean_obj_arg length_obj, uint8_t dtype,
-    b_lean_obj_arg shape_obj) {
-  return tyr::ioCall("safeTensorsRead", [&] {
-  const uint64_t offset = tyr::natTo<int64_t>(offset_obj, "offset");
-  const uint64_t length = tyr::natTo<int64_t>(length_obj, "length");
-  const std::string path(lean_string_cstr(path_obj));
-  auto tensor = torch::empty(getShape(shape_obj),
-                             torch::TensorOptions().dtype(scalarTypeOfLeanDType(dtype)));
-  if (tensor.nbytes() != length) {
-    return tyr::ioErrorResult("safeTensorsRead", "SafeTensors load error: data size mismatch (offset range " +
-                         std::to_string(length) + " bytes, dtype/shape require " +
-                         std::to_string(tensor.nbytes()) + ").");
+namespace {
+
+// A private, writable mapping of a whole file. Writes reach private copies of
+// the pages, never the file, so a tensor viewing it may be updated in place.
+struct FileMapping {
+  void* base = nullptr;
+  size_t size = 0;
+  FileMapping() = default;
+  FileMapping(const FileMapping&) = delete;
+  FileMapping& operator=(const FileMapping&) = delete;
+  ~FileMapping() {
+    if (base != nullptr) munmap(base, size);
   }
-  std::ifstream file(path, std::ios::binary);
-  if (!file.is_open()) return tyr::ioErrorResult("safeTensorsRead", "Failed to open: " + path);
-  file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-  if (!file.good()) {
-    return tyr::ioErrorResult("safeTensorsRead", "SafeTensors load error: failed to seek to tensor data.");
+};
+
+std::shared_ptr<FileMapping> mapFile(const std::string& path) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) throw std::runtime_error("cannot open " + path + ": " + std::strerror(errno));
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    const int err = errno;
+    ::close(fd);
+    throw std::runtime_error("cannot stat " + path + ": " + std::strerror(err));
   }
-  if (length > 0 &&
-      !file.read(reinterpret_cast<char*>(tensor.data_ptr()), static_cast<std::streamsize>(length))) {
-    return tyr::ioErrorResult("safeTensorsRead", "SafeTensors load error: failed to read tensor data (file truncated).");
+  auto mapping = std::make_shared<FileMapping>();
+  mapping->size = static_cast<size_t>(st.st_size);
+  if (mapping->size > 0) {
+    void* base = ::mmap(nullptr, mapping->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    const int err = errno;
+    ::close(fd);
+    if (base == MAP_FAILED) throw std::runtime_error("cannot map " + path + ": " + std::strerror(err));
+    mapping->base = base;
+  } else {
+    ::close(fd);
   }
-  return lean_io_result_mk_ok(giveTensor(tensor));
+  return mapping;
+}
+
+void readAt(int fd, const std::string& path, char* dst, size_t length, uint64_t offset) {
+  while (length > 0) {
+    const ssize_t n = ::pread(fd, dst, length, static_cast<off_t>(offset));
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      throw std::runtime_error("cannot read " + path + ": " + std::strerror(errno));
+    }
+    if (n == 0) throw std::runtime_error(path + " ends before the tensor data");
+    dst += n;
+    length -= static_cast<size_t>(n);
+    offset += static_cast<uint64_t>(n);
+  }
+}
+
+struct FileDescriptor {
+  int fd = -1;
+  ~FileDescriptor() {
+    if (fd >= 0) ::close(fd);
+  }
+};
+
+}  // namespace
+
+lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg device_obj) {
+  return tyr::ioCall("safeTensorsLoad", [&] {
+  const size_t count = lean_array_size(stored_obj);
+  const auto device = getDevice(device_obj);
+  std::unordered_map<std::string, size_t> file_of;
+  std::vector<std::shared_ptr<FileMapping>> mappings;
+  // A deque: a descriptor closes its file when destroyed, so it is never moved.
+  std::deque<FileDescriptor> descriptors;
+  // Owns the result array until it is handed to Lean, so a throw below releases it.
+  OwnedLeanObject out_owner(lean_mk_empty_array_with_capacity(lean_box(count)), lean_dec);
+  for (size_t i = 0; i < count; i++) {
+    // `Tyr.SafeTensors.Stored`: file, shape, offset, length, then the dtype tag.
+    b_lean_obj_arg stored = lean_array_get_core(stored_obj, i);
+    const std::string path(lean_string_cstr(lean_ctor_get(stored, 0)));
+    const auto shape = getShape(lean_ctor_get(stored, 1));
+    const uint64_t offset = tyr::natTo<int64_t>(lean_ctor_get(stored, 2), "offset");
+    const uint64_t length = tyr::natTo<int64_t>(lean_ctor_get(stored, 3), "length");
+    const auto dtype = scalarTypeOfLeanDType(lean_ctor_get_uint8(stored, 4 * sizeof(void*)));
+    const auto [slot, added] = file_of.try_emplace(path, mappings.size());
+    if (added) {
+      mappings.emplace_back();
+      descriptors.emplace_back();
+    }
+    const size_t file = slot->second;
+    const auto options = torch::TensorOptions().dtype(dtype);
+    int64_t numel = 1;
+    for (auto d : shape) numel *= d;
+    const auto itemsize = static_cast<uint64_t>(c10::elementSize(dtype));
+    if (static_cast<uint64_t>(numel) * itemsize != length) {
+      return tyr::ioErrorResult("safeTensorsLoad", path + ": byte range of " + std::to_string(length) +
+                                " bytes does not hold the requested shape and dtype");
+    }
+    torch::Tensor tensor;
+    if (device.is_cpu()) {
+      if (!mappings[file]) mappings[file] = mapFile(path);
+      const auto& mapping = mappings[file];
+      if (offset > mapping->size || length > mapping->size - offset) {
+        return tyr::ioErrorResult("safeTensorsLoad", path + " ends before the tensor data");
+      }
+      char* data = static_cast<char*>(mapping->base) + offset;
+      // A view is aligned like any tensor libtorch allocates; some kernels
+      // (grouped matmul) reject data that is only element-aligned.
+      if (reinterpret_cast<uintptr_t>(data) % c10::gAlignment == 0) {
+        auto keep = mapping;
+        tensor = torch::from_blob(data, shape, [keep](void*) mutable { keep.reset(); }, options);
+      } else {
+        tensor = torch::empty(shape, options);
+        if (length > 0) std::memcpy(tensor.data_ptr(), data, length);
+      }
+    } else {
+      auto& descriptor = descriptors[file];
+      if (descriptor.fd < 0) {
+        descriptor.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (descriptor.fd < 0) {
+          return tyr::ioErrorResult("safeTensorsLoad", "cannot open " + path + ": " + std::strerror(errno));
+        }
+      }
+      // A pinned host buffer lets the copy to a CUDA device run asynchronously;
+      // the caching host allocator keeps the buffer until that copy finishes.
+      auto host = torch::empty(shape, options.pinned_memory(device.is_cuda()));
+      if (length > 0) readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), length, offset);
+      tensor = host.to(device, /*non_blocking=*/device.is_cuda());
+    }
+    lean_object* handle = giveTensor(std::move(tensor));
+    out_owner.reset(lean_array_push(out_owner.release(), handle));
+  }
+  return lean_io_result_mk_ok(out_owner.release());
   });
 }
 

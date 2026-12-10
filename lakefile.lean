@@ -243,6 +243,10 @@ lean_exe CheckLayers where
 lean_exe GenerateSafeTensorsRecord where
   root := `Tools.GenerateSafeTensorsRecord
 
+/-- Fetch entries of `weights.lock.json` into a directory and verify them. -/
+lean_exe Fetch where
+  root := `Tools.Fetch
+
 /-- Print `Tyr/Lib/Text/NfcData.lean` or `Tyr/Lib/Text/UnicodeData.lean` from a
     Unicode Character Database directory. -/
 lean_exe GenerateUnicodeTables where
