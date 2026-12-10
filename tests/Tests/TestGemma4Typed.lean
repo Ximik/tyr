@@ -4,7 +4,7 @@ import Tyr.Model.Gemma4.Media
 import Tyr.Model.Gemma4.Weights
 import Tyr.Model.Gemma4.ConfigIO
 import Tyr.Model.Gemma4.VLWeights
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import LeanTest
 
 open Tyr Tyr.Gemma4
@@ -331,12 +331,12 @@ private def writeTensorEntries (directory : System.FilePath)
       ("dtype", Lean.toJson (if bf16 then "BF16" else "F32")),
       ("shape", Lean.toJson shape),
       ("data_offsets", Lean.toJson #[start, bytes.size])])]
-    index := index ++ [(name, Lean.toJson "model.safetensors")]
+    index := index ++ [(name, Lean.toJson "model-00001-of-00001.safetensors")]
   let json := (Lean.Json.mkObj header).compress.toUTF8
   let mut length := ByteArray.empty
   for i in [:8] do
     length := length.push ((json.size >>> (i * 8)).toUInt8)
-  IO.FS.writeBinFile (directory / "model.safetensors") (length ++ json ++ bytes)
+  IO.FS.writeBinFile (directory / "model-00001-of-00001.safetensors") (length ++ json ++ bytes)
   if sharded then
     IO.FS.writeFile (directory / "model.safetensors.index.json")
       (Lean.Json.mkObj [("weight_map", Lean.Json.mkObj index)]).compress
@@ -361,7 +361,7 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
   for sharded in #[false, true] do
     IO.FS.withTempDir fun directory => do
       writeDTypeFixture directory c false sharded
-      let ⟨selected, model⟩ ← Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) c
+      let ⟨selected, model⟩ ← Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c
       let support ← selected.val.acquireConstantSupport .CPU
       let _ := support.down
       LeanTest.assertEqual selected.val .BFloat16
@@ -374,8 +374,8 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
     IO.FS.withTempDir fun directory => do
       writeDTypeFixture directory c true sharded
       Tests.assertThrows (do
-        discard <| Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) c)
-        (some "Expected dtype")
+        discard <| Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c)
+        (some "expected dtype")
 
 @[test] def testGemma4LoaderRejectsMalformedOptionalHead : IO Unit := do
   let c := { cfg with
@@ -391,7 +391,7 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
     IO.FS.withTempDir fun directory => do
       writeDTypeFixture directory c false sharded true
       Tests.assertThrows (do
-        discard <| Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) c)
+        discard <| Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c)
         (some "shape")
 
 @[test] def testGemma4VisionRejectsMalformedOptionalParameters : IO Unit := do
@@ -423,12 +423,12 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
     -- Truly absent optional entries still load successfully.
     IO.FS.withTempDir fun directory => do
       writeTensorEntries directory required sharded
-      discard <| Gemma4ForConditionalGeneration.load (if sharded then directory.toString else (directory / "model.safetensors").toString) c
+      discard <| Gemma4ForConditionalGeneration.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c
     for name in optionalNames do
       IO.FS.withTempDir fun directory => do
         writeTensorEntries directory (required.push (name, #[1], false)) sharded
         Tests.assertThrows (do
-          discard <| Gemma4ForConditionalGeneration.load (if sharded then directory.toString else (directory / "model.safetensors").toString) c)
+          discard <| Gemma4ForConditionalGeneration.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c)
           (some "shape")
 
 

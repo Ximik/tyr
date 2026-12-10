@@ -20,12 +20,12 @@ private def parseTextConfig (root : Json) (defaults : Config) : Except String Co
 namespace Config
 
 /-- Load Qwen2.5-Omni thinker text config from a HuggingFace-style `config.json`. -/
-def loadFromFile (path : String) (defaults : Config := Config.qwen25omni_3B) : IO Config := do
+def loadFromFile (path : System.FilePath) (defaults : Config := Config.qwen25omni_3B) : IO Config := do
   IO.ofExcept (parseTextConfig (← ConfigJson.parseFile path) defaults)
 
 /-- Load Qwen2.5-Omni thinker text config from `modelDir/config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen25omni_3B) : IO Config :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Config := Config.qwen25omni_3B) : IO Config :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end Config
 

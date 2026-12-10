@@ -61,21 +61,21 @@ def parseJson (j : Json) : Except String FluxConfig := do
     axesValid := hAxes
   }
 
-def loadFromFile (path : String) : IO FluxConfig := do
+def loadFromFile (path : System.FilePath) : IO FluxConfig := do
   IO.ofExcept ((parseJson (← parseFile path)).mapError (s!"{path}: " ++ ·))
 
 /-- The transformer config of a diffusers model directory. -/
-def loadFromPretrainedDir (modelDir : String) : IO FluxConfig :=
-  loadFromFile s!"{modelDir}/transformer/config.json"
+def loadFromPretrainedDir (modelDir : System.FilePath) : IO FluxConfig :=
+  loadFromFile (modelDir / "transformer/config.json")
 
 /-- A diffusers pipeline directory must describe the sampling `denoise`
 implements: a step-distilled model (no classifier-free guidance) and a
 `FlowMatchEulerDiscreteScheduler` whose sigmas are the pipeline's, shifted
 exponentially by the `mu` it computes, with timesteps scaled by 1000. -/
-def checkPipelineDir (modelDir : String) : IO Unit := do
-  let index := s!"{modelDir}/model_index.json"
-  let scheduler := s!"{modelDir}/scheduler/scheduler_config.json"
-  let check (path : String) (body : Json → Except String Unit) : IO Unit := do
+def checkPipelineDir (modelDir : System.FilePath) : IO Unit := do
+  let index := (modelDir / "model_index.json")
+  let scheduler := (modelDir / "scheduler/scheduler_config.json")
+  let check (path : System.FilePath) (body : Json → Except String Unit) : IO Unit := do
     IO.ofExcept ((body (← parseFile path)).mapError (s!"{path}: " ++ ·))
   let require {α : Type} [FromJson α] [BEq α] [ToString α] (j : Json) (key : String) (expected : α) :
       Except String Unit := do

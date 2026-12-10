@@ -3,8 +3,8 @@ import LeanTest
 import Tyr.Core.Typed
 import Tyr.Core.Typed.Neural
 import Tyr.Core.Torch
-import Tyr.IO.SafeTensors.Schema
-import Tyr.IO.SafeTensors.Source
+import Tyr.IO.SafeTensors.Record
+import Tyr.Lib.Checkpoint.Plan
 
 open Tyr
 

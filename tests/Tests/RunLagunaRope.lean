@@ -16,7 +16,7 @@
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.Rope
 import Tyr.Core.Torch
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 
 open Tyr Tyr.Laguna
 

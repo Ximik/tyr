@@ -29,7 +29,7 @@ variable [DType.RealFloating dtype]
 variable [DType.ConstantSupported dtype device]
 
 open Tyr
-open Tyr.Inference Tyr.Model
+open Tyr.Inference
 
 private def l2NormLast4d {b s h d : Nat}
     (x : Tensor { device := device, shape := #[b, s, h, d], dtype := dtype })

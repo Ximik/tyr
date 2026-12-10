@@ -7,8 +7,7 @@
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.TensorStruct
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Model.Qwen3TTS.Model
 open Tyr.Attention Tyr.Module
@@ -17,283 +16,192 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
 
-open Tyr.Log
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
+/-- The tensor `name` at the component dtype: its stored dtype must be the
+component's unless `cast`, which converts it once as it is loaded. -/
+private def weightPlan (cast : Bool) (name : String) (s : Shape) :
+    PlanM device (Build (Tensor { shape := s, dtype := dtype.val, device })) :=
+  tensorOf #[name] ⟨s, dtype.val⟩ cast
 
+private def rmsNormPlan (cast : Bool) (name : String) (dim : Nat) (eps : Float) :
+    PlanM device (Build (RMSNorm (device := device) dim dtype.val)) := do
+  let w ← weightPlan cast s!"{name}.weight" #[dim]
+  return return { weight := Tensor.detach (← w), eps := ⟨eps⟩ }
 
-/-- Admit a stored tensor at the component dtype: equality only unless `cast`,
-which converts it once here. -/
-private def admitDType {s : Shape} (cast : Bool) (name : String) (packed : SomeDTypeTensor s device) :
-    IO (Tensor { shape := s, dtype := dtype.val, device }) :=
-  if cast then pure (packed.2.castDType dtype.val) else
-  match packed.atDType? dtype.val with
-  | .ok tensor => pure tensor
-  | .error message => throw <| IO.userError s!"Qwen3TTS tensor '{name}': {message}"
-
-/-- Load a stored tensor at the component dtype (see `admitDType`). -/
-private def loadTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
-    IO (Tensor { shape := s, dtype := dtype.val, device }) := do
-  admitDType cast name (← (← SafeTensors.Source.open modelDir).load name s device)
-
-/-- Only absent optional entries are suppressed; every present tensor is admitted. -/
-private def loadOptionalTensorShardedTarget (modelDir : String) (cast : Bool) (name : String) (s : Shape) :
-    IO (Option (Tensor { shape := s, dtype := dtype.val, device })) := do
-  match ← (← SafeTensors.Source.open modelDir).load? name s device with
-  | none => pure none
-  | some packed => some <$> admitDType cast name packed
-
-private def loadRMSNormSharded (modelDir : String) (cast : Bool) (name : String) (dim : Nat) (eps : Float)
-    : IO (RMSNorm (device := device) dim dtype.val) := do
-  let w ← loadTensorShardedTarget modelDir cast s!"{name}.weight" #[dim]
-  pure { weight := Tensor.detach w, eps := ⟨eps⟩ }
-
-private def loadTalkerLayerSharded (modelDir : String) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
-    : IO (TalkerLayer (device := device) (dtype := dtype) cfg) := do
-  let p := s!"talker.model.layers.{layerIdx}"
+/-- A decoder layer under the prefix `p`: attention, MLP and the two norms. -/
+private def layerPartsPlan (cast : Bool) (p : String)
+    (hiddenSize numHeads numKVHeads headDim intermediateSize : Nat) (eps : Float) :
+    PlanM device (Build (RMSNorm (device := device) hiddenSize dtype.val
+      × GroupedQueryAttention (device := device) hiddenSize numHeads numKVHeads headDim dtype.val
+      × RMSNorm (device := device) hiddenSize dtype.val
+      × Qwen.QwenMLP (device := device) hiddenSize intermediateSize dtype.val)) := do
   let sp := s!"{p}.self_attn"
   let mp := s!"{p}.mlp"
+  let q_proj ← weightPlan cast s!"{sp}.q_proj.weight" #[numHeads * headDim, hiddenSize]
+  let k_proj ← weightPlan cast s!"{sp}.k_proj.weight" #[numKVHeads * headDim, hiddenSize]
+  let v_proj ← weightPlan cast s!"{sp}.v_proj.weight" #[numKVHeads * headDim, hiddenSize]
+  let o_proj ← weightPlan cast s!"{sp}.o_proj.weight" #[hiddenSize, numHeads * headDim]
+  let q_norm ← tensorOf? #[s!"{sp}.q_norm.weight"] ⟨#[headDim], dtype.val⟩ cast
+  let k_norm ← tensorOf? #[s!"{sp}.k_norm.weight"] ⟨#[headDim], dtype.val⟩ cast
+  let gate_proj ← weightPlan cast s!"{mp}.gate_proj.weight" #[intermediateSize, hiddenSize]
+  let up_proj ← weightPlan cast s!"{mp}.up_proj.weight" #[intermediateSize, hiddenSize]
+  let down_proj ← weightPlan cast s!"{mp}.down_proj.weight" #[hiddenSize, intermediateSize]
+  let input_layernorm ← rmsNormPlan cast s!"{p}.input_layernorm" hiddenSize eps
+  let post_attention_layernorm ← rmsNormPlan cast s!"{p}.post_attention_layernorm" hiddenSize eps
+  return do
+    let q_norm ← q_norm.mapM id
+    let k_norm ← k_norm.mapM id
+    return (← input_layernorm,
+      { q_proj := Tensor.detach (← q_proj)
+        k_proj := Tensor.detach (← k_proj)
+        v_proj := Tensor.detach (← v_proj)
+        o_proj := Tensor.detach (← o_proj)
+        q_norm := q_norm.map Tensor.detach
+        k_norm := k_norm.map Tensor.detach },
+      ← post_attention_layernorm,
+      { gate_proj := Tensor.detach (← gate_proj)
+        up_proj := Tensor.detach (← up_proj)
+        down_proj := Tensor.detach (← down_proj) })
 
-  let q_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.q_proj.weight"
-    #[cfg.numAttentionHeads * cfg.headDim, cfg.hiddenSize]
-  let k_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.k_proj.weight"
-    #[cfg.numKeyValueHeads * cfg.headDim, cfg.hiddenSize]
-  let v_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.v_proj.weight"
-    #[cfg.numKeyValueHeads * cfg.headDim, cfg.hiddenSize]
-  let o_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.o_proj.weight"
-    #[cfg.hiddenSize, cfg.numAttentionHeads * cfg.headDim]
+private def talkerLayerPlan (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig) :
+    PlanM device (Build (TalkerLayer (device := device) (dtype := dtype) cfg)) := do
+  let parts ← layerPartsPlan (dtype := dtype) cast s!"talker.model.layers.{layerIdx}"
+    cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize cfg.rmsNormEps
+  return do
+    let (input_layernorm, self_attn, post_attention_layernorm, mlp) ← parts
+    return { input_layernorm, self_attn, post_attention_layernorm, mlp }
 
-  let q_norm ← loadOptionalTensorShardedTarget modelDir cast s!"{sp}.q_norm.weight" #[cfg.headDim]
-  let k_norm ← loadOptionalTensorShardedTarget modelDir cast s!"{sp}.k_norm.weight" #[cfg.headDim]
-
-  let gate_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.gate_proj.weight"
-    #[cfg.intermediateSize, cfg.hiddenSize]
-  let up_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.up_proj.weight"
-    #[cfg.intermediateSize, cfg.hiddenSize]
-  let down_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.down_proj.weight"
-    #[cfg.hiddenSize, cfg.intermediateSize]
-
-  let input_layernorm ← loadRMSNormSharded modelDir cast s!"{p}.input_layernorm" cfg.hiddenSize cfg.rmsNormEps
-  let post_attention_layernorm ← loadRMSNormSharded modelDir cast s!"{p}.post_attention_layernorm" cfg.hiddenSize cfg.rmsNormEps
-
-  let self_attn : GroupedQueryAttention (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim dtype.val := {
-    q_proj := Tensor.detach q_proj
-    k_proj := Tensor.detach k_proj
-    v_proj := Tensor.detach v_proj
-    o_proj := Tensor.detach o_proj
-    q_norm := q_norm.map Tensor.detach
-    k_norm := k_norm.map Tensor.detach
-  }
-  let mlp : Qwen.QwenMLP (device := device) cfg.hiddenSize cfg.intermediateSize dtype.val := {
-    gate_proj := Tensor.detach gate_proj
-    up_proj := Tensor.detach up_proj
-    down_proj := Tensor.detach down_proj
-  }
-  pure { input_layernorm, self_attn, post_attention_layernorm, mlp }
-
-private def loadCodePredictorLayerSharded (modelDir : String) (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig)
-    : IO (CodePredictorLayer (device := device) (dtype := dtype) cfg.codePredictorConfig) := do
+private def codePredictorLayerPlan (cast : Bool) (layerIdx : Nat) (cfg : TalkerConfig) :
+    PlanM device (Build (CodePredictorLayer (device := device) (dtype := dtype) cfg.codePredictorConfig)) := do
   let cp := cfg.codePredictorConfig
-  let p := s!"talker.code_predictor.model.layers.{layerIdx}"
-  let sp := s!"{p}.self_attn"
-  let mp := s!"{p}.mlp"
+  let parts ← layerPartsPlan (dtype := dtype) cast s!"talker.code_predictor.model.layers.{layerIdx}"
+    cp.hiddenSize cp.numAttentionHeads cp.numKeyValueHeads cp.headDim cp.intermediateSize cp.rmsNormEps
+  return do
+    let (input_layernorm, self_attn, post_attention_layernorm, mlp) ← parts
+    return { input_layernorm, self_attn, post_attention_layernorm, mlp }
 
-  let q_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.q_proj.weight"
-    #[cp.numAttentionHeads * cp.headDim, cp.hiddenSize]
-  let k_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.k_proj.weight"
-    #[cp.numKeyValueHeads * cp.headDim, cp.hiddenSize]
-  let v_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.v_proj.weight"
-    #[cp.numKeyValueHeads * cp.headDim, cp.hiddenSize]
-  let o_proj ← loadTensorShardedTarget modelDir cast s!"{sp}.o_proj.weight"
-    #[cp.hiddenSize, cp.numAttentionHeads * cp.headDim]
+private def projectionWeightName : String := "talker.code_predictor.small_to_mtp_projection.weight"
+private def projectionBiasName : String := "talker.code_predictor.small_to_mtp_projection.bias"
 
-  let q_norm ← loadOptionalTensorShardedTarget modelDir cast s!"{sp}.q_norm.weight" #[cp.headDim]
-  let k_norm ← loadOptionalTensorShardedTarget modelDir cast s!"{sp}.k_norm.weight" #[cp.headDim]
-
-  let gate_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.gate_proj.weight"
-    #[cp.intermediateSize, cp.hiddenSize]
-  let up_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.up_proj.weight"
-    #[cp.intermediateSize, cp.hiddenSize]
-  let down_proj ← loadTensorShardedTarget modelDir cast s!"{mp}.down_proj.weight"
-    #[cp.hiddenSize, cp.intermediateSize]
-
-  let input_layernorm ← loadRMSNormSharded modelDir cast s!"{p}.input_layernorm" cp.hiddenSize cp.rmsNormEps
-  let post_attention_layernorm ← loadRMSNormSharded modelDir cast s!"{p}.post_attention_layernorm" cp.hiddenSize cp.rmsNormEps
-
-  let self_attn : GroupedQueryAttention (device := device) cp.hiddenSize cp.numAttentionHeads cp.numKeyValueHeads cp.headDim dtype.val := {
-    q_proj := Tensor.detach q_proj
-    k_proj := Tensor.detach k_proj
-    v_proj := Tensor.detach v_proj
-    o_proj := Tensor.detach o_proj
-    q_norm := q_norm.map Tensor.detach
-    k_norm := k_norm.map Tensor.detach
-  }
-  let mlp : Qwen.QwenMLP (device := device) cp.hiddenSize cp.intermediateSize dtype.val := {
-    gate_proj := Tensor.detach gate_proj
-    up_proj := Tensor.detach up_proj
-    down_proj := Tensor.detach down_proj
-  }
-  pure { input_layernorm, self_attn, post_attention_layernorm, mlp }
-
-private def loadCodePredictorProjectionSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
-    : IO (Tensor { shape := #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize], dtype := dtype.val, device := device } × Tensor { shape := #[cfg.codePredictorConfig.hiddenSize], dtype := dtype.val, device := device }) := do
+/-- The projection into the code predictor: the stored weight and bias, or,
+when the checkpoint has neither and the hidden sizes agree, the identity and
+zeros. -/
+private def codePredictorProjectionPlan (cast : Bool) (cfg : TalkerConfig) :
+    PlanM device (Build (Tensor { shape := #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize], dtype := dtype.val, device := device }
+      × Tensor { shape := #[cfg.codePredictorConfig.hiddenSize], dtype := dtype.val, device := device })) := do
   let cp := cfg.codePredictorConfig
-  let weight ← loadOptionalTensorShardedTarget (dtype := dtype) modelDir cast
-    "talker.code_predictor.small_to_mtp_projection.weight" #[cp.hiddenSize, cfg.hiddenSize]
-  let bias ← loadOptionalTensorShardedTarget (dtype := dtype) modelDir cast
-    "talker.code_predictor.small_to_mtp_projection.bias" #[cp.hiddenSize]
-  match weight, bias with
-  | some w, some b => pure (Tensor.detach w, Tensor.detach b)
-  | none, none =>
-    if hSame : cp.hiddenSize = cfg.hiddenSize then
-      let support ← dtype.val.acquireConstantSupport device
-      let _ := support.down
-      let w := Tensor.eyeFor (n := cp.hiddenSize) dtype.val device
-      let b := Tensor.zerosFor { shape := #[cp.hiddenSize], dtype := dtype.val, device }
-      pure (w.reshape #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize] (by simp [cp, hSame]), b)
-    else
-      throw <| IO.userError
-        "Missing talker.code_predictor.small_to_mtp_projection.* and hidden sizes differ; cannot build projection."
-  | _, _ =>
-    throw <| IO.userError
-      "Incomplete talker.code_predictor.small_to_mtp_projection: weight and bias must both be present or both absent."
+  let absent := !(← present projectionWeightName) && !(← present projectionBiasName)
+  if hSame : absent = true ∧ cp.hiddenSize = cfg.hiddenSize then
+    let identity ← eye (device := device) cp.hiddenSize dtype.val
+    let bias ← zeros ⟨#[cp.hiddenSize], dtype.val⟩
+    return return (
+      (← identity).reshape #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize] (by simp [cp, hSame.2]),
+      ← bias)
+  else
+    let w ← weightPlan (dtype := dtype) cast projectionWeightName #[cp.hiddenSize, cfg.hiddenSize]
+    let b ← weightPlan (dtype := dtype) cast projectionBiasName #[cp.hiddenSize]
+    return return (Tensor.detach (← w), Tensor.detach (← b))
 
-private def loadTalkerModelSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
-    (codecEmbedding : Tensor { shape := #[cfg.vocabSize, cfg.hiddenSize], dtype := dtype.val, device })
-    : IO (TalkerModel (device := device) (dtype := dtype) cfg) := do
-  let textEmbedding ← loadTensorShardedTarget modelDir cast "talker.model.text_embedding.weight"
-    #[cfg.textVocabSize, cfg.textHiddenSize]
-
-  let textProjectionFc1 ← loadTensorShardedTarget modelDir cast "talker.text_projection.linear_fc1.weight"
+private def talkerModelPlan (cast : Bool) (cfg : TalkerConfig) :
+    PlanM device (Build (TalkerModel (device := device) (dtype := dtype) cfg)) := do
+  let codecEmbedding ← weightPlan cast "talker.model.codec_embedding.weight" #[cfg.vocabSize, cfg.hiddenSize]
+  let textEmbedding ← weightPlan cast "talker.model.text_embedding.weight" #[cfg.textVocabSize, cfg.textHiddenSize]
+  let textProjectionFc1 ← weightPlan cast "talker.text_projection.linear_fc1.weight"
     #[cfg.textHiddenSize, cfg.textHiddenSize]
-  let textProjectionFc1Bias ← loadTensorShardedTarget modelDir cast "talker.text_projection.linear_fc1.bias"
-    #[cfg.textHiddenSize]
-  let textProjectionFc2 ← loadTensorShardedTarget modelDir cast "talker.text_projection.linear_fc2.weight"
+  let textProjectionFc1Bias ← weightPlan cast "talker.text_projection.linear_fc1.bias" #[cfg.textHiddenSize]
+  let textProjectionFc2 ← weightPlan cast "talker.text_projection.linear_fc2.weight"
     #[cfg.hiddenSize, cfg.textHiddenSize]
-  let textProjectionFc2Bias ← loadTensorShardedTarget modelDir cast "talker.text_projection.linear_fc2.bias"
-    #[cfg.hiddenSize]
+  let textProjectionFc2Bias ← weightPlan cast "talker.text_projection.linear_fc2.bias" #[cfg.hiddenSize]
+  let layers ← vector fun (i : Fin cfg.numHiddenLayers) => talkerLayerPlan cast i cfg
+  let norm ← rmsNormPlan cast "talker.model.norm" cfg.hiddenSize cfg.rmsNormEps
+  return return {
+    codecEmbedding := Tensor.detach (← codecEmbedding)
+    textEmbedding := Tensor.detach (← textEmbedding)
+    textProjectionFc1 := Tensor.detach (← textProjectionFc1)
+    textProjectionFc1Bias := Tensor.detach (← textProjectionFc1Bias)
+    textProjectionFc2 := Tensor.detach (← textProjectionFc2)
+    textProjectionFc2Bias := Tensor.detach (← textProjectionFc2Bias)
+    layers := ← layers
+    norm := ← norm }
 
-  let layers ← Vector.ofFnM fun (i : Fin cfg.numHiddenLayers) =>
-    loadTalkerLayerSharded modelDir cast i cfg
-
-  let norm ← loadRMSNormSharded modelDir cast "talker.model.norm" cfg.hiddenSize cfg.rmsNormEps
-  pure {
-    codecEmbedding := Tensor.detach codecEmbedding
-    textEmbedding := Tensor.detach textEmbedding
-    textProjectionFc1 := Tensor.detach textProjectionFc1
-    textProjectionFc1Bias := Tensor.detach textProjectionFc1Bias
-    textProjectionFc2 := Tensor.detach textProjectionFc2
-    textProjectionFc2Bias := Tensor.detach textProjectionFc2Bias
-    layers
-    norm
-  }
-
-private def loadCodePredictorSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
-    : IO (TalkerCodePredictor (device := device) (dtype := dtype) cfg) := do
+private def codePredictorPlan (cast : Bool) (cfg : TalkerConfig) :
+    PlanM device (Build (TalkerCodePredictor (device := device) (dtype := dtype) cfg)) := do
   let cp := cfg.codePredictorConfig
-  let nCodebooks := cfg.numCodeGroups - 1
-
-  let codebooks : Vector Nat nCodebooks := Vector.range nCodebooks
-  let inputEmbeddings ← codebooks.mapM fun i => do
-    let emb ← loadTensorShardedTarget modelDir cast
-      s!"talker.code_predictor.model.codec_embedding.{i}.weight"
+  let inputEmbeddings ← vector fun (i : Fin (cfg.numCodeGroups - 1)) => do
+    let emb ← weightPlan (dtype := dtype) cast s!"talker.code_predictor.model.codec_embedding.{i}.weight"
       #[cp.vocabSize, cfg.hiddenSize]
-    pure (Tensor.detach emb)
-
-  let (inputProjection, inputProjectionBias) ← loadCodePredictorProjectionSharded modelDir cast cfg
-
-  let layers ← Vector.ofFnM fun (i : Fin cp.numHiddenLayers) =>
-    loadCodePredictorLayerSharded modelDir cast i cfg
-
-  let norm ← loadRMSNormSharded modelDir cast "talker.code_predictor.model.norm" cp.hiddenSize cp.rmsNormEps
-
-  let lmHeads ← codebooks.mapM fun i => do
-    let head ← loadTensorShardedTarget modelDir cast
-      s!"talker.code_predictor.lm_head.{i}.weight"
+    return return Tensor.detach (← emb)
+  let projection ← codePredictorProjectionPlan cast cfg
+  let layers ← vector fun (i : Fin cp.numHiddenLayers) => codePredictorLayerPlan cast i cfg
+  let norm ← rmsNormPlan cast "talker.code_predictor.model.norm" cp.hiddenSize cp.rmsNormEps
+  let lmHeads ← vector fun (i : Fin (cfg.numCodeGroups - 1)) => do
+    let head ← weightPlan (dtype := dtype) cast s!"talker.code_predictor.lm_head.{i}.weight"
       #[cp.vocabSize, cp.hiddenSize]
-    pure (Tensor.detach head)
+    return return Tensor.detach (← head)
+  return do
+    let (inputProjection, inputProjectionBias) ← projection
+    return {
+      inputEmbeddings := ← inputEmbeddings, inputProjection, inputProjectionBias
+      layers := ← layers, norm := ← norm, lmHeads := ← lmHeads }
 
-  pure { inputEmbeddings, inputProjection, inputProjectionBias, layers, norm, lmHeads }
+private def talkerPlan (cast : Bool) (cfg : TalkerConfig) :
+    PlanM device (Build (TalkerForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
+  let model ← talkerModelPlan cast cfg
+  let codePredictor ← codePredictorPlan cast cfg
+  let codecHead ← weightPlan cast "talker.codec_head.weight" #[cfg.vocabSize, cfg.hiddenSize]
+  return return { model := ← model, codePredictor := ← codePredictor, codecHead := Tensor.detach (← codecHead) }
 
-private def loadTalkerForConditionalGenerationSharded (modelDir : String) (cast : Bool) (cfg : TalkerConfig)
-    (codecEmbedding : Tensor { shape := #[cfg.vocabSize, cfg.hiddenSize], dtype := dtype.val, device })
-    : IO (TalkerForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
-  let model ← loadTalkerModelSharded modelDir cast cfg codecEmbedding
-  let codePredictor ← loadCodePredictorSharded modelDir cast cfg
-  let codecHead ← loadTensorShardedTarget modelDir cast "talker.codec_head.weight"
-    #[cfg.vocabSize, cfg.hiddenSize]
-  pure { model, codePredictor, codecHead := Tensor.detach codecHead }
+private def timeDelayNetBlockPlan (cast : Bool) (namePrefix : String)
+    (inChannels outChannels kernelSize dilation : Nat) :
+    PlanM device (Build (TimeDelayNetBlock (device := device) (dtype := dtype) inChannels outChannels kernelSize dilation)) := do
+  let weight ← weightPlan cast s!"{namePrefix}.conv.weight" #[outChannels, inChannels, kernelSize]
+  let bias ← weightPlan cast s!"{namePrefix}.conv.bias" #[outChannels]
+  return return { weight := Tensor.detach (← weight), bias := Tensor.detach (← bias) }
 
-private def loadTimeDelayNetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
-    (inChannels outChannels kernelSize dilation : Nat)
-    : IO (TimeDelayNetBlock (device := device) (dtype := dtype) inChannels outChannels kernelSize dilation) := do
-  let weight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv.weight"
-    #[outChannels, inChannels, kernelSize]
-  let bias ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv.bias"
-    #[outChannels]
-  pure {
-    weight := Tensor.detach weight
-    bias := Tensor.detach bias
-  }
+private def squeezeExcitationBlockPlan (cast : Bool) (namePrefix : String) (channels seChannels : Nat) :
+    PlanM device (Build (SqueezeExcitationBlock (device := device) (dtype := dtype) channels seChannels)) := do
+  let conv1Weight ← weightPlan cast s!"{namePrefix}.conv1.weight" #[seChannels, channels, 1]
+  let conv1Bias ← weightPlan cast s!"{namePrefix}.conv1.bias" #[seChannels]
+  let conv2Weight ← weightPlan cast s!"{namePrefix}.conv2.weight" #[channels, seChannels, 1]
+  let conv2Bias ← weightPlan cast s!"{namePrefix}.conv2.bias" #[channels]
+  return return {
+    conv1Weight := Tensor.detach (← conv1Weight)
+    conv1Bias := Tensor.detach (← conv1Bias)
+    conv2Weight := Tensor.detach (← conv2Weight)
+    conv2Bias := Tensor.detach (← conv2Bias) }
 
-private def loadSqueezeExcitationBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
-    (channels seChannels : Nat)
-    : IO (SqueezeExcitationBlock (device := device) (dtype := dtype) channels seChannels) := do
-  let conv1Weight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv1.weight"
-    #[seChannels, channels, 1]
-  let conv1Bias ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv1.bias"
-    #[seChannels]
-  let conv2Weight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv2.weight"
-    #[channels, seChannels, 1]
-  let conv2Bias ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv2.bias"
-    #[channels]
-  pure {
-    conv1Weight := Tensor.detach conv1Weight
-    conv1Bias := Tensor.detach conv1Bias
-    conv2Weight := Tensor.detach conv2Weight
-    conv2Bias := Tensor.detach conv2Bias
-  }
-
-private def loadRes2NetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
-    (channels scale kernelSize dilation : Nat)
-    : IO (Res2NetBlock (device := device) (dtype := dtype) channels scale kernelSize dilation) := do
-  let indices : Vector Nat (scale - 1) := Vector.range (scale - 1)
-  let blocks ← indices.mapM fun i =>
-    loadTimeDelayNetBlockSharded modelDir cast
-      s!"{namePrefix}.blocks.{i}"
+private def res2NetBlockPlan (cast : Bool) (namePrefix : String) (channels scale kernelSize dilation : Nat) :
+    PlanM device (Build (Res2NetBlock (device := device) (dtype := dtype) channels scale kernelSize dilation)) := do
+  let blocks ← vector fun (i : Fin (scale - 1)) =>
+    timeDelayNetBlockPlan (dtype := dtype) cast s!"{namePrefix}.blocks.{i}"
       (channels / scale) (channels / scale) kernelSize dilation
-  pure { blocks }
+  return return { blocks := ← blocks }
 
-private def loadSqueezeExcitationRes2NetBlockSharded (modelDir : String) (cast : Bool) (namePrefix : String)
-    (inChannels outChannels res2netScale seChannels kernelSize dilation : Nat)
-    : IO (SqueezeExcitationRes2NetBlock (device := device) (dtype := dtype) inChannels outChannels res2netScale seChannels kernelSize dilation) := do
-  let tdnn1 ← loadTimeDelayNetBlockSharded modelDir cast
-    s!"{namePrefix}.tdnn1" inChannels outChannels 1 1
-  let res2net ← loadRes2NetBlockSharded modelDir cast
-    s!"{namePrefix}.res2net_block" outChannels res2netScale kernelSize dilation
-  let tdnn2 ← loadTimeDelayNetBlockSharded modelDir cast
-    s!"{namePrefix}.tdnn2" outChannels outChannels 1 1
-  let seBlock ← loadSqueezeExcitationBlockSharded modelDir cast
-    s!"{namePrefix}.se_block" outChannels seChannels
-  pure { tdnn1, res2net, tdnn2, seBlock }
+private def squeezeExcitationRes2NetBlockPlan (cast : Bool) (namePrefix : String)
+    (inChannels outChannels res2netScale seChannels kernelSize dilation : Nat) :
+    PlanM device (Build (SqueezeExcitationRes2NetBlock (device := device) (dtype := dtype) inChannels outChannels res2netScale seChannels kernelSize dilation)) := do
+  let tdnn1 ← timeDelayNetBlockPlan cast s!"{namePrefix}.tdnn1" inChannels outChannels 1 1
+  let res2net ← res2NetBlockPlan cast s!"{namePrefix}.res2net_block" outChannels res2netScale kernelSize dilation
+  let tdnn2 ← timeDelayNetBlockPlan cast s!"{namePrefix}.tdnn2" outChannels outChannels 1 1
+  let seBlock ← squeezeExcitationBlockPlan cast s!"{namePrefix}.se_block" outChannels seChannels
+  return return { tdnn1 := ← tdnn1, res2net := ← res2net, tdnn2 := ← tdnn2, seBlock := ← seBlock }
 
-private def loadAttentiveStatisticsPoolingSharded (modelDir : String) (cast : Bool) (namePrefix : String)
-    (channels attentionChannels : Nat)
-    : IO (AttentiveStatisticsPooling (device := device) (dtype := dtype) channels attentionChannels) := do
-  let tdnn ← loadTimeDelayNetBlockSharded modelDir cast
-    s!"{namePrefix}.tdnn" (channels * 3) attentionChannels 1 1
-  let convWeight ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv.weight"
-    #[channels, attentionChannels, 1]
-  let convBias ← loadTensorShardedTarget modelDir cast s!"{namePrefix}.conv.bias"
-    #[channels]
-  pure {
-    tdnn
-    convWeight := Tensor.detach convWeight
-    convBias := Tensor.detach convBias
-    eps := 1e-12
-  }
+private def attentiveStatisticsPoolingPlan (cast : Bool) (namePrefix : String) (channels attentionChannels : Nat) :
+    PlanM device (Build (AttentiveStatisticsPooling (device := device) (dtype := dtype) channels attentionChannels)) := do
+  let tdnn ← timeDelayNetBlockPlan cast s!"{namePrefix}.tdnn" (channels * 3) attentionChannels 1 1
+  let convWeight ← weightPlan cast s!"{namePrefix}.conv.weight" #[channels, attentionChannels, 1]
+  let convBias ← weightPlan cast s!"{namePrefix}.conv.bias" #[channels]
+  return return {
+    tdnn := ← tdnn
+    convWeight := Tensor.detach (← convWeight)
+    convBias := Tensor.detach (← convBias)
+    eps := 1e-12 }
 
-private def loadSpeakerEncoderSharded (modelDir : String) (cast : Bool) (cfg : SpeakerEncoderConfig)
-    : IO (SpeakerEncoder (device := device) (dtype := dtype) cfg) := do
+private def speakerEncoderPlan (cast : Bool) (cfg : SpeakerEncoderConfig) :
+    PlanM device (Build (SpeakerEncoder (device := device) (dtype := dtype) cfg)) := do
   let c0 := cfg.encChannels[0]
   let c1 := cfg.encChannels[1]
   let c2 := cfg.encChannels[2]
@@ -310,86 +218,57 @@ private def loadSpeakerEncoderSharded (modelDir : String) (cast : Bool) (cfg : S
   let d3 := cfg.encDilations[3]
   let d4 := cfg.encDilations[4]
   let mfaIn := c1 + c2 + c3
-
-
-  let tdnn0 ← loadTimeDelayNetBlockSharded modelDir cast
-    "speaker_encoder.blocks.0" cfg.melDim c0 k0 d0
-  let block1 ← loadSqueezeExcitationRes2NetBlockSharded modelDir cast
-    "speaker_encoder.blocks.1" c0 c1 cfg.encRes2NetScale cfg.encSeChannels k1 d1
-  let block2 ← loadSqueezeExcitationRes2NetBlockSharded modelDir cast
-    "speaker_encoder.blocks.2" c1 c2 cfg.encRes2NetScale cfg.encSeChannels k2 d2
-  let block3 ← loadSqueezeExcitationRes2NetBlockSharded modelDir cast
-    "speaker_encoder.blocks.3" c2 c3 cfg.encRes2NetScale cfg.encSeChannels k3 d3
-  let mfa ← loadTimeDelayNetBlockSharded modelDir cast
-    "speaker_encoder.mfa" mfaIn c4 k4 d4
-  let asp ← loadAttentiveStatisticsPoolingSharded modelDir cast
-    "speaker_encoder.asp" c4 cfg.encAttentionChannels
-  let fcWeight ← loadTensorShardedTarget modelDir cast "speaker_encoder.fc.weight"
-    #[cfg.encDim, c4 * 2, 1]
-  let fcBias ← loadTensorShardedTarget modelDir cast "speaker_encoder.fc.bias"
-    #[cfg.encDim]
-
-  pure {
-    tdnn0
-    block1
-    block2
-    block3
-    mfa
-    asp
-    fcWeight := Tensor.detach fcWeight
-    fcBias := Tensor.detach fcBias
-  }
+  let tdnn0 ← timeDelayNetBlockPlan cast "speaker_encoder.blocks.0" cfg.melDim c0 k0 d0
+  let block1 ← squeezeExcitationRes2NetBlockPlan cast "speaker_encoder.blocks.1" c0 c1 cfg.encRes2NetScale cfg.encSeChannels k1 d1
+  let block2 ← squeezeExcitationRes2NetBlockPlan cast "speaker_encoder.blocks.2" c1 c2 cfg.encRes2NetScale cfg.encSeChannels k2 d2
+  let block3 ← squeezeExcitationRes2NetBlockPlan cast "speaker_encoder.blocks.3" c2 c3 cfg.encRes2NetScale cfg.encSeChannels k3 d3
+  let mfa ← timeDelayNetBlockPlan cast "speaker_encoder.mfa" mfaIn c4 k4 d4
+  let asp ← attentiveStatisticsPoolingPlan cast "speaker_encoder.asp" c4 cfg.encAttentionChannels
+  let fcWeight ← weightPlan cast "speaker_encoder.fc.weight" #[cfg.encDim, c4 * 2, 1]
+  let fcBias ← weightPlan cast "speaker_encoder.fc.bias" #[cfg.encDim]
+  return return {
+    tdnn0 := ← tdnn0
+    block1 := ← block1
+    block2 := ← block2
+    block3 := ← block3
+    mfa := ← mfa
+    asp := ← asp
+    fcWeight := Tensor.detach (← fcWeight)
+    fcBias := Tensor.detach (← fcBias) }
 
 namespace Qwen3TTSForConditionalGeneration
 
-/-- Load Qwen3-TTS from a sharded SafeTensors model directory.
-    This uses real checkpoint tensors for talker/sub-talker generation and,
-    for base models, the ECAPA speaker encoder as well. Both components take
-    `dtype?`, every weight cast to it once here, or else their stored dtype,
-    which each of their weights must have. -/
+/-- Load Qwen3-TTS from a sharded SafeTensors model directory: the talker
+    and its code predictor and, for base models, the ECAPA speaker encoder.
+    Both components take `dtype?`, every weight cast to it once here, or else
+    their stored dtype, which each of their weights must have. -/
 def loadSharded
-    (modelDir : String)
+    (modelDir : System.FilePath)
     (cfg : Qwen3TTSConfig)
     (targetDevice : Device)
-    (log : Handlers := {})
     (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtypes : DTypeLayout, Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes) := do
   let cast := dtype?.isSome
-  log.onInfo s!"Loading Qwen3TTS weights from {modelDir}..."
-  log.onInfo s!"Qwen3-TTS target device: {repr targetDevice}"
-  let codecEmbedding ← (← SafeTensors.Source.open modelDir).load
-    "talker.model.codec_embedding.weight"
-    #[cfg.talkerConfig.vocabSize, cfg.talkerConfig.hiddenSize] targetDevice
-  let talkerDType ← match dtype? with
+  let src ← Source.open modelDir
+  let stored (name : String) : IO RealFloatingDType :=
+    match dtype? with
     | some dtype => pure dtype
-    | none => do
-      let floating ← IO.ofExcept (DType.realFloating? codecEmbedding.1)
-      let _ := floating.down
-      pure (RealFloatingDType.ofDType codecEmbedding.1)
-  let codecEmbedding ← admitDType (dtype := talkerDType) cast "talker.model.codec_embedding.weight" codecEmbedding
-  let talker ← loadTalkerForConditionalGenerationSharded
-    (device := targetDevice) (dtype := talkerDType) modelDir cast cfg.talkerConfig codecEmbedding
-
+    | none => src.floatingDType #[name]
+  let talkerDType ← stored "talker.model.codec_embedding.weight"
   if cfg.ttsModelType == "base" then
-    let scfg := cfg.speakerEncoderConfig
-    let firstWeight ← (← SafeTensors.Source.open modelDir).load
-      "speaker_encoder.blocks.0.conv.weight"
-      #[scfg.encChannels[0], scfg.melDim, scfg.encKernelSizes[0]] targetDevice
-    let speakerDType ← match dtype? with
-      | some dtype => pure dtype
-      | none => do
-        let floating ← IO.ofExcept (DType.realFloating? firstWeight.1)
-        let _ := floating.down
-        pure (RealFloatingDType.ofDType firstWeight.1)
-    let speakerEncoder ← loadSpeakerEncoderSharded
-      (device := targetDevice) (dtype := speakerDType) modelDir cast scfg
-    log.onInfo "Loaded Qwen3TTS weights (real checkpoint tensors)."
-    return ⟨{ talker := talkerDType, speaker := speakerDType },
-      { talker, speakerEncoder := some speakerEncoder }⟩
+    let speakerDType ← stored "speaker_encoder.blocks.0.conv.weight"
+    let dtypes : DTypeLayout := { talker := talkerDType, speaker := speakerDType }
+    let plan : PlanM targetDevice (Build (Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes)) := do
+      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig
+      let speakerEncoder ← speakerEncoderPlan (dtype := speakerDType) cast cfg.speakerEncoderConfig
+      return return { talker := ← talker, speakerEncoder := some (← speakerEncoder) }
+    return ⟨dtypes, ← execute src targetDevice plan⟩
   else
-    log.onInfo "Loaded Qwen3TTS weights (real checkpoint tensors)."
-    return ⟨{ talker := talkerDType, speaker := talkerDType },
-      { talker, speakerEncoder := none }⟩
+    let dtypes : DTypeLayout := { talker := talkerDType, speaker := talkerDType }
+    let plan : PlanM targetDevice (Build (Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes)) := do
+      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig
+      return return { talker := ← talker, speakerEncoder := none }
+    return ⟨dtypes, ← execute src targetDevice plan⟩
 
 end Qwen3TTSForConditionalGeneration
 

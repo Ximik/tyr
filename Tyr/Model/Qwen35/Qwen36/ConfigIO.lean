@@ -12,20 +12,20 @@ namespace Tyr.Qwen35.Qwen36
 
 namespace Config
 
-def loadFromFile (path : String) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
+def loadFromFile (path : System.FilePath) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
   Qwen35.Config.loadFromFile path defaults
 
-def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Config := Config.qwen36_35B_A3B) : IO Config :=
   Qwen35.Config.loadFromPretrainedDir modelDir defaults
 
 end Config
 
 namespace VLConfig
 
-def loadFromFile (path : String) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
+def loadFromFile (path : System.FilePath) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
   Qwen35.VLConfig.loadFromFile path defaults
 
-def loadFromPretrainedDir (modelDir : String) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : VLConfig := VLConfig.qwen36_35B_A3B) : IO VLConfig :=
   Qwen35.VLConfig.loadFromPretrainedDir modelDir defaults
 
 end VLConfig

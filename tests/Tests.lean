@@ -11,6 +11,8 @@ import Tests.TestCheckpoint
 import Tests.TestCheckpointPersistence
 import Tests.TestFFIBoundary
 import Tests.TestParquetRecovery
+import Tests.TestArchive
+import Tests.TestFetchLock
 import Tests.TestResampleOwnership
 import Tests.TestTorchRecovery
 import Tests.TestSelectionContracts
@@ -22,6 +24,7 @@ import Tests.TestShapeProofs
 import Tests.TestExactDType
 import Tests.TestExactDTypeContracts
 import Tests.TestSafeTensorsSource
+import Tests.TestSafeTensorsPlan
 import Tests.TestTensorTreeCast
 import Tests.TestTensorStructDeriveCast
 import Tests.TestLagunaDTypes
@@ -44,8 +47,7 @@ import Tests.TestModularManifold
 import Tests.TestMetricFactor
 import Tests.TestRiemannianSGD
 import Tests.TestRiemannianNanoGPT
-import Tests.TestTensorStructSchema
-import Tests.TestTensorStructFlatten
+import Tests.TestTensorStructLeaves
 import Tests.TestTyped
 import Tests.TestDTypeMetadata
 import Tests.TestOperationContracts
@@ -75,7 +77,6 @@ import Tests.TestQwen35Multimodal
 import Tests.TestQwen35Pretrained
 import Tests.TestQwen36Model
 import Tests.TestQwen36Pretrained
-import Tests.TestQwen25OmniPretrained
 import Tests.TestSafeTensorsRecord
 
 

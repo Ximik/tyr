@@ -463,23 +463,6 @@ def testQwen3ASRMergeLanguages : IO Unit := do
     "mergeLanguages should drop empties and consecutive duplicates while preserving order"
 
 @[test]
-def testQwen3ASRHubOfficialRepoIds : IO Unit := do
-  LeanTest.assertTrue (Pretrained.isQwen3ASRCollectionRepoId "Qwen/Qwen3-ASR-0.6B")
-    "official ASR 0.6B repo id should be recognized"
-  LeanTest.assertTrue (Pretrained.isQwen3ASRCollectionRepoId "Qwen/Qwen3-ASR-1.7B")
-    "official ASR 1.7B repo id should be recognized"
-  LeanTest.assertTrue (!(Pretrained.isQwen3ASRCollectionRepoId "Qwen/Qwen3-ASR-42B"))
-    "unknown ASR repo ids should not be recognized as official collection members"
-
-@[test]
-def testQwen3ASRHubResolveLocalDir : IO Unit := do
-  let localDir := "/tmp/qwen3asr_pretrained_local"
-  IO.FS.createDirAll ⟨localDir⟩
-  let resolved ← Pretrained.resolvePretrainedDir localDir
-  LeanTest.assertEqual resolved localDir
-    "resolver should pass through existing local model directories unchanged"
-
-@[test]
 def testQwen3ASRInitStreamingStateLanguageValidation : IO Unit := do
   let st ← initStreamingState tinyCfg.supportLanguages (context := "") (language := some "english")
   LeanTest.assertEqual st.forceLanguage (some "English")

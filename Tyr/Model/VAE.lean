@@ -10,14 +10,13 @@ import Tyr.Model.VAE.AttnBlock
 import Tyr.Model.VAE.Upsample
 import Tyr.Model.VAE.Decoder
 import Tyr.Model.VAE.Weights
-import Tyr.IO.Log
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.VAE.DTypes
 import Tyr.Model.VAE.ConfigIO
 
 namespace Tyr.VAE
 
 variable {device : Device} {dtypes : AutoEncoderDTypes}
-open Tyr.Log
 
 /-- Full AutoEncoder with BatchNorm statistics for proper normalization.
     The encode/decode pipeline uses BN normalization on packed latents. -/
@@ -73,24 +72,26 @@ end AutoEncoder
     which must describe the decoder this module implements, and
     `diffusion_pytorch_model.safetensors`, retaining the checkpoint's decoder
     and statistic dtypes. -/
-def loadAutoEncoder (dir : String) (log : Handlers := {}) (device : Device := .CPU) :
+def loadAutoEncoder (dir : System.FilePath) (device : Device := .CPU) :
     IO (Σ dtypes : AutoEncoderDTypes, AutoEncoder (device := device) dtypes) := do
-  log.onInfo "Loading AutoEncoder..."
-  let configPath := s!"{dir}/config.json"
+  let configPath := (dir / "config.json")
   let eps ← IO.ofExcept ((batchNormEps (← ConfigJson.parseFile configPath)).mapError (s!"{configPath}: " ++ ·))
-  let path := s!"{dir}/diffusion_pytorch_model.safetensors"
-  let compute ← (← SafeTensors.Source.open path).load "post_quant_conv.weight" #[32, 32, 1, 1] device
-  let mean ← (← SafeTensors.Source.open path).load "bn.running_mean" #[128] device
-  let variance ← (← SafeTensors.Source.open path).load "bn.running_var" #[128] device
-  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? compute.1 mean.1 variance.1)
-  let decoder ← loadDecoderAtDType (dtype := dtypes.compute.val) path log device
-  let bn_running_mean ← IO.ofExcept (mean.atDType? dtypes.mean)
-  let bn_running_var ← IO.ofExcept (variance.atDType? dtypes.variance.val)
-  log.onInfo "AutoEncoder loaded successfully!"
-  pure ⟨dtypes, {
-    decoder
-    bn_running_mean := bn_running_mean.detach
-    bn_running_var := bn_running_var.detach
-    bn_eps := ⟨eps⟩ }⟩
+  let src ← SafeTensors.Source.open (dir / "diffusion_pytorch_model.safetensors")
+  let stored (name : String) : IO DType :=
+    match src.spec? name with
+    | some spec => pure spec.dtype
+    | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
+  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? (← stored "post_quant_conv.weight")
+    (← stored "bn.running_mean") (← stored "bn.running_var"))
+  let plan : Checkpoint.PlanM device (Checkpoint.Build (AutoEncoder (device := device) dtypes)) := do
+    let decoder ← decoderPlan (dtype := dtypes.compute.val)
+    let mean ← Checkpoint.PlanM.tensor "bn.running_mean" ⟨#[128], dtypes.mean⟩
+    let variance ← Checkpoint.PlanM.tensor "bn.running_var" ⟨#[128], dtypes.variance.val⟩
+    return return {
+      decoder := ← decoder
+      bn_running_mean := (← mean).detach
+      bn_running_var := (← variance).detach
+      bn_eps := ⟨eps⟩ }
+  pure ⟨dtypes, ← Checkpoint.execute src device plan⟩
 
 end Tyr.VAE

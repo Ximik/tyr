@@ -22,7 +22,7 @@ structure StreamModel where
   preprocessor : Audio.LogMelConfig
   /-- The preprocessor produces as many mel bins as the audio encoder consumes; checked on load. -/
   melBinsMatch : preprocessor.featureSize = cfg.thinkerConfig.audioConfig.numMelBins
-  modelDir : String
+  modelDir : System.FilePath
 
 /-- Streaming session mutable state.
     Carries rolling ASR state plus reusable decode prompt cache. -/
@@ -52,17 +52,10 @@ private def toSamples (sec : Float) : Nat :=
   let n := (sec * 16000.0).round.toUInt64.toNat
   if n == 0 then 1 else n
 
+/-- Load the checkpoint in `modelDir` with its tokenizer and preprocessor. -/
 def loadFromPretrained
-    (source : String)
-    (device : Device)
-    (revision : String := "main")
-    (cacheDir : String := Hub.defaultCacheDir) : IO StreamModel := do
-  let modelDir ← Pretrained.resolvePretrainedDir source {
-    revision := revision
-    cacheDir := cacheDir
-    includeTokenizer := true
-    includePreprocessor := true
-  }
+    (modelDir : System.FilePath)
+    (device : Device) : IO StreamModel := do
   let cfg ← Qwen3ASRConfig.loadFromPretrainedDir modelDir
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
   let preprocessor ← Audio.LogMelConfig.loadFromPretrainedDir modelDir (requiredSamplingRate := some 16000)
@@ -84,7 +77,7 @@ def newSession
     (rollbackTokens : Nat := 2)
     (freezeAfterSteps : Nat := 4)
     (mutableTailTokensWhileSpeech : Nat := 6)
-    (sileroVADPath : Option String := none)
+    (sileroVADPath : Option System.FilePath := none)
     : IO (StreamSession (device := m.device) (dtype := m.dtype.val) m.cfg) := do
   if chunkSec <= 0.0 || hopSec <= 0.0 then
     throw <| IO.userError "chunkSec and hopSec must be > 0"
@@ -98,7 +91,7 @@ def newSession
   let vad ←
     match sileroVADPath with
     | some p =>
-      if p.isEmpty then
+      if p.toString.isEmpty then
         pure none
       else
         pure (some (← Tyr.SileroVAD.initSileroProvider p))

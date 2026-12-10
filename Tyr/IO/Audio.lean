@@ -115,8 +115,8 @@ def loadMonoPcm16WavFromBytes
   pure (⟨sampleRate.toNat, hRate⟩, mono)
 
 /-- Parse PCM16 WAV data chunk(s) and return `(sampleRate, monoWaveform)` in `[-1, 1]`. -/
-def loadMonoPcm16Wav (path : String) : IO (PosNat × Array Float) := do
+def loadMonoPcm16Wav (path : System.FilePath) : IO (PosNat × Array Float) := do
   let bytes ← IO.FS.readBinFile path
-  loadMonoPcm16WavFromBytes bytes path
+  loadMonoPcm16WavFromBytes bytes path.toString
 
 end Tyr.Audio

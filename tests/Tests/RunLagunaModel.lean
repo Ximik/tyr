@@ -10,9 +10,8 @@
   top-2, moe_intermediate 64, shared_expert_intermediate 64, dense layer-0
   intermediate 512, sliding_window 8, mlp_only_layers #[0], YaRN defaults.
 
-  DTYPE NOTE: the NVFP4 MoE block is a BF16-only pipeline (dequantization
-  hardcodes BF16 expert weights; libtorch `linear` requires matching dtypes),
-  so every test that touches MoE layers casts the whole model to bf16.
+  DTYPE NOTE: every test that touches MoE layers casts the whole model to bf16,
+  the dtype of the fused kernel.
   `denseTiny` (num_experts = 0 → all layers dense SwiGLU) is the fp32 variant
   used for the tight-tolerance parity checks.
 
@@ -55,7 +54,7 @@ import Tyr.Model.Laguna.Model
 open Tyr
 
 variable {device : Device} {dtype : DType}
-open Tyr.Inference Tyr.Model
+open Tyr.Inference
 open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
@@ -289,10 +288,9 @@ private def withStableRoutes (cfg : Config) (m : LagunaForCausalLM (device := de
           { moe with router := { moe.router with eScoreCorrectionBias := some (bias.packDType) } }) layer.ffn } } }
 
 set_option synthInstance.maxSize 1024 in
-/-- The model in Float32. Its packed expert banks stay packed, so the eager MoE
-path dequantizes them to BF16 and widens that, the same weights the BF16 model
-uses; the oracle exercises the same MoE weights and routing, including the
-single-token expert dispatch path. -/
+/-- The model in Float32. Its packed expert banks stay packed and the eager MoE
+path dequantizes them to Float32; the oracle exercises the same packed weights
+and routing, including the single-token expert dispatch path. -/
 private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) :
     IO (LagunaForCausalLM (device := device) cfg .Float32) :=
   TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m

@@ -1,6 +1,6 @@
 import Tyr.Model.KittenTTS.Model
 import Tyr.Model.KittenTTS.ConfigIO
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import LeanTest
 
 open Tyr

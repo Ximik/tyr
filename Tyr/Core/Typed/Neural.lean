@@ -297,8 +297,8 @@ def log10 {σ : StaticSpec} (input : Tensor σ)
   Tensor.ofRaw! (RawTensor.log10! input.raw)
 
 
-def saveWav {σ : StaticSpec} (input : Tensor σ) (path : String) (sampleRate : Nat := 24000) : IO Unit :=
-  RawTensor.saveWav input.raw path sampleRate
+def saveWav {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
+  RawTensor.saveWav input.raw path.toString sampleRate
 
 def lt {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
     Tensor ⟨s, .Bool, dev⟩ :=
@@ -388,12 +388,12 @@ def log {σ : StaticSpec} (input : Tensor σ)
 def clipGradNorm {σ : StaticSpec} (input : Tensor σ) (maxNorm : Float) : IO Float :=
   RawTensor.clipGradNorm input.raw maxNorm
 
-def saveTensor {σ : StaticSpec} (input : Tensor σ) (path : String) : IO Unit :=
-  RawTensor.saveTensor input.raw path
+def saveTensor {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) : IO Unit :=
+  RawTensor.saveTensor input.raw path.toString
 
 /-- Load a tensor with exact stored shape and validate its dtype and placement. -/
-def loadTensorExact (σ : StaticSpec) (path : String) : IO (Tensor σ) := do
-  let raw ← RawTensor.loadTensorExact σ.shape path
+def loadTensorExact (σ : StaticSpec) (path : System.FilePath) : IO (Tensor σ) := do
+  let raw ← RawTensor.loadTensorExact σ.shape path.toString
   if raw.dtype != σ.dtype then
     throw (IO.userError s!"Tensor.loadTensorExact {path}: stored dtype {raw.dtype}, expected {σ.dtype}")
   if raw.device != σ.device then
@@ -402,26 +402,26 @@ def loadTensorExact (σ : StaticSpec) (path : String) : IO (Tensor σ) := do
 
 /-- Load the exact stored shape and dtype, moving only its placement to `σ.device`.
 The stored dtype is checked before conversion; loading never silently casts it. -/
-def loadTensorOn (σ : StaticSpec) (path : String) : IO (Tensor σ) := do
-  let raw ← RawTensor.loadTensorExact σ.shape path
+def loadTensorOn (σ : StaticSpec) (path : System.FilePath) : IO (Tensor σ) := do
+  let raw ← RawTensor.loadTensorExact σ.shape path.toString
   if raw.dtype != σ.dtype then
     throw (IO.userError s!"Tensor.loadTensorOn {path}: stored dtype {raw.dtype}, expected {σ.dtype}")
   pure (Tensor.ofRaw! (← RawTensor.convertIO σ.shape raw σ.device none))
 
 /-- Start a mono streaming WAV file with a placeholder header. -/
-def wavBegin (path : String) (sampleRate : Nat := 24000) : IO Unit :=
-  RawTensor.wavBegin path sampleRate
+def wavBegin (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
+  RawTensor.wavBegin path.toString sampleRate
 
 /-- Append samples, converting to CPU Float32 PCM at the native file boundary. -/
-def wavAppend {σ : StaticSpec} (input : Tensor σ) (path : String) : IO Unit :=
-  RawTensor.wavAppend input.raw path
+def wavAppend {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) : IO Unit :=
+  RawTensor.wavAppend input.raw path.toString
 
 /-- Patch the streaming WAV header to match the final sample count. -/
-def wavFinalize (path : String) : IO Unit := RawTensor.wavFinalize path
+def wavFinalize (path : System.FilePath) : IO Unit := RawTensor.wavFinalize path.toString
 
 /-- Load UInt16 token data as an indexed Int64 tensor, validating native metadata. -/
-def loadU16Bin (count : Nat) (path : String) : IO (Tensor { shape := #[count], dtype := .Int64, device := .CPU }) := do
-  let raw ← RawTensor.loadU16Bin count path
+def loadU16Bin (count : Nat) (path : System.FilePath) : IO (Tensor { shape := #[count], dtype := .Int64, device := .CPU }) := do
+  let raw ← RawTensor.loadU16Bin count path.toString
   pure (Tensor.ofRaw! raw)
 
 def linspace (start stop : Float) (count : Nat) : Tensor { shape := #[count], dtype := .Float32, device := .CPU } :=
@@ -484,9 +484,9 @@ namespace Tyr.SomeDTypeTensor
 
 /-- Load the exact stored shape and placement while retaining the stored dtype
 as an existential index. Loading does not cast or reshape the tensor. -/
-def loadTensorExact (shape : Shape) (device : Device) (path : String) :
+def loadTensorExact (shape : Shape) (device : Device) (path : System.FilePath) :
     IO (SomeDTypeTensor shape device) := do
-  let raw ← RawTensor.loadTensorExact shape path
+  let raw ← RawTensor.loadTensorExact shape path.toString
   if raw.device != device then
     throw (IO.userError s!"SomeDTypeTensor.loadTensorExact {path}: stored on another device than requested")
   pure (SomeDTypeTensor.ofRaw! raw)

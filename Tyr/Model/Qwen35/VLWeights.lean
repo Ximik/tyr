@@ -4,8 +4,7 @@
   Pretrained weight loading for Qwen3.5 multimodal wrapper.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.Log
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen35.Weights
 import Tyr.Model.Qwen35.Multimodal
 
@@ -13,15 +12,12 @@ namespace Tyr.Qwen35
 
 variable {device : Device}
 
-open Tyr.Log
 open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
-private def requireDType {shape : Shape} (dtype : DType)
-    (tensor : SomeDTypeTensor shape device) : IO (Tensor ⟨shape, dtype, device⟩) :=
-  IO.ofExcept (tensor.atDType? dtype)
 
 private def visionNameCandidates (name : String) : Array String :=
   let out : Array String := #[name]
@@ -34,107 +30,101 @@ private def visionNameCandidates (name : String) : Array String :=
       out
   out
 
-private def loadVisionLayerNorm (src : Source) (base : String) (dim : Nat)
-    (device : Device := Device.CPU)
-    : IO (Qwen35VisionLayerNorm (device := device) dim) := do
-  let w ← src.load (← src.resolve (visionNameCandidates s!"{base}.weight")) #[dim] device
-  let b ← src.load (← src.resolve (visionNameCandidates s!"{base}.bias")) #[dim] device
-  pure { weight := freezeStored w, bias := freezeStored b, eps := 1e-6 }
+/-- The vision tensor `name` with shape `shape` at `dtype`. -/
+private def visionPlan (name : String) (shape : Shape) (dtype : DType) :
+    PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
+  tensorOf (visionNameCandidates name) ⟨shape, dtype⟩
 
-private def loadVisionMLP (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    (device : Device := Device.CPU) (dtype : DType)
-    : IO (Qwen35VisionMLP (dtype := dtype) (device := device) cfg) := do
+private def visionLayerNormPlan (base : String) (dim : Nat) :
+    PlanM device (Build (Qwen35VisionLayerNorm (device := device) dim)) := do
+  let w ← tensorAnyOf (visionNameCandidates s!"{base}.weight") #[dim]
+  let b ← tensorAnyOf (visionNameCandidates s!"{base}.bias") #[dim]
+  return return { weight := freezeStored (← w), bias := freezeStored (← b), eps := 1e-6 }
+
+private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+    PlanM device (Build (Qwen35VisionMLP (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.visual.blocks.{layerIdx}.mlp"
-  let w1 ← src.load (← src.resolve (visionNameCandidates s!"{p}.linear_fc1.weight")) #[cfg.intermediate_size, cfg.hidden_size] device
-  let b1 ← src.load (← src.resolve (visionNameCandidates s!"{p}.linear_fc1.bias")) #[cfg.intermediate_size] device
-  let w2 ← src.load (← src.resolve (visionNameCandidates s!"{p}.linear_fc2.weight")) #[cfg.hidden_size, cfg.intermediate_size] device
-  let b2 ← src.load (← src.resolve (visionNameCandidates s!"{p}.linear_fc2.bias")) #[cfg.hidden_size] device
-  pure {
-    linear_fc1_weight := Tensor.detach (← requireDType dtype w1)
-    linear_fc1_bias := Tensor.detach (← requireDType dtype b1)
-    linear_fc2_weight := Tensor.detach (← requireDType dtype w2)
-    linear_fc2_bias := Tensor.detach (← requireDType dtype b2)
-  }
+  let w1 ← visionPlan s!"{p}.linear_fc1.weight" #[cfg.intermediate_size, cfg.hidden_size] dtype
+  let b1 ← visionPlan s!"{p}.linear_fc1.bias" #[cfg.intermediate_size] dtype
+  let w2 ← visionPlan s!"{p}.linear_fc2.weight" #[cfg.hidden_size, cfg.intermediate_size] dtype
+  let b2 ← visionPlan s!"{p}.linear_fc2.bias" #[cfg.hidden_size] dtype
+  return return {
+    linear_fc1_weight := Tensor.detach (← w1)
+    linear_fc1_bias := Tensor.detach (← b1)
+    linear_fc2_weight := Tensor.detach (← w2)
+    linear_fc2_bias := Tensor.detach (← b2) }
 
-private def loadVisionAttention (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    (device : Device := Device.CPU) (dtype : DType)
-    : IO (Qwen35VisionAttention (dtype := dtype) (device := device) cfg) := do
+private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+    PlanM device (Build (Qwen35VisionAttention (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.visual.blocks.{layerIdx}.attn"
-  let qkvW ← src.load (← src.resolve (visionNameCandidates s!"{p}.qkv.weight")) #[cfg.hidden_size * 3, cfg.hidden_size] device
-  let qkvB ← src.load (← src.resolve (visionNameCandidates s!"{p}.qkv.bias")) #[cfg.hidden_size * 3] device
-  let projW ← src.load (← src.resolve (visionNameCandidates s!"{p}.proj.weight")) #[cfg.hidden_size, cfg.hidden_size] device
-  let projB ← src.load (← src.resolve (visionNameCandidates s!"{p}.proj.bias")) #[cfg.hidden_size] device
-  pure {
-    qkv_weight := Tensor.detach (← requireDType dtype qkvW)
-    qkv_bias := Tensor.detach (← requireDType dtype qkvB)
-    proj_weight := Tensor.detach (← requireDType dtype projW)
-    proj_bias := Tensor.detach (← requireDType dtype projB)
-  }
+  let qkvW ← visionPlan s!"{p}.qkv.weight" #[cfg.hidden_size * 3, cfg.hidden_size] dtype
+  let qkvB ← visionPlan s!"{p}.qkv.bias" #[cfg.hidden_size * 3] dtype
+  let projW ← visionPlan s!"{p}.proj.weight" #[cfg.hidden_size, cfg.hidden_size] dtype
+  let projB ← visionPlan s!"{p}.proj.bias" #[cfg.hidden_size] dtype
+  return return {
+    qkv_weight := Tensor.detach (← qkvW)
+    qkv_bias := Tensor.detach (← qkvB)
+    proj_weight := Tensor.detach (← projW)
+    proj_bias := Tensor.detach (← projB) }
 
-private def loadVisionBlock (src : Source) (cfg : VisionConfig) (layerIdx : Nat)
-    (device : Device := Device.CPU) (dtype : DType)
-    : IO (Qwen35VisionBlock (dtype := dtype) (device := device) cfg) := do
-  let norm1 ← loadVisionLayerNorm src s!"model.visual.blocks.{layerIdx}.norm1" cfg.hidden_size device
-  let norm2 ← loadVisionLayerNorm src s!"model.visual.blocks.{layerIdx}.norm2" cfg.hidden_size device
-  let attn ← loadVisionAttention src cfg layerIdx device dtype
-  let mlp ← loadVisionMLP src cfg layerIdx device dtype
-  pure { norm1 := norm1, norm2 := norm2, attn := attn, mlp := mlp }
+private def visionBlockPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+    PlanM device (Build (Qwen35VisionBlock (dtype := dtype) (device := device) cfg)) := do
+  let norm1 ← visionLayerNormPlan s!"model.visual.blocks.{layerIdx}.norm1" cfg.hidden_size
+  let norm2 ← visionLayerNormPlan s!"model.visual.blocks.{layerIdx}.norm2" cfg.hidden_size
+  let attn ← visionAttentionPlan cfg layerIdx dtype
+  let mlp ← visionMLPPlan cfg layerIdx dtype
+  return return { norm1 := ← norm1, norm2 := ← norm2, attn := ← attn, mlp := ← mlp }
 
-private def loadVisionModel (src : Source) (cfg : VisionConfig)
-    (device : Device := Device.CPU)
-    : IO (Σ dtype : RealFloatingDType, Qwen35VisionModel (device := device) cfg dtype.val) := do
-  let convW ← src.load (← src.resolve (visionNameCandidates "model.visual.patch_embed.proj.weight")) #[cfg.hidden_size, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size] device
-  let convB ← src.load (← src.resolve (visionNameCandidates "model.visual.patch_embed.proj.bias")) #[cfg.hidden_size] device
-  let dtype := convW.1
-  let floating ← IO.ofExcept dtype.realFloating?
-  let _ := floating.down
-  let patchW : Tensor { device := device, shape := #[cfg.hidden_size, VisionConfig.patchDim cfg], dtype := dtype } :=
-    Tensor.reshape convW.2 #[cfg.hidden_size, VisionConfig.patchDim cfg]
-  let patchEmbed : Qwen35VisionPatchEmbed (dtype := dtype) (device := device) cfg := {
-    weight := Tensor.detach patchW
-    bias := Tensor.detach (← requireDType dtype convB)
-  }
+private def patchEmbedNames : Array String := visionNameCandidates "model.visual.patch_embed.proj.weight"
 
-  let posEmbed ← src.load (← src.resolve (visionNameCandidates "model.visual.pos_embed.weight")) #[cfg.num_position_embeddings, cfg.hidden_size] device
-
-  let blocks ← Vector.ofFnM fun (i : Fin cfg.depth) => loadVisionBlock src cfg i device dtype
-
-  let mergeUnit := VisionConfig.mergeUnit cfg
-  let mergedHidden := cfg.hidden_size * mergeUnit
-  let mergerNorm ← loadVisionLayerNorm src "model.visual.merger.norm" cfg.hidden_size device
-  let fc1W ← src.load (← src.resolve (visionNameCandidates "model.visual.merger.linear_fc1.weight")) #[mergedHidden, mergedHidden] device
-  let fc1B ← src.load (← src.resolve (visionNameCandidates "model.visual.merger.linear_fc1.bias")) #[mergedHidden] device
-  let fc2W ← src.load (← src.resolve (visionNameCandidates "model.visual.merger.linear_fc2.weight")) #[cfg.out_hidden_size, mergedHidden] device
-  let fc2B ← src.load (← src.resolve (visionNameCandidates "model.visual.merger.linear_fc2.bias")) #[cfg.out_hidden_size] device
-
-  let merger : Qwen35VisionPatchMerger (dtype := dtype) (device := device) cfg := {
-    norm := mergerNorm
-    linear_fc1_weight := Tensor.detach (← requireDType dtype fc1W)
-    linear_fc1_bias := Tensor.detach (← requireDType dtype fc1B)
-    linear_fc2_weight := Tensor.detach (← requireDType dtype fc2W)
-    linear_fc2_bias := Tensor.detach (← requireDType dtype fc2B)
-  }
-
-  pure ⟨RealFloatingDType.ofDType dtype, {
-    patch_embed := patchEmbed
-    pos_embed := Tensor.detach (← requireDType dtype posEmbed)
-    blocks := blocks
-    merger := merger
-  }⟩
+/-- The vision tower at `dtype`, the stored dtype of its patch embedding. -/
+private def visionModelPlan (cfg : VisionConfig) (dtype : DType) :
+    PlanM device (Build (Qwen35VisionModel (device := device) cfg dtype)) := do
+  let convW ← tensorOf patchEmbedNames
+    ⟨#[cfg.hidden_size, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size], dtype⟩
+  let convB ← visionPlan "model.visual.patch_embed.proj.bias" #[cfg.hidden_size] dtype
+  let posEmbed ← visionPlan "model.visual.pos_embed.weight" #[cfg.num_position_embeddings, cfg.hidden_size] dtype
+  let blocks ← vector fun (i : Fin cfg.depth) => visionBlockPlan cfg i dtype
+  let mergedHidden := cfg.hidden_size * VisionConfig.mergeUnit cfg
+  let mergerNorm ← visionLayerNormPlan "model.visual.merger.norm" cfg.hidden_size
+  let fc1W ← visionPlan "model.visual.merger.linear_fc1.weight" #[mergedHidden, mergedHidden] dtype
+  let fc1B ← visionPlan "model.visual.merger.linear_fc1.bias" #[mergedHidden] dtype
+  let fc2W ← visionPlan "model.visual.merger.linear_fc2.weight" #[cfg.out_hidden_size, mergedHidden] dtype
+  let fc2B ← visionPlan "model.visual.merger.linear_fc2.bias" #[cfg.out_hidden_size] dtype
+  return do
+    let patchW : Tensor { device := device, shape := #[cfg.hidden_size, VisionConfig.patchDim cfg], dtype := dtype } :=
+      Tensor.reshape (← convW) #[cfg.hidden_size, VisionConfig.patchDim cfg]
+    return {
+      patch_embed := { weight := Tensor.detach patchW, bias := Tensor.detach (← convB) }
+      pos_embed := Tensor.detach (← posEmbed)
+      blocks := ← blocks
+      merger := {
+        norm := ← mergerNorm
+        linear_fc1_weight := Tensor.detach (← fc1W)
+        linear_fc1_bias := Tensor.detach (← fc1B)
+        linear_fc2_weight := Tensor.detach (← fc2W)
+        linear_fc2_bias := Tensor.detach (← fc2B) } }
 
 namespace Qwen35ForConditionalGeneration
 
+/-- The multimodal model: the text model at `dtype` and the vision tower at
+`visionDType`, the stored dtypes of their first weights. -/
+def plan (cfg : VLConfig) (dtype visionDType : DType) :
+    PlanM device (Build (Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)) := do
+  let visual ← visionModelPlan cfg.vision_config visionDType
+  let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype false
+  return return { visual := ← visual, language_model := ← languageModel }
+
 /-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of shards. -/
-def load (path : String) (cfg : VLConfig := {})
+def load (path : System.FilePath) (cfg : VLConfig := {})
     (device : Device := Device.CPU)
-    (log : Handlers := {})
     : IO (Σ dtype : RealFloatingDType, Σ visionDType : RealFloatingDType,
       Qwen35ForConditionalGeneration (device := device) cfg dtype.val visionDType.val) := do
-  log.onInfo s!"Loading Qwen35ForConditionalGeneration (device := device) from {path}..."
-  let visual ← loadVisionModel (← Source.open path) cfg.vision_config device
-  let languageModel ← Qwen35ForCausalLM.load path cfg.text_config device log
-  log.onInfo "Loaded Qwen35ForConditionalGeneration (device := device) weights."
-  pure ⟨languageModel.1, visual.1, { visual := visual.2, language_model := languageModel.2 }⟩
+  let src ← Source.open path
+  let dtype ← Qwen35ForCausalLM.modelDType src none
+  let visionDType ← src.floatingDType patchEmbedNames
+  let model ← execute src device (plan cfg dtype.val visionDType.val)
+  pure ⟨dtype, visionDType, model⟩
 
 end Qwen35ForConditionalGeneration
 

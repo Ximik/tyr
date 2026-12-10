@@ -4,16 +4,17 @@ import Tyr.IO.Log
 import Tyr.Core.Util
 import Tyr.Core.Torch
 import Tyr.Core.Typed
+import Tyr.Core.Quantization.FP8
+import Tyr.Core.Quantization.NVFP4
 import Tyr.IO.SafeTensors
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Cast
 import Tyr.Core.TensorStruct.DeriveCast
 import Tyr.Core.TensorStruct.Indexed
-import Tyr.Core.TensorStruct.Schema
+import Tyr.Core.TensorStruct.Leaves
 
 -- Neural network modules
 import Tyr.Lib.Module
-import Tyr.Lib.Quantization.FP8
 
 -- Optimizers
 import Tyr.Lib.Optim
@@ -37,14 +38,18 @@ import Tyr.Lib.Data
 import Tyr.Lib.Data.Loader
 import Tyr.Lib.Tokenizer
 
--- HuggingFace Hub utilities
-import Tyr.IO.Hub
+-- Downloads: HTTP, archives, the hub, locked files
+import Tyr.IO.Http
+import Tyr.IO.Archive
+import Tyr.IO.HuggingFace
+import Tyr.IO.Fetch
+import Tyr.IO.Parquet
 
 -- Shared model utilities and generation infrastructure
 import Tyr.Lib.Inference.Generation
 
 -- Checkpointing
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint
 
 -- Pipeline orchestration
 import Tyr.Lib.Train.Pipeline
@@ -94,7 +99,7 @@ This root module re-exports the core, general-purpose surface area:
 - `Tyr.Core.FFI.Basic`: foundational tensor aliases and shared utilities.
 - `Tyr.Core.Torch`: low-level tensor operations and libtorch bindings.
 - `Tyr.Core.Typed`: tensor wrappers with static shape/dtype checks and checked raw boundaries.
-- `Tyr.IO.SafeTensors`: typed SafeTensors schema and loading support.
+- `Tyr.IO.SafeTensors`: the SafeTensors file format.
 - `Tyr.Core.TensorStruct`: generic traversal/mapping over tensor-containing structures.
 - `Tyr.Core.TensorStruct.Cast`: conversion to a destination tree of tensor types,
   with per-leaf dtype/device specifications and no allocated destination template.
@@ -104,7 +109,7 @@ This root module re-exports the core, general-purpose surface area:
 - `Tyr.Lib.Optim` (+ scheduler/dist variants): optimizers and learning-rate scheduling.
 - `Tyr.Lib.Distributed` and `Tyr.Lib.Distributed.Sharding`: distributed training and partitioning utilities.
 - `Tyr.Lib.Data`, `Tyr.Lib.Data.Loader`, `Tyr.Lib.Tokenizer`: data ingestion, batching, and tokenization.
-- `Tyr.IO.Checkpoint`: model/optimizer checkpoint save and restore.
+- `Tyr.Lib.Checkpoint`: plans for reading a checkpoint into typed values, and training snapshots.
 - `Tyr.Lib.Train.Pipeline`: training/inference orchestration helpers.
 
 ## Example

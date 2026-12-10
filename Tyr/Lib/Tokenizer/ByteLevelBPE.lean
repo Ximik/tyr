@@ -36,10 +36,10 @@ namespace ByteLevelBPETokenizer
 
 /-- Load from `dir`: `tokenizer.json`, or `vocab.json` and `merges.txt`, plus
     `tokenizer_config.json`. -/
-def load (dir : String) : IO ByteLevelBPETokenizer := do
-  let cfgJson <- Tyr.ConfigJson.parseFile s!"{dir}/tokenizer_config.json"
-  let tokenizerJsonPath := s!"{dir}/tokenizer.json"
-  let hasTokenizerJson ← System.FilePath.pathExists ⟨tokenizerJsonPath⟩
+def load (dir : System.FilePath) : IO ByteLevelBPETokenizer := do
+  let cfgJson <- Tyr.ConfigJson.parseFile (dir / "tokenizer_config.json")
+  let tokenizerJsonPath := (dir / "tokenizer.json")
+  let hasTokenizerJson ← tokenizerJsonPath.pathExists
 
   let (tokJson?, vocabJson, mergesJson, unkTokenName?) ←
     if hasTokenizerJson then
@@ -62,8 +62,8 @@ def load (dir : String) : IO ByteLevelBPETokenizer := do
         | _ => none
       pure (some tokJson, vocabJson, mergesJson, unkName)
     else
-      let vocabJson <- Tyr.ConfigJson.parseFile s!"{dir}/vocab.json"
-      let mergesText <- IO.FS.readFile s!"{dir}/merges.txt"
+      let vocabJson <- Tyr.ConfigJson.parseFile (dir / "vocab.json")
+      let mergesText <- IO.FS.readFile (dir / "merges.txt")
       let mut merges : Array Json := #[]
       for raw in mergesText.splitOn "\n" do
         let line := raw.trimAscii.toString

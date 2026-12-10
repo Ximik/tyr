@@ -14,7 +14,7 @@
   - Decoder-side 25Hz architecture (DiT + BigVGAN) is handled separately.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen3TTS.DTypes
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
@@ -26,6 +26,10 @@ import Tyr.Core.Typed.Indices
 namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtype : RealFloatingDType}
+
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
 
 open Lean
 
@@ -58,7 +62,7 @@ def loadFromJson (root : Json) (defaults : SpeechTokenizer25HzEncoderConfig := {
   let encodeDownsampleRate ← fieldD? root "encode_downsample_rate" defaults.encodeDownsampleRate
   pure { inputSampleRate, encodeDownsampleRate }
 
-def loadFromFile (path : String) (defaults : SpeechTokenizer25HzEncoderConfig := {}) :
+def loadFromFile (path : System.FilePath) (defaults : SpeechTokenizer25HzEncoderConfig := {}) :
     IO SpeechTokenizer25HzEncoderConfig := do
   IO.ofExcept (loadFromJson (← parseFile path) defaults)
 
@@ -66,24 +70,16 @@ end SpeechTokenizer25HzEncoderConfig
 
 /-! ## Parameters -/
 
-private def loadFrozen (path : String) (name : String) (s : Shape)
-    : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
-  let packed ← (← SafeTensors.Source.open path).load name s device
-  match packed.atDType? dtype.val with
-  | .ok t => pure (Tensor.detach t)
-  | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
+/-- The tensor `name` at the encoder dtype, as stored. -/
+private def frozenPlan (name : String) (s : Shape) :
+    PlanM device (Build (Tensor { shape := s, dtype := dtype.val, device := device })) := do
+  let t ← tensor name ⟨s, dtype.val⟩
+  return return Tensor.detach (← t)
 
-private def loadFrozenOrZeros (path : String) (name : String) (s : Shape)
-    : IO (Tensor { shape := s, dtype := dtype.val, device := device }) := do
-  match ← (← SafeTensors.Source.open path).load? name s device with
-  | none =>
-    let support ← dtype.val.acquireConstantSupport device
-    let _ := support.down
-    pure (Tensor.zerosFor (σ := ⟨s, dtype.val, device⟩))
-  | some packed =>
-    match packed.atDType? dtype.val with
-    | .ok t => pure (Tensor.detach t)
-    | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
+/-- `frozenPlan`, or zeros when the checkpoint has no tensor `name`. -/
+private def frozenOrZerosPlan (name : String) (s : Shape) :
+    PlanM device (Build (Tensor { shape := s, dtype := dtype.val, device := device })) := do
+  if ← present name then frozenPlan name s else zeros ⟨s, dtype.val⟩
 
 private def addBias2d {n d : Nat}
     (x : Tensor { shape := #[n, d], dtype := dtype.val, device := device })
@@ -162,82 +158,81 @@ structure SpeechTokenizer25HzEncoder (dtype : RealFloatingDType := float32DType)
 
 namespace SpeechTokenizer25HzEncoder
 
-private def loadBlock (weightsPath : String) (i : Nat) : IO (EncoderBlock25Hz (device := device) (dtype := dtype)) := do
+private def blockPlan (i : Nat) : PlanM device (Build (EncoderBlock25Hz (device := device) (dtype := dtype))) := do
   let p := s!"encoder.tokenizer.blocks.{i}"
-  let attnLnWeight ← loadFrozen weightsPath s!"{p}.attn_ln.weight" #[1280]
-  let attnLnBias ← loadFrozen weightsPath s!"{p}.attn_ln.bias" #[1280]
-  let qWeight ← loadFrozen weightsPath s!"{p}.attn.query.weight" #[1280, 1280]
-  let qBias ← loadFrozen weightsPath s!"{p}.attn.query.bias" #[1280]
-  let kWeight ← loadFrozen weightsPath s!"{p}.attn.key.weight" #[1280, 1280]
-  let kBias ← loadFrozenOrZeros weightsPath s!"{p}.attn.key.bias" #[1280]
-  let vWeight ← loadFrozen weightsPath s!"{p}.attn.value.weight" #[1280, 1280]
-  let vBias ← loadFrozen weightsPath s!"{p}.attn.value.bias" #[1280]
-  let oWeight ← loadFrozen weightsPath s!"{p}.attn.out.weight" #[1280, 1280]
-  let oBias ← loadFrozen weightsPath s!"{p}.attn.out.bias" #[1280]
+  let attnLnWeight ← frozenPlan s!"{p}.attn_ln.weight" #[1280]
+  let attnLnBias ← frozenPlan s!"{p}.attn_ln.bias" #[1280]
+  let qWeight ← frozenPlan s!"{p}.attn.query.weight" #[1280, 1280]
+  let qBias ← frozenPlan s!"{p}.attn.query.bias" #[1280]
+  let kWeight ← frozenPlan s!"{p}.attn.key.weight" #[1280, 1280]
+  let kBias ← frozenOrZerosPlan s!"{p}.attn.key.bias" #[1280]
+  let vWeight ← frozenPlan s!"{p}.attn.value.weight" #[1280, 1280]
+  let vBias ← frozenPlan s!"{p}.attn.value.bias" #[1280]
+  let oWeight ← frozenPlan s!"{p}.attn.out.weight" #[1280, 1280]
+  let oBias ← frozenPlan s!"{p}.attn.out.bias" #[1280]
 
-  let mlpLnWeight ← loadFrozen weightsPath s!"{p}.mlp_ln.weight" #[1280]
-  let mlpLnBias ← loadFrozen weightsPath s!"{p}.mlp_ln.bias" #[1280]
-  let fc1Weight ← loadFrozen weightsPath s!"{p}.mlp.0.weight" #[5120, 1280]
-  let fc1Bias ← loadFrozen weightsPath s!"{p}.mlp.0.bias" #[5120]
-  let fc2Weight ← loadFrozen weightsPath s!"{p}.mlp.2.weight" #[1280, 5120]
-  let fc2Bias ← loadFrozen weightsPath s!"{p}.mlp.2.bias" #[1280]
+  let mlpLnWeight ← frozenPlan s!"{p}.mlp_ln.weight" #[1280]
+  let mlpLnBias ← frozenPlan s!"{p}.mlp_ln.bias" #[1280]
+  let fc1Weight ← frozenPlan s!"{p}.mlp.0.weight" #[5120, 1280]
+  let fc1Bias ← frozenPlan s!"{p}.mlp.0.bias" #[5120]
+  let fc2Weight ← frozenPlan s!"{p}.mlp.2.weight" #[1280, 5120]
+  let fc2Bias ← frozenPlan s!"{p}.mlp.2.bias" #[1280]
 
-  pure {
-    attnLnWeight
-    attnLnBias
-    qWeight
-    qBias
-    kWeight
-    kBias
-    vWeight
-    vBias
-    oWeight
-    oBias
-    mlpLnWeight
-    mlpLnBias
-    fc1Weight
-    fc1Bias
-    fc2Weight
-    fc2Bias
-  }
+  return return {
+    attnLnWeight := ← attnLnWeight
+    attnLnBias := ← attnLnBias
+    qWeight := ← qWeight
+    qBias := ← qBias
+    kWeight := ← kWeight
+    kBias := ← kBias
+    vWeight := ← vWeight
+    vBias := ← vBias
+    oWeight := ← oWeight
+    oBias := ← oBias
+    mlpLnWeight := ← mlpLnWeight
+    mlpLnBias := ← mlpLnBias
+    fc1Weight := ← fc1Weight
+    fc1Bias := ← fc1Bias
+    fc2Weight := ← fc2Weight
+    fc2Bias := ← fc2Bias }
+
+/-- The encoder at `dtype`, with the rates of its configuration. -/
+private def plan (cfg : SpeechTokenizer25HzEncoderConfig) :
+    PlanM device (Build (SpeechTokenizer25HzEncoder (device := device) (dtype := dtype))) := do
+  let conv1Weight ← frozenPlan "encoder.tokenizer.conv1.weight" #[1280, 128, 3]
+  let conv1Bias ← frozenPlan "encoder.tokenizer.conv1.bias" #[1280]
+  let conv2Weight ← frozenPlan "encoder.tokenizer.conv2.weight" #[1280, 1280, 3]
+  let conv2Bias ← frozenPlan "encoder.tokenizer.conv2.bias" #[1280]
+  let positionalEmbedding ← frozenPlan "encoder.tokenizer.positional_embedding" #[1500, 1280]
+  let blocks ← vector fun (i : Fin 6) => blockPlan (dtype := dtype) i
+  let vqDownWeight ← frozenPlan "encoder.tokenizer.audio_vq_downsample.weight" #[1280, 1280, 2]
+  let vqDownBias ← frozenPlan "encoder.tokenizer.audio_vq_downsample.bias" #[1280]
+  let vqEmbedRaw ← frozenPlan (dtype := dtype) (device := device)
+    "encoder.tokenizer.audio_quantizer.rvqs.0.embed" #[1, 32768, 1280]
+  return do
+    let vqEmbed3 : Tensor { shape := #[1, 32768, 1280], dtype := dtype.val, device := device } :=
+      Tensor.slice (← vqEmbedRaw) 0 0 1
+    let vqCodebook : Tensor { shape := #[32768, 1280], dtype := dtype.val, device := device } :=
+      Tensor.reshape vqEmbed3 #[32768, 1280] (by simp)
+    return {
+      conv1Weight := ← conv1Weight
+      conv1Bias := ← conv1Bias
+      conv2Weight := ← conv2Weight
+      conv2Bias := ← conv2Bias
+      positionalEmbedding := ← positionalEmbedding
+      blocks := ← blocks
+      vqDownWeight := ← vqDownWeight
+      vqDownBias := ← vqDownBias
+      vqCodebook
+      inputSampleRate := ⟨cfg.inputSampleRate⟩
+      encodeDownsampleRate := cfg.encodeDownsampleRate.val }
 
 /-- Load 25Hz encoder-side tokenizer weights from `speech_tokenizer` directory. -/
-def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtype : RealFloatingDType, SpeechTokenizer25HzEncoder (device := device) dtype) := do
-  let cfg ← SpeechTokenizer25HzEncoderConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
-
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
-  let anchor ← (← SafeTensors.Source.open weightsPath).load "encoder.tokenizer.conv1.weight" #[1280, 128, 3] device
-  let floating ← IO.ofExcept (DType.realFloating? anchor.1)
-  let _ := floating.down
-  let dtype := RealFloatingDType.ofDType anchor.1
-  let conv1Weight ← loadFrozen weightsPath "encoder.tokenizer.conv1.weight" #[1280, 128, 3]
-  let conv1Bias ← loadFrozen weightsPath "encoder.tokenizer.conv1.bias" #[1280]
-  let conv2Weight ← loadFrozen weightsPath "encoder.tokenizer.conv2.weight" #[1280, 1280, 3]
-  let conv2Bias ← loadFrozen weightsPath "encoder.tokenizer.conv2.bias" #[1280]
-  let positionalEmbedding ← loadFrozen weightsPath "encoder.tokenizer.positional_embedding" #[1500, 1280]
-
-  let blocks ← Vector.ofFnM fun (i : Fin 6) => loadBlock weightsPath i
-
-  let vqDownWeight ← loadFrozen weightsPath "encoder.tokenizer.audio_vq_downsample.weight" #[1280, 1280, 2]
-  let vqDownBias ← loadFrozen weightsPath "encoder.tokenizer.audio_vq_downsample.bias" #[1280]
-  let vqEmbedRaw ← loadFrozen (dtype := dtype) (device := device) weightsPath "encoder.tokenizer.audio_quantizer.rvqs.0.embed" #[1, 32768, 1280]
-  let vqEmbed3 : Tensor { shape := #[1, 32768, 1280], dtype := dtype.val, device := device } := Tensor.slice vqEmbedRaw 0 0 1
-  let vqCodebook : Tensor { shape := #[32768, 1280], dtype := dtype.val, device := device } := Tensor.reshape vqEmbed3 #[32768, 1280] (by simp)
-
-  let enc : (SpeechTokenizer25HzEncoder (device := device) (dtype := dtype)) := {
-    conv1Weight
-    conv1Bias
-    conv2Weight
-    conv2Bias
-    positionalEmbedding
-    blocks
-    vqDownWeight
-    vqDownBias
-    vqCodebook
-    inputSampleRate := ⟨cfg.inputSampleRate⟩
-    encodeDownsampleRate := cfg.encodeDownsampleRate.val
-  }
-  pure ⟨dtype, enc⟩
+def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtype : RealFloatingDType, SpeechTokenizer25HzEncoder (device := device) dtype) := do
+  let cfg ← SpeechTokenizer25HzEncoderConfig.loadFromFile (speechTokenizerDir / "config.json")
+  let src ← Source.open (speechTokenizerDir / "model.safetensors")
+  let dtype ← src.floatingDType #["encoder.tokenizer.conv1.weight"]
+  pure ⟨dtype, ← execute src device (plan (dtype := dtype) cfg)⟩
 
 private def forwardAttention {seq : Nat}
     (blk : (EncoderBlock25Hz (device := device) (dtype := dtype)))

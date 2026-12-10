@@ -17,7 +17,7 @@
   - mono waveform tensor `[batch, 1, samples]` at 24kHz.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Model.Qwen3TTS.SpeechTokenizerDTypes
 import Tyr.Core.TensorStruct
 import Tyr.Lib.RoPE
@@ -29,16 +29,19 @@ namespace Tyr.Qwen3TTS
 
 variable {device : Device} {dtypes : SpeechTokenizerDTypes}
 
+open Tyr.SafeTensors (Source)
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
+
 private def requireTrue (ok : Bool) (msg : String) : IO Unit := do
   unless ok do
     throw (IO.userError msg)
 
-private def loadFrozen {dtype : DType} (path : String) (name : String) (s : Shape)
-    : IO (Tensor { shape := s, dtype := dtype, device := device }) := do
-  let packed ← (← SafeTensors.Source.open path).load name s device
-  match packed.atDType? dtype with
-  | .ok t => pure (Tensor.detach t)
-  | .error message => throw <| IO.userError s!"Speech tokenizer tensor '{name}': {message}"
+/-- The tensor `name` at `dtype`, as stored. -/
+private def frozenPlan {dtype : DType} (name : String) (s : Shape) :
+    PlanM device (Build (Tensor { shape := s, dtype := dtype, device := device })) := do
+  let t ← tensor name ⟨s, dtype⟩
+  return return Tensor.detach (← t)
 
 private def framesAfterDown1 (samples : Nat) : Nat := Nat.ceilDiv samples 4
 private def framesAfterDown2 (samples : Nat) : Nat := Nat.ceilDiv (framesAfterDown1 samples) 5
@@ -203,190 +206,140 @@ structure SpeechTokenizer12HzEncoder (dtypes : SpeechTokenizerDTypes := float32S
 
 namespace SpeechTokenizer12HzEncoder
 
-private def loadResBlock
-    (weightsPath : String)
+private def resBlockPlan
     (namePrefix : String)
     (inC hiddenC : Nat)
-    : IO (EncoderResBlock (device := device) (dtypes := dtypes) inC hiddenC) := do
-  let conv1Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.1.conv.weight" #[hiddenC, inC, 3]
-  let conv1Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.1.conv.bias" #[hiddenC]
-  let conv2Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.3.conv.weight" #[inC, hiddenC, 1]
-  let conv2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.3.conv.bias" #[inC]
-  pure { conv1Weight, conv1Bias, conv2Weight, conv2Bias }
+    : PlanM device (Build (EncoderResBlock (device := device) (dtypes := dtypes) inC hiddenC)) := do
+  let conv1Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.1.conv.weight" #[hiddenC, inC, 3]
+  let conv1Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.1.conv.bias" #[hiddenC]
+  let conv2Weight ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.3.conv.weight" #[inC, hiddenC, 1]
+  let conv2Bias ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.3.conv.bias" #[inC]
+  return return {
+    conv1Weight := ← conv1Weight
+    conv1Bias := ← conv1Bias
+    conv2Weight := ← conv2Weight
+    conv2Bias := ← conv2Bias }
 
-private def loadTransformerLayer (weightsPath : String) (i : Nat) : IO (EncoderTransformerLayer (device := device) (dtypes := dtypes)) := do
+private def transformerLayerPlan (i : Nat) : PlanM device (Build (EncoderTransformerLayer (device := device) (dtypes := dtypes))) := do
   let p := s!"encoder.encoder_transformer.layers.{i}"
-  let inputLayerNormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.weight" #[512]
-  let inputLayerNormBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.input_layernorm.bias" #[512]
-  let qProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.q_proj.weight" #[512, 512]
-  let kProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.k_proj.weight" #[512, 512]
-  let vProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.v_proj.weight" #[512, 512]
-  let oProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn.o_proj.weight" #[512, 512]
-  let selfAttnLayerScale ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.self_attn_layer_scale.scale" #[512]
-  let postAttentionLayerNormWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.post_attention_layernorm.weight" #[512]
-  let postAttentionLayerNormBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.post_attention_layernorm.bias" #[512]
-  let fc1 ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp.fc1.weight" #[2048, 512]
-  let fc2 ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp.fc2.weight" #[512, 2048]
-  let mlpLayerScale ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{p}.mlp_layer_scale.scale" #[512]
-  pure {
-    inputLayerNormWeight
-    inputLayerNormBias
-    qProj
-    kProj
-    vProj
-    oProj
-    selfAttnLayerScale
-    postAttentionLayerNormWeight
-    postAttentionLayerNormBias
-    fc1
-    fc2
-    mlpLayerScale
-  }
+  let inputLayerNormWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.input_layernorm.weight" #[512]
+  let inputLayerNormBias ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.input_layernorm.bias" #[512]
+  let qProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.q_proj.weight" #[512, 512]
+  let kProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.k_proj.weight" #[512, 512]
+  let vProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.v_proj.weight" #[512, 512]
+  let oProj ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn.o_proj.weight" #[512, 512]
+  let selfAttnLayerScale ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.self_attn_layer_scale.scale" #[512]
+  let postAttentionLayerNormWeight ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.post_attention_layernorm.weight" #[512]
+  let postAttentionLayerNormBias ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.post_attention_layernorm.bias" #[512]
+  let fc1 ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp.fc1.weight" #[2048, 512]
+  let fc2 ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp.fc2.weight" #[512, 2048]
+  let mlpLayerScale ← frozenPlan (dtype := dtypes.compute.val) s!"{p}.mlp_layer_scale.scale" #[512]
+  return return {
+    inputLayerNormWeight := ← inputLayerNormWeight
+    inputLayerNormBias := ← inputLayerNormBias
+    qProj := ← qProj
+    kProj := ← kProj
+    vProj := ← vProj
+    oProj := ← oProj
+    selfAttnLayerScale := ← selfAttnLayerScale
+    postAttentionLayerNormWeight := ← postAttentionLayerNormWeight
+    postAttentionLayerNormBias := ← postAttentionLayerNormBias
+    fc1 := ← fc1
+    fc2 := ← fc2
+    mlpLayerScale := ← mlpLayerScale }
 
-private def loadEncoderCodebook (weightsPath : String) (namePrefix : String) : IO (EncoderCodebook (device := device) (dtypes := dtypes)) := do
-  let clusterUsage ← loadFrozen (dtype := dtypes.usage) weightsPath s!"{namePrefix}.cluster_usage" #[2048]
-  let embedSum ← loadFrozen (dtype := dtypes.sum) weightsPath s!"{namePrefix}.embed_sum" #[2048, 256]
-  pure { clusterUsage, embedSum }
+private def encoderCodebookPlan (namePrefix : String) : PlanM device (Build (EncoderCodebook (device := device) (dtypes := dtypes))) := do
+  let clusterUsage ← frozenPlan (dtype := dtypes.usage) s!"{namePrefix}.cluster_usage" #[2048]
+  let embedSum ← frozenPlan (dtype := dtypes.sum) s!"{namePrefix}.embed_sum" #[2048, 256]
+  return return {
+    clusterUsage := ← clusterUsage
+    embedSum := ← embedSum }
 
-private def loadEncodeRVQ
-    (weightsPath : String)
+private def encodeRVQPlan
     (namePrefix : String)
     (numCodebooks : Nat)
-    : IO (EncodeRVQ (device := device) (dtypes := dtypes)) := do
-  let inputProj ← loadFrozen (dtype := dtypes.compute.val) weightsPath s!"{namePrefix}.input_proj.weight" #[256, 512, 1]
-  let mut codebooks : Array (EncoderCodebook (device := device) (dtypes := dtypes)) := #[]
-  for i in [:numCodebooks] do
-    let cb ← loadEncoderCodebook weightsPath s!"{namePrefix}.layers.{i}.codebook"
-    codebooks := codebooks.push cb
-  pure { inputProj, codebooks }
+    : PlanM device (Build (EncodeRVQ (device := device) (dtypes := dtypes))) := do
+  let inputProj ← frozenPlan (dtype := dtypes.compute.val) s!"{namePrefix}.input_proj.weight" #[256, 512, 1]
+  let codebooks ← array numCodebooks fun i =>
+    encoderCodebookPlan (device := device) (dtypes := dtypes) s!"{namePrefix}.layers.{i}.codebook"
+  return return {
+    inputProj := ← inputProj
+    codebooks := ← codebooks }
+
+/-- The encoder with `semanticLayers` semantic and `acousticLayers` acoustic codebooks. -/
+private def plan (semanticLayers acousticLayers inputSampleRate encodeDownsampleRate : Nat) :
+    PlanM device (Build (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes))) := do
+  let compute := dtypes.compute.val
+  let conv0Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
+  let conv0Bias ← frozenPlan (dtype := compute) "encoder.encoder.layers.0.conv.bias" #[64]
+  let res1 ← resBlockPlan "encoder.encoder.layers.1.block" 64 32
+  let down1Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.3.conv.weight" #[128, 64, 8]
+  let down1Bias ← frozenPlan (dtype := compute) "encoder.encoder.layers.3.conv.bias" #[128]
+  let res2 ← resBlockPlan "encoder.encoder.layers.4.block" 128 64
+  let down2Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.6.conv.weight" #[256, 128, 10]
+  let down2Bias ← frozenPlan (dtype := compute) "encoder.encoder.layers.6.conv.bias" #[256]
+  let res3 ← resBlockPlan "encoder.encoder.layers.7.block" 256 128
+  let down3Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.9.conv.weight" #[512, 256, 12]
+  let down3Bias ← frozenPlan (dtype := compute) "encoder.encoder.layers.9.conv.bias" #[512]
+  let res4 ← resBlockPlan "encoder.encoder.layers.10.block" 512 256
+  let down4Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.12.conv.weight" #[1024, 512, 16]
+  let down4Bias ← frozenPlan (dtype := compute) "encoder.encoder.layers.12.conv.bias" #[1024]
+  let finalConvWeight ← frozenPlan (dtype := compute) "encoder.encoder.layers.14.conv.weight" #[512, 1024, 3]
+  let finalConvBias ← frozenPlan (dtype := compute) "encoder.encoder.layers.14.conv.bias" #[512]
+  let transformerLayers ← vector fun (i : Fin 8) => transformerLayerPlan (dtypes := dtypes) i
+  let downsampleWeight ← frozenPlan (dtype := compute) "encoder.downsample.conv.weight" #[512, 512, 4]
+  let semanticRVQ ← encodeRVQPlan "encoder.quantizer.semantic_residual_vector_quantizer" semanticLayers
+  let acousticRVQ ← encodeRVQPlan "encoder.quantizer.acoustic_residual_vector_quantizer" acousticLayers
+  return return {
+    conv0Weight := ← conv0Weight
+    conv0Bias := ← conv0Bias
+    res1 := ← res1
+    down1Weight := ← down1Weight
+    down1Bias := ← down1Bias
+    res2 := ← res2
+    down2Weight := ← down2Weight
+    down2Bias := ← down2Bias
+    res3 := ← res3
+    down3Weight := ← down3Weight
+    down3Bias := ← down3Bias
+    res4 := ← res4
+    down4Weight := ← down4Weight
+    down4Bias := ← down4Bias
+    finalConvWeight := ← finalConvWeight
+    finalConvBias := ← finalConvBias
+    transformerLayers := ← transformerLayers
+    downsampleWeight := ← downsampleWeight
+    semanticRVQ := ← semanticRVQ
+    acousticRVQ := ← acousticRVQ
+    inputSampleRate
+    encodeDownsampleRate }
+
+/-- The checkpoint of `speechTokenizerDir` and the dtypes of its encoder. -/
+private def openEncoder (speechTokenizerDir : System.FilePath) : IO (Source × SpeechTokenizerDTypes) := do
+  let src ← Source.open (speechTokenizerDir / "model.safetensors")
+  let dtypes ← SpeechTokenizerDTypes.load src "encoder.encoder.layers.0.conv.weight"
+    "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage"
+    "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum"
+  pure (src, dtypes)
 
 /-- Load 12Hz speech-tokenizer encoder weights from `speech_tokenizer` directory. -/
-def loadFromDir (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
-  let cfg ← SpeechTokenizer12HzConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDir (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
+  let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
   let counts := cfg.encoderCodebookCounts
   requireTrue (counts == (1, 15))
     "Fixed 16-group encoder requires encoder_valid_num_quantizers=16 and one semantic quantizer"
-
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
-  let dtypes ← SpeechTokenizerDTypes.load weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
-    "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage" "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum" device
-
-  let conv0Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
-  let conv0Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.0.conv.bias" #[64]
-  let res1 ← loadResBlock weightsPath "encoder.encoder.layers.1.block" 64 32
-  let down1Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.3.conv.weight" #[128, 64, 8]
-  let down1Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.3.conv.bias" #[128]
-
-  let res2 ← loadResBlock weightsPath "encoder.encoder.layers.4.block" 128 64
-  let down2Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.6.conv.weight" #[256, 128, 10]
-  let down2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.6.conv.bias" #[256]
-
-  let res3 ← loadResBlock weightsPath "encoder.encoder.layers.7.block" 256 128
-  let down3Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.9.conv.weight" #[512, 256, 12]
-  let down3Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.9.conv.bias" #[512]
-
-  let res4 ← loadResBlock weightsPath "encoder.encoder.layers.10.block" 512 256
-  let down4Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.12.conv.weight" #[1024, 512, 16]
-  let down4Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.12.conv.bias" #[1024]
-
-  let finalConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.14.conv.weight" #[512, 1024, 3]
-  let finalConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.14.conv.bias" #[512]
-
-  let transformerLayers ← Vector.ofFnM fun (i : Fin 8) => loadTransformerLayer weightsPath i
-
-  let downsampleWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.downsample.conv.weight" #[512, 512, 4]
-  let semanticRVQ ← loadEncodeRVQ weightsPath "encoder.quantizer.semantic_residual_vector_quantizer" 1
+  let (src, dtypes) ← openEncoder speechTokenizerDir
   -- Match Qwen3-TTS `encoder_valid_num_quantizers=16`: first 15 acoustic groups.
-  let acousticRVQ ← loadEncodeRVQ weightsPath "encoder.quantizer.acoustic_residual_vector_quantizer" 15
-
-  let enc : (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes)) := {
-    conv0Weight
-    conv0Bias
-    res1
-    down1Weight
-    down1Bias
-    res2
-    down2Weight
-    down2Bias
-    res3
-    down3Weight
-    down3Bias
-    res4
-    down4Weight
-    down4Bias
-    finalConvWeight
-    finalConvBias
-    transformerLayers
-    downsampleWeight
-    semanticRVQ
-    acousticRVQ
-    inputSampleRate := 24000
-    encodeDownsampleRate := 1920
-  }
-  pure ⟨dtypes, enc⟩
+  pure ⟨dtypes, ← execute src device (plan (dtypes := dtypes) 1 15 24000 1920)⟩
 
 /-- Load 12Hz-family speech-tokenizer encoder weights while allowing
     tokenizer variants with different quantizer counts. -/
-def loadFromDirFlexible (speechTokenizerDir : String) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
-  let cfg ← SpeechTokenizer12HzConfig.loadFromFile s!"{speechTokenizerDir}/config.json"
+def loadFromDirFlexible (speechTokenizerDir : System.FilePath) (device : Device := Device.CPU) : IO (Σ dtypes : SpeechTokenizerDTypes, SpeechTokenizer12HzEncoder (device := device) dtypes) := do
+  let cfg ← SpeechTokenizer12HzConfig.loadFromFile (speechTokenizerDir / "config.json")
   let (semanticLayers, acousticLayers) := cfg.encoderCodebookCounts
-
-  let weightsPath := s!"{speechTokenizerDir}/model.safetensors"
-  let dtypes ← SpeechTokenizerDTypes.load weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
-    "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage" "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum" device
-
-  let conv0Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
-  let conv0Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.0.conv.bias" #[64]
-  let res1 ← loadResBlock weightsPath "encoder.encoder.layers.1.block" 64 32
-  let down1Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.3.conv.weight" #[128, 64, 8]
-  let down1Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.3.conv.bias" #[128]
-
-  let res2 ← loadResBlock weightsPath "encoder.encoder.layers.4.block" 128 64
-  let down2Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.6.conv.weight" #[256, 128, 10]
-  let down2Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.6.conv.bias" #[256]
-
-  let res3 ← loadResBlock weightsPath "encoder.encoder.layers.7.block" 256 128
-  let down3Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.9.conv.weight" #[512, 256, 12]
-  let down3Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.9.conv.bias" #[512]
-
-  let res4 ← loadResBlock weightsPath "encoder.encoder.layers.10.block" 512 256
-  let down4Weight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.12.conv.weight" #[1024, 512, 16]
-  let down4Bias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.12.conv.bias" #[1024]
-
-  let finalConvWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.14.conv.weight" #[512, 1024, 3]
-  let finalConvBias ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.encoder.layers.14.conv.bias" #[512]
-
-  let transformerLayers ← Vector.ofFnM fun (i : Fin 8) => loadTransformerLayer weightsPath i
-
-  let downsampleWeight ← loadFrozen (dtype := dtypes.compute.val) weightsPath "encoder.downsample.conv.weight" #[512, 512, 4]
-  let semanticRVQ ← loadEncodeRVQ weightsPath "encoder.quantizer.semantic_residual_vector_quantizer" semanticLayers
-  let acousticRVQ ← loadEncodeRVQ weightsPath "encoder.quantizer.acoustic_residual_vector_quantizer" acousticLayers
-
-  let enc : (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes)) := {
-    conv0Weight
-    conv0Bias
-    res1
-    down1Weight
-    down1Bias
-    res2
-    down2Weight
-    down2Bias
-    res3
-    down3Weight
-    down3Bias
-    res4
-    down4Weight
-    down4Bias
-    finalConvWeight
-    finalConvBias
-    transformerLayers
-    downsampleWeight
-    semanticRVQ
-    acousticRVQ
-    inputSampleRate := cfg.inputSampleRate
-    encodeDownsampleRate := cfg.encodeDownsampleRate
-  }
-  pure ⟨dtypes, enc⟩
+  let (src, dtypes) ← openEncoder speechTokenizerDir
+  pure ⟨dtypes, ← execute src device
+    (plan (dtypes := dtypes) semanticLayers acousticLayers cfg.inputSampleRate cfg.encodeDownsampleRate)⟩
 
 def numSemanticCodeGroups (m : (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes))) : Nat :=
   m.semanticRVQ.codebooks.size

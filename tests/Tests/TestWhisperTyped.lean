@@ -1,5 +1,5 @@
 import Tyr.Model.Whisper
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import LeanTest
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 open Tyr.Module
@@ -196,11 +196,11 @@ private def writeWhisperCheckpoint (dir : System.FilePath) (bf16 : Bool) (badBia
     fields := fields ++ [(name, Lean.Json.mkObj [
       ("dtype", Lean.toJson (if entryBf16 then "BF16" else "F32")),
       ("shape", Lean.toJson shape), ("data_offsets", Lean.toJson #[start, data.size])])]
-    index := index ++ [(name, Lean.toJson "model.safetensors")]
+    index := index ++ [(name, Lean.toJson "model-00001-of-00001.safetensors")]
   let header := (Lean.Json.mkObj fields).compress.toUTF8
   let mut headerSize := ByteArray.empty
   for i in [:8] do headerSize := headerSize.push ((header.size >>> (i * 8)).toUInt8)
-  IO.FS.writeBinFile (dir / "model.safetensors") (headerSize ++ header ++ data)
+  IO.FS.writeBinFile (dir / "model-00001-of-00001.safetensors") (headerSize ++ header ++ data)
   IO.FS.writeFile (dir / "model.safetensors.index.json") (Lean.Json.mkObj [("weight_map", Lean.Json.mkObj index)]).compress
 
 @[test] def testWhisperShardedCheckpointDTypesAndOptionalWeights : IO Unit := do

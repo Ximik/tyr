@@ -190,11 +190,11 @@ def Config.parseJson (j : Json) (d : Config := Config.gemma4_E4B) : Except Strin
 
 namespace Config
 
-def loadFromFile (path : String) (defaults : Config := Config.gemma4_E4B) : IO Config := do
+def loadFromFile (path : System.FilePath) (defaults : Config := Config.gemma4_E4B) : IO Config := do
   IO.ofExcept (Config.parseJson (← parseFile path) defaults)
 
-def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.gemma4_E4B) : IO Config :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Config := Config.gemma4_E4B) : IO Config :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end Config
 

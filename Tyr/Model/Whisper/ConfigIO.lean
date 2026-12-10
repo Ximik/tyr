@@ -71,11 +71,11 @@ def loadFromJson (root : Json) (defaults : WhisperConfig := {}) : Except String 
     activationSupported := hActivation
   }
 
-def loadFromFile (path : String) (defaults : WhisperConfig := {}) : IO WhisperConfig := do
+def loadFromFile (path : System.FilePath) (defaults : WhisperConfig := {}) : IO WhisperConfig := do
   IO.ofExcept (loadFromJson (← parseFile path) defaults)
 
-def loadFromPretrainedDir (modelDir : String) (defaults : WhisperConfig := {}) : IO WhisperConfig :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : WhisperConfig := {}) : IO WhisperConfig :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end WhisperConfig
 

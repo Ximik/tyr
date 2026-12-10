@@ -143,12 +143,12 @@ def Config.parseJson (j : Json) (d : Config := Config.qwen35_9B) : Except String
 namespace Config
 
 /-- Load Qwen3.5 config from a HuggingFace-style `config.json` file. -/
-def loadFromFile (path : String) (defaults : Config := Config.qwen35_9B) : IO Config := do
+def loadFromFile (path : System.FilePath) (defaults : Config := Config.qwen35_9B) : IO Config := do
   IO.ofExcept (Config.parseJson (← parseFile path) defaults)
 
 /-- Load Qwen3.5 config from a model directory containing `config.json`. -/
-def loadFromPretrainedDir (modelDir : String) (defaults : Config := Config.qwen35_9B) : IO Config :=
-  loadFromFile s!"{modelDir}/config.json" defaults
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : Config := Config.qwen35_9B) : IO Config :=
+  loadFromFile (modelDir / "config.json") defaults
 
 end Config
 
