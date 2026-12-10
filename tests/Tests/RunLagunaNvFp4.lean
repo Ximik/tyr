@@ -1,7 +1,7 @@
 /-
   Tests/RunLagunaNvFp4.lean
 
-  Validates NVFP4 dequantization (Tyr.Model.Laguna.NvFp4) against PyTorch
+  Validates NVFP4 dequantization (Tyr.Core.Quantization.NVFP4) against PyTorch
   ground truth in tests/Tests/fixtures/laguna/nvfp4.safetensors, on CPU and CUDA.
 
   This also exercises U8 and F8_E4M3 SafeTensors FFI loading, which the real
@@ -11,12 +11,13 @@
 -/
 import Tyr.Core.Torch
 import Tyr.IO.SafeTensors.Source
-import Tyr.Model.Laguna.NvFp4
+import Tyr.Core.Quantization.NVFP4
+
+open Tyr.Quantization
 
 open Tyr
 
 variable {device : Device}
-open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
   if cond then
@@ -64,7 +65,7 @@ private def runMatrixCase (path : String) (device : Device) : IO Unit := do
     scale := ((← src.loadAs "m_scales" ⟨#[64, 8], .Float8E4M3FN⟩).reshape #[1, 64, 8]).to device
     global := (← src.loadAs "m_global" ⟨#[1], .Float32⟩).to device }
   let expected := (← src.loadAs "m_expected" ⟨#[64, 128], .BFloat16⟩).to device
-  let got := bank.dequantAt (by decide) ⟨0, by decide⟩
+  let got := bank.dequantAt (by decide) ⟨0, by decide⟩ .BFloat16
   let (maxAbs, maxRel) ← maxErrors got expected
   IO.println s!"  dequantAt [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
   check (maxAbs <= 1e-3) s!"dequantAt [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"
@@ -77,7 +78,7 @@ private def runBankCase (path : String) (device : Device) : IO Unit := do
     scale := (← src.loadAs "b_scales" ⟨#[4, 32, 4], .Float8E4M3FN⟩).to device
     global := (← src.loadAs "b_global" ⟨#[4], .Float32⟩).to device }
   let expected := (← src.loadAs "b_expected" ⟨#[4, 32, 64], .BFloat16⟩).to device
-  let got := bank.dequant (by decide)
+  let got := bank.dequant (by decide) .BFloat16
   let (maxAbs, maxRel) ← maxErrors got expected
   IO.println s!"  dequant [{deviceLabel device}]: maxAbs={maxAbs} maxRel={maxRel}"
   check (maxAbs <= 1e-3) s!"dequant [{deviceLabel device}] maxAbs={maxAbs} <= 1e-3"

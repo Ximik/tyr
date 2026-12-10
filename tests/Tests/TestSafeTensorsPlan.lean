@@ -1,6 +1,7 @@
 import LeanTest
 import Tests.Assertions
 import Tyr.IO.SafeTensors.Execute
+import Tyr.IO.SafeTensors.NVFP4
 import Tyr.Core.Typed.Inplace
 
 /-! The SafeTensors container as Tyr writes and reads it, and plans run
@@ -173,5 +174,24 @@ shape and a wrong dtype. -/
     stack #v["p.0", "p.1"] #[2] .Float32
   let stacked ← execute (← Source.open path) .CPU plan
   LeanTest.assertEqual stacked.toFloatArray #[1, 2, 3, 4]
+
+/-- NVFP4 matrices dequantized as they are loaded are the matrices of the
+bank loaded packed and dequantized afterwards. -/
+@[test] def testNVFP4DenseIsTheDequantizedBank : IO Unit := IO.FS.withTempDir fun dir => do
+  let path := dir / "packed.safetensors"
+  let matrix (i : Nat) : Array (String × RawTensor) :=
+    #[(s!"m.{i}.weight_packed",
+        ((Tensor.fromFloatArray ((Array.range 16).map fun j => (17 * (i + 1) * (j + 3) % 256).toFloat)).castDType .UInt8
+          |>.reshape #[2, 8]).raw),
+      (s!"m.{i}.weight_scale",
+        ((Tensor.fromFloatArray #[0.5 + i.toFloat, 2]).castDType .Float8E4M3FN |>.reshape #[2, 1]).raw),
+      (s!"m.{i}.weight_global_scale", ((Tensor.fromFloatArray #[4 + i.toFloat]).reshape #[]).raw)]
+  RawTensor.saveSafeTensors path (matrix 0 ++ matrix 1)
+  let prefixes : Vector String 2 := #v["m.0", "m.1"]
+  let bank ← execute (← Source.open path) .CPU (nvfp4Bank prefixes 2 16)
+  let dense ← execute (← Source.open path) .CPU (nvfp4Dense prefixes 2 16 .Float32)
+  let expected := (bank.dequant (by decide) .Float32).toFloatArray
+  LeanTest.assertTrue (expected.any (· != 0)) "the bank dequantizes to zeros"
+  LeanTest.assertEqual dense.toFloatArray expected
 
 end Tests.SafeTensorsPlan

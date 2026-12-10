@@ -80,6 +80,18 @@ def all : {count : Nat} → Vector (Step device α) count → Step device (Vecto
   | 0, _ => pure #v[]
   | _ + 1, steps => (fun init last => init.push last) <$> all steps.pop <*> steps.back
 
+/-- The stored tensors `names`, each of shape `elem` and dtype `dtype`,
+stacked along a new first dimension. -/
+def stacked {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
+    Step device (Tensor ⟨#[count] ++ elem, dtype, device⟩) :=
+  if count = 0 then
+    -- The stack of no tensors has no elements.
+    zeros ⟨#[count] ++ elem, dtype⟩
+  else
+    (fun (parts : Vector (Tensor ⟨elem, dtype, device⟩) count) =>
+        Tensor.ofRaw! (RawTensor.catMany! (parts.toArray.map (RawTensor.reshape! ·.raw (#[1] ++ elem))) 0))
+      <$> all (names.map fun name => stored name ⟨elem, dtype⟩)
+
 /-- `step` with its value erased to the raw tensor. -/
 def eval {σ : StaticSpec} (step : Step device (Tensor σ)) (inputs : Array RawTensor) : Option RawTensor :=
   (step.run inputs).map (·.raw)
@@ -240,13 +252,7 @@ def tensorAnyOf? (names : Array String) (shape : Shape) :
 stacked along a new first dimension. -/
 def stack {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
     PlanM device (Build (Tensor ⟨#[count] ++ elem, dtype, device⟩)) :=
-  if count = 0 then
-    -- The stack of no tensors has no elements.
-    zeros ⟨#[count] ++ elem, dtype⟩
-  else
-    step <| (fun (parts : Vector (Tensor ⟨elem, dtype, device⟩) count) =>
-        Tensor.ofRaw! (RawTensor.catMany! (parts.toArray.map (RawTensor.reshape! ·.raw (#[1] ++ elem))) 0))
-      <$> Step.all (names.map fun name => Step.stored name ⟨elem, dtype⟩)
+  step (.stacked names elem dtype)
 
 /-- Plan a `Select`: the branch `b` chooses. -/
 def select {α β : Type} (b : Bool) (onFalse : PlanM device (Build α)) (onTrue : PlanM device (Build β)) :

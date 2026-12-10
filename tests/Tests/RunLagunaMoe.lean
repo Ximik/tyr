@@ -15,6 +15,8 @@ import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
 import Tyr.Core.Typed.Indices
 
+open Tyr.Quantization
+
 open Tyr
 
 variable {device : Device}

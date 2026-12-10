@@ -13,7 +13,7 @@
 import Tyr.Core.Typed
 import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Source
-import Tyr.Lib.Quantization.FP8
+import Tyr.Core.Quantization.FP8
 import Tyr.Model.Qwen.Config
 import Tyr.Model.Qwen.Model
 import Tyr.Model.Qwen.Embedder

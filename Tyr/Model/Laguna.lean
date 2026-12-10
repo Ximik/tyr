@@ -8,7 +8,7 @@
 import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.ConfigIO
 import Tyr.Model.Laguna.Rope
-import Tyr.Model.Laguna.NvFp4
+import Tyr.Core.Quantization.NVFP4
 import Tyr.Model.Laguna.MoE
 import Tyr.Model.Laguna.Model
 import Tyr.Model.Laguna.Weights

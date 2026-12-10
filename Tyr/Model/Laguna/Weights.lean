@@ -50,10 +50,13 @@
 -/
 import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Execute
+import Tyr.IO.SafeTensors.NVFP4
 import Tyr.Model.Laguna.Model
 import Tyr.Core.Util
 
 namespace Tyr.Laguna
+
+open Tyr.Quantization
 
 variable {device : Device}
 open Tyr.SafeTensors (Source PlanM Build)
@@ -110,16 +113,6 @@ private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (
   let down ← tensorOf (nameCandidates s!"{p}.down_proj.weight") ⟨#[cfg.hidden_size, cfg.intermediate_size], dtype⟩
   return return { gate_proj := (← gate).detach, up_proj := (← up).detach, down_proj := (← down).detach }
 
-/-- The NVFP4 projections `{prefixOf i}.{weight_packed,weight_scale,weight_global_scale}`
-    for `i < count`, each `[outFeatures, inFeatures]`, stacked into one bank. -/
-private def packedBankPlan (count : Nat) (prefixOf : Nat → String) (outFeatures inFeatures : Nat) :
-    PlanM device (Build (NVFP4.Bank (device := device) count outFeatures inFeatures)) := do
-  let names (suffix : String) : Vector String count := Vector.ofFn fun i => s!"{prefixOf i}.{suffix}"
-  let packed ← stack (names "weight_packed") #[outFeatures, inFeatures / 2] .UInt8
-  let scale ← stack (names "weight_scale") #[outFeatures, inFeatures / 16] .Float8E4M3FN
-  let global ← stack (names "weight_global_scale") #[] .Float32
-  return return { packed := ← packed, scale := ← scale, global := ← global }
-
 /-- The routed experts in `dtype`: fused dense banks (layout A) when
     `mlp.experts.gate_up_proj` is present, per-expert weights (layout C) otherwise. -/
 private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) :
@@ -137,6 +130,12 @@ private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) :
         gateProj := (Tensor.reshape (Tensor.slice gu 1 0 mi) #[e, mi, h]).detach
         upProj := (Tensor.reshape (Tensor.slice gu 1 mi mi) #[e, mi, h]).detach
         downProj := (← down).detach }
+  else if ← present s!"{p}.experts.0.gate_proj.weight_packed" then
+    let prefixes (proj : String) : Vector String e := Vector.ofFn fun i => s!"{p}.experts.{i}.{proj}"
+    let gate ← nvfp4Dense (prefixes "gate_proj") mi h dtype
+    let up ← nvfp4Dense (prefixes "up_proj") mi h dtype
+    let down ← nvfp4Dense (prefixes "down_proj") h mi dtype
+    return return { gateProj := (← gate).detach, upProj := (← up).detach, downProj := (← down).detach }
   else
     let names (proj : String) : Vector String e := Vector.ofFn fun i => s!"{p}.experts.{i}.{proj}.weight"
     let gate ← stack (names "gate_proj") #[mi, h] dtype
@@ -161,9 +160,9 @@ private def sparseMoePlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) 
   let experts ← select (cfg.routedPacked layerIdx)
     (denseExpertsPlan p cfg dtype)
     (do
-      let gate ← packedBankPlan e (fun i => s!"{p}.experts.{i}.gate_proj") mi h
-      let up ← packedBankPlan e (fun i => s!"{p}.experts.{i}.up_proj") mi h
-      let down ← packedBankPlan e (fun i => s!"{p}.experts.{i}.down_proj") h mi
+      let gate ← nvfp4Bank (Vector.ofFn fun (i : Fin e) => s!"{p}.experts.{i}.gate_proj") mi h
+      let up ← nvfp4Bank (Vector.ofFn fun (i : Fin e) => s!"{p}.experts.{i}.up_proj") mi h
+      let down ← nvfp4Bank (Vector.ofFn fun (i : Fin e) => s!"{p}.experts.{i}.down_proj") h mi
       return return { gate := ← gate, up := ← up, down := ← down })
   let sg ← tensorOf (nameCandidates s!"{p}.shared_expert.gate_proj.weight") ⟨#[si, h], dtype⟩
   let su ← tensorOf (nameCandidates s!"{p}.shared_expert.up_proj.weight") ⟨#[si, h], dtype⟩

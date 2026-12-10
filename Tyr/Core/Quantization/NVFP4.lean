@@ -1,10 +1,9 @@
 /-
-  Tyr/Model/Laguna/NvFp4.lean
+  Tyr/Core/Quantization/NVFP4.lean
 
-  NVFP4 dequantization for the poolside Laguna-S-2.1-NVFP4 checkpoint
-  (compressed-tensors `nvfp4-pack-quantized` format).
+  NVFP4 dequantization (compressed-tensors `nvfp4-pack-quantized` format).
 
-  Format (verified against the real checkpoint):
+  Format (verified against the checkpoint `poolside/Laguna-S-2.1-NVFP4`):
   - `weight_packed`: U8 `[out, in/2]`, two E2M1 values per byte along dim -1;
     LOW nibble = element `2i`, HIGH nibble = element `2i+1`.
   - `weight_scale`: F8_E4M3 `[out, in/16]`, one scale per 16-element group
@@ -22,8 +21,9 @@
   - F8_E4M3 scales are cast to F32 with the libtorch `.to(kFloat32)` cast
     (`toFloat'`), which handles float8 dtypes in this vendored build.
   - The arithmetic is done in F32 in the same op order as the reference
-    (`e2m1 * (scale / global)`), then rounded once to BF16, so results are
-    bitwise-identical to a PyTorch F32 dequant followed by `.to(bfloat16)`.
+    (`e2m1 * (scale / global)`), then converted once to the requested dtype,
+    so results are bitwise-identical to a PyTorch F32 dequant followed by
+    `.to(dtype)`.
 -/
 import Tyr.Core.Typed.Neural
 import Tyr.Core.Typed.Indices
@@ -31,7 +31,7 @@ import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 
-namespace Tyr.Laguna.NVFP4
+namespace Tyr.Quantization.NVFP4
 
 variable {device : Device}
 /-- E2M1 magnitude table indexed by the low 3 bits of a nibble. -/
@@ -51,7 +51,7 @@ private def e2m1LutLo : Tensor { device := .CPU, shape := #[256], dtype := .Floa
 private def e2m1LutHi : Tensor { device := .CPU, shape := #[256], dtype := .Float32 } :=
   (Tensor.fromFloatArray (Array.ofFn (n := 256) fun b => e2m1Value (b.val / 16))).reshape #[256] (by simp)
 
-/-- NVFP4-packed matrices `[experts, outFeatures, inFeatures]`: two E2M1 values
+/-- `experts` NVFP4-packed matrices `[outFeatures, inFeatures]`: two E2M1 values
 per byte along the input dimension, one F8_E4M3 scale per group of 16 input
 values, one F32 global scale per matrix. -/
 structure Bank (experts outFeatures inFeatures : Nat) where
@@ -60,13 +60,13 @@ structure Bank (experts outFeatures inFeatures : Nat) where
   global : Tensor { device := device, shape := #[experts], dtype := .Float32 }
   deriving TensorStruct
 
-/-- BF16 `[lead, outFeatures, inFeatures]` from packed values, scales and one
-global scale per leading slice. -/
+/-- `[lead, outFeatures, inFeatures]` in `dtype` from packed values, scales and
+one global scale per leading slice. -/
 private def dequantCore (lead outFeatures inFeatures : Nat) (h16 : 16 ∣ inFeatures)
     (packed : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 2], dtype := .UInt8 })
     (scales : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 16], dtype := .Float8E4M3FN })
     (globalB : Tensor { device := device, shape := #[lead, 1, 1, 1], dtype := .Float32 })
-    : Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := .BFloat16 } :=
+    (dtype : DType) : Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := dtype } :=
   have h2 : 2 ∣ inFeatures := Nat.dvd_trans (by decide) h16
   let numGroups := inFeatures / 16
   let numPacked := lead * outFeatures * (inFeatures / 2)
@@ -84,15 +84,16 @@ private def dequantCore (lead outFeatures inFeatures : Nat) (h16 : 16 ∣ inFeat
   let scaleDiv := scalesF / globalExpanded
   let prod4 := (Tensor.broadcastTo scaleDiv #[lead, outFeatures, numGroups, 16]) * vals4
   (prod4.reshape #[lead, outFeatures, inFeatures]
-    (by simp +zetaDelta [Nat.mul_assoc, Nat.div_mul_cancel h16])).toBFloat16
+    (by simp +zetaDelta [Nat.mul_assoc, Nat.div_mul_cancel h16])).castDType dtype
 
 namespace Bank
 
-/-- Every matrix of the bank in BF16. -/
+/-- Every matrix of the bank in `dtype`. -/
 def dequant {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
-    (h16 : 16 ∣ inFeatures) :
-    Tensor { device := device, shape := #[experts, outFeatures, inFeatures], dtype := .BFloat16 } :=
+    (h16 : 16 ∣ inFeatures) (dtype : DType) :
+    Tensor { device := device, shape := #[experts, outFeatures, inFeatures], dtype := dtype } :=
   dequantCore experts outFeatures inFeatures h16 bank.packed bank.scale (bank.global.reshape #[experts, 1, 1, 1])
+    dtype
 
 /-- The matrices `ids` of the bank, in that order. -/
 def select {experts outFeatures inFeatures k : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
@@ -103,16 +104,16 @@ def select {experts outFeatures inFeatures k : Nat} (bank : Bank (device := devi
     #[k, outFeatures, inFeatures / 16]
   global := (Tensor.embedding1d ids (bank.global.reshape #[experts, 1])).reshape #[k]
 
-/-- Matrix `e` of the bank in BF16. -/
+/-- Matrix `e` of the bank in `dtype`. -/
 def dequantAt {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
-    (h16 : 16 ∣ inFeatures) (e : Fin experts) :
-    Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := .BFloat16 } :=
+    (h16 : 16 ∣ inFeatures) (e : Fin experts) (dtype : DType) :
+    Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := dtype } :=
   let one : Bank (device := device) 1 outFeatures inFeatures := {
     packed := bank.packed.slice 0 e 1
     scale := bank.scale.slice 0 e 1
     global := bank.global.slice 0 e 1 }
-  (one.dequant h16).reshape #[outFeatures, inFeatures]
+  (one.dequant h16 dtype).reshape #[outFeatures, inFeatures]
 
 end Bank
 
-end Tyr.Laguna.NVFP4
+end Tyr.Quantization.NVFP4

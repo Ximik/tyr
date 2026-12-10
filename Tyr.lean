@@ -4,6 +4,8 @@ import Tyr.IO.Log
 import Tyr.Core.Util
 import Tyr.Core.Torch
 import Tyr.Core.Typed
+import Tyr.Core.Quantization.FP8
+import Tyr.Core.Quantization.NVFP4
 import Tyr.IO.SafeTensors
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Cast
@@ -13,8 +15,6 @@ import Tyr.Core.TensorStruct.Schema
 
 -- Neural network modules
 import Tyr.Lib.Module
-import Tyr.Lib.Quantization.FP8
-import Tyr.Lib.Quantization.Plan
 
 -- Optimizers
 import Tyr.Lib.Optim

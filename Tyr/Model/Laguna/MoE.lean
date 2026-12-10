@@ -42,12 +42,14 @@ import Tyr.Core.TensorStruct.DeriveCast
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.Indexed
 import Tyr.Model.Laguna.Config
-import Tyr.Model.Laguna.NvFp4
+import Tyr.Core.Quantization.NVFP4
 import Tyr.Model.Laguna.Fused
 import Tyr.Core.Typed.Indices
 import Tyr.Lib.Experts
 
 namespace Tyr.Laguna
+
+open Tyr.Quantization
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
@@ -140,8 +142,7 @@ private def expertWeights (cfg : Config) (pe : LagunaPackedExperts (device := de
     : Tensor { dtype := dtype, device := device, shape := #[cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[cfg.hidden_size, cfg.moe_intermediate_size] } :=
-  ((pe.gate.dequantAt hH e).castDType dtype, (pe.up.dequantAt hH e).castDType dtype,
-   (pe.down.dequantAt hM e).castDType dtype)
+  (pe.gate.dequantAt hH e dtype, pe.up.dequantAt hH e dtype, pe.down.dequantAt hM e dtype)
 
 /-- The `k` experts `ids`' three SwiGLU matrices, dequantized to the model dtype, as banks. -/
 private def selectedWeights {k : Nat} (cfg : Config) (pe : LagunaPackedExperts (device := device) cfg)
@@ -150,8 +151,8 @@ private def selectedWeights {k : Nat} (cfg : Config) (pe : LagunaPackedExperts (
     : Tensor { dtype := dtype, device := device, shape := #[k, cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[k, cfg.moe_intermediate_size, cfg.hidden_size] }
       × Tensor { dtype := dtype, device := device, shape := #[k, cfg.hidden_size, cfg.moe_intermediate_size] } :=
-  (((pe.gate.select ids).dequant hH).castDType dtype, ((pe.up.select ids).dequant hH).castDType dtype,
-   ((pe.down.select ids).dequant hM).castDType dtype)
+  ((pe.gate.select ids).dequant hH dtype, (pe.up.select ids).dequant hH dtype,
+   (pe.down.select ids).dequant hM dtype)
 
 /-- The routed sum `Σ_k w_k · expert_{idx_k}(x)` over packed banks by tyr operations:
     one batched SwiGLU over the `k` selected experts for a single token, otherwise one

@@ -34,6 +34,8 @@ import Tyr.Model.Laguna.Config
 import Tyr.Model.Laguna.MoE
 import Tyr.Model.Laguna.Fused
 
+open Tyr.Quantization
+
 open Tyr
 
 variable {device : Device}

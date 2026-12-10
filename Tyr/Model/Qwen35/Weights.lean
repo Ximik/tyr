@@ -12,7 +12,7 @@
 import Tyr.Core.Typed.Neural
 import Tyr.IO.Log
 import Tyr.IO.SafeTensors.Execute
-import Tyr.Lib.Quantization.Plan
+import Tyr.IO.SafeTensors.FP8
 import Tyr.Model.Qwen35.Model
 import Tyr.Core.Util
 
@@ -25,13 +25,6 @@ open Tyr.SafeTensors.PlanM
 
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
-/-- The dtype FP8 weights are dequantized to on `device`. -/
-private def dequantizedDType (device : Device) : DType :=
-  match device.kind with
-  | .CPU => .Float32
-  | .MPS => .BFloat16
-  | .CUDA _ => .BFloat16
 
 private def nameCandidates (name : String) : Array String :=
   let out : Array String := #[]
@@ -60,8 +53,7 @@ private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) 
   let bases := nameCandidates baseName
   let some b := ← (bases.findM? fun b => present s!"{b}.weight")
     | abort (.missing (bases.map (· ++ ".weight")))
-  Quantization.linearPlan s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim dtype
-    (dequantizedDType device) cast
+  linearOrFP8 s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim dtype cast
 
 /-- Routed expert weights `[experts, outDim, inDim]`: `<base>` or
 `<base>.weight`, FP8 when `<that>.weight_scale_inv` is present. -/
@@ -70,8 +62,7 @@ private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype 
   let names := (nameCandidates baseName).flatMap fun b => #[b, s!"{b}.weight"]
   let some w ← firstPresent? names | abort (.missing names)
   let base := if w.endsWith ".weight" then (w.dropEnd 7).toString else w
-  Quantization.expertsPlan w s!"{base}.weight_scale_inv" experts outDim inDim dtype
-    (dequantizedDType device) cast
+  expertsOrFP8 w s!"{base}.weight_scale_inv" experts outDim inDim dtype cast
 
 private def rmsNormPlan (baseName : String) (dim : Nat) :
     PlanM device (Build (Qwen35RMSNorm (device := device) dim)) := do

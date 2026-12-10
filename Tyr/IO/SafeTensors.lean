@@ -3,6 +3,8 @@ import Tyr.IO.SafeTensors.Schema
 import Tyr.IO.SafeTensors.Source
 import Tyr.IO.SafeTensors.Plan
 import Tyr.IO.SafeTensors.Execute
+import Tyr.IO.SafeTensors.FP8
+import Tyr.IO.SafeTensors.NVFP4
 
 /-!
 # Tyr.IO.SafeTensors

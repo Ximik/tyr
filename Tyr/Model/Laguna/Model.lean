@@ -57,6 +57,8 @@ import Tyr.Core.Typed.Indices
 
 namespace Tyr.Laguna
 
+open Tyr.Quantization
+
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
 open Tyr
