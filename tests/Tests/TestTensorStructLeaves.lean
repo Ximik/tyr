@@ -1,4 +1,5 @@
 import Tyr.Core.TensorStruct.Derive
+import Tyr.Core.TensorStruct.Indexed
 import Tyr.Core.Typed.Ops
 import LeanTest
 
@@ -261,5 +262,25 @@ def testTypedRebuildRejectsShapeDTypeAndRole : IO Unit := do
   expectWeightRebuildError
     (TensorLeafValue.ofTensor .frozen mixedParams.weight) "role"
   expectWeightRebuildError (TensorLeafValue.ofTensor .diff (Tensor.zeros #[3])) "shape"
+
+private abbrev Scalar := Tensor { shape := #[1], dtype := .Float32, device := .CPU }
+
+private inductive Variant (size : Nat) where
+  | empty (h : size = 0)
+  | one (value : Scalar)
+  | two (left : Scalar) (right : Frozen { shape := #[1], dtype := .Float32, device := .CPU })
+  deriving TensorStruct
+
+/-- A derived instance of a type with several constructors names the
+constructor before its fields; proofs have no leaves. -/
+@[test]
+def testTensorStructLeavesNameTheConstructor : IO Unit := do
+  let paths (x : Variant 1) : Array String := (TensorStruct.leaves x).map fun leaf => toString leaf.path
+  LeanTest.assertEqual (paths (.one (Tensor.fromFloatArray #[1]))) #["one.value"]
+  LeanTest.assertEqual (paths (.two (Tensor.fromFloatArray #[1]) ⟨Tensor.fromFloatArray #[2]⟩))
+    #["two.left", "two.right"]
+  LeanTest.assertEqual (TensorStruct.leaves (Variant.empty (size := 0) rfl)).size 0
+  let branch : Select Scalar Scalar true := .ofTrue (Tensor.fromFloatArray #[1])
+  LeanTest.assertEqual ((TensorStruct.leaves (some branch)).map fun leaf => toString leaf.path) #["ofTrue"]
 
 end Tests.TensorStructLeaves

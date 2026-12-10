@@ -1,6 +1,7 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.Torch
 import Tyr.Core.Typed.Neural
+import Tyr.IO.SafeTensors.Source
 import Lean.Data.Json
 import Lean.Data.Json.FromToJson
 
@@ -151,54 +152,99 @@ def checkpointExists (dir : System.FilePath) : IO Bool := do
 
 /-! ## TensorStruct-based Save/Load
 
-These functions use the TensorStruct typeclass to generically save and load
-any model structure containing tensors. Tensors are saved with auto-generated
-sequential names based on traversal order.
+A tree of tensors is stored in a SafeTensors file under a root name: every
+leaf is the tensor `<root>.<path>`, its path written with dots, fields by name
+and container positions by number. One file can hold several trees under
+different roots. Loading checks the file against a template leaf by leaf, by
+name, so a field that was renamed, added or removed is an error, not a tensor
+read into another field.
 -/
 
-/-- Save all tensors in a TensorStruct to a directory with a namePrefix -/
+private def leafName (root : String) (path : TensorLeafPath) : String :=
+  path.segments.foldl (init := root) fun name segment =>
+    match segment with
+    | .field field => s!"{name}.{field}"
+    | .index index => s!"{name}.{index}"
+
+/-- The leaves of `x` with their names under `root`. -/
+private def namedLeaves [TensorStruct α] (x : α) (root : String) : Array (String × RawTensor) :=
+  TensorStruct.foldAt (fun _ path tensor leaves => leaves.push (leafName root path, tensor.raw)) .diff {} #[] x
+
+private structure Wanted where
+  name : String
+  shape : Shape
+  dtype : DType
+  device : Device
+
+/-- The tree under `root` in `src`, with the shapes, dtypes and devices of
+`template`. Fails, naming every problem, unless the tensors under `root` are
+exactly the leaves of `template` with their shapes and dtypes. -/
+private def loadTree [TensorStruct α] (src : SafeTensors.Source) (root : String) (template : α) : IO α := do
+  let wanted : Array Wanted := TensorStruct.foldAt (fun {σ} _ path _ acc =>
+    acc.push { name := leafName root path, shape := σ.shape, dtype := σ.dtype, device := σ.device }) .diff {} #[] template
+  let mut problems : Array String := #[]
+  let mut reads : Array (Wanted × SafeTensors.Stored) := #[]
+  for leaf in wanted do
+    match src.tensors[leaf.name]? with
+    | none => problems := problems.push s!"missing '{leaf.name}'"
+    | some stored =>
+      if stored.shape != leaf.shape then
+        problems := problems.push s!"'{leaf.name}': shape mismatch: expected {leaf.shape}, stored {stored.shape}"
+      else if stored.dtype != leaf.dtype then
+        problems := problems.push s!"'{leaf.name}': dtype mismatch: expected {leaf.dtype}, stored {stored.dtype}"
+      else
+        reads := reads.push (leaf, stored)
+  let names : Std.HashSet String := wanted.foldl (fun names leaf => names.insert leaf.name) {}
+  for (name, _) in src.tensors do
+    if (name == root || name.startsWith s!"{root}.") && !names.contains name then
+      problems := problems.push s!"'{name}' is not in the model"
+  unless problems.isEmpty do
+    let shown := problems.qsort (· < ·) |>.extract 0 20
+    let more := if problems.size > 20 then s!"\n  … {problems.size - 20} more" else ""
+    throw <| IO.userError
+      s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate shown.toList}{more}"
+  let mut loaded : Std.HashMap String RawTensor := {}
+  let devices : Array Device := reads.foldl (fun devices (leaf, _) =>
+    if devices.contains leaf.device then devices else devices.push leaf.device) #[]
+  for device in devices do
+    let group := reads.filter (·.1.device == device)
+    let tensors ← RawTensor.safeTensorsLoad (group.map (·.2)) device
+    for ((leaf, _), tensor) in group.zip tensors do
+      loaded := loaded.insert leaf.name tensor
+  TensorStruct.mapAtM (m := IO) (fun _ path _ => do
+    let name := leafName root path
+    let some raw := loaded[name]? | throw <| IO.userError s!"{src.path}: '{name}' was not read"
+    pure (Tensor.ofRaw! raw)) .diff {} template
+
+/-- The tree stored under `root` in the SafeTensors file `file`. The template
+fixes every shape and dtype and selects the destination devices. -/
+def loadParamsIn [TensorStruct α] (file : System.FilePath) (root : String) (template : α)
+    (asParameters : Bool := true) : IO α := do
+  let result ← loadTree (← SafeTensors.Source.open file) root template
+  if asParameters then TensorStruct.makeLeafParams result else pure (TensorStruct.detach result)
+
+/-- Save every tensor of `params` to `<dir>/<namePrefix>.safetensors` under
+the root `namePrefix`. -/
 def saveParams [TensorStruct α]
     (params : α)
     (dir : System.FilePath)
     (namePrefix : String := "param")
     : IO Unit := do
   IO.FS.createDirAll dir
-  let indexRef ← IO.mkRef 0
-  let _ ← TensorStruct.fold (fun {σ} (t : Tensor σ) (acc : IO Unit) => do
-    acc
-    let idx ← indexRef.get
-    let path := s!"{dir}/{namePrefix}_{idx}.pt"
-    Tensor.saveTensor t path
-    indexRef.set (idx + 1)
-  ) (pure ()) params
-  let finalIdx ← indexRef.get
-  IO.FS.writeFile (dir / s!"{namePrefix}_count.txt") (toString finalIdx)
+  RawTensor.saveSafeTensors (dir / s!"{namePrefix}.safetensors") (namedLeaves params namePrefix)
 
-/-- Load all tensors in a TensorStruct from a directory with a namePrefix.
+/-- Load what `saveParams` saved in `dir` under `namePrefix`.
     The template fixes every shape and dtype and selects the destination devices. -/
 def loadParams [TensorStruct α]
     (template : α)
     (dir : System.FilePath)
     (namePrefix : String := "param")
     (asParameters : Bool := true)
-    : IO α := do
-  let countPath : System.FilePath := (dir / s!"{namePrefix}_count.txt")
-  if ← countPath.pathExists then
-    let countText ← IO.FS.readFile countPath
-    let some storedCount := countText.trimAscii.toString.toNat?
-      | throw <| IO.userError s!"Invalid checkpoint tensor count: {countPath}"
-    let expectedCount := TensorStruct.fold (fun {_s} _ (n : Nat) => n + 1) 0 template
-    if storedCount != expectedCount then
-      throw <| IO.userError s!"Checkpoint tensor count mismatch: expected {expectedCount}, stored {storedCount}"
-  let indexRef ← IO.mkRef 0
-  let result ← TensorStruct.mapM (fun {σ} (_expected : Tensor σ) => do
-    let idx ← indexRef.get
-    let path := s!"{dir}/{namePrefix}_{idx}.pt"
-    let t ← Tensor.loadTensorOn σ path
-    indexRef.set (idx + 1)
-    pure t
-  ) template
-  if asParameters then TensorStruct.makeLeafParams result else pure (TensorStruct.detach result)
+    : IO α :=
+  loadParamsIn (dir / s!"{namePrefix}.safetensors") namePrefix template asParameters
+
+/-- The file of a snapshot that holds its tensors. -/
+def stateFile (snapshot : System.FilePath) : System.FilePath := snapshot / "state.safetensors"
 
 /-- Save full checkpoint (params + metadata) -/
 def saveCheckpoint [TensorStruct α]
@@ -210,7 +256,7 @@ def saveCheckpoint [TensorStruct α]
     (namePrefix : String := "param")
     : IO Unit := do
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot namePrefix
+    RawTensor.saveSafeTensors (stateFile snapshot) (namedLeaves params namePrefix)
     saveCheckpointMeta { iteration, bestValLoss, trainLoss } (snapshot / "meta.txt")
 
 /-- Load checkpoint (params + metadata) -/
@@ -221,13 +267,13 @@ def loadCheckpoint [TensorStruct α]
     : IO (α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
   let m ← loadCheckpointMeta (snapshot / "meta.txt")
-  let params ← loadParams template snapshot namePrefix
+  let params ← loadParamsIn (stateFile snapshot) namePrefix template
   return (params, m)
 
 /-! ## Optimizer State Checkpointing
 
-For optimizer states that mirror the model structure (like Adam's mu/nu),
-use saveParams/loadParams with different namePrefixes.
+Optimizer states that mirror the model structure (like Adam's mu/nu) are
+trees under their own roots, `optim_mu` and `optim_nu`.
 -/
 
 /-- Save optimizer state (for optimizers with matching structure like Adam) -/
@@ -237,8 +283,7 @@ def saveOptimizerState [TensorStruct α]
     (dir : System.FilePath)
     : IO Unit := do
   publishSnapshot dir "OPTIMIZER_CURRENT" fun snapshot => do
-    saveParams mu snapshot "optim_mu"
-    saveParams nu snapshot "optim_nu"
+    RawTensor.saveSafeTensors (stateFile snapshot) (namedLeaves mu "optim_mu" ++ namedLeaves nu "optim_nu")
     IO.FS.writeFile (snapshot / "optim_count.txt") (toString count)
 
 /-- Load optimizer state -/
@@ -247,8 +292,9 @@ def loadOptimizerState [TensorStruct α]
     (dir : System.FilePath)
     : IO (α × α × Nat) := do
   let snapshot ← resolveSnapshot dir "OPTIMIZER_CURRENT"
-  let mu ← loadParams template snapshot "optim_mu" false
-  let nu ← loadParams template snapshot "optim_nu" false
+  let src ← SafeTensors.Source.open (stateFile snapshot)
+  let mu := TensorStruct.detach (← loadTree src "optim_mu" template)
+  let nu := TensorStruct.detach (← loadTree src "optim_nu" template)
   let countStr ← IO.FS.readFile (snapshot / "optim_count.txt")
   let some count := countStr.trimAscii.toString.toNat?
     | throw <| IO.userError "Invalid optimizer step count"
@@ -264,18 +310,18 @@ Use this API when a training resume must observe one consistent optimizer step. 
 def saveTrainingCheckpoint [TensorStruct α] (params mu nu : α)
     (metadata : CheckpointMeta) (dir : System.FilePath) : IO Unit :=
   publishSnapshot dir "CURRENT" fun snapshot => do
-    saveParams params snapshot "param"
-    saveParams mu snapshot "optim_mu"
-    saveParams nu snapshot "optim_nu"
+    RawTensor.saveSafeTensors (stateFile snapshot)
+      (namedLeaves params "param" ++ namedLeaves mu "optim_mu" ++ namedLeaves nu "optim_nu")
     saveCheckpointMeta metadata (snapshot / "meta.txt")
 
 /-- Resolve the committed snapshot once before restoring all training state. -/
 def loadTrainingCheckpoint [TensorStruct α] (template : α) (dir : System.FilePath) : IO (α × α × α × CheckpointMeta) := do
   let snapshot ← resolveSnapshot dir
   let metadata ← loadCheckpointMeta (snapshot / "meta.txt")
-  let params ← loadParams template snapshot "param"
-  let mu ← loadParams template snapshot "optim_mu" false
-  let nu ← loadParams template snapshot "optim_nu" false
+  let src ← SafeTensors.Source.open (stateFile snapshot)
+  let params ← TensorStruct.makeLeafParams (← loadTree src "param" template)
+  let mu := TensorStruct.detach (← loadTree src "optim_mu" template)
+  let nu := TensorStruct.detach (← loadTree src "optim_nu" template)
   pure (params, mu, nu, metadata)
 
 end Tyr.Checkpoint

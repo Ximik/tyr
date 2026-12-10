@@ -5,6 +5,7 @@
   (Laguna-S-2.1: 118B-A8B MoE, interleaved full/sliding-window attention,
   per-head softplus attention output gating, sigmoid token-choice router).
 -/
+import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.FFI.Basic
 import Tyr.Lib.Tokenizer.Types
 import Tyr.Core.TensorStruct
@@ -15,7 +16,7 @@ namespace Tyr.Laguna
 inductive LayerType where
   | fullAttention
   | slidingAttention
-  deriving Repr, BEq
+  deriving Repr, BEq, TensorStruct
 
 namespace LayerType
 
@@ -34,13 +35,6 @@ def toString : LayerType → String
   | .slidingAttention => "sliding_attention"
 
 end LayerType
-
-instance : TensorStruct LayerType where
-  map _ x := x
-  mapM _ x := pure x
-  fold _ init _ := init
-  mapAtM _ _ _ x := pure x
-  foldAt _ _ _ init _ := init
 
 /-- Default layer schedule: full attention at layers 0, 4, 8, ... (i % 4 == 0),
     sliding-window attention elsewhere. -/

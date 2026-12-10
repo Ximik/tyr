@@ -180,23 +180,7 @@ structure GenericManifoldState (m n : Nat) (dtype : DType := .Float32)
   momentumBuffer : Option (Tensor ⟨#[m, n], dtype, device⟩) := none
   /-- Local step count for this parameter. -/
   step : Nat := 0
-  deriving Repr
-
-instance {m n : Nat} {d : DType} {dev : Device} :
-    TensorStruct (GenericManifoldState m n d dev) where
-  map f s := { s with momentumBuffer := s.momentumBuffer.map (TensorStruct.map f) }
-  mapM f s := do
-    let momentumBuffer ← match s.momentumBuffer with
-      | some t => some <$> TensorStruct.mapM f t
-      | none => pure none
-    pure { s with momentumBuffer }
-  fold f init s := match s.momentumBuffer with
-    | some t => TensorStruct.fold f init t
-    | none => init
-  mapAtM f role path s := do
-    let momentumBuffer ← TensorStruct.mapAtM f role (path.push "momentumBuffer") s.momentumBuffer
-    pure { s with momentumBuffer }
-  foldAt f role path init s := TensorStruct.foldAt f role (path.push "momentumBuffer") init s.momentumBuffer
+  deriving Repr, TensorStruct
 
 /-- Matrix-parameter optimizer state tagged by backend family. -/
 inductive MatrixParamState (m n : Nat) (dtype : DType := .Float32)
@@ -204,35 +188,7 @@ inductive MatrixParamState (m n : Nat) (dtype : DType := .Float32)
   | norMuon (state : NorMuon.ParamState ⟨#[m, n], dtype, device⟩)
   | manifoldMuon (state : Tyr.Optim.ManifoldMuon.ParamState m n dtype device)
   | genericManifold (state : GenericManifoldState m n dtype device)
-  deriving Repr
-
-instance {m n : Nat} {d : DType} {dev : Device} :
-    TensorStruct (MatrixParamState m n d dev) where
-  map f st :=
-    match st with
-    | .norMuon s => .norMuon (TensorStruct.map f s)
-    | .manifoldMuon s => .manifoldMuon (TensorStruct.map f s)
-    | .genericManifold s => .genericManifold (TensorStruct.map f s)
-  mapM f st := do
-    match st with
-    | .norMuon s => pure <| .norMuon (← TensorStruct.mapM f s)
-    | .manifoldMuon s => pure <| .manifoldMuon (← TensorStruct.mapM f s)
-    | .genericManifold s => pure <| .genericManifold (← TensorStruct.mapM f s)
-  fold f init st :=
-    match st with
-    | .norMuon s => TensorStruct.fold f init s
-    | .manifoldMuon s => TensorStruct.fold f init s
-    | .genericManifold s => TensorStruct.fold f init s
-  mapAtM f role path st := do
-    match st with
-    | .norMuon s => pure <| .norMuon (← TensorStruct.mapAtM f role path s)
-    | .manifoldMuon s => pure <| .manifoldMuon (← TensorStruct.mapAtM f role path s)
-    | .genericManifold s => pure <| .genericManifold (← TensorStruct.mapAtM f role path s)
-  foldAt f role path init st :=
-    match st with
-    | .norMuon s => TensorStruct.foldAt f role path init s
-    | .manifoldMuon s => TensorStruct.foldAt f role path init s
-    | .genericManifold s => TensorStruct.foldAt f role path init s
+  deriving Repr, TensorStruct
 
 /-- Initialize generic manifold state. -/
 def initGenericManifoldState {m n : Nat} (_param : Tensor ⟨#[m, n], d, dev⟩) :

@@ -37,40 +37,13 @@ structure ScaleByAdamState (α : Type) where
   count : Nat
   mu : α      -- First moment (mean of gradients)
   nu : α      -- Second moment (mean of squared gradients)
+  deriving TensorStruct
 
 /-- Trace state for momentum -/
 structure TraceState (α : Type) where
   trace : α
+  deriving TensorStruct
 
-instance [TensorStruct α] : TensorStruct (ScaleByAdamState α) where
-  map f s := { count := s.count, mu := TensorStruct.map f s.mu, nu := TensorStruct.map f s.nu }
-  mapM f s := do
-    let mu' ← TensorStruct.mapM f s.mu
-    let nu' ← TensorStruct.mapM f s.nu
-    pure { count := s.count, mu := mu', nu := nu' }
-  fold f acc s :=
-    let acc' := TensorStruct.fold f acc s.mu
-    TensorStruct.fold f acc' s.nu
-  mapAtM f role path s := do
-    let mu' ← TensorStruct.mapAtM f role (path.push "mu") s.mu
-    let nu' ← TensorStruct.mapAtM f role (path.push "nu") s.nu
-    pure { count := s.count, mu := mu', nu := nu' }
-  foldAt f role path acc s :=
-    let acc' := TensorStruct.foldAt f role (path.push "mu") acc s.mu
-    TensorStruct.foldAt f role (path.push "nu") acc' s.nu
-
-instance [TensorStruct α] : TensorStruct (TraceState α) where
-  map f s := { trace := TensorStruct.map f s.trace }
-  mapM f s := do
-    let trace' ← TensorStruct.mapM f s.trace
-    pure { trace := trace' }
-  fold f acc s := TensorStruct.fold f acc s.trace
-  mapAtM f role path s := do
-    pure { trace := ← TensorStruct.mapAtM f role (path.push "trace") s.trace }
-  foldAt f role path acc s := TensorStruct.foldAt f role (path.push "trace") acc s.trace
-
-derive_tensor_struct_for ScaleByAdamState
-derive_tensor_struct_for TraceState
 
 /-! ## Gradient Transformation
 

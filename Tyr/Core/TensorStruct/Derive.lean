@@ -22,6 +22,8 @@ structure types.
 What it handles well:
 
 - field-wise traversal for structures,
+- constructor-wise traversal for inductive types without indices or recursion
+  (`TensorStruct` only; a leaf is at `<constructor>.<field>`),
 - parametric structures (it generates binders for type/shape parameters),
 - recursive use of existing `TensorStruct` instances on fields,
 - capability-aware `TensorStructFor P` traversal when every field supports `P`,
@@ -141,6 +143,13 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
           `(bracketedBinder| {$(mkIdent paramDecl.userName) : $paramTypeStx})
       let paramIdents ← params.mapM fun param => do
         pure (mkIdent (← param.fvarId!.getDecl).userName)
+      -- A field whose type is a type parameter is traversed by that
+      -- parameter's instance.
+      let mut binders := binders
+      for param in params do
+        if (← Meta.whnf (← Meta.inferType param)).isSort then
+          let name := mkIdent (← param.fvarId!.getDecl).userName
+          binders := binders.push (← `(bracketedBinder| [TensorStruct $name]))
       -- `params` includes implicit record parameters such as a shared device.
       -- Apply every parameter explicitly so it cannot be mistaken for the
       -- next explicit shape/type argument.
@@ -191,6 +200,91 @@ private def mkTensorStructInstanceCmd (typeName : Name) : CommandElabM Unit := d
       fold f init x := $foldFn f init x
       mapAtM f role path x := $mapAtMFn f role path x
       foldAt f role path init x := $foldAtFn f role path init x))
+
+open Lean Elab Command Term Meta in
+/-- Generate the `TensorStruct` instance of an inductive type that is not a
+structure and has no indices. A leaf of the field `x` of the constructor `c`
+is at `c.x` below the value's path; an unnamed field is named by its position
+among the constructor's fields. Fields that are proofs are kept as they are.
+Only `TensorStruct` is generated: two values of such a type can differ in
+their constructor, and the other classes are written by hand where they hold. -/
+private def mkTensorStructVariantInstanceCmd (typeName : Name) : CommandElabM Unit := do
+  let env ← getEnv
+  let some (.inductInfo indInfo) := env.find? typeName
+    | throwError "{typeName} is not an inductive type"
+  if indInfo.numIndices != 0 then
+    throwError "{typeName} is an indexed family: write its TensorStruct instance by hand"
+  if indInfo.isRec then
+    throwError "{typeName} is recursive: write its TensorStruct instance by hand"
+  let (binderStxs, appliedType, ctors) ← liftTermElabM do
+    Meta.forallTelescopeReducing indInfo.type fun params _ => do
+      let params := params[:indInfo.numParams].toArray
+      let binders ← params.mapM fun param => do
+        let paramDecl ← param.fvarId!.getDecl
+        let paramTypeStx ← PrettyPrinter.delab (← Meta.inferType param)
+        if paramDecl.binderInfo == .instImplicit then
+          `(bracketedBinder| [$(mkIdent paramDecl.userName) : $paramTypeStx])
+        else
+          `(bracketedBinder| {$(mkIdent paramDecl.userName) : $paramTypeStx})
+      let paramIdents ← params.mapM fun param => do
+        pure (mkIdent (← param.fvarId!.getDecl).userName)
+      -- Per constructor: its name, and for each field its label and whether it is a proof.
+      let ctors ← indInfo.ctors.toArray.mapM fun ctorName => do
+        let ctor := Lean.mkConst ctorName (indInfo.levelParams.map Level.param)
+        let fields ← Meta.forallTelescopeReducing (← Meta.inferType (mkAppN ctor params)) fun fields _ =>
+          fields.mapIdxM fun i field => do
+            let decl ← field.fvarId!.getDecl
+            let label := if decl.userName.hasMacroScopes || decl.userName.isAnonymous then toString i
+              else decl.userName.toString
+            return (label, ← Meta.isProp decl.type)
+        return (ctorName, fields)
+      return (binders, ← `(@$(mkIdent typeName) $paramIdents*), ctors)
+  let holes ← (Array.range indInfo.numParams).mapM fun _ => `(_)
+  let label (ctorName : Name) : String := match ctorName with
+    | .str _ s => s
+    | _ => ctorName.toString
+  let mut mapAlts := #[]
+  let mut mapMAlts := #[]
+  let mut foldAlts := #[]
+  let mut mapAtMAlts := #[]
+  let mut foldAtAlts := #[]
+  for (ctorName, fields) in ctors do
+    let ctorId := mkIdent ctorName
+    let vars := (Array.range fields.size).map fun i => mkIdent (Name.mkSimple s!"field{i}")
+    let ctorLabel : TSyntax `term := Lean.quote (label ctorName)
+    let pattern ← `(@$ctorId $holes* $vars*)
+    let mapArgs ← (vars.zip fields).mapM fun (var, (_, isProof)) =>
+      if isProof then `($var) else `(TensorStruct.map f $var)
+    mapAlts := mapAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $pattern => @$ctorId $holes* $mapArgs*))
+    let mut mapMBinds := #[]
+    let mut mapAtMBinds := #[]
+    let mut foldExpr ← `(init)
+    let mut foldAtExpr ← `(init)
+    for (var, (fieldLabel, isProof)) in vars.zip fields do
+      if isProof then continue
+      let fieldLabel : TSyntax `term := Lean.quote fieldLabel
+      let below ← `((_root_.Tyr.TensorLeafPath.push path $ctorLabel).push $fieldLabel)
+      mapMBinds := mapMBinds.push (← `(doElem| let $var ← TensorStruct.mapM f $var))
+      mapAtMBinds := mapAtMBinds.push (← `(doElem| let $var ← TensorStruct.mapAtM f role $below $var))
+      foldExpr ← `(TensorStruct.fold f $foldExpr $var)
+      foldAtExpr ← `(TensorStruct.foldAt f role $below $foldAtExpr $var)
+    mapMAlts := mapMAlts.push (← `(Lean.Parser.Term.matchAltExpr|
+      | $pattern => do
+        $[$mapMBinds:doElem]*
+        pure (@$ctorId $holes* $vars*)))
+    mapAtMAlts := mapAtMAlts.push (← `(Lean.Parser.Term.matchAltExpr|
+      | $pattern => do
+        $[$mapAtMBinds:doElem]*
+        pure (@$ctorId $holes* $vars*)))
+    foldAlts := foldAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $pattern => $foldExpr))
+    foldAtAlts := foldAtAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $pattern => $foldAtExpr))
+  elabCommand (← `(command|
+    instance $[$binderStxs]* : TensorStruct $appliedType where
+      map f x := match x with $mapAlts:matchAlt*
+      mapM f x := match x with $mapMAlts:matchAlt*
+      fold f init x := match x with $foldAlts:matchAlt*
+      mapAtM f role path x := match x with $mapAtMAlts:matchAlt*
+      foldAt f role path init x := match x with $foldAtAlts:matchAlt*))
 
 /-- Derive constrained traversal independently of structural traversal. Each
 field contributes its own capability requirement, resolved only when the
@@ -303,9 +397,12 @@ def mkTensorStructHandler (typeNames : Array Name) : CommandElabM Bool := do
   if typeNames.isEmpty then return false
 
   for typeName in typeNames do
-    mkTensorStructInstanceCmd typeName
-    deriveTensorTreeCastFor typeName
-    mkTensorStructForInstanceCmd typeName
+    if (getStructureInfo? (← getEnv) typeName).isSome then
+      mkTensorStructInstanceCmd typeName
+      deriveTensorTreeCastFor typeName
+      mkTensorStructForInstanceCmd typeName
+    else
+      mkTensorStructVariantInstanceCmd typeName
 
   return true
 

@@ -17,6 +17,8 @@ contents element for element.
 
 namespace Tyr
 
+/-- A value of `onFalse` or of `onTrue`, as the index says. In a leaf path the
+branch is named: a leaf of the value is below `ofFalse` or `ofTrue`. -/
 inductive Select (onFalse onTrue : Type) : Bool → Type where
   | ofFalse : onFalse → Select onFalse onTrue false
   | ofTrue : onTrue → Select onFalse onTrue true
@@ -41,11 +43,11 @@ instance [TensorStruct α] [TensorStruct β] : TensorStruct (Select α β b) whe
     | .ofFalse x => TensorStruct.fold f init x
     | .ofTrue x => TensorStruct.fold f init x
   mapAtM f role path
-    | .ofFalse x => return .ofFalse (← TensorStruct.mapAtM f role path x)
-    | .ofTrue x => return .ofTrue (← TensorStruct.mapAtM f role path x)
+    | .ofFalse x => return .ofFalse (← TensorStruct.mapAtM f role (path.push "ofFalse") x)
+    | .ofTrue x => return .ofTrue (← TensorStruct.mapAtM f role (path.push "ofTrue") x)
   foldAt f role path init
-    | .ofFalse x => TensorStruct.foldAt f role path init x
-    | .ofTrue x => TensorStruct.foldAt f role path init x
+    | .ofFalse x => TensorStruct.foldAt f role (path.push "ofFalse") init x
+    | .ofTrue x => TensorStruct.foldAt f role (path.push "ofTrue") init x
 
 instance {P : StaticSpec → Prop} [TensorStructFor P α] [TensorStructFor P β] :
     TensorStructFor P (Select α β b) where
@@ -73,11 +75,12 @@ instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
 
 instance [ToTensorStructSchema α] [ToTensorStructSchema β] : ToTensorStructSchema (Select α β b) where
   describeLeaves
-    | .ofFalse x, path => ToTensorStructSchema.describeLeaves x path
-    | .ofTrue x, path => ToTensorStructSchema.describeLeaves x path
+    | .ofFalse x, path => ToTensorStructSchema.describeLeaves x (path.push "ofFalse")
+    | .ofTrue x, path => ToTensorStructSchema.describeLeaves x (path.push "ofTrue")
 
 instance [TensorStructBuild α] [TensorStructBuild β] : TensorStructBuild (Select α β b) where
-  buildAt leaf path := build b (TensorStructBuild.buildAt leaf path) (TensorStructBuild.buildAt leaf path)
+  buildAt leaf path := build b (TensorStructBuild.buildAt leaf (path.push "ofFalse"))
+    (TensorStructBuild.buildAt leaf (path.push "ofTrue"))
 
 end Select
 

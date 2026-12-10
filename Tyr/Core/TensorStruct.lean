@@ -230,7 +230,10 @@ class TensorStruct (α : Type) where
   -- Fold over tensors
   fold {β : Type} : (∀ {σ}, Tensor σ → β → β) → β → α → β
   /-- `mapM` in which every leaf comes with its role and its path: `role` and
-  `path` are those of the value itself. -/
+  `path` are those of the value itself. Below a value's path a field is named
+  by its name, a position in a container by its number, and a constructor of
+  a type with several by its name before its fields. `Option` alone names
+  nothing: the leaves of `some x` are at the paths of `x`. -/
   mapAtM {m : Type → Type} [Monad m] :
       (∀ {σ}, TensorLeafRole → TensorLeafPath → Tensor σ → m (Tensor σ)) →
       TensorLeafRole → TensorLeafPath → α → m α

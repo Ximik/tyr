@@ -115,15 +115,15 @@ def testStoredDTypeMustMatchTypedTemplate : IO Unit := IO.FS.withTempDir fun dir
   assertTensorEqual loaded stored
 
 @[test]
-def testTensorCountMismatchRejected : IO Unit := IO.FS.withTempDir fun dir => do
+def testLeavesMustMatchByName : IO Unit := IO.FS.withTempDir fun dir => do
   let params : Array (Tensor { shape := #[2], dtype := .Float32, device := .CPU }) := #[Tensor.ones #[2], Tensor.zeros #[2]]
   saveCheckpoint params 1 0.0 0.0 dir.toString
   Tests.assertThrows (loadCheckpoint (#[Tensor.zeros #[2]] : Array (Tensor { shape := #[2], dtype := .Float32, device := .CPU })) dir.toString)
-    (some "tensor count mismatch")
+    (some "'param.1' is not in the model")
   Tests.assertThrows (loadCheckpoint (#[] : Array (Tensor { shape := #[2], dtype := .Float32, device := .CPU })) dir.toString)
-    (some "tensor count mismatch")
+    (some "'param.0' is not in the model")
   Tests.assertThrows (loadCheckpoint (#[Tensor.zeros #[2], Tensor.zeros #[2], Tensor.zeros #[2]] : Array (Tensor { shape := #[2], dtype := .Float32, device := .CPU })) dir.toString)
-    (some "tensor count mismatch")
+    (some "missing 'param.2'")
 
 @[test]
 def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fun dir => do
@@ -133,12 +133,42 @@ def testReaderPinsOneSnapshotAcrossReplacement : IO Unit := IO.FS.withTempDir fu
   saveTrainingCheckpoint old old old m dir.toString
   let pinned ← resolveSnapshot dir.toString
   saveTrainingCheckpoint fresh fresh fresh { m with iteration := 2 } dir.toString
-  assertTensorEqual (← loadParams old pinned "param") old
-  assertTensorEqual (← loadParams old pinned "optim_mu" false) old
-  assertTensorEqual (← loadParams old pinned "optim_nu" false) old
+  assertTensorEqual (← loadParamsIn (stateFile pinned) "param" old) old
+  assertTensorEqual (← loadParamsIn (stateFile pinned) "optim_mu" old false) old
+  assertTensorEqual (← loadParamsIn (stateFile pinned) "optim_nu" old false) old
   assertEqual (← loadCheckpointMeta (pinned / "meta.txt")).iteration 1
   let (next, _, _, nextMetadata) ← loadTrainingCheckpoint old dir.toString
   assertTensorEqual next fresh
   assertEqual nextMetadata.iteration 2
+
+private abbrev Leaf := Tensor { shape := #[2], dtype := .Float32, device := .CPU }
+
+private structure WeightThenBias where
+  weight : Leaf
+  bias : Leaf
+  deriving TensorStruct
+
+private structure BiasThenWeight where
+  bias : Leaf
+  weight : Leaf
+  deriving TensorStruct
+
+private structure WeightThenScale where
+  weight : Leaf
+  scale : Leaf
+  deriving TensorStruct
+
+/-- Leaves are matched by field name: reordered fields keep their values, and
+a renamed field is an error, not a tensor read into another field. -/
+@[test]
+def testLeavesAreMatchedByFieldName : IO Unit := IO.FS.withTempDir fun dir => do
+  let stored : WeightThenBias := { weight := Tensor.full #[2] 1.0, bias := Tensor.full #[2] 2.0 }
+  saveParams stored dir
+  let reordered ← loadParams ({ bias := Tensor.zeros #[2], weight := Tensor.zeros #[2] } : BiasThenWeight) dir
+  assertTensorEqual reordered.weight stored.weight
+  assertTensorEqual reordered.bias stored.bias
+  let renamed : WeightThenScale := { weight := Tensor.zeros #[2], scale := Tensor.zeros #[2] }
+  Tests.assertThrows (discard <| loadParams renamed dir) (some "missing 'param.scale'")
+  Tests.assertThrows (discard <| loadParams renamed dir) (some "'param.bias' is not in the model")
 
 end Tests.CheckpointPersistence

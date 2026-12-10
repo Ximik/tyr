@@ -395,7 +395,8 @@ private def loadGeneratorFromCheckpoint
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i0, "decoder.generator.resblocks.0")
         (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i1, "decoder.generator.resblocks.1")
-          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")))
+          (.cons hBlock2 (← loadGenResBlock% weights.resblocks.i2, "decoder.generator.resblocks.2")
+            (.nil (by omega))))
   }
   let stage1 : GeneratorStage (device := device) kokoro 1 (by omega) := {
     up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i1.weight_v) (← onDevice weights.ups.i1.weight_g) (← onDevice weights.ups.i1.bias)
@@ -404,12 +405,13 @@ private def loadGeneratorFromCheckpoint
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i3, "decoder.generator.resblocks.3")
         (.cons hBlock1 (← loadGenResBlock% weights.resblocks.i4, "decoder.generator.resblocks.4")
-          (.last hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")))
+          (.cons hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")
+            (.nil (by omega))))
   }
   let convPost := wnConv1dFromWeightNorm (← onDevice weights.conv_post.weight_v) (← onDevice weights.conv_post.weight_g) (← onDevice weights.conv_post.bias)
   pure {
     source
-    stages := .cons (by omega) stage0 (.last (by omega) stage1)
+    stages := .cons (by omega) stage0 (.cons (by omega) stage1 (.nil (by omega)))
     convPost
     window := ← onDevice (Tensor.hannWindow kokoro.generator.genIstftNFft)
   }
