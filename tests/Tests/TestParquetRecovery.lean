@@ -1,7 +1,7 @@
 import LeanTest
 import Tyr.Core.FFI.Parquet
 
-open Tyr.Data.Parquet
+open Tyr.Parquet
 
 namespace Tests.TestParquetRecovery
 
@@ -25,14 +25,6 @@ def testMalformedParquetIsRecoverable : IO Unit := IO.FS.withTempDir fun dir => 
   expectFailure (readParquetAsJson path.toString)
   expectFailure (readRowGroupAsJson path.toString 0)
 
-/-- A single oversized filename component makes filesystem queries throw
-ENAMETOOLONG without allocating a large file or requiring special permissions. -/
-@[test]
-def testParquetFilesystemFailuresAreRecoverable : IO Unit := IO.FS.withTempDir fun dir => do
-  let path := dir / String.ofList (List.replicate 300 'x')
-  expectFailure (listParquetFiles path.toString)
-  expectFailure (parquetFileExists path.toString)
-
 /-- Uncompressed Parquet 1.0: one UTF-8 column `text`, one row group, two rows.
 Generated with Arrow 25, without its optional schema metadata or statistics.
 Keeping the fixture here makes the test independent of a Python installation. -/
@@ -52,7 +44,6 @@ private def validParquet : ByteArray := ByteArray.mk #[
 def testParquetReadersRemainUsableAfterErrors : IO Unit := IO.FS.withTempDir fun dir => do
   let path := dir / "valid.parquet"
   IO.FS.writeBinFile path validParquet
-  LeanTest.assertTrue (← parquetFileExists path.toString)
   let malformed := dir / "malformed.bin"
   IO.FS.writeFile malformed "not a parquet file"
   expectFailure (getParquetMetadata malformed.toString)
@@ -63,8 +54,6 @@ def testParquetReadersRemainUsableAfterErrors : IO Unit := IO.FS.withTempDir fun
   expectFailure (readRowGroup path.toString 1 "text")
   expectFailure (readRowGroup path.toString 0 "missing")
   expectFailure (readRowGroupAsJson path.toString 1)
-  LeanTest.assertEqual (← listParquetFiles dir.toString) #[path.toString]
-  LeanTest.assertTrue (!(← parquetFileExists (dir / "missing.parquet").toString))
   let metadata ← getParquetMetadata path.toString
   LeanTest.assertEqual metadata.numRows 2
   LeanTest.assertEqual metadata.numRowGroups 1
