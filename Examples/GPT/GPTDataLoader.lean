@@ -77,9 +77,9 @@ structure SequentialLoader (n : Nat) where
   currentPos : Nat
   deriving Repr
 
-def SequentialLoader.fromFile (path : String) : IO (Σ n, SequentialLoader n) := do
-  let n ← Data.binFileTokenCount path
-  let tokens ← Tensor.loadU16Bin n path
+def SequentialLoader.fromFile (path : System.FilePath) : IO (Σ n, SequentialLoader n) := do
+  let n ← Data.binFileTokenCount path.toString
+  let tokens ← Tensor.loadU16Bin n path.toString
   return ⟨n, { tokens := tokens, currentPos := 0 }⟩
 
 def SequentialLoader.reset {n : Nat} (loader : SequentialLoader n) : SequentialLoader n :=

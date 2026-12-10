@@ -25,12 +25,10 @@ structure Request where
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let dir := args.weights.toString
-  let cfg ← KittenTTSConfig.loadFromPretrainedDir dir
-  let loaded ← Model.loadAutoConfig s!"{dir}/model.safetensors" device cfg
+  let loaded ← Model.load s!"{dir}/model.safetensors" device
   let vocab ← loadVocabFromPretrainedDir dir loaded.cfg.nToken
   let bundle : PretrainedBundle := {
-    cfg := loaded.cfg, device := loaded.device, model := loaded.model, vocab, modelDir := dir,
-    source := dir, revision := "", cacheDir := "" }
+    cfg := loaded.cfg, device := loaded.device, model := loaded.model, vocab, modelDir := dir }
   let ids := bundle.inputIdsFromPhonemes request.phonemes
   let ids := ids.map (·.toNat)
   let inputIds := ((← IO.ofExcept (Indices.ofArray? ids bundle.cfg.nToken)).reshape #[1, ids.size]).to bundle.device

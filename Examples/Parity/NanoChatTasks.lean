@@ -36,7 +36,7 @@ def probe (args : Args) (_ : Device) (json : Json) : IO Output := do
   let mut fields : Array (String × Json) := #[]
   for (name, ofRow?) in parsers do
     let src : Source ← IO.ofExcept (fromJson? (← IO.ofExcept (tasks.getObjVal? name)))
-    let data ← loadRows args.weights src.repo src.subset src.split ofRow?
+    let data ← loadPreparedRows args.weights src.repo src.subset src.split ofRow?
     let rows ← src.order.mapM fun i =>
       if h : i < data.size then pure (data.get ⟨i, h⟩) else throw <| IO.userError s!"{name} has no row {i}"
     let rendered := rows.map fun e => render chat encode e.conversation

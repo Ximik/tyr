@@ -2,44 +2,33 @@
   Examples/NanoChat/Dataset.lean
 
   The `NanoChatDataset` executable: `nanochat/dataset.py`'s download of the
-  pretraining shards `shard_00000.parquet`, … of
-  `karpathy/climbmix-400b-shuffle` into `<base>/base_data_climbmix/`: the
-  first `-n` training shards and always the last, validation shard, by `-w`
-  parallel workers. A shard already on disk is skipped.
+  pretraining shards of `karpathy/climbmix-400b-shuffle` into
+  `<base>/base_data_climbmix/`, pinned by the entry `climbmix-400b-shuffle` of
+  `data.lock.json`: the first `-n` training shards and always the last,
+  validation shard, by `-w` parallel connections. A shard already verified is
+  skipped.
 -/
 import Examples.NanoChat.Cli
 import Examples.NanoChat.Data
-import Tyr.IO.Download
+import Tyr.IO.Fetch
 
 namespace Examples.NanoChat.Dataset
 
-def baseUrl : String := "https://huggingface.co/datasets/karpathy/climbmix-400b-shuffle/resolve/main"
-
-/-- The index of the last shard, the validation shard. -/
-def maxShard : Nat := 6542
-
-def shardName (i : Nat) : String :=
-  let s := toString i
-  "shard_" ++ "".pushn '0' (5 - s.length) ++ s ++ ".parquet"
+/-- The first `numFiles` shard names (all, if `none`) and the last one, the
+validation shard; the names are the entry's, in order. -/
+def shards (numFiles : Option Nat) (names : Array String) : Array String :=
+  match numFiles with
+  | none => names
+  | some n => (names.extract 0 (min n (names.size - 1))).push (names.back?.getD "")
 
 def download (numFiles : Option Nat) (workers : Nat) : IO Unit := do
   let dir := Data.dataDir (← Data.baseDir)
-  IO.FS.createDirAll dir
-  let ids := (Array.range (min (numFiles.getD maxShard) maxShard)).push maxShard
-  IO.println s!"Downloading {ids.size} shards using {workers} workers..."
+  let lock ← Tyr.Fetch.Lock.read Data.dataLock
+  let entry ← IO.ofExcept (lock.entry "climbmix-400b-shuffle")
   IO.println s!"Target directory: {dir}"
-  let next ← IO.mkRef 0
-  let ok ← IO.mkRef 0
-  let worker : IO Unit := do
-    repeat
-      let i ← next.modifyGet fun i => (i, i + 1)
-      let some id := ids[i]? | break
-      if ← Tyr.Download.downloadWithRetry s!"{baseUrl}/{shardName id}" (dir / shardName id).toString 5 then
-        ok.modify (· + 1)
-  let tasks ← (List.range (max workers 1)).mapM fun _ => IO.asTask worker .dedicated
-  for t in tasks do
-    let _ ← IO.ofExcept t.get
-  IO.println s!"Done! Downloaded: {← ok.get}/{ids.size} shards to {dir}"
+  Tyr.Fetch.fetch dir entry (shards numFiles) (width := max workers 1)
+    (token? := ← Tyr.HuggingFace.envToken)
+  IO.println s!"Done: {(shards numFiles (entry.files.map (·.name))).size} shards in {dir}"
 
 end Examples.NanoChat.Dataset
 

@@ -269,14 +269,14 @@ def runTrainingRandom (modelCfg : Config) (trainCfg : TrainConfig) : IO (Diffusi
   runTrainingWithVal modelCfg trainCfg trainData valData
 
 /-- Load text file and convert to ASCII tokens -/
-def loadTextFile (path : String) : IO (Array Int64) := do
+def loadTextFile (path : System.FilePath) : IO (Array Int64) := do
   let contents ← IO.FS.readFile path
   return asciiEncode contents
 
 /-- Parse command line arguments -/
 structure Args where
   generateOnly : Bool := false
-  checkpointDir : String := "checkpoints/diffusion"
+  checkpointDir : System.FilePath := "checkpoints/diffusion"
   prompt : String := ""
   numBlocks : Nat := 4
   temperature : Float := 0.9

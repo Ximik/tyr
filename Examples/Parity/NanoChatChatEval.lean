@@ -57,7 +57,7 @@ def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device) [DType.
   let mut fields : Array (String × Json) := #[]
   let mut accuracies : Array Float := #[]
   for t in request.tasks do
-    let data ← Tasks.loadRows args.weights t.repo t.subset t.split (← IO.ofExcept (parser t.repo))
+    let data ← Tasks.loadPreparedRows args.weights t.repo t.subset t.split (← IO.ofExcept (parser t.repo))
     let rows ← t.order.mapM fun i =>
       if h : i < data.size then pure (data.get ⟨i, h⟩) else throw <| IO.userError s!"{t.name} has no row {i}"
     let outcomes ← ChatEval.evaluate model rope tok (Dataset.ofArray rows) settings 0 1

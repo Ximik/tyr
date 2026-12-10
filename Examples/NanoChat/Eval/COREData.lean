@@ -8,15 +8,22 @@
   under `icl_tasks:`, values plain, double-quoted or `[n]`.
 -/
 import Examples.NanoChat.Eval.CORE
-import Tyr.IO.Download
+import Tyr.IO.Fetch
+import Examples.NanoChat.Data
 
 namespace Examples.NanoChat.Eval.COREData
 
 open Lean Examples.NanoChat.Eval.CORE
 
-/-- The bundle's directory, downloaded and unpacked once. -/
-def ensureBundle (base : System.FilePath) : IO System.FilePath :=
-  System.FilePath.mk <$> Tyr.Download.ensureCOREData base.toString
+/-- The bundle's directory `<base>/eval_bundle`. A directory already there is
+used as it is; otherwise the entry `core-eval-bundle` of `data.lock.json` is
+fetched, verified and unpacked into it. -/
+def ensureBundle (base : System.FilePath) : IO System.FilePath := do
+  let dir := base / "eval_bundle"
+  if ← dir.pathExists then return dir
+  let entry ← IO.ofExcept ((← Tyr.Fetch.Lock.read Data.dataLock).entry "core-eval-bundle")
+  Tyr.Fetch.fetch dir entry
+  return dir
 
 private def scalar (v : String) : Except String String :=
   if v.startsWith "\"" then Json.parse v >>= fun j => j.getStr? else pure v

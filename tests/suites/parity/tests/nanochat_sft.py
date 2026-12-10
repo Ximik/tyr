@@ -1,4 +1,4 @@
-"""nanochat's `scripts/chat_sft.py` at the manifest's commit, from a base
+"""nanochat's `scripts/chat_sft.py` at the lock's commit, from a base
 model that `base_train.py` trains for a few steps on generated shards, on
 generated SmolTalk, MMLU and GSM8K rows in the hub's parquet layout. tyr's
 `ChatSFT` starts from the same base model and takes the reference's order of

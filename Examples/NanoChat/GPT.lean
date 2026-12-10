@@ -8,7 +8,7 @@ import Tyr.Core.Typed.Indices
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.Indexed
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 import Tyr.Lib.RoPE
 import Tyr.Lib.Attention
 
@@ -170,18 +170,18 @@ structure Attention (cfg : Config) (hasVe : Bool) where
   c_v : Tensor { shape := #[cfg.kvDim, cfg.modelDim], dtype := .Float32, device := device }
   c_proj : Tensor { shape := #[cfg.modelDim, cfg.modelDim], dtype := .Float32, device := device }
   ve_gate : VeGate (device := device) cfg hasVe
-  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
+  deriving TensorStruct, TensorStructBuild
 
 structure MLP (cfg : Config) where
   c_fc : Tensor { shape := #[4 * cfg.modelDim, cfg.modelDim], dtype := .Float32, device := device }
   c_proj : Tensor { shape := #[cfg.modelDim, 4 * cfg.modelDim], dtype := .Float32, device := device }
-  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
+  deriving TensorStruct, TensorStructBuild
 
 /-- The matrices of layer `i`. -/
 structure Block (cfg : Config) (i : Nat) where
   attn : Attention (device := device) cfg (cfg.hasVe i)
   mlp : MLP (device := device) cfg
-  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
+  deriving TensorStruct, TensorStructBuild
 
 /-- The value embedding of layer `i`, on the layers `Config.hasVe` selects. -/
 abbrev ValueEmbed (cfg : Config) (dtype : DType) (i : Nat) :=
@@ -190,7 +190,7 @@ abbrev ValueEmbed (cfg : Config) (dtype : DType) (i : Nat) :=
 structure Layer (cfg : Config) (dtype : DType) (i : Nat) where
   block : Block (device := device) cfg i
   value_embed : ValueEmbed (device := device) cfg dtype i
-  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
+  deriving TensorStruct, TensorStructBuild
 
 structure GPT (cfg : Config) (dtype : DType) where
   wte : Tensor { shape := #[cfg.paddedVocab, cfg.modelDim], dtype, device := device }
@@ -201,7 +201,7 @@ structure GPT (cfg : Config) (dtype : DType) where
   smear_gate : Tensor { shape := #[1, 24], dtype := .Float32, device := device }
   smear_lambda : Tensor { shape := #[1], dtype := .Float32, device := device }
   backout_lambda : Tensor { shape := #[1], dtype := .Float32, device := device }
-  deriving TensorStruct, TensorStructFlatten, TensorStructBuild
+  deriving TensorStruct, TensorStructBuild
 
 /-! ## Initialization (`GPT.init_weights`) -/
 
@@ -599,6 +599,6 @@ def GPT.load (src : Source) (cfg : Config) (dtype : DType) (device : Device) :
 /-- Every tensor under its upstream `state_dict` name. -/
 def GPT.namedTensors {cfg : Config} {dtype : DType} (m : GPT (device := device) cfg dtype) :
     Array (String × RawTensor) :=
-  (TensorStructFlatten.flatten m).map fun leaf => (stateDictName leaf.path, leaf.payload.2.raw)
+  (TensorStruct.leaves m).map fun leaf => (stateDictName leaf.path, leaf.payload.2.raw)
 
 end Examples.NanoChat.GPT

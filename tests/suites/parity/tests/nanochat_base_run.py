@@ -1,4 +1,4 @@
-"""nanochat's `scripts/base_train.py` at the manifest's commit, run on
+"""nanochat's `scripts/base_train.py` at the lock's commit, run on
 generated shards with a small tokenizer: the script up to the optimizer's
 setup builds the initial model and optimizer, saved as step 0 with upstream's
 `save_checkpoint`; then the case's run resumes from step 0, and again from

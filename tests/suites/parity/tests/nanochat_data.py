@@ -1,4 +1,4 @@
-"""nanochat's pretraining loader at the manifest's commit
+"""nanochat's pretraining loader at the lock's commit
 (`tokenizing_distributed_data_loader_with_state_bos_bestfit`): the reference
 writes parquet shards of generated documents under `base_data_climbmix`,
 trains a small tokenizer on them, and reads `batches` batches on rank `rank`

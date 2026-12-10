@@ -1,4 +1,4 @@
-"""nanochat's `run_chat_eval` at the manifest's commit on each chat task, with
+"""nanochat's `run_chat_eval` at the lock's commit on each chat task, with
 `lib/nanochat.py`'s model and a tokenizer trained on the case's corpus, over
 generated rows in the hub's parquet layout: the reference's `evaluate` is
 wrapped to record each problem's answer (the chosen letter, or the

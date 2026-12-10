@@ -5,7 +5,6 @@ import json
 
 from lib import probe
 from lib.compare import IntsEqual, TensorsClose
-from lib.kokoro import convert_checkpoint, convert_voice
 from lib.test import Test
 
 TEST = Test(
@@ -20,7 +19,7 @@ TEST = Test(
 
 SEED = 0
 SPEED = 1.0
-VOICE = "voices/af_heart.pt"
+VOICE = "voices/af_heart.safetensors"
 
 CHECKS = [IntsEqual(keys=("durations",)), TensorsClose(atol={
     "f0": 0.2,
@@ -33,16 +32,25 @@ CHECKS = [IntsEqual(keys=("durations",)), TensorsClose(atol={
 
 def reference(case, weights, device, dtype, out):
     """The `kokoro` package's `KModel.forward_with_tokens`, with the voice row
-    `KPipeline` picks; F0 and N are taken from inside it."""
+    `KPipeline` picks; F0 and N are taken from inside it. `KModel` reads only a
+    pickle of per-module state dicts, so `model.safetensors` is regrouped into
+    one under `out`."""
     import torch
-    from safetensors.torch import save_file
+    from safetensors.torch import load_file, save_file
     from kokoro.model import KModel
 
     phonemes = json.loads(case.read_text())["phonemes"]
+    state_dicts = {}
+    for name, tensor in load_file(str(weights / "model.safetensors")).items():
+        module, parameter = name.split(".", 1)
+        state_dicts.setdefault(module, {})[parameter] = tensor
+    out.mkdir(parents=True, exist_ok=True)
+    torch.save(state_dicts, out / "model.pth")
     model = KModel(repo_id="hexgrad/Kokoro-82M", config=str(weights / "config.json"),
-                   model=str(weights / "kokoro-v1_0.pth")).to(device).eval()
+                   model=str(out / "model.pth")).to(device).eval()
+    (out / "model.pth").unlink()
     ids = [0, *(model.vocab[p] for p in phonemes if p in model.vocab), 0]
-    style = torch.load(weights / VOICE, weights_only=True)[len(phonemes) - 1].to(device)
+    style = load_file(str(weights / VOICE))["voice"][len(phonemes) - 1].to(device)
     captured = {}
     f0n = model.predictor.F0Ntrain
 
@@ -54,7 +62,6 @@ def reference(case, weights, device, dtype, out):
     torch.manual_seed(SEED)
     with torch.no_grad():
         wave, durations = model.forward_with_tokens(torch.tensor([ids], device=device), style, SPEED)
-    out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").write_text(json.dumps({"durations": durations.tolist()}))
     save_file({name: t.reshape(1, 1, -1).float().cpu().contiguous()
                for name, t in (("f0", captured["f0"]), ("n", captured["n"]), ("wave", wave))},
@@ -62,15 +69,6 @@ def reference(case, weights, device, dtype, out):
 
 
 def tyr(case, weights, device, dtype, out):
-    """The checkpoint and voice converted to the safetensors tyr reads."""
-    import shutil
-
-    model = out / "model"
-    model.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(weights / "config.json", model / "config.json")
-    convert_checkpoint(weights / "kokoro-v1_0.pth", model / "model.safetensors")
-    convert_voice(weights / VOICE, model / "voice.safetensors")
     phonemes = json.loads(case.read_text())["phonemes"]
-    request = {"phonemes": phonemes, "voice": str((model / "voice.safetensors").resolve()), "speed": SPEED,
-               "seed": SEED}
-    probe.run(TEST.probe, request, model, device, out)
+    request = {"phonemes": phonemes, "voice": str((weights / VOICE).resolve()), "speed": SPEED, "seed": SEED}
+    probe.run(TEST.probe, request, weights, device, out)

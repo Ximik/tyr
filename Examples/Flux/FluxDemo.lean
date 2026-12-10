@@ -26,15 +26,15 @@ structure DemoConfig where
   /-- A FLUX.2-klein-4B checkout: the diffusers layout (`model_index.json`,
       `scheduler/`, `text_encoder/`, `transformer/config.json`, `vae/`) and the
       single-file transformer `flux-2-klein-4b.safetensors` -/
-  modelDir : String := "weights/flux-klein-4b"
+  modelDir : System.FilePath := "weights/flux-klein-4b"
   /-- Output image path -/
-  outputPath : String := "output.ppm"
+  outputPath : System.FilePath := "output.ppm"
   /-- Whether to load tokens from files instead of generating them -/
   useTokenFiles : Bool := false
   /-- Optional token file (whitespace-separated token IDs) -/
-  tokensPath : String := "weights/flux-klein-4b/tokenizer/tokens.txt"
+  tokensPath : System.FilePath := "weights/flux-klein-4b/tokenizer/tokens.txt"
   /-- Optional attention mask file (whitespace-separated 0/1 IDs) -/
-  attnMaskPath : String := "weights/flux-klein-4b/tokenizer/attention_mask.txt"
+  attnMaskPath : System.FilePath := "weights/flux-klein-4b/tokenizer/attention_mask.txt"
   /-- Number of diffusion steps -/
   numSteps : Nat := 4
   /-- Packed latent height; the image is 16 times as high -/
@@ -78,7 +78,7 @@ private def padTokens (ids : Array Int64) (maxLen : Nat) (padId : Int64)
       mask := mask.push (0 : Int64)
   (tokens, mask)
 
-private def loadTokenIds (path : String) (maxLen : Nat) : IO (Array Int64) := do
+private def loadTokenIds (path : System.FilePath) (maxLen : Nat) : IO (Array Int64) := do
   let contents ← IO.FS.readFile path
   let mut ids := parseTokenIds contents
   if ids.isEmpty then
@@ -88,7 +88,7 @@ private def loadTokenIds (path : String) (maxLen : Nat) : IO (Array Int64) := do
     ids := ids.extract 0 maxLen
   pure ids
 
-private def loadMaskIds (path : String) (maxLen : Nat) : IO (Array Int64) := do
+private def loadMaskIds (path : System.FilePath) (maxLen : Nat) : IO (Array Int64) := do
   let contents ← IO.FS.readFile path
   let mut ids := parseTokenIds contents
   if ids.isEmpty then

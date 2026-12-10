@@ -12,7 +12,7 @@
 -/
 import Examples.Parity.Common
 import Tyr.Model.Qwen3TTS
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.Qwen3TTSStream
 
@@ -34,7 +34,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let dtype ← IO.ofExcept (RealFloatingDType.ofDType? dtype)
   let weights := args.weights.toString
   let cfg ← Qwen3TTSConfig.loadFromPretrainedDir weights
-  let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device {} (some dtype)
+  let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded weights cfg device (some dtype)
   let decoder ← SpeechTokenizer12HzDecoder.loadFromDir s!"{weights}/speech_tokenizer" device
   let hidden := cfg.talkerConfig.hiddenSize
   let src ← SafeTensors.Source.open request.tensors

@@ -28,7 +28,7 @@ open Tyr.Qwen.Tokenizer
 
 structure Args where
   device? : Option String := none
-  modelDir : String := "weights/qwen3-tts"
+  modelDir : System.FilePath := "weights/qwen3-tts"
   text : String := "Hello from Lean Qwen3-TTS."
   styleText : Option String := none
   maxTextLen : Nat := 512
@@ -47,23 +47,23 @@ structure Args where
   subtalkerTemperaturesByGroup : Option (Array Float) := none
   subtalkerTopKsByGroup : Option (Array TopK) := none
   subtalkerTopPsByGroup : Option (Array Float) := none
-  encodeAudioPath : Option String := none
-  encodeOutCodesPath : String := "output/qwen3tts_encoded_codes.txt"
+  encodeAudioPath : Option System.FilePath := none
+  encodeOutCodesPath : System.FilePath := "output/qwen3tts_encoded_codes.txt"
   encodeOnly : Bool := false
-  codesPath : String := "output/qwen3tts_codes.txt"
-  wavPath : String := "output/qwen3tts.wav"
+  codesPath : System.FilePath := "output/qwen3tts_codes.txt"
+  wavPath : System.FilePath := "output/qwen3tts.wav"
   skipDecode : Bool := false
-  speakerEmbeddingPath : Option String := none
-  refAudioPath : Option String := none
-  speakerMelPath : String := ""
-  speakerMelFramesPath : String := ""
-  speechTokenizerDir : Option String := none
+  speakerEmbeddingPath : Option System.FilePath := none
+  refAudioPath : Option System.FilePath := none
+  speakerMelPath : System.FilePath := ""
+  speakerMelFramesPath : System.FilePath := ""
+  speechTokenizerDir : Option System.FilePath := none
   streamingDecode : Bool := false
   trueStreaming : Bool := false
   streamChunkFrames : Nat := 4
   decodeChunkSize : Nat := 300
   decodeLeftContext : Nat := 25
-  tokenIdsPath : String := "output/qwen3tts_text_ids.txt"
+  tokenIdsPath : System.FilePath := "output/qwen3tts_text_ids.txt"
   help : Bool := false
   deriving Repr
 
@@ -277,8 +277,8 @@ private def printUsage : IO Unit := do
   IO.println "  --decode-left-context <n>     Left context codec frames for chunked decode (default: 25)"
   IO.println "  --help                        Show this help"
 
-private def ensureParentDir (path : String) : IO Unit := do
-  match System.FilePath.parent ⟨path⟩ with
+private def ensureParentDir (path : System.FilePath) : IO Unit := do
+  match path.parent with
   | some parent =>
       if parent.toString != "" && parent.toString != "." then
         IO.FS.createDirAll parent
@@ -322,7 +322,7 @@ private def lookupLanguageId? (cfg : Qwen3TTSConfig) (language : String) : Optio
 private def idsTensor1 (ids : Array UInt64) : Tensor { shape := #[1, ids.size], dtype := .Int64, device := device } :=
   (Tensor.reshape (Tensor.fromInt64Array (ids.map (Int64.ofNat ∘ UInt64.toNat))) #[1, ids.size]).to device
 
-private def saveTokenIds (path : String) (ids : Array UInt64) : IO Unit := do
+private def saveTokenIds (path : System.FilePath) (ids : Array UInt64) : IO Unit := do
   ensureParentDir path
   let text := String.intercalate " " (ids.toList.map toString)
   IO.FS.writeFile path (text ++ "\n")
@@ -330,7 +330,7 @@ private def saveTokenIds (path : String) (ids : Array UInt64) : IO Unit := do
 /-- External conditioning embeddings are explicitly converted to the talker
 execution dtype after exact admission of their stored dtype. -/
 private def loadSpeakerEmbedding? (cfg : Qwen3TTSConfig) (dtype : RealFloatingDType)
-    (path? : Option String)
+    (path? : Option System.FilePath)
     : IO (Option (Tensor { shape := #[1, 1, cfg.talkerConfig.hiddenSize], dtype := dtype.val, device })) := do
   match path? with
   | none => pure none

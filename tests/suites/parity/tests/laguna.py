@@ -15,7 +15,7 @@ CHECKS = [LmTokens(margin=0.5, logits_atol=10.0), ValueCopies()]
 
 
 def reference(case, weights, device, dtype, out):
-    """The model code of the checkpoint's own repository, at the manifest's revision."""
+    """The model code of the checkpoint's own repository, at the lock's revision."""
     import torch
     from transformers import AutoModelForCausalLM
 

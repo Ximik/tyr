@@ -17,7 +17,7 @@ import Tyr.Model.Qwen3.ConfigIO
 import Tyr.Model.Flux
 import Tyr.Model.Flux.Weights
 import Tyr.Model.VAE
-import Tyr.IO.SafeTensors.Source
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Examples.Parity.FluxSample
 
@@ -36,7 +36,7 @@ def side : Nat := 16
 
 /-- The prompt embedding, with the text encoder released before the caller
 loads the transformer. -/
-def encodeText (dir : String) (device : Device) (request : Request) (contextDim : Nat) :
+def encodeText (dir : System.FilePath) (device : Device) (request : Request) (contextDim : Nat) :
     IO (Tensor { shape := #[1, maxSeqLen, contextDim], dtype := .Float32, device }) := do
   let ids ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.input_ids.map (·.toInt64)) #[1, maxSeqLen])
   let mask ← IO.ofExcept (Tensor.fromInt64ArrayAs? (request.attention_mask.map (·.toInt64)) #[1, maxSeqLen])

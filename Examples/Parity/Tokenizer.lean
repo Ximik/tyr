@@ -33,7 +33,7 @@ structure Codec where
   decode : Array UInt32 → String
   chat : String → Array String
 
-def codec (family dir : String) : IO Codec := do
+def codec (family dir : System.FilePath) : IO Codec := do
   match family with
   | "qwen3" =>
     let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load dir
