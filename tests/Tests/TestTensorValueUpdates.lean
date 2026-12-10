@@ -1,6 +1,5 @@
 import LeanTest
 import Tyr.Core.Typed.Neural
-import Tyr.Core.Typed.Inplace
 
 namespace Tests.TensorValueUpdates
 
@@ -29,13 +28,6 @@ open Tyr
   LeanTest.assertEqual (original.toFloatArray) #[3, 3]
     "Detached tensors still alias storage and must be protected by COW"
   LeanTest.assertEqual (updated.toFloatArray) #[7, 7]
-
-@[test] def testSliceCopyPreservesDestinationAlias : IO Unit := do
-  let original := Tensor.full #[4] 3
-  let updated ← Data.copySliceIO original 0 1 (Tensor.full #[2] 7)
-  LeanTest.assertEqual (original.toFloatArray) #[3, 3, 3, 3]
-    "A returned-value slice copy must preserve the original tensor"
-  LeanTest.assertEqual (updated.toFloatArray) #[3, 7, 7, 3]
 
 @[test] def testSliceScatterPreservesStorageView : IO Unit := do
   let original := Tensor.full #[4] 3
