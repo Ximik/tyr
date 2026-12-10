@@ -2,6 +2,7 @@ import Tyr.Core.Torch
 import Tyr.Lib.Distributed
 import Tyr.Lib.Train.RunLedger
 import Tyr.IO.Log
+import Tyr.IO.Path
 import Lean.Data.Json.Basic
 import Lean.Data.Json.Parser
 import Lean.Data.Json.Printer
@@ -132,14 +133,14 @@ inductive ReportSection where
 /-- Report accumulator -/
 structure Report where
   /-- Base directory for report files -/
-  baseDir : String
+  baseDir : System.FilePath
   /-- Sections in order -/
   sections : Array ReportSection := #[]
   /-- Start timestamp -/
   startTime : Nat
 
 /-- Create a new report -/
-def Report.create (baseDir : String) : IO Report := do
+def Report.create (baseDir : System.FilePath) : IO Report := do
   let startTime ← IO.monoMsNow
   return { baseDir, startTime := startTime }
 
@@ -179,8 +180,8 @@ def Report.toMarkdown (report : Report) : IO String := do
 /-- Write report to file -/
 def Report.write (report : Report) (filename : String := "report.md") : IO Unit := do
   let content ← report.toMarkdown
-  let path := s!"{report.baseDir}/{filename}"
-  IO.FS.writeFile ⟨path⟩ content
+  let path := report.baseDir / filename
+  IO.FS.writeFile path content
 
 /-! ## Checkpoint Persistence -/
 
@@ -197,8 +198,8 @@ structure PipelineCheckpoint where
   deriving Repr, Lean.ToJson, Lean.FromJson
 
 /-- Path for checkpoint file -/
-def checkpointPath (baseDir : String) : String :=
-  s!"{baseDir}/.pipeline_checkpoint.json"
+def checkpointPath (baseDir : System.FilePath) : System.FilePath :=
+  baseDir / ".pipeline_checkpoint.json"
 
 /-- Current distributed rank, or 0 when not initialized. -/
 def currentDistributedRank : IO Nat := do
@@ -242,17 +243,17 @@ def acquireTrainingDevice (kind : DeviceKind) (localRank : Nat) (isDistributed :
   | kind, _ => Device.acquire kind
 
 /-- Save checkpoint to disk -/
-def saveCheckpoint (baseDir : String) (stages : Array StageInfo) (runId : String) (configRepr : String := "") : IO Unit := do
+def saveCheckpoint (baseDir : System.FilePath) (stages : Array StageInfo) (runId : String) (configRepr : String := "") : IO Unit := do
   let timestamp ← IO.monoMsNow
   let checkpoint : PipelineCheckpoint := { stages, timestamp, runId, configRepr }
   let path := checkpointPath baseDir
-  IO.FS.writeFile ⟨path⟩ (Lean.toJson checkpoint).pretty
+  IO.FS.writeFile path (Lean.toJson checkpoint).pretty
 
 /-- Load checkpoint from disk -/
-def loadCheckpoint (baseDir : String) : IO (Option PipelineCheckpoint) := do
+def loadCheckpoint (baseDir : System.FilePath) : IO (Option PipelineCheckpoint) := do
   let path := checkpointPath baseDir
-  if ← System.FilePath.pathExists ⟨path⟩ then
-    let content ← IO.FS.readFile ⟨path⟩
+  if ← System.FilePath.pathExists path then
+    let content ← IO.FS.readFile path
     match Json.parse content >>= Lean.fromJson? with
     | .ok checkpoint => return some checkpoint
     | .error _ => return none
@@ -260,17 +261,17 @@ def loadCheckpoint (baseDir : String) : IO (Option PipelineCheckpoint) := do
     return none
 
 /-- Clear checkpoint file -/
-def clearCheckpoint (baseDir : String) : IO Unit := do
+def clearCheckpoint (baseDir : System.FilePath) : IO Unit := do
   let path := checkpointPath baseDir
-  if ← System.FilePath.pathExists ⟨path⟩ then
-    IO.FS.removeFile ⟨path⟩
+  if ← System.FilePath.pathExists path then
+    IO.FS.removeFile path
 
 /-! ## Pipeline State -/
 
 /-- Pipeline configuration -/
 structure PipelineConfig where
   /-- Base directory for artifacts -/
-  baseDir : String := "~/.cache/tyr"
+  baseDir : System.FilePath := "~/.cache/tyr"
   /-- Whether to enable wandb logging -/
   wandbEnabled : Bool := false
   /-- Wandb run name -/
@@ -389,7 +390,7 @@ private def runStage (name : String) (action : PipelineM Unit) (propagateFailure
     -- Checkpoint on success
     if config.checkpointAfterStage then
       state ← get
-      let baseDir := config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
+      let baseDir ← Tyr.Path.expandHome config.baseDir
       Pipeline.saveCheckpoint baseDir state.stages config.runId s!"{repr config}"
 
     logStageEnd name durationMs
@@ -410,7 +411,7 @@ private def runStage (name : String) (action : PipelineM Unit) (propagateFailure
     -- Checkpoint failure state
     if config.checkpointAfterStage then
       state ← get
-      let baseDir := config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
+      let baseDir ← Tyr.Path.expandHome config.baseDir
       Pipeline.saveCheckpoint baseDir state.stages config.runId s!"{repr config}"
 
     logStageFailed name errorMsg
@@ -448,7 +449,7 @@ def recordMetrics (metrics : List (String × String)) : PipelineM Unit := do
     let report := state.report.logMetrics stageName metrics
     set { state with stages := stages, report := report }
     if state.isMaster then
-      let baseDir := state.config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
+      let baseDir ← Tyr.Path.expandHome state.config.baseDir
       let artifacts := RunArtifacts.ofBaseDir baseDir
       appendMetricEvent artifacts {
         scope := s!"stage/{stageName}"
@@ -467,8 +468,8 @@ def initPipelineWithHandlers (config : PipelineConfig) (logHandlers : Log.Handle
       pure (0, 1)
 
   -- Create base directory
-  let baseDir := config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
-  IO.FS.createDirAll ⟨baseDir⟩
+  let baseDir ← Tyr.Path.expandHome config.baseDir
+  IO.FS.createDirAll baseDir
 
   -- Create report
   let report ← Report.create baseDir
@@ -560,7 +561,7 @@ def finalizePipeline (state : PipelineState) : IO Unit := do
 
     -- Clear checkpoint on successful completion
     if failedStages.size == 0 && state.config.checkpointAfterStage then
-      let baseDir := state.config.baseDir.replace "~" (← IO.getEnv "HOME" |>.map (·.getD ""))
+      let baseDir ← Tyr.Path.expandHome state.config.baseDir
       clearCheckpoint baseDir
 
 /-- Run a pipeline action with explicit log handlers. -/

@@ -4,7 +4,7 @@
   Tests for checkpointing functionality and TensorStruct integration.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.IO.Checkpoint
+import Tyr.Lib.Checkpoint.Snapshot
 import Examples.GPT.GPT
 import Tyr.Lib.Optim.DistAdam
 import Tyr.Lib.Optim.NorMuon
