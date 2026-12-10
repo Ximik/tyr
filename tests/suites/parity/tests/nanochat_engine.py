@@ -1,4 +1,4 @@
-"""nanochat's inference at the manifest's commit: `Engine.generate_batch` at
+"""nanochat's inference at the lock's commit: `Engine.generate_batch` at
 temperature 0 from a prompt, then the logits of each step with the
 reference's tokens fed through `KVCache`, the frequencies of many tokens
 sampled by `sample_next_token` from the first step's logits, and `use_calculator` on a list of

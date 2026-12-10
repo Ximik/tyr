@@ -8,8 +8,8 @@ namespace Examples.Whisper
 
 structure Args where
   device? : Option String := none
-  modelDir : String := "weights/whisper-base.en"
-  wavPath : String := "MLKDream.wav"
+  modelDir : System.FilePath := "weights/whisper-base.en"
+  wavPath : System.FilePath := "MLKDream.wav"
   language : String := "en"
   maxNewTokens : Option PosNat := none
   noTimestamps : Bool := true

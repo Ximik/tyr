@@ -38,7 +38,7 @@ def parser : String → Except String (Json → Except String Tasks.Example)
 /-- The rows in `order` of the tasks' unshuffled rows. -/
 def ordered (base : System.FilePath) (tasks : Array Source) (order : Array (Nat × Nat)) :
     IO (Dataset Tasks.Example) := do
-  let data ← tasks.mapM fun t => do Tasks.loadRows base t.repo t.subset t.split (← IO.ofExcept (parser t.repo))
+  let data ← tasks.mapM fun t => do Tasks.loadPreparedRows base t.repo t.subset t.split (← IO.ofExcept (parser t.repo))
   let rows ← order.mapM fun (t, i) => do
     let some d := data[t]? | throw <| IO.userError s!"no task {t}"
     if h : i < d.size then pure (d.get ⟨i, h⟩) else throw <| IO.userError s!"task {t} has no row {i}"

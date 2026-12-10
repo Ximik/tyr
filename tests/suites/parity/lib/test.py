@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Test:
-    """One parity test. `weights` is a key of `manifest.json`'s `weights`, read by
+    """One parity test. `weights` is a key of `weights.lock.json`'s `weights`, read by
     tyr and, unless `reference_weights` names another key, by the reference; a
-    test without weights in the manifest gets an empty weights path;
+    test without weights in the lock gets an empty weights path;
     `probe` names the executable `Parity<probe>`; `cases` are paths under
     `tests/suites/parity/cases/` without the `.json` suffix; `env` names the environment
     `tests/suites/parity/envs/<env>.txt` the test's stages run in."""

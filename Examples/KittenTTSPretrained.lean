@@ -5,7 +5,7 @@ open Tyr
 open Tyr.KittenTTS
 
 private def usage : String :=
-  "Usage: lake exe KittenTTSPretrained <device> <model_dir_or_repo> <phonemes> <voice> <out_audio> [speed]"
+  "Usage: lake exe KittenTTSPretrained <device> <model_dir> <phonemes> <voice> <out_audio> [speed]"
 
 private def parseFloatLit? (s : String) : Option Float :=
   match s.splitOn "." with
@@ -38,12 +38,7 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let device ← Device.acquireNamed deviceName
 
-  let log : Tyr.Log.Handlers := {
-    onInfo := IO.println
-    onWarn := fun msg => IO.eprintln s!"warning: {msg}"
-    onError := fun msg => IO.eprintln s!"error: {msg}"
-  }
-  let bundle ← Model.loadFromPretrained device source (log := log)
+  let bundle ← Model.loadFromPretrained device source
   let out ← bundle.synthesizePhonemesToFile phonemes voice outPath speed
   IO.println s!"saved_audio={outPath}"
   IO.println s!"alignment_frames={out.alignmentFrames}"
