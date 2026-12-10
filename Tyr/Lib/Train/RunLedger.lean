@@ -30,7 +30,7 @@ inductive ExistingRunPolicy where
 
 /-- Filesystem layout for a single training run. -/
 structure RunArtifacts where
-  baseDir : String
+  baseDir : System.FilePath
   configPath : System.FilePath
   metricsPath : System.FilePath
   checkpointsPath : System.FilePath
@@ -39,14 +39,14 @@ structure RunArtifacts where
   deriving Repr
 
 /-- Construct the standard artifact layout for a base run directory. -/
-def RunArtifacts.ofBaseDir (baseDir : String) : RunArtifacts :=
+def RunArtifacts.ofBaseDir (baseDir : System.FilePath) : RunArtifacts :=
   {
     baseDir := baseDir
-    configPath := ⟨s!"{baseDir}/config.json"⟩
-    metricsPath := ⟨s!"{baseDir}/metrics.jsonl"⟩
-    checkpointsPath := ⟨s!"{baseDir}/checkpoints.jsonl"⟩
-    checkpointsDir := ⟨s!"{baseDir}/checkpoints"⟩
-    reportPath := ⟨s!"{baseDir}/report.md"⟩
+    configPath := baseDir / "config.json"
+    metricsPath := baseDir / "metrics.jsonl"
+    checkpointsPath := baseDir / "checkpoints.jsonl"
+    checkpointsDir := baseDir / "checkpoints"
+    reportPath := baseDir / "report.md"
   }
 
 /-- Append one line to a text file, creating parents when needed. -/
@@ -74,7 +74,7 @@ def prepare [Lean.ToJson α]
     (artifacts : RunArtifacts)
     (config : α)
     (policy : ExistingRunPolicy := .resume) : IO Unit := do
-  IO.FS.createDirAll ⟨artifacts.baseDir⟩
+  IO.FS.createDirAll artifacts.baseDir
   IO.FS.createDirAll artifacts.checkpointsDir
   match policy with
   | .failIfExists =>

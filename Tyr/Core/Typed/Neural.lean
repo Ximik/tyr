@@ -409,19 +409,19 @@ def loadTensorOn (σ : StaticSpec) (path : System.FilePath) : IO (Tensor σ) := 
   pure (Tensor.ofRaw! (← RawTensor.convertIO σ.shape raw σ.device none))
 
 /-- Start a mono streaming WAV file with a placeholder header. -/
-def wavBegin (path : String) (sampleRate : Nat := 24000) : IO Unit :=
-  RawTensor.wavBegin path sampleRate
+def wavBegin (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
+  RawTensor.wavBegin path.toString sampleRate
 
 /-- Append samples, converting to CPU Float32 PCM at the native file boundary. -/
-def wavAppend {σ : StaticSpec} (input : Tensor σ) (path : String) : IO Unit :=
-  RawTensor.wavAppend input.raw path
+def wavAppend {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) : IO Unit :=
+  RawTensor.wavAppend input.raw path.toString
 
 /-- Patch the streaming WAV header to match the final sample count. -/
-def wavFinalize (path : String) : IO Unit := RawTensor.wavFinalize path
+def wavFinalize (path : System.FilePath) : IO Unit := RawTensor.wavFinalize path.toString
 
 /-- Load UInt16 token data as an indexed Int64 tensor, validating native metadata. -/
-def loadU16Bin (count : Nat) (path : String) : IO (Tensor { shape := #[count], dtype := .Int64, device := .CPU }) := do
-  let raw ← RawTensor.loadU16Bin count path
+def loadU16Bin (count : Nat) (path : System.FilePath) : IO (Tensor { shape := #[count], dtype := .Int64, device := .CPU }) := do
+  let raw ← RawTensor.loadU16Bin count path.toString
   pure (Tensor.ofRaw! raw)
 
 def linspace (start stop : Float) (count : Nat) : Tensor { shape := #[count], dtype := .Float32, device := .CPU } :=
