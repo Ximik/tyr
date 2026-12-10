@@ -25,7 +25,7 @@ inductive LoadError where
   /-- `name` is quantized in blocks of `block` along each axis, and its shape
   is not a whole number of blocks. -/
   | partialBlocks (name : String) (stored : Shape) (block : Nat)
-  /-- The plan needs zeros or ones of `dtype`, which the device cannot make. -/
+  /-- The plan needs a constant of `dtype`, which the device cannot make. -/
   | constants (dtype : DType) (reason : String)
   deriving Repr, BEq
 
@@ -39,12 +39,13 @@ def LoadError.toString : LoadError → String
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
 
-/-- An input of a step: a stored tensor of an expected shape and dtype, or
-zeros or ones the executor makes. -/
+/-- An input of a step: a stored tensor of an expected shape and dtype, or a
+constant the executor makes: zeros, ones, or the identity matrix of `n` rows. -/
 inductive Input where
   | stored (name : String) (spec : TensorSpec)
   | zeros (spec : TensorSpec)
   | ones (spec : TensorSpec)
+  | eye (n : Nat) (dtype : DType)
 
 /-- What one result of a plan is made of: its inputs, and the value made of
 their tensors once they are on `device`. Steps combine as an applicative, so
@@ -72,6 +73,10 @@ def zeros (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, d
 /-- Ones of shape and dtype `spec`. -/
 def ones (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
   { inputs := #[.ones spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+
+/-- The identity matrix of `n` rows in `dtype`. -/
+def eye (n : Nat) (dtype : DType) : Step device (Tensor ⟨#[n, n], dtype, device⟩) :=
+  { inputs := #[.eye n dtype], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 instance : Applicative (Step device) where
   pure a := { inputs := #[], run := fun _ => some a }
@@ -108,6 +113,7 @@ inductive Resolved where
   | stored (stored : Stored)
   | zeros (spec : TensorSpec)
   | ones (spec : TensorSpec)
+  | eye (n : Nat) (dtype : DType)
 
 /-- One result of a plan: its inputs and the step that makes one tensor from
 their tensors (`none` if they are too few). `names` are the stored tensors
@@ -205,6 +211,7 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
     match input with
     | .zeros spec => resolved := resolved.push (.zeros spec)
     | .ones spec => resolved := resolved.push (.ones spec)
+    | .eye n dtype => resolved := resolved.push (.eye n dtype)
     | .stored name spec =>
       names := names.push name
       if let some stored ← check name spec then resolved := resolved.push (.stored stored)
@@ -243,6 +250,10 @@ def zeros (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.
 /-- Ones of shape and dtype `spec`, read from no stored tensor. -/
 def ones (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
   step (.ones spec)
+
+/-- The identity matrix of `n` rows in `dtype`, read from no stored tensor. -/
+def eye (n : Nat) (dtype : DType) : PlanM device (Build (Tensor ⟨#[n, n], dtype, device⟩)) :=
+  step (.eye n dtype)
 
 /-- The first of `names` the checkpoint has, with shape `shape` and the dtype
 it is stored in. -/

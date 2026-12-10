@@ -87,28 +87,22 @@ private def projectionBiasName : String := "talker.code_predictor.small_to_mtp_p
 
 /-- The projection into the code predictor: the stored weight and bias, or,
 when the checkpoint has neither and the hidden sizes agree, the identity and
-zeros, for which `identity` is the support of the component dtype on `device`. -/
-private def codePredictorProjectionPlan (cast : Bool) (cfg : TalkerConfig)
-    (identity : Option (PLift (DType.ConstantSupported dtype.val device))) :
+zeros. -/
+private def codePredictorProjectionPlan (cast : Bool) (cfg : TalkerConfig) :
     PlanM device (Build (Tensor { shape := #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize], dtype := dtype.val, device := device }
       × Tensor { shape := #[cfg.codePredictorConfig.hiddenSize], dtype := dtype.val, device := device })) := do
   let cp := cfg.codePredictorConfig
-  let stored : PlanM device _ := do
+  let absent := !(← present projectionWeightName) && !(← present projectionBiasName)
+  if hSame : absent = true ∧ cp.hiddenSize = cfg.hiddenSize then
+    let identity ← eye (device := device) cp.hiddenSize dtype.val
+    let bias ← zeros ⟨#[cp.hiddenSize], dtype.val⟩
+    return return (
+      (← identity).reshape #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize] (by simp [cp, hSame.2]),
+      ← bias)
+  else
     let w ← weightPlan (dtype := dtype) cast projectionWeightName #[cp.hiddenSize, cfg.hiddenSize]
     let b ← weightPlan (dtype := dtype) cast projectionBiasName #[cp.hiddenSize]
     return return (Tensor.detach (← w), Tensor.detach (← b))
-  if (← present projectionWeightName) || (← present projectionBiasName) then
-    stored
-  else
-    match identity with
-    | some ⟨_⟩ =>
-      if hSame : cp.hiddenSize = cfg.hiddenSize then
-        return return (
-          (Tensor.eyeFor (n := cp.hiddenSize) dtype.val device).reshape
-            #[cfg.codePredictorConfig.hiddenSize, cfg.hiddenSize] (by simp [cp, hSame]),
-          Tensor.zerosFor { shape := #[cp.hiddenSize], dtype := dtype.val, device })
-      else stored
-    | none => stored
 
 private def talkerModelPlan (cast : Bool) (cfg : TalkerConfig) :
     PlanM device (Build (TalkerModel (device := device) (dtype := dtype) cfg)) := do
@@ -132,15 +126,14 @@ private def talkerModelPlan (cast : Bool) (cfg : TalkerConfig) :
     layers := ← layers
     norm := ← norm }
 
-private def codePredictorPlan (cast : Bool) (cfg : TalkerConfig)
-    (identity : Option (PLift (DType.ConstantSupported dtype.val device))) :
+private def codePredictorPlan (cast : Bool) (cfg : TalkerConfig) :
     PlanM device (Build (TalkerCodePredictor (device := device) (dtype := dtype) cfg)) := do
   let cp := cfg.codePredictorConfig
   let inputEmbeddings ← vector fun (i : Fin (cfg.numCodeGroups - 1)) => do
     let emb ← weightPlan (dtype := dtype) cast s!"talker.code_predictor.model.codec_embedding.{i}.weight"
       #[cp.vocabSize, cfg.hiddenSize]
     return return Tensor.detach (← emb)
-  let projection ← codePredictorProjectionPlan cast cfg identity
+  let projection ← codePredictorProjectionPlan cast cfg
   let layers ← vector fun (i : Fin cp.numHiddenLayers) => codePredictorLayerPlan cast i cfg
   let norm ← rmsNormPlan cast "talker.code_predictor.model.norm" cp.hiddenSize cp.rmsNormEps
   let lmHeads ← vector fun (i : Fin (cfg.numCodeGroups - 1)) => do
@@ -153,11 +146,10 @@ private def codePredictorPlan (cast : Bool) (cfg : TalkerConfig)
       inputEmbeddings := ← inputEmbeddings, inputProjection, inputProjectionBias
       layers := ← layers, norm := ← norm, lmHeads := ← lmHeads }
 
-private def talkerPlan (cast : Bool) (cfg : TalkerConfig)
-    (identity : Option (PLift (DType.ConstantSupported dtype.val device))) :
+private def talkerPlan (cast : Bool) (cfg : TalkerConfig) :
     PlanM device (Build (TalkerForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
   let model ← talkerModelPlan cast cfg
-  let codePredictor ← codePredictorPlan cast cfg identity
+  let codePredictor ← codePredictorPlan cast cfg
   let codecHead ← weightPlan cast "talker.codec_head.weight" #[cfg.vocabSize, cfg.hiddenSize]
   return return { model := ← model, codePredictor := ← codePredictor, codecHead := Tensor.detach (← codecHead) }
 
@@ -262,21 +254,18 @@ def loadSharded
     | some dtype => pure dtype
     | none => src.floatingDType #[name]
   let talkerDType ← stored "talker.model.codec_embedding.weight"
-  -- The identity projection is needed only when the checkpoint stores none.
-  let identity ← if src.contains projectionWeightName || src.contains projectionBiasName then pure none
-    else some <$> talkerDType.val.acquireConstantSupport targetDevice
   if cfg.ttsModelType == "base" then
     let speakerDType ← stored "speaker_encoder.blocks.0.conv.weight"
     let dtypes : DTypeLayout := { talker := talkerDType, speaker := speakerDType }
     let plan : PlanM targetDevice (Build (Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes)) := do
-      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig identity
+      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig
       let speakerEncoder ← speakerEncoderPlan (dtype := speakerDType) cast cfg.speakerEncoderConfig
       return return { talker := ← talker, speakerEncoder := some (← speakerEncoder) }
     return ⟨dtypes, ← execute src targetDevice plan⟩
   else
     let dtypes : DTypeLayout := { talker := talkerDType, speaker := talkerDType }
     let plan : PlanM targetDevice (Build (Qwen3TTSForConditionalGeneration (device := targetDevice) cfg dtypes)) := do
-      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig identity
+      let talker ← talkerPlan (dtype := talkerDType) cast cfg.talkerConfig
       return return { talker := ← talker, speakerEncoder := none }
     return ⟨dtypes, ← execute src targetDevice plan⟩
 

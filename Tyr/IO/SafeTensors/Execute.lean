@@ -5,7 +5,7 @@ import Tyr.IO.SafeTensors.Plan
 /-! Running a plan: one executor for every loader.
 
 `execute` runs the plan against the header and fails with all its problems if
-there are any, among them a dtype the plan needs zeros or ones of and the device
+there are any, among them a dtype the plan needs a constant of and the device
 cannot make; tensors of the checkpoint the plan does not use are not read.
 Only then does it read: items in batches of about a gibibyte of stored bytes,
 each batch in one native call, each item's step applied as soon as its batch
@@ -37,19 +37,20 @@ private def batches (items : Array Item) : Array (Array Item) := Id.run do
   if !current.isEmpty then out := out.push current
   return out
 
-/-- The dtypes `items` need zeros or ones of that `device` cannot make. -/
+/-- The dtypes `items` need constants of that `device` cannot make. -/
 private def missingConstants (items : Array Item) (device : Device) : IO (Array LoadError) := do
   let mut seen : Array DType := #[]
   let mut errors := #[]
   for item in items do
     for input in item.inputs do
-      let spec ← match input with
-        | .zeros spec | .ones spec => pure spec
+      let dtype ← match input with
+        | .zeros spec | .ones spec => pure spec.dtype
+        | .eye _ dtype => pure dtype
         | .stored _ => continue
-      if seen.contains spec.dtype then continue
-      seen := seen.push spec.dtype
-      try discard <| spec.dtype.acquireConstantSupport device
-      catch err => errors := errors.push (.constants spec.dtype (toString err))
+      if seen.contains dtype then continue
+      seen := seen.push dtype
+      try discard <| dtype.acquireConstantSupport device
+      catch err => errors := errors.push (.constants dtype (toString err))
   return errors
 
 private def zerosOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
@@ -61,6 +62,11 @@ private def onesOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
   let support ← spec.dtype.acquireConstantSupport device
   let _ := support.down
   return (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).raw
+
+private def eyeOn (n : Nat) (dtype : DType) (device : Device) : IO RawTensor := do
+  let support ← dtype.acquireConstantSupport device
+  let _ := support.down
+  return (Tensor.eyeFor (n := n) dtype device).raw
 
 /-- Load what `plan` declares from `src` onto `device` and build its value. -/
 def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (Build α)) : IO α := do
@@ -78,6 +84,7 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
         match input with
         | .zeros spec => inputs := inputs.push (← zerosOn spec device)
         | .ones spec => inputs := inputs.push (← onesOn spec device)
+        | .eye n dtype => inputs := inputs.push (← eyeOn n dtype device)
         | .stored _ =>
           let some raw := loaded[0]?
             | throw <| IO.userError s!"{src.path}: {item.names}: the native load returned too few tensors"

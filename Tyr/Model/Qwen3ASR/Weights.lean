@@ -158,9 +158,8 @@ private def textModelPlan (cfg : TextConfig) (dtype : DType) (cast : Bool) :
 
 /-- The thinker at `dtype`. With `tied`, the output head is the token
 embedding; otherwise it is `thinker.lm_head.weight`. The audio projection is
-the identity, made on `device`. -/
+the identity. -/
 private def thinkerPlan (cfg : ThinkerConfig) (dtype : DType) (cast : Bool)
-    [DType.ConstantSupported dtype device]
     (tied : Option (PLift (ThinkerConfig.lmHeadOutDim cfg = cfg.textConfig.vocabSize))) :
     PlanM device (Build (Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
   let audioTower ← audioEncoderPlan cfg.audioConfig dtype cast
@@ -170,17 +169,18 @@ private def thinkerPlan (cfg : ThinkerConfig) (dtype : DType) (cast : Bool)
     | some ⟨hTied⟩ => pure do return hTied ▸ (← textModel).embed_tokens
     | none =>
       weightPlan dtype cast "thinker.lm_head.weight" #[ThinkerConfig.lmHeadOutDim cfg, cfg.textConfig.hiddenSize]
+  let identity ← eye cfg.textConfig.hiddenSize dtype
+  let audioProjectionBias ← zeros ⟨#[cfg.textConfig.hiddenSize], dtype⟩
   return do
     have h := cfg.audioMatchesText
-    let eye : Tensor { dtype := dtype, device := device, shape := #[cfg.textConfig.hiddenSize, cfg.textConfig.hiddenSize] } :=
-      Tensor.eyeFor (n := cfg.textConfig.hiddenSize) dtype device
+    let identity ← identity
     let audioProjectionWeight : Tensor { dtype := dtype, device := device, shape := #[cfg.textConfig.hiddenSize, cfg.audioConfig.outputDim] } := by
-      simpa [h] using eye
+      simpa [h] using identity
     return {
       audioTower := ← audioTower
       textModel := ← textModel
       audioProjectionWeight
-      audioProjectionBias := Tensor.zerosFor { shape := #[cfg.textConfig.hiddenSize], dtype := dtype, device }
+      audioProjectionBias := ← audioProjectionBias
       lmHead := Tensor.detach (← lmHead) }
 
 namespace Qwen3ASRForConditionalGeneration
@@ -200,8 +200,6 @@ def loadSharded (modelDir : System.FilePath) (cfg : Qwen3ASRConfig) (device : De
       if h : ThinkerConfig.lmHeadOutDim thinkerCfg = thinkerCfg.textConfig.vocabSize then pure (some ⟨h⟩)
       else throw <| IO.userError "tie_word_embeddings needs an output head of vocab_size rows"
     else pure none
-  let support ← dtype.val.acquireConstantSupport device
-  let _ := support.down
   let thinker ← execute src device (thinkerPlan thinkerCfg dtype.val dtype?.isSome tied)
   pure ⟨dtype, { thinker, supportLanguages := cfg.supportLanguages }⟩
 
