@@ -2,6 +2,7 @@ import LeanTest
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
 import Tests.SafeTensorsRecords.Single
+import Tyr.Lib.Checkpoint.Plan
 
 namespace Tests.TensorDeviceDeriving
 
@@ -9,7 +10,7 @@ open Tyr
 
 -- A runtime-selected device is shared by a generated record and its loader.
 example (src : SafeTensors.Source) (device : Device) : IO (SingleSafe.Weights device) :=
-  SingleSafe.Weights.load src "" device
+  Checkpoint.execute src device (SingleSafe.Weights.plan "")
 
 example (device : Device) (weights : SingleSafe.Weights device) :
     Tensor { shape := #[2, 3], dtype := .Float32, device } :=
@@ -22,22 +23,18 @@ structure MappedRecord (size : Nat) where
   value : Tensor { shape := #[size], dtype := .Float32, device := device }
   deriving TensorStruct
 
-structure SchemaRecord (size : Nat) where
-  value : Tensor { shape := #[size], dtype := .Float32, device := device }
-  deriving ToTensorStructSchema
-
 structure FlattenRecord (size : Nat) where
   value : Tensor { shape := #[size], dtype := .Float32, device := device }
-  deriving TensorStructFlatten
+  deriving TensorStruct
 
 structure DeviceBlock (size : Nat) (dtype : DType) where
   weight : Tensor { shape := #[size], dtype, device := device }
   label : Static String
-  deriving Model
+  deriving TensorStruct
 
 structure DeviceModel (size : Nat) (dtype : DType) where
   blocks : Array (DeviceBlock (device := device) size dtype)
-  deriving Model
+  deriving TensorStruct
 
 derive_tensor_tree_cast {source target : Device} {size : Nat} :
   DeviceBlock (device := source) size .Float32 =>
@@ -50,10 +47,7 @@ derive_tensor_tree_cast {source target : Device} {size : Nat} :
 example {size : Nat} : TensorStruct (MappedRecord (device := device) size) :=
   inferInstance
 
-example {size : Nat} : ToTensorStructSchema (SchemaRecord (device := device) size) :=
-  inferInstance
-
-example {size : Nat} : TensorStructFlatten (FlattenRecord (device := device) size) :=
+example {size : Nat} : TensorStruct (FlattenRecord (device := device) size) :=
   inferInstance
 
 -- Both source and destination placement remain in the generated instance type.
@@ -76,15 +70,14 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
     { shape := #[3], dtype := .Float32, device := .CPU }).mulScalar value
   { blocks := #[{ weight, label := ⟨"parameters"⟩ }] }
 
-@[test] def testImplicitDeviceSchemaAndRebuild : IO Unit := do
+@[test] def testImplicitDeviceLeavesAndRebuild : IO Unit := do
   let original := cpuModel 2
   let mapped := TensorStruct.map (fun tensor => tensor.detach) original
-  let schema := ToTensorStructSchema.schema mapped
-  LeanTest.assertEqual schema.renderedLeafPaths #["blocks[0].weight", "blocks[0].label"]
+  LeanTest.assertEqual ((TensorStruct.leaves mapped).map fun leaf => toString leaf.path) #["blocks[0].weight"]
   let replacement := cpuModel 7
-  let leaves := TensorStructFlatten.flatten replacement
+  let leaves := TensorStruct.leaves replacement
   LeanTest.assertEqual leaves.size 1
-  let rebuilt ← match TensorStructFlatten.rebuildFrom mapped leaves with
+  let rebuilt ← match TensorStruct.replaceLeaves mapped leaves with
     | .ok model => pure model
     | .error message => LeanTest.fail message
   let some rebuiltBlock := rebuilt.blocks[0]? | LeanTest.fail "Missing rebuilt block"
@@ -108,7 +101,7 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
 
 @[test] def testGeneratedCheckpointDevice : IO Unit := do
   let src ← SafeTensors.Source.open "tests/Tests/fixtures/safetensors/single.safetensors"
-  let weights ← SingleSafe.Weights.load src "" .CPU
+  let weights ← Checkpoint.execute src .CPU (SingleSafe.Weights.plan "")
   LeanTest.assertTrue (weights.linear.weight.device == .CPU)
   LeanTest.assertEqual (weights.linear.weight.toFloatArray) #[1, 2, 3, 4, 5, 6]
 
