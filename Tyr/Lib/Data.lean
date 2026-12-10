@@ -1,7 +1,6 @@
 import Tyr.Lib.Data.Task
 import Tyr.Lib.Data.TaskClass
-import Tyr.IO.Download
-import Tyr.IO.HuggingFace
+import Tyr.Lib.Data.HubDataset
 
 /-!
 # Tyr.Lib.Data
@@ -13,8 +12,7 @@ It re-exports chat conversations, datasets of examples and dataset downloads.
 
 - `Tyr.Lib.Data.Task`: conversations, their rendering and row packing.
 - `Tyr.Lib.Data.TaskClass`: datasets read by position, slices, shuffles and mixtures.
-- `Tyr.IO.Download`: download utilities with retry and caching.
-- `Tyr.IO.HuggingFace`: HuggingFace dataset loading via parquet FFI.
+- `Tyr.Lib.Data.HubDataset`: rows of a hub dataset split from its parquet export.
 
 ## Scope
 
