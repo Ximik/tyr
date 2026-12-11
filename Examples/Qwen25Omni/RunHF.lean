@@ -66,7 +66,7 @@ private def encodePromptToIds
 /-- The preset whose values fill keys `config.json` omits, chosen by the
 model directory's name. -/
 private def defaultConfigForSource (modelDir : System.FilePath) : Config :=
-  if modelDir.toLower.contains "-7b" then Config.qwen25omni_7B
+  if modelDir.toString.toLower.contains "-7b" then Config.qwen25omni_7B
   else Config.qwen25omni_3B
 
 private def runBatches

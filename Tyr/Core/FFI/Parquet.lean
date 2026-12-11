@@ -26,23 +26,23 @@ structure RowGroupData where
 
 /-- Get metadata for a parquet file -/
 @[extern "lean_parquet_get_metadata"]
-opaque getParquetMetadata (filePath : @& String) : IO ParquetMetadata
+opaque getParquetMetadata (filePath : @& System.FilePath) : IO ParquetMetadata
 
 /-- Read a specific row group from a parquet file.
     Returns the text column as an array of strings. -/
 @[extern "lean_parquet_read_row_group"]
-opaque readRowGroup (filePath : @& String) (rowGroupIdx : @& Nat) (textColumn : @& String)
+opaque readRowGroup (filePath : @& System.FilePath) (rowGroupIdx : @& Nat) (textColumn : @& String)
     : IO RowGroupData
 
 /-- Read all rows from a parquet file as JSON strings.
     Returns an array where each element is a JSON object string for one row.
     This reads all columns and handles various Arrow types (string, int, float, bool, list, struct). -/
 @[extern "lean_parquet_read_as_json"]
-opaque readParquetAsJson (filePath : @& String) : IO (Array String)
+opaque readParquetAsJson (filePath : @& System.FilePath) : IO (Array String)
 
 /-- Read a specific row group from a parquet file as JSON strings.
     More memory-efficient for large files. -/
 @[extern "lean_parquet_read_row_group_as_json"]
-opaque readRowGroupAsJson (filePath : @& String) (rowGroupIdx : @& Nat) : IO (Array String)
+opaque readRowGroupAsJson (filePath : @& System.FilePath) (rowGroupIdx : @& Nat) : IO (Array String)
 
 end Tyr.Parquet

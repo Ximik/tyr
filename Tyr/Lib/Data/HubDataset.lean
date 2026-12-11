@@ -28,7 +28,7 @@ def prepared (dir : System.FilePath) : IO (Array System.FilePath) := do
 
 /-- The rows of a parquet file as JSON objects. -/
 def readParquetToJson (file : System.FilePath) : IO (Array Lean.Json) := do
-  (← Tyr.Parquet.readParquetAsJson file.toString).mapM fun row => IO.ofExcept (Lean.Json.parse row)
+  (← Tyr.Parquet.readParquetAsJson file).mapM fun row => IO.ofExcept (Lean.Json.parse row)
 
 /-- The rows of `files`, file by file. -/
 def rows (files : Array System.FilePath) : IO (Array Lean.Json) :=

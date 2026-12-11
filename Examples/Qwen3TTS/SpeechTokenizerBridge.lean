@@ -30,7 +30,7 @@ structure SpeechTokenizerBridgeConfig where
   deriving Repr
 
 private def ensureParentDir (path : System.FilePath) : IO Unit := do
-  match System.FilePath.parent ⟨path⟩ with
+  match path.parent with
   | some parent =>
       if parent.toString != "" && parent.toString != "." then
         IO.FS.createDirAll parent
@@ -38,7 +38,7 @@ private def ensureParentDir (path : System.FilePath) : IO Unit := do
 
 private def resolveSpeechTokenizerDir (bridge : SpeechTokenizerBridgeConfig) (modelDir : System.FilePath) : IO String := do
   match bridge.speechTokenizerDir with
-  | some d => expandHome d
+  | some d => return (← expandHome d).toString
   | none => pure s!"{modelDir}/speech_tokenizer"
 
 private def isTokenizer25Hz (speechTokenizerDir : System.FilePath) : IO Bool := do
@@ -296,8 +296,8 @@ def extractSpeakerEmbeddingFromAudio {dtypes : DTypeLayout}
     cfg.speakerEncoderConfig.melDim
     1024 256 1024 0.0 (some (cfg.speakerEncoderConfig.sampleRate.val.toFloat / 2.0))
 
-  let melOutPath := melOutPath.trimAscii.toString
-  let melFramesPath := melFramesPath.trimAscii.toString
+  let melOutPath := melOutPath.toString.trimAscii.toString
+  let melFramesPath := melFramesPath.toString.trimAscii.toString
   if !melOutPath.isEmpty then
     let melOutPath ← expandHome melOutPath
     ensureParentDir melOutPath
