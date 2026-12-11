@@ -581,9 +581,13 @@ open Tyr.SafeTensors (Source)
 under `transformer`, and a module's tensor is its `weight`; the remaining
 parameters keep their field names. -/
 def stateDictName (path : TensorLeafPath) : String :=
+  -- `When` is a `Select`, whose branch upstream does not name.
+  let segments := path.segments.toList.filter fun
+    | .field "ofTrue" | .field "ofFalse" => false
+    | _ => true
   let dotted (segments : List TensorLeafSegment) : String :=
     ".".intercalate (segments.map fun | .field name => name | .index i => toString i)
-  match path.segments.toList with
+  match segments with
   | [.field "layers", .index i, .field "value_embed"] => s!"value_embeds.{i}.weight"
   | .field "layers" :: .index i :: .field "block" :: rest => s!"transformer.h.{i}.{dotted rest}.weight"
   | [.field "wte"] => "transformer.wte.weight"
@@ -591,10 +595,55 @@ def stateDictName (path : TensorLeafPath) : String :=
   | [.field "smear_gate"] => "smear_gate.weight"
   | segments => dotted segments
 
+open Tyr.Checkpoint (PlanM Build execute)
+open Tyr.Checkpoint.PlanM
+
+/-- The tensor `name`, converted to `spec` from the dtype it is stored in. -/
+private def weightPlan (name : String) (spec : TensorSpec) :
+    PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
+  tensorOf #[name] spec (cast := true)
+
+private def attentionPlan (cfg : Config) (i : Nat) :
+    PlanM device (Build (Attention (device := device) cfg (cfg.hasVe i))) := do
+  let p := s!"transformer.h.{i}.attn"
+  let c_q ← weightPlan s!"{p}.c_q.weight" ⟨#[cfg.modelDim, cfg.modelDim], .Float32⟩
+  let c_k ← weightPlan s!"{p}.c_k.weight" ⟨#[cfg.kvDim, cfg.modelDim], .Float32⟩
+  let c_v ← weightPlan s!"{p}.c_v.weight" ⟨#[cfg.kvDim, cfg.modelDim], .Float32⟩
+  let c_proj ← weightPlan s!"{p}.c_proj.weight" ⟨#[cfg.modelDim, cfg.modelDim], .Float32⟩
+  let ve_gate ← select (cfg.hasVe i) (pure (pure ()))
+    (weightPlan s!"{p}.ve_gate.weight" ⟨#[cfg.nKvHead, 12], .Float32⟩)
+  return return { c_q := ← c_q, c_k := ← c_k, c_v := ← c_v, c_proj := ← c_proj, ve_gate := ← ve_gate }
+
+private def layerPlan (cfg : Config) (dtype : DType) (i : Fin cfg.nLayer) :
+    PlanM device (Build (Layer (device := device) cfg dtype i)) := do
+  let attn ← attentionPlan cfg i
+  let c_fc ← weightPlan s!"transformer.h.{i}.mlp.c_fc.weight" ⟨#[4 * cfg.modelDim, cfg.modelDim], .Float32⟩
+  let c_proj ← weightPlan s!"transformer.h.{i}.mlp.c_proj.weight" ⟨#[cfg.modelDim, 4 * cfg.modelDim], .Float32⟩
+  let value_embed ← select (cfg.hasVe i) (pure (pure ()))
+    (weightPlan s!"value_embeds.{i}.weight" ⟨#[cfg.paddedVocab, cfg.kvDim], dtype⟩)
+  return return {
+    block := { attn := ← attn, mlp := { c_fc := ← c_fc, c_proj := ← c_proj } }
+    value_embed := ← value_embed }
+
+/-- The model under upstream's `state_dict` names, every tensor converted to
+its field's dtype. -/
+def GPT.plan (cfg : Config) (dtype : DType) : PlanM device (Build (GPT (device := device) cfg dtype)) := do
+  let wte ← weightPlan "transformer.wte.weight" ⟨#[cfg.paddedVocab, cfg.modelDim], dtype⟩
+  let layers ← dvector fun i => layerPlan cfg dtype i
+  let lm_head ← weightPlan "lm_head.weight" ⟨#[cfg.paddedVocab, cfg.modelDim], .Float32⟩
+  let resid_lambdas ← weightPlan "resid_lambdas" ⟨#[cfg.nLayer], .Float32⟩
+  let x0_lambdas ← weightPlan "x0_lambdas" ⟨#[cfg.nLayer], .Float32⟩
+  let smear_gate ← weightPlan "smear_gate.weight" ⟨#[1, 24], .Float32⟩
+  let smear_lambda ← weightPlan "smear_lambda" ⟨#[1], .Float32⟩
+  let backout_lambda ← weightPlan "backout_lambda" ⟨#[1], .Float32⟩
+  return return {
+    wte := ← wte, layers := ← layers, lm_head := ← lm_head
+    resid_lambdas := ← resid_lambdas, x0_lambdas := ← x0_lambdas
+    smear_gate := ← smear_gate, smear_lambda := ← smear_lambda, backout_lambda := ← backout_lambda }
+
 def GPT.load (src : Source) (cfg : Config) (dtype : DType) (device : Device) :
-    IO (GPT (device := device) cfg dtype) :=
-  TensorStructBuild.build fun {σ} _ path => do
-    Tensor.parameter (Tensor.castDType (← src.load (stateDictName path) σ.shape σ.device).2 σ.dtype)
+    IO (GPT (device := device) cfg dtype) := do
+  TensorStruct.makeLeafParams (← execute src device (GPT.plan cfg dtype))
 
 /-- Every tensor under its upstream `state_dict` name. -/
 def GPT.namedTensors {cfg : Config} {dtype : DType} (m : GPT (device := device) cfg dtype) :
