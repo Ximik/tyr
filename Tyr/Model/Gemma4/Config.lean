@@ -281,32 +281,14 @@ def fullHalfHeadDim (cfg : Gemma4Config) : Nat :=
 def fullHeadDim (cfg : Gemma4Config) : Nat :=
   2 * fullHalfHeadDim cfg
 
-def maxHeadDim (cfg : Gemma4Config) : Nat :=
-  if cfg.head_dim >= fullHeadDim cfg then cfg.head_dim else fullHeadDim cfg
-
 def fullNumKVHeads (cfg : Gemma4Config) : Nat :=
   cfg.num_global_key_value_heads.value cfg.num_key_value_heads
-
-def maxKVHeads (cfg : Gemma4Config) : Nat :=
-  if cfg.num_key_value_heads >= fullNumKVHeads cfg then cfg.num_key_value_heads else fullNumKVHeads cfg
-
-def maxAttentionDim (cfg : Gemma4Config) : Nat :=
-  cfg.num_attention_heads * maxHeadDim cfg
-
-def maxKVProjDim (cfg : Gemma4Config) : Nat :=
-  maxKVHeads cfg * maxHeadDim cfg
 
 def fullRotaryDim (cfg : Gemma4Config) : Nat :=
   2 * cfg.half_full_rotary_dim
 
 def fullRotaryHalfDim (cfg : Gemma4Config) : Nat :=
   cfg.half_full_rotary_dim
-
-def maxIntermediateSize (cfg : Gemma4Config) : Nat :=
-  if cfg.use_double_wide_mlp then
-    2 * cfg.intermediate_size
-  else
-    cfg.intermediate_size
 
 def layerTypeAt (cfg : Gemma4Config) (layerIdx : Fin cfg.num_hidden_layers) : LayerType :=
   cfg.layer_types[layerIdx.val]'(by rw [cfg.layerTypesValid.1]; exact layerIdx.isLt)
@@ -346,39 +328,22 @@ def gemma4_31B : Config := Gemma4Config.gemma4_31B
 
 def fullHalfHeadDim (cfg : Config) : Nat := Gemma4Config.fullHalfHeadDim cfg
 def fullHeadDim (cfg : Config) : Nat := Gemma4Config.fullHeadDim cfg
-def maxHeadDim (cfg : Config) : Nat := Gemma4Config.maxHeadDim cfg
 def fullNumKVHeads (cfg : Config) : Nat := Gemma4Config.fullNumKVHeads cfg
-def maxKVHeads (cfg : Config) : Nat := Gemma4Config.maxKVHeads cfg
 
-theorem kvHeads_le_max (cfg : Config) : cfg.num_key_value_heads ≤ maxKVHeads cfg := by
-  show _ ≤ Gemma4Config.maxKVHeads cfg; unfold Gemma4Config.maxKVHeads; split <;> omega
+/-- Channels per head of a layer of kind `full`. -/
+def kindHeadDim (cfg : Config) : Bool → Nat
+  | false => cfg.head_dim
+  | true => fullHeadDim cfg
 
-theorem fullKVHeads_le_max (cfg : Config) : fullNumKVHeads cfg ≤ maxKVHeads cfg := by
-  show Gemma4Config.fullNumKVHeads cfg ≤ Gemma4Config.maxKVHeads cfg
-  unfold Gemma4Config.maxKVHeads; split <;> omega
+/-- Key/value heads of a layer of kind `full`. -/
+def kindKVHeads (cfg : Config) : Bool → Nat
+  | false => cfg.num_key_value_heads
+  | true => fullNumKVHeads cfg
 
-theorem headDim_le_max (cfg : Config) : cfg.head_dim ≤ maxHeadDim cfg := by
-  show _ ≤ Gemma4Config.maxHeadDim cfg; unfold Gemma4Config.maxHeadDim; split <;> omega
-
-theorem fullHeadDim_le_max (cfg : Config) : fullHeadDim cfg ≤ maxHeadDim cfg := by
-  show Gemma4Config.fullHeadDim cfg ≤ Gemma4Config.maxHeadDim cfg
-  unfold Gemma4Config.maxHeadDim; split <;> omega
-def maxAttentionDim (cfg : Config) : Nat := Gemma4Config.maxAttentionDim cfg
-def maxKVProjDim (cfg : Config) : Nat := Gemma4Config.maxKVProjDim cfg
-
-theorem qSliding_le (cfg : Config) : cfg.num_attention_heads * cfg.head_dim ≤ maxAttentionDim cfg :=
-  Nat.mul_le_mul_left _ cfg.headDim_le_max
-
-theorem qFull_le (cfg : Config) : cfg.num_attention_heads * fullHeadDim cfg ≤ maxAttentionDim cfg :=
-  Nat.mul_le_mul_left _ cfg.fullHeadDim_le_max
-
-theorem kvSliding_le (cfg : Config) : cfg.num_key_value_heads * cfg.head_dim ≤ maxKVProjDim cfg :=
-  Nat.mul_le_mul cfg.kvHeads_le_max cfg.headDim_le_max
-
-theorem kvFull_le (cfg : Config) : fullNumKVHeads cfg * fullHeadDim cfg ≤ maxKVProjDim cfg :=
-  Nat.mul_le_mul cfg.fullKVHeads_le_max cfg.fullHeadDim_le_max
+/-- Whether a layer of kind `full` has a value projection: with
+`attention_k_eq_v`, full layers use their keys as values. -/
+def kindHasValueProj (cfg : Config) (full : Bool) : Bool := !(full && cfg.attention_k_eq_v)
 def fullRotaryHalfDim (cfg : Config) : Nat := Gemma4Config.fullRotaryHalfDim cfg
-def maxIntermediateSize (cfg : Config) : Nat := Gemma4Config.maxIntermediateSize cfg
 def layerTypeAt (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) : LayerType := Gemma4Config.layerTypeAt cfg layerIdx
 def layerIntermediateSize (cfg : Config) (layerIdx : Nat) : Nat := Gemma4Config.layerIntermediateSize cfg layerIdx
 def isMoE (cfg : Config) : Bool := Gemma4Config.isMoE cfg

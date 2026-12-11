@@ -11,7 +11,7 @@ TEST = Test(
     cases=["gemma4/short", "gemma4/long", "gemma4/batch"],
 )
 
-CHECKS = [LmTokens(margin=0.25, logits_atol=2.0), ValueCopies()]
+CHECKS = [LmTokens(margin=0.3, logits_atol=2.0), ValueCopies()]
 
 
 def reference(case, weights, device, dtype, out):

@@ -31,28 +31,28 @@ private def norm (n : Nat) (dtype : DType := .Float32) : Gemma4RMSNorm (device :
 
 private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.isMoE c = false := by decide) :
     Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
-  let layer (i : Fin c.num_hidden_layers) : Gemma4Layer c dtype := {
-    layerIdx := i.val, layerType := Config.layerTypeAt c i
-    self_attn := {
-      q_proj := weight #[Config.maxAttentionDim c, c.hidden_size] 0.1 dtype
-      k_proj := weight #[Config.maxKVProjDim c, c.hidden_size] 0.3 dtype
-      v_proj := weight #[Config.maxKVProjDim c, c.hidden_size] 0.5 dtype
-      o_proj := weight #[c.hidden_size, Config.maxAttentionDim c] 0.7 dtype
-      q_norm := norm (Config.maxHeadDim c) dtype, k_norm := norm (Config.maxHeadDim c) dtype }
-    mlp := {
-      gate_proj := weight #[Config.maxIntermediateSize c, c.hidden_size] 0.2 dtype
-      up_proj := weight #[Config.maxIntermediateSize c, c.hidden_size] 0.4 dtype
-      down_proj := weight #[c.hidden_size, Config.maxIntermediateSize c] 0.6 dtype }
-    input_layernorm := norm c.hidden_size dtype, post_attention_layernorm := norm c.hidden_size dtype
-    pre_feedforward_layernorm := norm c.hidden_size dtype, post_feedforward_layernorm := norm c.hidden_size dtype
-    layer_scalar := (Tensor.ones #[1]).castDType dtype
-    moe := by rw [dense]; exact .ofFalse ()
-    per_layer_input := some {
-      per_layer_input_gate := weight #[c.hidden_size_per_layer_input, c.hidden_size] 0.8 dtype
-      per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype
-      post_per_layer_input_norm := norm c.hidden_size dtype } }
-  let layers : Vector (Gemma4Layer c dtype) c.num_hidden_layers :=
-    Vector.ofFn layer
+  let layer (i : Fin c.num_hidden_layers) : Gemma4Layer c dtype i :=
+    let full := c.isFull i
+    { self_attn := {
+        q_proj := weight #[c.num_attention_heads * c.kindHeadDim full, c.hidden_size] 0.1 dtype
+        k_proj := weight #[c.kindKVHeads full * c.kindHeadDim full, c.hidden_size] 0.3 dtype
+        v_proj := Id.run <| When.build (c.kindHasValueProj full)
+          (pure (weight #[c.kindKVHeads full * c.kindHeadDim full, c.hidden_size] 0.5 dtype))
+        o_proj := weight #[c.hidden_size, c.num_attention_heads * c.kindHeadDim full] 0.7 dtype
+        q_norm := norm (c.kindHeadDim full) dtype, k_norm := norm (c.kindHeadDim full) dtype }
+      mlp := {
+        gate_proj := weight #[c.layerIntermediateSize i, c.hidden_size] 0.2 dtype
+        up_proj := weight #[c.layerIntermediateSize i, c.hidden_size] 0.4 dtype
+        down_proj := weight #[c.hidden_size, c.layerIntermediateSize i] 0.6 dtype }
+      input_layernorm := norm c.hidden_size dtype, post_attention_layernorm := norm c.hidden_size dtype
+      pre_feedforward_layernorm := norm c.hidden_size dtype, post_feedforward_layernorm := norm c.hidden_size dtype
+      layer_scalar := (Tensor.ones #[1]).castDType dtype
+      moe := by rw [dense]; exact .ofFalse ()
+      per_layer_input := some {
+        per_layer_input_gate := weight #[c.hidden_size_per_layer_input, c.hidden_size] 0.8 dtype
+        per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype
+        post_per_layer_input_norm := norm c.hidden_size dtype } }
+  let layers : DVector (Gemma4Layer c dtype) := DVector.ofFn layer
   return {
     model := {
       embed_tokens := weight #[c.vocab_size.val, c.hidden_size] 1.0 dtype

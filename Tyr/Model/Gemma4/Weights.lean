@@ -7,8 +7,7 @@
   - small-model per-layer input blocks (E2B/E4B)
   - dense and MoE feed-forward branches
 
-  The loader is a plan (`Tyr.Lib.Checkpoint.Plan`). Weights smaller than the
-  largest layer's are zero-padded to it as they are loaded.
+  The loader is a plan (`Tyr.Lib.Checkpoint.Plan`).
 -/
 import Tyr.IO.Log
 import Tyr.Lib.Checkpoint.Plan
@@ -62,120 +61,57 @@ private def parameterNameCandidates (name : String) : Array String :=
 private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
     SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
 
-/-- `x`, of `srcDim` entries, at the start of `blank`, zeros of `dstDim` entries. -/
-private def pad1 {srcDim dstDim : Nat} {d : DType} (h : srcDim ≤ dstDim)
-    (x : Tensor ⟨#[srcDim], d, device⟩) (blank : Tensor ⟨#[dstDim], d, device⟩) :
-    Tensor ⟨#[dstDim], d, device⟩ :=
-  Tensor.sliceScatter blank 0 0 x
-
-/-- `x`, of shape `[rows, cols]`, at the origin of `blank`, zeros of shape
-`[dstRows, dstCols]`; `wide` is zeros of shape `[rows, dstCols]`. -/
-private def pad2 {rows cols dstRows dstCols : Nat} {d : DType} (h : rows ≤ dstRows ∧ cols ≤ dstCols)
-    (x : Tensor ⟨#[rows, cols], d, device⟩) (blank : Tensor ⟨#[dstRows, dstCols], d, device⟩)
-    (wide : Tensor ⟨#[rows, dstCols], d, device⟩) : Tensor ⟨#[dstRows, dstCols], d, device⟩ :=
-  have := h.1; have := h.2
-  Tensor.sliceScatter blank 0 0 (Tensor.sliceScatter wide 1 0 x)
-
 /-- The parameter `name` with shape `shape` at `dtype`. -/
 private def parameterPlan (name : String) (shape : Shape) (dtype : DType) (cast : Bool) :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf (parameterNameCandidates name) ⟨shape, dtype⟩ cast
-
-/-- The matrix `name`, stored as `[rows, cols]`, zero-padded to `[dstRows, dstCols]`, at `dtype`:
-the stored dtype must be `dtype` unless `cast`. -/
-private def matrixPlan (name : String) {rows cols dstRows dstCols : Nat}
-    (h : rows ≤ dstRows ∧ cols ≤ dstCols) (dtype : DType) (cast : Bool) :
-    PlanM device (Build (Tensor ⟨#[dstRows, dstCols], dtype, device⟩)) := do
-  let names := parameterNameCandidates name
-  let some (stored, spec) ← firstStored? names | abort (.missing names)
-  let d := if cast then spec.dtype else dtype
-  step ((fun x blank wide => (pad2 h x blank wide).castDType dtype)
-    <$> Step.stored stored ⟨#[rows, cols], d⟩
-    <*> Step.zeros ⟨#[dstRows, dstCols], d⟩ <*> Step.zeros ⟨#[rows, dstCols], d⟩)
 
 /-- The parameter `name` with shape `shape`, in its stored dtype. -/
 private def parameterAnyPlan (name : String) (shape : Shape) :
     PlanM device (Build (SomeDTypeTensor shape device)) :=
   tensorAnyOf (parameterNameCandidates name) shape
 
-/-- The RMSNorm weight `name`, stored with `srcDim` entries, zero-padded to `dstDim`. -/
-private def rmsNormPlan (name : String) {srcDim dstDim : Nat} (h : srcDim ≤ dstDim) (eps : Float) :
-    PlanM device (Build (Gemma4RMSNorm (device := device) dstDim)) := do
-  let names := parameterNameCandidates name
-  let some (stored, spec) ← firstStored? names | abort (.missing names)
-  let w ← step (pad1 h <$> Step.stored stored ⟨#[srcDim], spec.dtype⟩ <*> Step.zeros ⟨#[dstDim], spec.dtype⟩)
-  return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored ⟨spec.dtype, ← w⟩) eps
+/-- The RMSNorm weight `name`, of `dim` entries, in its stored dtype. -/
+private def rmsNormPlan (name : String) (dim : Nat) (eps : Float) :
+    PlanM device (Build (Gemma4RMSNorm (device := device) dim)) := do
+  let w ← parameterAnyPlan name #[dim]
+  return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored (← w)) eps
 
-private def layerHeadDim (cfg : Config) (layerType : LayerType) : Nat :=
-  match layerType with
-  | .slidingAttention => cfg.head_dim
-  | .fullAttention => Config.fullHeadDim cfg
-
-private def layerNumKVHeads (cfg : Config) (layerType : LayerType) : Nat :=
-  match layerType with
-  | .slidingAttention => cfg.num_key_value_heads
-  | .fullAttention => Config.fullNumKVHeads cfg
-
-private def layerAttentionDim (cfg : Config) (layerType : LayerType) : Nat :=
-  cfg.num_attention_heads * layerHeadDim cfg layerType
-
-private def layerKVProjDim (cfg : Config) (layerType : LayerType) : Nat :=
-  layerNumKVHeads cfg layerType * layerHeadDim cfg layerType
-
-private theorem layerHeadDim_le (cfg : Config) (t : LayerType) : layerHeadDim cfg t ≤ Config.maxHeadDim cfg := by
-  cases t
-  · exact cfg.headDim_le_max
-  · exact cfg.fullHeadDim_le_max
-
-private theorem layerAttentionDim_le (cfg : Config) (t : LayerType) :
-    layerAttentionDim cfg t ≤ Config.maxAttentionDim cfg := by
-  cases t
-  · exact cfg.qSliding_le
-  · exact cfg.qFull_le
-
-private theorem layerKVProjDim_le (cfg : Config) (t : LayerType) :
-    layerKVProjDim cfg t ≤ Config.maxKVProjDim cfg := by
-  cases t
-  · exact cfg.kvSliding_le
-  · exact cfg.kvFull_le
-
-private theorem layerIntermediateSize_le (cfg : Config) (i : Nat) :
-    Config.layerIntermediateSize cfg i ≤ Config.maxIntermediateSize cfg := by
-  show Gemma4Config.layerIntermediateSize cfg i ≤ Gemma4Config.maxIntermediateSize cfg
-  unfold Gemma4Config.layerIntermediateSize Gemma4Config.maxIntermediateSize
-  cases cfg.use_double_wide_mlp <;> simp <;> split <;> omega
+/-- The tensor `name` of shape `shape` at `dtype`, detached. -/
+private def weightPlan (name : String) (shape : Shape) (dtype : DType) (cast : Bool) :
+    PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) := do
+  return (·.detach) <$> (← parameterPlan name shape dtype cast)
 
 private def attentionPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (cast : Bool) :
-    PlanM device (Build (Gemma4Attention (dtype := dtype) (device := device) cfg)) := do
+    PlanM device (Build (Gemma4Attention (dtype := dtype) (device := device) cfg (cfg.isFull layerIdx))) := do
   let p := s!"model.language_model.layers.{layerIdx}.self_attn"
-  let layerType := Config.layerTypeAt cfg layerIdx
-  let q ← matrixPlan s!"{p}.q_proj" ⟨layerAttentionDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
-  let k ← matrixPlan s!"{p}.k_proj" ⟨layerKVProjDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
-  let v ← if cfg.attention_k_eq_v && layerType == .fullAttention then
-      zeros ⟨#[Config.maxKVProjDim cfg, cfg.hidden_size], dtype⟩
-    else
-      matrixPlan s!"{p}.v_proj" ⟨layerKVProjDim_le cfg layerType, Nat.le_refl cfg.hidden_size⟩ dtype cast
-  let o ← matrixPlan s!"{p}.o_proj" ⟨Nat.le_refl cfg.hidden_size, layerAttentionDim_le cfg layerType⟩ dtype cast
-  let qNorm ← rmsNormPlan s!"{p}.q_norm" (layerHeadDim_le cfg layerType) cfg.rms_norm_eps
-  let kNorm ← rmsNormPlan s!"{p}.k_norm" (layerHeadDim_le cfg layerType) cfg.rms_norm_eps
+  let full := cfg.isFull layerIdx
+  let q ← weightPlan s!"{p}.q_proj" #[cfg.num_attention_heads * cfg.kindHeadDim full, cfg.hidden_size] dtype cast
+  let k ← weightPlan s!"{p}.k_proj" #[cfg.kindKVHeads full * cfg.kindHeadDim full, cfg.hidden_size] dtype cast
+  let v ← select (cfg.kindHasValueProj full) (pure (pure ()))
+    (weightPlan s!"{p}.v_proj" #[cfg.kindKVHeads full * cfg.kindHeadDim full, cfg.hidden_size] dtype cast)
+  let o ← weightPlan s!"{p}.o_proj" #[cfg.hidden_size, cfg.num_attention_heads * cfg.kindHeadDim full] dtype cast
+  let qNorm ← rmsNormPlan s!"{p}.q_norm" (cfg.kindHeadDim full) cfg.rms_norm_eps
+  let kNorm ← rmsNormPlan s!"{p}.k_norm" (cfg.kindHeadDim full) cfg.rms_norm_eps
   return return {
-    q_proj := (← q).detach, k_proj := (← k).detach, v_proj := (← v).detach, o_proj := (← o).detach
+    q_proj := ← q, k_proj := ← k, v_proj := ← v, o_proj := ← o
     q_norm := ← qNorm, k_norm := ← kNorm }
 
-private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (cast : Bool) :
-    PlanM device (Build (Gemma4MLP (dtype := dtype) (device := device) cfg)) := do
+private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (cast : Bool) :
+    PlanM device (Build (Gemma4MLP (dtype := dtype) (device := device) cfg (cfg.layerIntermediateSize layerIdx))) := do
   let p := s!"model.language_model.layers.{layerIdx}.mlp"
-  let gate ← matrixPlan s!"{p}.gate_proj" ⟨layerIntermediateSize_le cfg layerIdx, Nat.le_refl cfg.hidden_size⟩ dtype cast
-  let up ← matrixPlan s!"{p}.up_proj" ⟨layerIntermediateSize_le cfg layerIdx, Nat.le_refl cfg.hidden_size⟩ dtype cast
-  let down ← matrixPlan s!"{p}.down_proj" ⟨Nat.le_refl cfg.hidden_size, layerIntermediateSize_le cfg layerIdx⟩ dtype cast
-  return return { gate_proj := (← gate).detach, up_proj := (← up).detach, down_proj := (← down).detach }
+  let width := cfg.layerIntermediateSize layerIdx
+  let gate ← weightPlan s!"{p}.gate_proj" #[width, cfg.hidden_size] dtype cast
+  let up ← weightPlan s!"{p}.up_proj" #[width, cfg.hidden_size] dtype cast
+  let down ← weightPlan s!"{p}.down_proj" #[cfg.hidden_size, width] dtype cast
+  return return { gate_proj := ← gate, up_proj := ← up, down_proj := ← down }
 
 private def perLayerInputPlan (cfg : Config) (layerIdx : Nat) (cast : Bool) :
     PlanM device (Build (Gemma4PerLayerInputBlock (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.language_model.layers.{layerIdx}"
   let gate ← parameterPlan s!"{p}.per_layer_input_gate" #[cfg.hidden_size_per_layer_input, cfg.hidden_size] dtype cast
   let proj ← parameterPlan s!"{p}.per_layer_projection" #[cfg.hidden_size, cfg.hidden_size_per_layer_input] dtype cast
-  let norm ← rmsNormPlan s!"{p}.post_per_layer_input_norm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
+  let norm ← rmsNormPlan s!"{p}.post_per_layer_input_norm" cfg.hidden_size cfg.rms_norm_eps
   return return {
     per_layer_input_gate := (← gate).detach
     per_layer_projection := (← proj).detach
@@ -191,9 +127,9 @@ private def moeBranchPlan (cfg : Config) (layerIdx : Nat) (cast : Bool) :
     #[cfg.num_experts, 2 * cfg.moe_intermediate_size, cfg.hidden_size] dtype cast
   let down ← parameterPlan s!"{p}.experts.down_proj"
     #[cfg.num_experts, cfg.hidden_size, cfg.moe_intermediate_size] dtype cast
-  let post1 ← rmsNormPlan s!"{p}.post_feedforward_layernorm_1" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
-  let post2 ← rmsNormPlan s!"{p}.post_feedforward_layernorm_2" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
-  let pre2 ← rmsNormPlan s!"{p}.pre_feedforward_layernorm_2" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
+  let post1 ← rmsNormPlan s!"{p}.post_feedforward_layernorm_1" cfg.hidden_size cfg.rms_norm_eps
+  let post2 ← rmsNormPlan s!"{p}.post_feedforward_layernorm_2" cfg.hidden_size cfg.rms_norm_eps
+  let pre2 ← rmsNormPlan s!"{p}.pre_feedforward_layernorm_2" cfg.hidden_size cfg.rms_norm_eps
   return return {
     router := {
       proj := (← routerProj).2.toFloat32.detach
@@ -205,20 +141,18 @@ private def moeBranchPlan (cfg : Config) (layerIdx : Nat) (cast : Bool) :
     pre_feedforward_layernorm_2 := ← pre2 }
 
 private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (cast : Bool) :
-    PlanM device (Build (Gemma4Layer (dtype := dtype) (device := device) cfg)) := do
+    PlanM device (Build (Gemma4Layer (dtype := dtype) (device := device) cfg layerIdx)) := do
   let p := s!"model.language_model.layers.{layerIdx}"
   let selfAttn ← attentionPlan cfg layerIdx cast
   let mlp ← denseMLPPlan cfg layerIdx cast
-  let inputNorm ← rmsNormPlan s!"{p}.input_layernorm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
-  let postAttnNorm ← rmsNormPlan s!"{p}.post_attention_layernorm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
-  let preFfnNorm ← rmsNormPlan s!"{p}.pre_feedforward_layernorm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
-  let postFfnNorm ← rmsNormPlan s!"{p}.post_feedforward_layernorm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
+  let inputNorm ← rmsNormPlan s!"{p}.input_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let postAttnNorm ← rmsNormPlan s!"{p}.post_attention_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let preFfnNorm ← rmsNormPlan s!"{p}.pre_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps
+  let postFfnNorm ← rmsNormPlan s!"{p}.post_feedforward_layernorm" cfg.hidden_size cfg.rms_norm_eps
   let perLayerInput ← if Config.hasPerLayerInput cfg then some <$> perLayerInputPlan cfg layerIdx cast else pure none
   let moe ← select (Config.isMoE cfg) (pure (pure ())) (moeBranchPlan cfg layerIdx cast)
   let layerScalar ← parameterPlan s!"{p}.layer_scalar" #[1] dtype cast
   return return {
-    layerIdx := layerIdx
-    layerType := Config.layerTypeAt cfg layerIdx
     self_attn := ← selfAttn
     mlp := ← mlp
     input_layernorm := ← inputNorm
@@ -247,10 +181,10 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
     else pure none
   let projectionNorm ← if perLayer then
       some <$> rmsNormPlan "model.language_model.per_layer_projection_norm"
-        (Nat.le_refl cfg.hidden_size_per_layer_input) cfg.rms_norm_eps
+        cfg.hidden_size_per_layer_input cfg.rms_norm_eps
     else pure none
-  let layers ← (Vector.ofFnM (n := cfg.num_hidden_layers) fun i => layerPlan (dtype := dtype) cfg i cast)
-  let norm ← rmsNormPlan "model.language_model.norm" (Nat.le_refl cfg.hidden_size) cfg.rms_norm_eps
+  let layers ← dvector (α := Gemma4Layer (dtype := dtype) (device := device) cfg) fun i => layerPlan cfg i cast
+  let norm ← rmsNormPlan "model.language_model.norm" cfg.hidden_size cfg.rms_norm_eps
   let lmHead ← if (← firstPresent? (parameterNameCandidates "lm_head")).isSome then
       some <$> parameterPlan "lm_head" #[cfg.vocab_size, cfg.hidden_size] dtype cast
     else
@@ -267,7 +201,7 @@ def plan (cfg : Config) (dtype : DType) (cast : Bool) :
         embed_tokens_per_layer := (← embedPerLayer.mapM id).map (·.detach)
         per_layer_model_projection := (← projection.mapM id).map (·.detach)
         per_layer_projection_norm := ← projectionNorm.mapM id
-        layers := ← layers.mapM id
+        layers := ← layers
         norm := ← norm }
       lmHead
       tieWordEmbeddings := cfg.tie_word_embeddings }

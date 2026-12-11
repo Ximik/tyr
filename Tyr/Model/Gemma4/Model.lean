@@ -92,13 +92,11 @@ def rmsNormNoScale4d {a b c dim : Nat}
   let flat : Tensor { device := device, shape := #[a * b * c, dim], dtype := dtype } := Tensor.reshape x #[a * b * c, dim]
   Tensor.reshape (rmsNormNoScale2d flat eps) #[a, b, c, dim]
 
-private def rmsNormWeighted4dSlice {a b c dim maxDim : Nat} {weightDType : DType}
-    (weight : Tensor { device := device, shape := #[maxDim], dtype := weightDType })
+private def rmsNormWeighted4d {a b c dim : Nat} {weightDType : DType}
+    (w : Tensor { device := device, shape := #[dim], dtype := weightDType })
     (x : Tensor { device := device, shape := #[a, b, c, dim], dtype := dtype })
     (eps : Float := 1e-6)
-    (hDim : dim ≤ maxDim := by first | exact Config.headDim_le_max _ | exact Config.fullHeadDim_le_max _)
     : Tensor { device := device, shape := #[a, b, c, dim], dtype := dtype } :=
-  let w : Tensor { device := device, shape := #[dim], dtype := weightDType } := Tensor.slice weight 0 0 dim
   let xf : Tensor { device := device, shape := #[a * b * c, dim], dtype := dtype } := Tensor.reshape x #[a * b * c, dim]
   let var : Tensor { device := device, shape := #[a * b * c, 1], dtype := dtype } := Tensor.meanDim (Tensor.mul xf xf) 1 true
   let inv : Tensor { device := device, shape := #[a * b * c, 1], dtype := dtype } := Tensor.rsqrt (Tensor.addScalar var eps)
@@ -106,20 +104,18 @@ private def rmsNormWeighted4dSlice {a b c dim maxDim : Nat} {weightDType : DType
   let scale : Tensor { device := device, shape := #[a * b * c, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape (Tensor.toFloat32 w) #[1, dim]) #[a * b * c, dim]
   Tensor.castLike x (Tensor.reshape (Tensor.mul (Tensor.toFloat32 (Tensor.mul xf inv)) scale) #[a, b, c, dim])
 
-/-- Dense Gemma 4 MLP.
-    Layers whose checkpoint width is smaller than `Config.maxIntermediateSize`
-    are zero-padded during load. -/
-structure Gemma4MLP (cfg : Config) (dtype : DType := .Float32) where
-  gate_proj : Tensor { device := device, shape := #[Config.maxIntermediateSize cfg, cfg.hidden_size], dtype := dtype }
-  up_proj : Tensor { device := device, shape := #[Config.maxIntermediateSize cfg, cfg.hidden_size], dtype := dtype }
-  down_proj : Tensor { device := device, shape := #[cfg.hidden_size, Config.maxIntermediateSize cfg], dtype := dtype }
+/-- Dense Gemma 4 MLP of `width` intermediate channels. -/
+structure Gemma4MLP (cfg : Config) (dtype : DType := .Float32) (width : Nat) where
+  gate_proj : Tensor { device := device, shape := #[width, cfg.hidden_size], dtype := dtype }
+  up_proj : Tensor { device := device, shape := #[width, cfg.hidden_size], dtype := dtype }
+  down_proj : Tensor { device := device, shape := #[cfg.hidden_size, width], dtype := dtype }
   deriving TensorStruct
 
 namespace Gemma4MLP
 
-def forward {batch seq : Nat}
+def forward {batch seq width : Nat}
     (cfg : Config)
-    (m : Gemma4MLP (dtype := dtype) (device := device) cfg)
+    (m : Gemma4MLP (dtype := dtype) (device := device) cfg width)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
   Tensor.linear3d (Tensor.mul (Tensor.geluTanh (Tensor.linear3d x m.gate_proj)) (Tensor.linear3d x m.up_proj)) m.down_proj
@@ -192,13 +188,15 @@ structure Gemma4PerLayerInputBlock (cfg : Config) (dtype : DType := .Float32) wh
   post_per_layer_input_norm : Gemma4RMSNorm (device := device) cfg.hidden_size
   deriving TensorStruct
 
-structure Gemma4Attention (cfg : Config) (dtype : DType := .Float32) where
-  q_proj : Tensor { device := device, shape := #[Config.maxAttentionDim cfg, cfg.hidden_size], dtype := dtype }
-  k_proj : Tensor { device := device, shape := #[Config.maxKVProjDim cfg, cfg.hidden_size], dtype := dtype }
-  v_proj : Tensor { device := device, shape := #[Config.maxKVProjDim cfg, cfg.hidden_size], dtype := dtype }
-  o_proj : Tensor { device := device, shape := #[cfg.hidden_size, Config.maxAttentionDim cfg], dtype := dtype }
-  q_norm : Gemma4RMSNorm (device := device) (Config.maxHeadDim cfg)
-  k_norm : Gemma4RMSNorm (device := device) (Config.maxHeadDim cfg)
+/-- The attention of a layer of kind `full`. -/
+structure Gemma4Attention (cfg : Config) (dtype : DType := .Float32) (full : Bool) where
+  q_proj : Tensor { device := device, shape := #[cfg.num_attention_heads * cfg.kindHeadDim full, cfg.hidden_size], dtype := dtype }
+  k_proj : Tensor { device := device, shape := #[cfg.kindKVHeads full * cfg.kindHeadDim full, cfg.hidden_size], dtype := dtype }
+  v_proj : When (Tensor { device := device, shape := #[cfg.kindKVHeads full * cfg.kindHeadDim full, cfg.hidden_size], dtype := dtype })
+    (cfg.kindHasValueProj full)
+  o_proj : Tensor { device := device, shape := #[cfg.hidden_size, cfg.num_attention_heads * cfg.kindHeadDim full], dtype := dtype }
+  q_norm : Gemma4RMSNorm (device := device) (cfg.kindHeadDim full)
+  k_norm : Gemma4RMSNorm (device := device) (cfg.kindHeadDim full)
   deriving TensorStruct
 
 /-- A sliding layer's keys and values: a ring of `sliding_window` slots. -/
@@ -226,99 +224,54 @@ abbrev Gemma4Cache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float
 
 namespace Gemma4Attention
 
-private def qProjSliding {batch seq : Nat}
+private def qProj {full : Bool} {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } :=
-  let qW : Tensor { device := device, shape := #[cfg.num_attention_heads * cfg.head_dim, cfg.hidden_size], dtype := dtype } :=
-    Tensor.slice m.q_proj 0 0 (cfg.num_attention_heads * cfg.head_dim) (_bounds := by simpa using cfg.qSliding_le)
-  Tensor.reshape (Tensor.linear3d x qW) #[batch, seq, cfg.num_attention_heads, cfg.head_dim]
+    : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.kindHeadDim full], dtype := dtype } :=
+  Tensor.reshape (Tensor.linear3d x m.q_proj) #[batch, seq, cfg.num_attention_heads, cfg.kindHeadDim full]
 
-private def qProjFull {batch seq : Nat}
+private def kProj {full : Bool} {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } :=
-  let dim := cfg.num_attention_heads * Config.fullHeadDim cfg
-  let qW : Tensor { device := device, shape := #[dim, cfg.hidden_size], dtype := dtype } := Tensor.slice m.q_proj 0 0 dim (_bounds := by simpa [dim] using cfg.qFull_le)
-  Tensor.reshape (Tensor.linear3d x qW) #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg]
+    : Tensor { device := device, shape := #[batch, seq, cfg.kindKVHeads full, cfg.kindHeadDim full], dtype := dtype } :=
+  Tensor.reshape (Tensor.linear3d x m.k_proj) #[batch, seq, cfg.kindKVHeads full, cfg.kindHeadDim full]
 
-private def kProjSliding {batch seq : Nat}
+/-- The values of a block: the value projection, or the keys `k` of a full
+layer that has none. -/
+private def values {full : Bool} {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-  let rows := cfg.num_key_value_heads * cfg.head_dim
-  let kW : Tensor { device := device, shape := #[rows, cfg.hidden_size], dtype := dtype } :=
-    Tensor.slice m.k_proj 0 0 rows (_bounds := by simpa [rows] using cfg.kvSliding_le)
-  Tensor.reshape (Tensor.linear3d x kW) #[batch, seq, cfg.num_key_value_heads, cfg.head_dim]
+    (k : Tensor { device := device, shape := #[batch, seq, cfg.kindKVHeads full, cfg.kindHeadDim full], dtype := dtype })
+    : Tensor { device := device, shape := #[batch, seq, cfg.kindKVHeads full, cfg.kindHeadDim full], dtype := dtype } :=
+  match cfg.kindHasValueProj full, m.v_proj with
+  | true, .ofTrue v => Tensor.reshape (Tensor.linear3d x v) #[batch, seq, cfg.kindKVHeads full, cfg.kindHeadDim full]
+  | false, .ofFalse () => k
 
-private def kProjFull {batch seq : Nat}
+private def oProj {full : Bool} {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } :=
-  let rows := Config.fullNumKVHeads cfg * Config.fullHeadDim cfg
-  let kW : Tensor { device := device, shape := #[rows, cfg.hidden_size], dtype := dtype } :=
-    Tensor.slice m.k_proj 0 0 rows (_bounds := by simpa [rows] using cfg.kvFull_le)
-  Tensor.reshape (Tensor.linear3d x kW) #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg]
-
-private def vProjSliding {batch seq : Nat}
-    (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-  let rows := cfg.num_key_value_heads * cfg.head_dim
-  let vW : Tensor { device := device, shape := #[rows, cfg.hidden_size], dtype := dtype } :=
-    Tensor.slice m.v_proj 0 0 rows (_bounds := by simpa [rows] using cfg.kvSliding_le)
-  Tensor.reshape (Tensor.linear3d x vW) #[batch, seq, cfg.num_key_value_heads, cfg.head_dim]
-
-private def vProjFull {batch seq : Nat}
-    (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } :=
-  let rows := Config.fullNumKVHeads cfg * Config.fullHeadDim cfg
-  let vW : Tensor { device := device, shape := #[rows, cfg.hidden_size], dtype := dtype } :=
-    Tensor.slice m.v_proj 0 0 rows (_bounds := by simpa [rows] using cfg.kvFull_le)
-  Tensor.reshape (Tensor.linear3d x vW) #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg]
-
-private def oProjSliding {batch seq : Nat}
-    (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim], dtype := dtype })
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
+    (x : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.kindHeadDim full], dtype := dtype })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  let cols := cfg.num_attention_heads * cfg.head_dim
-  let oW : Tensor { device := device, shape := #[cfg.hidden_size, cols], dtype := dtype } :=
-    Tensor.slice m.o_proj 1 0 cols (_bounds := by simpa [cols] using cfg.qSliding_le)
-  Tensor.linear3d x oW
-
-private def oProjFull {batch seq : Nat}
-    (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (x : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype })
-    : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  let cols := cfg.num_attention_heads * Config.fullHeadDim cfg
-  let oW : Tensor { device := device, shape := #[cfg.hidden_size, cols], dtype := dtype } :=
-    Tensor.slice m.o_proj 1 0 cols (_bounds := by simpa [cols] using cfg.qFull_le)
-  Tensor.linear3d x oW
+  Tensor.linear3d x m.o_proj
 
 private def attentionScale (d : Nat) : Float :=
   Float.sqrt d.toFloat
 
 private def attentionSlidingNoCache {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg false)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  let q0 := qProjSliding cfg m x
-  let k0 := kProjSliding cfg m x
-  let v0 := vProjSliding cfg m x
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 q0 m.q_norm.eps
-  let k1 := rmsNormWeighted4dSlice m.k_norm.weight.2 k0 m.k_norm.eps
+  let q0 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := qProj cfg m x
+  let k0 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := kProj cfg m x
+  let v0 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := values cfg m x k0
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 q0 m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight.2 k0 m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := rmsNormNoScale4d v0 cfg.rms_norm_eps
@@ -330,24 +283,20 @@ private def attentionSlidingNoCache {batch seq : Nat}
     Tensor.attentionWindow qh kh vh cfg.sliding_window (hkv := cfg.slidingKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * cfg.head_dim], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * cfg.head_dim]
-  oProjSliding cfg m out
+  oProj cfg m out
 
 private def attentionFullNoCache {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg true)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  let q0 := qProjFull cfg m x
-  let kRaw := kProjFull cfg m x
-  let vRaw :=
-    if cfg.attention_k_eq_v then
-      kRaw
-    else
-      vProjFull cfg m x
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 q0 m.q_norm.eps
-  let k1 := rmsNormWeighted4dSlice m.k_norm.weight.2 kRaw m.k_norm.eps
+  let q0 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := qProj cfg m x
+  let kRaw : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := kProj cfg m x
+  let vRaw : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := values cfg m x kRaw
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 q0 m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight.2 kRaw m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := rmsNormNoScale4d vRaw cfg.rms_norm_eps
@@ -359,59 +308,60 @@ private def attentionFullNoCache {batch seq : Nat}
     Tensor.attentionGQA qh kh vh true (hkv := cfg.fullKVHeadsDivide)
   let out : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg], dtype := dtype } :=
     Tensor.reshape (transposeAttention attn) #[batch, seq, cfg.num_attention_heads * Config.fullHeadDim cfg]
-  oProjFull cfg m out
+  oProj cfg m out
 
 /-- Scaled queries, keys and values of a sliding layer for a block of `n` positions. -/
 private def slidingQKV {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg false)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim], dtype := dtype } :=
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 (qProjSliding cfg m x) m.q_norm.eps
-  let k1 := rmsNormWeighted4dSlice m.k_norm.weight.2 (kProjSliding cfg m x) m.k_norm.eps
+  let k0 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := kProj cfg m x
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight.2 k0 m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
-    rmsNormNoScale4d (vProjSliding cfg m x) cfg.rms_norm_eps
+    rmsNormNoScale4d (values cfg m x k0) cfg.rms_norm_eps
   (Tensor.mulScalar (transposeAttention q2) (attentionScale cfg.head_dim), transposeAttention k2, transposeAttention v2)
 
 /-- Scaled queries of a sliding layer for a block of `n` positions. -/
 private def slidingQuery {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg false)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype } :=
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 (qProjSliding cfg m x) m.q_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   Tensor.mulScalar (transposeAttention q2) (attentionScale cfg.head_dim)
 
 private def slidingOutput {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg false)
     (attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype })
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } :=
-  oProjSliding cfg m (Tensor.reshape (transposeAttention attn) #[batch, n, cfg.num_attention_heads * cfg.head_dim])
+  oProj cfg m (Tensor.reshape (transposeAttention attn) #[batch, n, cfg.num_attention_heads * cfg.head_dim])
 
 /-- Scaled queries, keys and values of a full layer for a block of `n` positions. -/
 private def fullQKV {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg true)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, Config.fullHeadDim cfg], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, n, Config.fullHeadDim cfg], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, n, Config.fullHeadDim cfg], dtype := dtype } :=
-  let kRaw := kProjFull cfg m x
-  let vRaw := if cfg.attention_k_eq_v then kRaw else vProjFull cfg m x
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 (qProjFull cfg m x) m.q_norm.eps
-  let k1 := rmsNormWeighted4dSlice m.k_norm.weight.2 kRaw m.k_norm.eps
+  let kRaw : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := kProj cfg m x
+  let vRaw : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := values cfg m x kRaw
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight.2 kRaw m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := rmsNormNoScale4d vRaw cfg.rms_norm_eps
@@ -420,29 +370,28 @@ private def fullQKV {batch n : Nat}
 /-- Scaled queries of a full layer for a block of `n` positions. -/
 private def fullQuery {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg true)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (cos : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, Config.fullHeadDim cfg], dtype := dtype } :=
-  let q1 := rmsNormWeighted4dSlice m.q_norm.weight.2 (qProjFull cfg m x) m.q_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   Tensor.mulScalar (transposeAttention q2) (attentionScale (Config.fullHeadDim cfg))
 
 private def fullOutput {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg true)
     (attn : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, Config.fullHeadDim cfg], dtype := dtype })
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } :=
-  oProjFull cfg m (Tensor.reshape (transposeAttention attn) #[batch, n, cfg.num_attention_heads * Config.fullHeadDim cfg])
+  oProj cfg m (Tensor.reshape (transposeAttention attn) #[batch, n, cfg.num_attention_heads * Config.fullHeadDim cfg])
 
 /-- Attention of a layer that computes its own keys and values, of kind `full`,
 for a block of `n` positions after the `len` in `cache`, which the block extends;
 also the block's attention over those keys, for the KV-shared layers of the kind. -/
-def forwardOwner {batch n cap len : Nat}
+def forwardOwner {full : Bool} {batch n cap len : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
@@ -450,21 +399,20 @@ def forwardOwner {batch n cap len : Nat}
     (fits : len + n ≤ cap) (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       KindCache (device := device) cfg batch cap (len + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
-  match full, cache with
-  | false, .ofFalse c =>
+  match full, m, cache with
+  | false, m, .ofFalse c =>
     let (q, k, v) := slidingQKV cfg m x slidingCos slidingSin
     let (attend, c) := c.attendWindowWith cfg.slidingKVHeadsDivide k v pad
     (slidingOutput cfg m (attend q), .ofFalse c, .ofFalse attend)
-  | true, .ofTrue c =>
+  | true, m, .ofTrue c =>
     let (q, k, v) := fullQKV cfg m x fullCos fullSin
     let (attend, c) := c.attendWith cfg.fullKVHeadsDivide k v fits pad
     (fullOutput cfg m (attend q), .ofTrue c, .ofTrue attend)
 
 /-- `forwardOwner` for a first block whose attention edges each kind's mask gives. -/
-def forwardOwnerMasked {batch n cap : Nat}
+def forwardOwnerMasked {full : Bool} {batch n cap : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
@@ -473,52 +421,50 @@ def forwardOwnerMasked {batch n cap : Nat}
     (fits : n ≤ cap)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
       KindCache (device := device) cfg batch cap (0 + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
-  match full, cache with
-  | false, .ofFalse c =>
+  match full, m, cache with
+  | false, m, .ofFalse c =>
     let (q, k, v) := slidingQKV cfg m x slidingCos slidingSin
     let (attend, c) := c.attendWindowMaskedWith cfg.slidingKVHeadsDivide k v slidingMask
     (slidingOutput cfg m (attend q), .ofFalse c, .ofFalse attend)
-  | true, .ofTrue c =>
+  | true, m, .ofTrue c =>
     let (q, k, v) := fullQKV cfg m x fullCos fullSin
     let (attend, c) := c.attendMaskedWith cfg.fullKVHeadsDivide k v fullMask fits
     (fullOutput cfg m (attend q), .ofTrue c, .ofTrue attend)
 
 /-- Attention of a KV-shared layer of kind `full`: its queries through `attend`,
 the attention of its source layer for the same block. -/
-def forwardShared {batch n : Nat}
+def forwardShared {full : Bool} {batch n : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (attend : KindAttend (device := device) cfg batch n dtype full)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } :=
-  match full, attend with
-  | false, .ofFalse attend => slidingOutput cfg m (attend (slidingQuery cfg m x slidingCos slidingSin))
-  | true, .ofTrue attend => fullOutput cfg m (attend (fullQuery cfg m x fullCos fullSin))
+  match full, m, attend with
+  | false, m, .ofFalse attend => slidingOutput cfg m (attend (slidingQuery cfg m x slidingCos slidingSin))
+  | true, m, .ofTrue attend => fullOutput cfg m (attend (fullQuery cfg m x fullCos fullSin))
 
-def forward {batch seq : Nat}
+def forward {full : Bool} {batch seq : Nat}
     (cfg : Config)
-    (m : Gemma4Attention (dtype := dtype) (device := device) cfg)
-    (layerType : LayerType)
+    (m : Gemma4Attention (dtype := dtype) (device := device) cfg full)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (slidingCos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (slidingSin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (fullCos : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (fullSin : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  match layerType with
-  | .slidingAttention => attentionSlidingNoCache cfg m x slidingCos slidingSin
-  | .fullAttention => attentionFullNoCache cfg m x fullCos fullSin
+  match full, m with
+  | false, m => attentionSlidingNoCache cfg m x slidingCos slidingSin
+  | true, m => attentionFullNoCache cfg m x fullCos fullSin
 
 end Gemma4Attention
 
-structure Gemma4Layer (cfg : Config) (dtype : DType := .Float32) where
-  layerIdx : Nat
-  layerType : LayerType
-  self_attn : Gemma4Attention (dtype := dtype) (device := device) cfg
-  mlp : Gemma4MLP (dtype := dtype) (device := device) cfg
+/-- Decoder layer `i`: its attention of the layer's kind and its MLP of the
+layer's width. -/
+structure Gemma4Layer (cfg : Config) (dtype : DType := .Float32) (i : Fin cfg.num_hidden_layers) where
+  self_attn : Gemma4Attention (dtype := dtype) (device := device) cfg (cfg.isFull i)
+  mlp : Gemma4MLP (dtype := dtype) (device := device) cfg (cfg.layerIntermediateSize i)
   input_layernorm : Gemma4RMSNorm (device := device) cfg.hidden_size
   post_attention_layernorm : Gemma4RMSNorm (device := device) cfg.hidden_size
   pre_feedforward_layernorm : Gemma4RMSNorm (device := device) cfg.hidden_size
@@ -555,8 +501,8 @@ private def applyPerLayerInput {batch seq : Nat}
 /-- Everything after attention: the residual, the feed-forward block (dense,
 with the routed experts when present), the per-layer input and the layer scale. -/
 private def afterAttention {batch seq : Nat}
-    (cfg : Config)
-    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg)
+    (cfg : Config) {i : Fin cfg.num_hidden_layers}
+    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg i)
     (x attn : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size_per_layer_input], dtype := dtype }))
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
@@ -587,8 +533,8 @@ private def afterAttention {batch seq : Nat}
   applyLayerScalar cfg layer.layer_scalar h5
 
 def forward {batch seq : Nat}
-    (cfg : Config)
-    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg)
+    (cfg : Config) {i : Fin cfg.num_hidden_layers}
+    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg i)
     (x : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
     (slidingCos : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
     (slidingSin : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 })
@@ -596,59 +542,56 @@ def forward {batch seq : Nat}
     (fullSin : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, seq, cfg.hidden_size_per_layer_input], dtype := dtype }) := none)
     : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype } :=
-  let attn := layer.self_attn.forward cfg layer.layerType (layer.input_layernorm.forward3d x) slidingCos slidingSin fullCos fullSin
+  let attn := layer.self_attn.forward cfg (layer.input_layernorm.forward3d x) slidingCos slidingSin fullCos fullSin
   afterAttention cfg layer x attn perLayerInput
 
 /-- `forward` of a layer of kind `full` that computes its own keys and values,
 for a block of `n` positions after the `len` in `cache`; see
 `Gemma4Attention.forwardOwner`. -/
 def forwardOwner {batch n cap len : Nat}
-    (cfg : Config)
-    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (cfg : Config) {i : Fin cfg.num_hidden_layers}
+    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg i)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
-    (cache : KindCache (device := device) cfg batch cap len dtype full)
+    (cache : KindCache (device := device) cfg batch cap len dtype (cfg.isFull i))
     (fits : len + n ≤ cap)
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, n, cfg.hidden_size_per_layer_input], dtype := dtype }))
     (pad : Option (KVCache.Padding batch) := none)
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
-      KindCache (device := device) cfg batch cap (len + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
-  let (attn, cache, attend) := layer.self_attn.forwardOwner cfg full (layer.input_layernorm.forward3d x)
+      KindCache (device := device) cfg batch cap (len + n) dtype (cfg.isFull i) × KindAttend (device := device) cfg batch n dtype (cfg.isFull i) :=
+  let (attn, cache, attend) := layer.self_attn.forwardOwner cfg (layer.input_layernorm.forward3d x)
     slidingCos slidingSin fullCos fullSin cache fits pad
   (afterAttention cfg layer x attn perLayerInput, cache, attend)
 
 /-- `forwardOwner` for a first block whose attention edges each kind's mask gives. -/
 def forwardOwnerMasked {batch n cap : Nat}
-    (cfg : Config)
-    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (cfg : Config) {i : Fin cfg.num_hidden_layers}
+    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg i)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (slidingMask fullMask : Tensor { device := device, shape := #[batch, n, n], dtype := .Int64 })
-    (cache : KindCache (device := device) cfg batch cap 0 dtype full)
+    (cache : KindCache (device := device) cfg batch cap 0 dtype (cfg.isFull i))
     (fits : n ≤ cap)
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, n, cfg.hidden_size_per_layer_input], dtype := dtype }))
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } ×
-      KindCache (device := device) cfg batch cap (0 + n) dtype full × KindAttend (device := device) cfg batch n dtype full :=
-  let (attn, cache, attend) := layer.self_attn.forwardOwnerMasked cfg full (layer.input_layernorm.forward3d x)
+      KindCache (device := device) cfg batch cap (0 + n) dtype (cfg.isFull i) × KindAttend (device := device) cfg batch n dtype (cfg.isFull i) :=
+  let (attn, cache, attend) := layer.self_attn.forwardOwnerMasked cfg (layer.input_layernorm.forward3d x)
     slidingCos slidingSin fullCos fullSin slidingMask fullMask cache fits
   (afterAttention cfg layer x attn perLayerInput, cache, attend)
 
 /-- `forward` of a KV-shared layer of kind `full`, attending through `attend`. -/
 def forwardShared {batch n : Nat}
-    (cfg : Config)
-    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg)
-    (full : Bool)
+    (cfg : Config) {i : Fin cfg.num_hidden_layers}
+    (layer : Gemma4Layer (dtype := dtype) (device := device) cfg i)
     (x : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
     (slidingCos slidingSin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (fullCos fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
-    (attend : KindAttend (device := device) cfg batch n dtype full)
+    (attend : KindAttend (device := device) cfg batch n dtype (cfg.isFull i))
     (perLayerInput : Option (Tensor { device := device, shape := #[batch, n, cfg.hidden_size_per_layer_input], dtype := dtype }))
     : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype } :=
-  let attn := layer.self_attn.forwardShared cfg full (layer.input_layernorm.forward3d x)
+  let attn := layer.self_attn.forwardShared cfg (layer.input_layernorm.forward3d x)
     slidingCos slidingSin fullCos fullSin attend
   afterAttention cfg layer x attn perLayerInput
 
@@ -661,7 +604,7 @@ structure Gemma4Model (cfg : Config) (dtype : DType := .Float32) where
   per_layer_model_projection :
     Option (Tensor { device := device, shape := #[cfg.num_hidden_layers * cfg.hidden_size_per_layer_input, cfg.hidden_size], dtype := dtype }) := none
   per_layer_projection_norm : Option (Gemma4RMSNorm (device := device) cfg.hidden_size_per_layer_input) := none
-  layers : Vector (Gemma4Layer (dtype := dtype) (device := device) cfg) cfg.num_hidden_layers
+  layers : DVector (Gemma4Layer (dtype := dtype) (device := device) cfg)
   norm : Gemma4RMSNorm (device := device) cfg.hidden_size
   deriving TensorStruct
 
@@ -799,11 +742,11 @@ def forwardCached {batch n cap len : Nat}
   let fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullSinAll 0 len n
   let (hidden, caches) := runLayers cfg caches inputsEmbeds
     (fun i hidden cache =>
-      Gemma4Layer.forwardOwner cfg (m.layers.get (cfg.ownerLayer i)) (cfg.isFull (cfg.ownerLayer i)) hidden
+      Gemma4Layer.forwardOwner cfg (m.layers.get (cfg.ownerLayer i) (Nat.zero_le _)) hidden
         slidingCos slidingSin fullCos fullSin cache fits
         (extractPerLayerInput? cfg perLayerInputs (cfg.ownerLayer i)) pad)
     (fun i hidden attend =>
-      Gemma4Layer.forwardShared cfg (m.layers.get i) (cfg.isFull i) hidden
+      Gemma4Layer.forwardShared cfg (m.layers.get i (Nat.zero_le _)) hidden
         slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs i))
   (m.norm.forward3d hidden, caches)
 
@@ -826,11 +769,11 @@ def forwardMaskedPrefill {batch n cap : Nat}
   let fullSin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 } := Tensor.slice fullSinAll 0 0 n
   let (hidden, caches) := runLayers cfg caches inputsEmbeds
     (fun i hidden cache =>
-      Gemma4Layer.forwardOwnerMasked cfg (m.layers.get (cfg.ownerLayer i)) (cfg.isFull (cfg.ownerLayer i)) hidden
+      Gemma4Layer.forwardOwnerMasked cfg (m.layers.get (cfg.ownerLayer i) (Nat.zero_le _)) hidden
         slidingCos slidingSin fullCos fullSin slidingMask fullMask cache fits
         (extractPerLayerInput? cfg perLayerInputs (cfg.ownerLayer i)))
     (fun i hidden attend =>
-      Gemma4Layer.forwardShared cfg (m.layers.get i) (cfg.isFull i) hidden
+      Gemma4Layer.forwardShared cfg (m.layers.get i (Nat.zero_le _)) hidden
         slidingCos slidingSin fullCos fullSin attend (extractPerLayerInput? cfg perLayerInputs i))
   (m.norm.forward3d hidden, caches)
 
@@ -850,7 +793,7 @@ private def forwardEmbedsCore {batch seq : Nat}
   let mut hidden := inputsEmbeds
   for hL : i in [:cfg.num_hidden_layers] do
     have hi : i < cfg.num_hidden_layers := by have := hL.upper; simpa using this
-    let layer := m.layers.get ⟨i, hi⟩
+    let layer := m.layers.get ⟨i, hi⟩ (Nat.zero_le _)
     let perLayer := extractPerLayerInput? cfg perLayerInputs ⟨i, hi⟩
     hidden := Gemma4Layer.forward cfg layer hidden slidingCos slidingSin fullCos fullSin perLayer
   return m.norm.forward3d hidden
