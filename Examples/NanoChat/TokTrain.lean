@@ -22,7 +22,7 @@ def documents (base : System.FilePath) (a : Tokenizer.TrainArgs) : IO (Array Str
   let mut docs := #[]
   let mut chars := 0
   for path in files do
-    let groups := (← Tyr.Parquet.getParquetMetadata path.toString).numRowGroups
+    let groups := (← Tyr.Parquet.getParquetMetadata path).numRowGroups
     for g in [:groups] do
       let batch := (← Tyr.Parquet.readRowGroup path g "text").documents
       docs := docs ++ batch

@@ -20,10 +20,10 @@ only testing the ordinary missing-file status path. -/
 def testMalformedParquetIsRecoverable : IO Unit := IO.FS.withTempDir fun dir => do
   let path := dir / "malformed.parquet"
   IO.FS.writeFile path "not a parquet file"
-  expectFailure (getParquetMetadata path.toString)
-  expectFailure (readRowGroup path.toString 0 "text")
-  expectFailure (readParquetAsJson path.toString)
-  expectFailure (readRowGroupAsJson path.toString 0)
+  expectFailure (getParquetMetadata path)
+  expectFailure (readRowGroup path 0 "text")
+  expectFailure (readParquetAsJson path)
+  expectFailure (readRowGroupAsJson path 0)
 
 /-- Uncompressed Parquet 1.0: one UTF-8 column `text`, one row group, two rows.
 Generated with Arrow 25, without its optional schema metadata or statistics.
@@ -46,23 +46,23 @@ def testParquetReadersRemainUsableAfterErrors : IO Unit := IO.FS.withTempDir fun
   IO.FS.writeBinFile path validParquet
   let malformed := dir / "malformed.bin"
   IO.FS.writeFile malformed "not a parquet file"
-  expectFailure (getParquetMetadata malformed.toString)
-  expectFailure (readRowGroup malformed.toString 0 "text")
-  expectFailure (readParquetAsJson malformed.toString)
-  expectFailure (readRowGroupAsJson malformed.toString 0)
-  expectFailure (getParquetMetadata (dir / "missing.parquet").toString)
-  expectFailure (readRowGroup path.toString 1 "text")
-  expectFailure (readRowGroup path.toString 0 "missing")
-  expectFailure (readRowGroupAsJson path.toString 1)
-  let metadata ← getParquetMetadata path.toString
+  expectFailure (getParquetMetadata malformed)
+  expectFailure (readRowGroup malformed 0 "text")
+  expectFailure (readParquetAsJson malformed)
+  expectFailure (readRowGroupAsJson malformed 0)
+  expectFailure (getParquetMetadata (dir / "missing.parquet"))
+  expectFailure (readRowGroup path 1 "text")
+  expectFailure (readRowGroup path 0 "missing")
+  expectFailure (readRowGroupAsJson path 1)
+  let metadata ← getParquetMetadata path
   LeanTest.assertEqual metadata.numRows 2
   LeanTest.assertEqual metadata.numRowGroups 1
   LeanTest.assertEqual metadata.columns #["text"]
-  let rows ← readRowGroup path.toString 0 "text"
+  let rows ← readRowGroup path 0 "text"
   LeanTest.assertEqual rows.numDocs 2
   LeanTest.assertEqual rows.documents #["hello", "world"]
   let json := #["{\"text\":\"hello\"}", "{\"text\":\"world\"}"]
-  LeanTest.assertEqual (← readParquetAsJson path.toString) json
-  LeanTest.assertEqual (← readRowGroupAsJson path.toString 0) json
+  LeanTest.assertEqual (← readParquetAsJson path) json
+  LeanTest.assertEqual (← readRowGroupAsJson path 0) json
 
 end Tests.TestParquetRecovery
