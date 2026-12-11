@@ -52,19 +52,6 @@ def testExactScalarReshape : IO Unit := do
   LeanTest.assertEqual scalar.runtimeShape #[]
   LeanTest.assertEqual scalar.item 1.0
 
-@[test]
-def testExactLoadRejectsSameNumelWrongShape : IO Unit :=
-  IO.FS.withTempDir fun dir => do
-    let path := (dir / "tensor.pt").toString
-    Tensor.saveTensor (Tensor.ones #[2, 3]) path
-    let exact ← Tensor.loadTensorExact {shape := #[2, 3], dtype := .Float32, device := .CPU} path
-    LeanTest.assertEqual exact.runtimeShape #[2, 3]
-    try
-      let _ ← Tensor.loadTensorExact {shape := #[3, 2], dtype := .Float32, device := .CPU} path
-      LeanTest.fail "exact loading must reject a shape mismatch"
-    catch error =>
-      LeanTest.assertTrue (error.toString.containsSubstr "Tensor shape mismatch")
-
 example (_input : Tensor ⟨#[8], .Float32, .CPU⟩) (_window : Tensor ⟨#[4], .Float32, .CPU⟩) : True := by
   have _ := Tensor.stft _input 4 2 _window (center := false)
   fail_if_success have _ := Tensor.stft _input 4 0 _window (center := false)

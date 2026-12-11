@@ -1941,35 +1941,6 @@ lean_object* lean_torch_sdpa_4d_io(
   });
 }
 
-// Save tensor to a binary file
-lean_object* lean_torch_save_tensor(b_lean_obj_arg tensor, b_lean_obj_arg path_obj) {
-  return tyr::ioCall("saveTensor", [&] {
-  auto tensor_ = borrowTensor(tensor);
-  const char* path = lean_string_cstr(path_obj);
-
-  // Use torch::save with a vector containing our tensor
-  std::vector<torch::Tensor> tensors = {tensor_};
-  torch::save(tensors, path);
-  return lean_io_result_mk_ok(lean_box(0));
-  });
-}
-
-lean_object* lean_torch_load_tensor_exact(lean_obj_arg shape, b_lean_obj_arg path_obj) {
-  return tyr::ioCall("loadTensorExact", [&] {
-  OwnedLeanObject shape_owner(shape, lean_dec);
-  const auto expected_shape = getShape(shape);
-  std::vector<torch::Tensor> tensors;
-  torch::load(tensors, lean_string_cstr(path_obj));
-  if (tensors.empty()) {
-    return tyr::ioErrorResult("loadTensorExact", "No tensors found in file");
-  }
-  if (tensors[0].sizes().vec() != expected_shape) {
-    return tyr::ioErrorResult("loadTensorExact", "Tensor shape mismatch with expected shape");
-  }
-  return lean_io_result_mk_ok(giveTensor(tensors[0]));
-  });
-}
-
 // Save image tensor as PPM file
 // Expects tensor of shape [batch, 3, height, width] with values in [-1, 1]
 lean_object* lean_torch_save_ppm(
