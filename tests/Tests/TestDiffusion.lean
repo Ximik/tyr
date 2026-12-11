@@ -6,6 +6,7 @@ import Examples.Diffusion.Diffusion
 import Examples.Diffusion.DiffusionSchedule
 import Examples.Diffusion.DiffusionTrain
 import LeanTest
+import Tests.Assertions
 
 namespace Tests.Diffusion
 
@@ -168,12 +169,12 @@ private def checkpointConfig : Config := {
   let (resumed, _, _) ← Examples.Diffusion.Train.trainStep trainCfg loaded loadedState schedule x rotary 0.001
   LeanTest.assertTrue (Tensor.allclose expected.output_head resumed.output_head 0 0)
     "Resuming restores the optimizer update exactly"
-  Tensor.saveTensor (Tensor.zeros #[4, 8]) (dir / "output_head.pt").toString
-  let rejected ← try
-    let _ ← Checkpoint.loadDiffusionParams cfg dir.toString
-    pure false
-  catch _ => pure true
-  LeanTest.assertTrue rejected "Same-numel checkpoint tensors cannot silently change layout"
+  Tyr.Checkpoint.publishSnapshot dir "CURRENT" fun snapshot => do
+    RawTensor.saveSafeTensors (Tyr.Checkpoint.stateFile snapshot) #[("param.output_head", (Tensor.zeros #[4, 8]).raw)]
+    Tyr.Checkpoint.saveCheckpointMeta { iteration := 2, bestValLoss := 0, trainLoss := 0 } (snapshot / "meta.txt")
+  -- Same number of elements as the [8, 4] head: the layout must not change silently.
+  Tests.assertThrows (discard <| Checkpoint.loadDiffusionParams cfg dir.toString)
+    (some "'param.output_head': shape mismatch")
 
 @[test] def testDiffusionSamplingContextAndBounds : IO Unit := do
   let cfg := { checkpointConfig with n_layer := 0 }

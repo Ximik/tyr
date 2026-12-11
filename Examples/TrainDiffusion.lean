@@ -385,7 +385,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"Loading checkpoint from: {parsedArgs.checkpointDir}"
 
     -- Check if checkpoint exists
-    let ckptExists ← checkpointExists parsedArgs.checkpointDir
+    let ckptExists ← Tyr.Checkpoint.checkpointExists parsedArgs.checkpointDir
     if !ckptExists then
       IO.println s!"Error: Checkpoint not found at {parsedArgs.checkpointDir}"
       IO.println "Train a model first or specify a valid checkpoint path."
