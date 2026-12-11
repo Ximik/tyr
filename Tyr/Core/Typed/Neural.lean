@@ -388,26 +388,6 @@ def log {σ : StaticSpec} (input : Tensor σ)
 def clipGradNorm {σ : StaticSpec} (input : Tensor σ) (maxNorm : Float) : IO Float :=
   RawTensor.clipGradNorm input.raw maxNorm
 
-def saveTensor {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) : IO Unit :=
-  RawTensor.saveTensor input.raw path.toString
-
-/-- Load a tensor with exact stored shape and validate its dtype and placement. -/
-def loadTensorExact (σ : StaticSpec) (path : System.FilePath) : IO (Tensor σ) := do
-  let raw ← RawTensor.loadTensorExact σ.shape path.toString
-  if raw.dtype != σ.dtype then
-    throw (IO.userError s!"Tensor.loadTensorExact {path}: stored dtype {raw.dtype}, expected {σ.dtype}")
-  if raw.device != σ.device then
-    throw (IO.userError s!"Tensor.loadTensorExact {path}: stored on another device than requested")
-  pure (Tensor.ofRaw! raw)
-
-/-- Load the exact stored shape and dtype, moving only its placement to `σ.device`.
-The stored dtype is checked before conversion; loading never silently casts it. -/
-def loadTensorOn (σ : StaticSpec) (path : System.FilePath) : IO (Tensor σ) := do
-  let raw ← RawTensor.loadTensorExact σ.shape path.toString
-  if raw.dtype != σ.dtype then
-    throw (IO.userError s!"Tensor.loadTensorOn {path}: stored dtype {raw.dtype}, expected {σ.dtype}")
-  pure (Tensor.ofRaw! (← RawTensor.convertIO σ.shape raw σ.device none))
-
 /-- Start a mono streaming WAV file with a placeholder header. -/
 def wavBegin (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
   RawTensor.wavBegin path.toString sampleRate
@@ -479,16 +459,3 @@ def softplus {σ : StaticSpec} (t : Tensor σ)
   Tensor.ofRaw! (RawTensor.softplus t.raw)
 
 end Tyr.Tensor
-
-namespace Tyr.SomeDTypeTensor
-
-/-- Load the exact stored shape and placement while retaining the stored dtype
-as an existential index. Loading does not cast or reshape the tensor. -/
-def loadTensorExact (shape : Shape) (device : Device) (path : System.FilePath) :
-    IO (SomeDTypeTensor shape device) := do
-  let raw ← RawTensor.loadTensorExact shape path.toString
-  if raw.device != device then
-    throw (IO.userError s!"SomeDTypeTensor.loadTensorExact {path}: stored on another device than requested")
-  pure (SomeDTypeTensor.ofRaw! raw)
-
-end Tyr.SomeDTypeTensor

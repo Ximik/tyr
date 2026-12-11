@@ -87,10 +87,6 @@ namespace RawTensor
 
 @[extern "lean_torch_clip_grad_norm_"] opaque clipGradNorm
     (input : @& RawTensor) (maxNorm : Float) : IO Float
-@[extern "lean_torch_save_tensor"] opaque saveTensor
-    (input : @& RawTensor) (path : @& String) : IO Unit
-@[extern "lean_torch_load_tensor_exact"] opaque loadTensorExact (shape : Shape)
-    (path : @& String) : IO RawTensor
 
 @[extern "lean_torch_wav_begin"] opaque wavBegin (path : @& String) (sampleRate : Nat) : IO Unit
 @[extern "lean_torch_wav_append"] opaque wavAppend

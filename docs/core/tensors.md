@@ -170,10 +170,7 @@ rotary embeddings, spectral/audio helpers, and file adapters. Linear algebra and
 norm operations are available under `Tensor`, rather than separate legacy
 functional namespaces.
 
-`Tensor.saveTensor` writes a tensor. `Tensor.loadTensorExact σ path` requires the
-stored shape to match and validates dtype and placement. SafeTensors loaders in
-`Tyr.IO.SafeTensors` validate stored metadata and can generate indexed parameter
-structures; see [serialization](../serialization.md).
+Tensors are read and written as SafeTensors; see [serialization](../serialization.md).
 
 ## Verification
 

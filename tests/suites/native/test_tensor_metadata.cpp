@@ -3,7 +3,10 @@
 #include <ATen/Context.h>
 #include <lean/lean.h>
 #include <torch/torch.h>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -118,14 +121,29 @@ torch::Tensor scalarFixture(c10::ScalarType dtype) {
   return torch::full({}, 1.25, options);
 }
 
+// The fixture's bytes, written raw to a file and read through the SafeTensors
+// load export as one `Tyr.SafeTensors.Stored` record.
 LeanObject loadThroughRawABI(const std::filesystem::path& directory,
                             c10::ScalarType dtype, const std::string& name) {
-  const auto path = directory / (name + ".pt");
-  torch::save(std::vector<torch::Tensor>{scalarFixture(dtype)}, path.string());
-  LeanObject path_object(lean_mk_string(path.string().c_str()), lean_dec);
-  LeanObject result(lean_torch_load_tensor_exact(lean_alloc_array(0, 0), path_object.get()), lean_dec);
+  const auto path = directory / (name + ".bin");
+  const auto fixture = scalarFixture(dtype).contiguous();
+  {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.write(static_cast<const char*>(fixture.data_ptr()), static_cast<std::streamsize>(fixture.nbytes()));
+    require(static_cast<bool>(file), "write fixture " + name);
+  }
+  // `Stored`: file, shape, offset and length are objects; the dtype tag is a scalar field.
+  auto* stored = lean_alloc_ctor(0, 4, 1);
+  lean_ctor_set(stored, 0, lean_mk_string(path.string().c_str()));
+  lean_ctor_set(stored, 1, lean_alloc_array(0, 0));
+  lean_ctor_set(stored, 2, lean_box(0));
+  lean_ctor_set(stored, 3, lean_usize_to_nat(fixture.nbytes()));
+  lean_ctor_set_uint8(stored, 4 * sizeof(void*), static_cast<uint8_t>(tyr::metadata::leanDTypeTag(dtype)));
+  LeanObject records(lean_alloc_array(1, 1), lean_dec);
+  lean_array_set_core(records.get(), 0, stored);
+  LeanObject result(lean_tyr_safetensors_load(records.get(), cpuDevice()), lean_dec);
   requireIoSuccess(result.get(), "RawTensor load " + name);
-  auto* raw = lean_io_result_get_value(result.get());
+  auto* raw = lean_array_get_core(lean_io_result_get_value(result.get()), 0);
   lean_inc(raw);
   return LeanObject(raw, lean_dec);
 }
@@ -165,8 +183,8 @@ LeanObject convertThroughRawABI(lean_object* source, lean_object* device,
 
 void requireConverted(const std::filesystem::path& directory, lean_object* raw, c10::ScalarType dtype,
                       c10::DeviceType device, const std::string& context) {
-  // Inspect placement before serialization: loading onto CPU below is only a
-  // way to inspect full scalar values without reaching into a RawTensor handle.
+  // Inspect placement before the write below, which copies the tensor to the CPU
+  // only to compare its bytes without reaching into a RawTensor handle.
   LeanObject native_device(lean_torch_get_device_enum(raw), lean_dec);
   const auto expected_device = tyr::metadata::leanDeviceTag(c10::Device(device));
   require(lean_is_scalar(native_device.get()) && lean_unbox(native_device.get()) == expected_device,
@@ -174,17 +192,24 @@ void requireConverted(const std::filesystem::path& directory, lean_object* raw, 
   require(lean_torch_get_dtype_enum(raw) == tyr::metadata::leanDTypeTag(dtype),
           context + " reported the wrong dtype");
 
-  const auto path = directory / "converted_scalar.pt";
+  // The tensor's bytes, written by the SafeTensors write export after an empty header.
+  const auto path = directory / "converted_scalar.safetensors";
+  const auto expected = scalarFixture(dtype).contiguous();
   LeanObject path_object(lean_mk_string(path.string().c_str()), lean_dec);
-  LeanObject saved(lean_torch_save_tensor(raw, path_object.get()), lean_dec);
+  LeanObject header(lean_mk_string(""), lean_dec);
+  LeanObject tensors(lean_alloc_array(1, 1), lean_dec);
+  lean_inc(raw);
+  lean_array_set_core(tensors.get(), 0, raw);
+  LeanObject lengths(lean_alloc_array(1, 1), lean_dec);
+  lean_array_set_core(lengths.get(), 0, lean_box_uint64(expected.nbytes()));
+  LeanObject saved(lean_torch_safetensors_write(path_object.get(), header.get(), tensors.get(), lengths.get()),
+                   lean_dec);
   requireIoSuccess(saved.get(), context + " save for value inspection");
-  std::vector<torch::Tensor> tensors;
-  torch::load(tensors, path.string(), c10::Device(c10::DeviceType::CPU));
-  require(tensors.size() == 1, context + " saved the wrong tensor count");
-  const auto& tensor = tensors[0];
-  require(tensor.scalar_type() == dtype, context + " returned the wrong dtype");
-  require(tensor.dim() == 0, context + " changed the scalar shape");
-  require(torch::equal(tensor, scalarFixture(dtype)), context + " changed the scalar value");
+  std::ifstream file(path, std::ios::binary);
+  std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  require(bytes.size() == 8 + expected.nbytes(), context + " wrote the wrong number of bytes");
+  require(std::memcmp(bytes.data() + 8, expected.data_ptr(), expected.nbytes()) == 0,
+          context + " changed the scalar value");
 }
 
 void testCombinedConversion(const std::filesystem::path& directory) {

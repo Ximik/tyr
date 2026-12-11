@@ -14,6 +14,7 @@ import Tyr.Lib.Tokenizer
 import Tyr.Core.Typed.Neural
 import Tyr.Model.Qwen.Tokenizer
 import Tyr.IO.Path
+import Tyr.Lib.Checkpoint.Plan
 open Tyr.Path
 
 namespace Examples.Qwen3TTS
@@ -264,7 +265,7 @@ private def printUsage : IO Unit := do
   IO.println "  --codes-path <path>           Output codec-token text file"
   IO.println "  --wav-path <path>             Output wav path"
   IO.println "  --skip-decode                 Skip waveform decode (codes only)"
-  IO.println "  --speaker-embedding-path <p>  Optional speaker embedding tensor path ([enc_dim])"
+  IO.println "  --speaker-embedding-path <p>  Optional SafeTensors file with the speaker embedding `embedding` ([enc_dim])"
   IO.println "  --ref-audio-path <path>       Optional reference audio to derive speaker embedding"
   IO.println "  --speaker-mel-path <path>     Optional debug dump: intermediate speaker mel safetensors"
   IO.println "  --speaker-mel-frames-path <p> Optional debug dump: intermediate mel frame-count file"
@@ -339,7 +340,7 @@ private def loadSpeakerEmbedding? (cfg : Qwen3TTSConfig) (dtype : RealFloatingDT
         throw <| IO.userError
           s!"speaker embedding dim mismatch: speaker enc_dim={cfg.speakerEncoderConfig.encDim}, talker hidden={cfg.talkerConfig.hiddenSize}"
       let path ← expandHome p
-      let stored ← SomeDTypeTensor.loadTensorExact #[cfg.speakerEncoderConfig.encDim] .CPU path
+      let stored ← (← SafeTensors.Source.open path).load "embedding" #[cfg.speakerEncoderConfig.encDim]
       let converted ← RawTensor.convertIO #[cfg.speakerEncoderConfig.encDim] stored.2.raw
         device (some dtype.val)
       let emb : Tensor ⟨#[cfg.speakerEncoderConfig.encDim], dtype.val, device⟩ :=

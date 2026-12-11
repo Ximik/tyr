@@ -41,17 +41,6 @@ private def assertTensorEqual {σ : StaticSpec} [DType.RealFloating σ.dtype] (a
   assertTrue (!error.isNaN && !error.isInf && error < 1e-7) s!"checkpoint tensor error {error}"
 
 @[test]
-def testPlacementLoaderRetainsStoredShapeAndDType : IO Unit := IO.FS.withTempDir fun dir => do
-  let path := (dir / "tensor.pt").toString
-  let stored := Tensor.full #[2] 3.5
-  Tensor.saveTensor stored path
-  let loaded ← Tensor.loadTensorOn ⟨#[2], .Float32, .CPU⟩ path
-  assertTensorEqual stored loaded
-  assertTrue (loaded.runtimeDevice == .CPU) "placement loader returns the requested device"
-  Tests.assertThrows (Tensor.loadTensorOn ⟨#[1, 2], .Float32, .CPU⟩ path) (some "shape")
-  Tests.assertThrows (Tensor.loadTensorOn ⟨#[2], .Float64, .CPU⟩ path) (some "dtype")
-
-@[test]
 def testTrainingResumeRoundTrip : IO Unit := IO.FS.withTempDir fun dir => do
   let params : Tensor { shape := #[2], dtype := .Float32, device := .CPU } := Tensor.full #[2] 0.25
   let grads : Tensor { shape := #[2], dtype := .Float32, device := .CPU } := Tensor.full #[2] 0.125
