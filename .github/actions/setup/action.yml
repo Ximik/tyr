@@ -26,6 +26,12 @@ runs:
       shell: bash
       run: elan default "$(cat lean-toolchain)"
 
+    - name: Install nasm for FFmpeg's x86 assembly
+      if: runner.arch == 'X64'
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = macOS ]; then brew install nasm; else sudo apt-get install -y nasm; fi
+
     - name: Cache dependency wheels
       uses: actions/cache@v4
       with:

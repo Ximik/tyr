@@ -8,5 +8,9 @@ cpp-httplib 22a57ffeba9f319d529ae8a1380773eaee591678 https://github.com/yhirose/
 mbedtls 82e69999f91126589a28b70dd75b69fbcabe2711 https://github.com/Mbed-TLS/mbedtls.git
 # Root certificates for the HTTP client: certifi/cacert.pem of certifi 2026.10.19 (Mozilla's set).
 certifi 662df63d7906df66f1f07c0751a3dfe9da14d914 https://github.com/certifi/python-certifi.git
-# Deflate and zip reading for archive extraction: miniz 3.1.2.
-miniz 77d0dce8627735138c51770d1799a1ef48f2117d https://github.com/richgel999/miniz.git
+# Audio capture and playback: miniaudio 0.11.26.
+miniaudio 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6 https://github.com/mackron/miniaudio.git
+# Image and video decoding: FFmpeg 8.1.4, built with only the decoders and demuxers tyr reads.
+ffmpeg b591b1fc0f69af869a2462963b96ef8aeeb456b6 https://github.com/FFmpeg/FFmpeg.git
+# Deflate for archive extraction and FFmpeg's PNG decoder: zlib 1.3.2, with its contrib/minizip for zip directories.
+zlib da607da739fa6047df13e66a2af6b8bec7c2a498 https://github.com/madler/zlib.git

@@ -40,6 +40,7 @@ automatically on first `lake build`.
 
 - macOS: Xcode command line tools (`xcode-select --install`)
 - Linux: GCC 10+ (`sudo apt install build-essential`)
+- x86_64: `nasm` for FFmpeg's assembly (`sudo apt install nasm`, `brew install nasm`)
 
 ### Native dependencies
 
