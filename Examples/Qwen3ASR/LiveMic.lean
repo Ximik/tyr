@@ -1,7 +1,7 @@
 import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR
 import Tyr.Lib.Tokenizer.ByteLevelBPE
-import Tyr.Core.FFI.AppleAudioInput
+import Tyr.Core.FFI.AudioInput
 
 namespace Examples.Qwen3ASR
 
@@ -22,6 +22,8 @@ private def UseCase.toString : UseCase → String
 structure Args where
   device? : Option String := none
   weights : WeightsArgs := {}
+  /-- Compute dtype; none means float32 on the CPU and the checkpoint's elsewhere. -/
+  dtype? : Option Tyr.RealFloatingDType := none
   language : Option String := none
   context : String := ""
   maxNewTokens : Nat := 128
@@ -31,7 +33,7 @@ structure Args where
   runSec : Float := 30.0
   commitEvery : Nat := 0
   promptTokens : Nat := 96
-  useCase : UseCase := .generic
+  useCase : UseCase := .conversation
   rollbackChars : Nat := 12
   silenceSec : Float := 0.8
   minSpeechSec : Float := 0.35
@@ -80,6 +82,12 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | [] => pure acc
   | "--device" :: v :: rest => parseArgsLoop rest { acc with device? := some v }
   | "--language" :: v :: rest => parseArgsLoop rest { acc with language := some v }
+  | "--dtype" :: v :: rest =>
+      let dtype : Tyr.RealFloatingDType ← match v with
+        | "float32" => pure ⟨.Float32, rfl⟩
+        | "bfloat16" => pure ⟨.BFloat16, rfl⟩
+        | _ => throw <| IO.userError s!"Invalid --dtype: {v} (expected float32|bfloat16)"
+      parseArgsLoop rest { acc with dtype? := some dtype }
   | "--context" :: v :: rest => parseArgsLoop rest { acc with context := v }
   | "--max-new-tokens" :: v :: rest =>
       parseArgsLoop rest { acc with maxNewTokens := (← parseNatArg "--max-new-tokens" v) }
@@ -115,16 +123,17 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
       IO.println "Usage: lake exe Qwen3ASRLiveMic [options]"
       IO.println "  --device <name>          cpu, mps, cuda or cuda:<n> (required)"
       for line in WeightsArgs.help do IO.println line
+      IO.println "  --dtype <name>           float32 | bfloat16 (default: float32 on cpu, else the checkpoint's)"
       IO.println "  --language <name>        Optional forced language"
       IO.println "  --context <text>         Optional system context"
       IO.println "  --max-new-tokens <n>     Greedy decode max new tokens"
       IO.println "  --chunk-sec <f>          Decode window seconds (overlap window)"
       IO.println "  --hop-sec <f>            Step seconds between decodes"
       IO.println "  --keep-sec <f>           Legacy overlap knob (kept for compatibility)"
-      IO.println "  --run-sec <f>            Total streaming duration"
+      IO.println "  --run-sec <f>            Capture seconds; audio still buffered then is transcribed"
       IO.println "  --commit-every <n>       Force-finalize unstable tail every n decodes (0=auto)"
       IO.println "  --prompt-tokens <n>      Streaming prompt token cap (bounded decode complexity)"
-      IO.println "  --use-case <name>        generic | tv | conversation"
+      IO.println "  --use-case <name>        conversation (default) | generic | tv"
       IO.println "  --rollback-chars <n>     Stabilization rollback chars (default: 12)"
       IO.println "  --silence-sec <f>        Conversation endpoint silence seconds"
       IO.println "  --min-speech-sec <f>     Conversation min speech before activation"
@@ -270,7 +279,10 @@ def runMain (argv : List String) : IO UInt32 := do
     throw (IO.userError s!"preprocessor feature_size {pre.featureSize} does not match num_mel_bins {cfg.thinkerConfig.audioConfig.numMelBins}")
   let some deviceName := args.device? | throw (IO.userError "missing --device <cpu|mps|cuda>")
   let device ← Tyr.Device.acquireNamed deviceName
-  let ⟨_dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device
+  -- The checkpoint is bfloat16; a CPU without bfloat16 instructions runs it
+  -- several times slower than float32, too slow to keep up with speech.
+  let dtype? := args.dtype? <|> (if device.kind == .CPU then some ⟨.Float32, rfl⟩ else none)
+  let ⟨_dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded modelDir cfg device dtype?
 
   let hopSamples := toSamples args.hopSec
   let silenceSamples := toSamples args.silenceSec
@@ -285,7 +297,8 @@ def runMain (argv : List String) : IO UInt32 := do
       96
     else
       args.maxNewTokens
-  let steps := Nat.max 1 ((args.runSec / args.hopSec).round.toUInt64.toNat)
+  -- The capture buffer holds about 30 s; one read takes all of it.
+  let maxRead := toSamples 30.0
 
   IO.println s!"live mic: use_case={args.useCase.toString} chunk_sec={args.chunkSec} hop_sec={args.hopSec} keep_sec={args.keepSec} run_sec={args.runSec}"
   if args.useCase != .conversation then
@@ -294,7 +307,8 @@ def runMain (argv : List String) : IO UInt32 := do
     IO.println s!"conversation gate: silence_sec={args.silenceSec} min_speech_sec={args.minSpeechSec} speech_rms_threshold={args.speechRmsThreshold}"
   if args.prettyUI then
     IO.println "ui: pretty (inline partial updates)"
-  Tyr.Audio.AppleInput.start 16000 1 100
+  Tyr.Audio.Input.start 16000 1 100
+  let deadline := (← IO.monoMsNow) + (args.runSec * 1000.0).toUInt64.toNat
 
   try
     match args.useCase with
@@ -310,32 +324,62 @@ def runMain (argv : List String) : IO UInt32 := do
         let mut conversationActive := false
         let mut seenSpeech := false
         let mut lastTranscribeSize : Nat := 0
-        for _ in [:steps] do
-          let pcm ← Tyr.Audio.AppleInput.read hopSamples 1500
-          if pcm.isEmpty then continue
+        let mut capturing := true
+        while capturing do
+          -- Everything captured since the last read: a transcription takes
+          -- longer than the audio it covers, and reading one hop per pass
+          -- would fall further behind on every pass. After the deadline, the
+          -- rest of the buffer is read without waiting.
+          let timeUp := (← IO.monoMsNow) ≥ deadline
+          if timeUp then capturing := false
+          let pcm ← Tyr.Audio.Input.read maxRead (if timeUp then 0 else 250)
+          -- The speech gate and the endpoint work on hop-sized frames.
+          let mut offset := 0
+          while offset < pcm.size do
+            let frame := pcm.extract offset (offset + hopSamples)
+            offset := offset + hopSamples
+            let frameRms := rms frame
+            -- Always accumulate audio.
+            utteranceAudio := utteranceAudio ++ frame
 
-          let frameRms := rms pcm
-          -- Always accumulate audio.
-          utteranceAudio := utteranceAudio ++ pcm
-
-          if frameRms >= args.speechRmsThreshold then
-            activeSpeechSamples := activeSpeechSamples + pcm.size
-            activeSilenceSamples := 0
-            if !conversationActive && activeSpeechSamples >= minSpeechSamples then
-              conversationActive := true
-              seenSpeech := true
-              prevSimple := ""
-          else
-            if conversationActive then
-              activeSilenceSamples := activeSilenceSamples + pcm.size
+            if frameRms >= args.speechRmsThreshold then
+              activeSpeechSamples := activeSpeechSamples + frame.size
+              activeSilenceSamples := 0
+              if !conversationActive && activeSpeechSamples >= minSpeechSamples then
+                conversationActive := true
+                seenSpeech := true
+                prevSimple := ""
             else
-              -- Not yet active — slide pre-roll window.
-              if utteranceAudio.size > preRollSamples then
-                utteranceAudio := utteranceAudio.extract (utteranceAudio.size - preRollSamples) utteranceAudio.size
+              if conversationActive then
+                activeSilenceSamples := activeSilenceSamples + frame.size
+              else
+                -- Not yet active — slide pre-roll window.
+                if utteranceAudio.size > preRollSamples then
+                  utteranceAudio := utteranceAudio.extract (utteranceAudio.size - preRollSamples) utteranceAudio.size
+
+            -- Utterance endpoint: silence exceeded threshold.
+            if conversationActive && activeSilenceSamples >= silenceSamples then
+              -- Final transcription on the full utterance.
+              let out ← model.transcribeWaveform
+                tok pre hMel utteranceAudio
+                (context := args.context) (language := args.language)
+                (maxNewTokens := maxNewTokensStream)
+              let finalText := out.text.trimAscii.toString
+              if !finalText.isEmpty then
+                if args.prettyUI then
+                  uiClearInline
+                IO.println s!"UTTERANCE: {finalText}"
+              utteranceAudio := #[]
+              prevSimple := ""
+              activeSpeechSamples := 0
+              activeSilenceSamples := 0
+              conversationActive := false
+              seenSpeech := false
+              lastTranscribeSize := 0
 
           -- Periodic transcription on the full accumulated audio.
           let newSinceTranscribe := utteranceAudio.size - lastTranscribeSize
-          if conversationActive && newSinceTranscribe >= transcribeInterval && utteranceAudio.size > 0 then
+          if capturing && conversationActive && newSinceTranscribe >= transcribeInterval && utteranceAudio.size > 0 then
             lastTranscribeSize := utteranceAudio.size
             let out ← model.transcribeWaveform
               tok pre hMel utteranceAudio
@@ -350,26 +394,6 @@ def runMain (argv : List String) : IO UInt32 := do
                 IO.println s!"PARTIAL= {text}"
               if args.prettyUI && !args.simpleOutput then
                 uiPrintInline s!"LIVE: {previewTailText text}"
-
-          -- Utterance endpoint: silence exceeded threshold.
-          if conversationActive && activeSilenceSamples >= silenceSamples then
-            -- Final transcription on the full utterance.
-            let out ← model.transcribeWaveform
-              tok pre hMel utteranceAudio
-              (context := args.context) (language := args.language)
-              (maxNewTokens := maxNewTokensStream)
-            let finalText := out.text.trimAscii.toString
-            if !finalText.isEmpty then
-              if args.prettyUI then
-                uiClearInline
-              IO.println s!"UTTERANCE: {finalText}"
-            utteranceAudio := #[]
-            prevSimple := ""
-            activeSpeechSamples := 0
-            activeSilenceSamples := 0
-            conversationActive := false
-            seenSpeech := false
-            lastTranscribeSize := 0
 
         if seenSpeech || conversationActive then
           let out ← model.transcribeWaveform
@@ -399,8 +423,11 @@ def runMain (argv : List String) : IO UInt32 := do
         let mut committedTail := ""
         let mut lockedLanguage : Option String := args.language
         let mut backpressureDrops : Nat := 0
-        for _ in [:steps] do
-          let pcm ← Tyr.Audio.AppleInput.read hopSamples 1500
+        while (← IO.monoMsNow) < deadline do
+          -- Everything captured since the last read, so a decode slower than
+          -- the audio shows up as backpressure below instead of a backlog in
+          -- the capture buffer.
+          let pcm ← Tyr.Audio.Input.read maxRead 250
           if !pcm.isEmpty then
             pcmNew := pcmNew.pushChunk pcm
 
@@ -493,9 +520,9 @@ def runMain (argv : List String) : IO UInt32 := do
             uiClearInline
           else
             IO.println "UNSTABLE= "
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
   catch e =>
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
     throw e
 
   pure 0
