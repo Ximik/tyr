@@ -231,7 +231,6 @@ SRCS := \
 	tyr_gated_delta.cpp\
 	tyr_distributed.cpp\
 	tyr_polar.cpp\
-	tyr_media_stub.cpp\
 	tyr_parquet.cpp\
 	tyr_http.cpp\
 	tyr_archive.cpp\
@@ -240,17 +239,10 @@ SRCS := \
 MM_SRCS :=
 ifeq ($(UNAME_S),Darwin)
 MM_SRCS += apple_mps.mm
-MM_SRCS += apple_vl_processor.mm
 APPLE_FRAMEWORK_FLAGS := \
 	-framework Foundation \
 	-framework CoreFoundation \
 	-framework Metal \
-	-framework CoreGraphics \
-	-framework ImageIO \
-	-framework AVFoundation \
-	-framework CoreMedia \
-	-framework CoreVideo \
-	-framework VideoToolbox \
 	-framework Accelerate
 else
 APPLE_FRAMEWORK_FLAGS :=

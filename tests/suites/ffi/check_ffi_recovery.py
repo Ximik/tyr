@@ -41,11 +41,6 @@ FIXED_ABORT_BODY = [
 # These build configurations only construct a fixed Lean IO.error; they run no
 # C++/LibTorch operation. The body still has to match FIXED_IO_ERROR exactly.
 FIXED_ERROR_STUBS = {
-    ("cc/src/tyr_media_stub.cpp", "lean_torch_media_load_image_patchified"),
-    ("cc/src/tyr_media_stub.cpp", "lean_torch_media_load_video_patchified"),
-    ("cc/src/tyr_media_stub.cpp", "lean_torch_media_load_image_patch_grid_gemma4"),
-    ("cc/src/apple_vl_processor.mm", "lean_torch_media_load_image_patchified"),
-    ("cc/src/apple_vl_processor.mm", "lean_torch_media_load_video_patchified"),
     ("cc/src/tyr_laguna_moe.cu", "lean_torch_laguna_moe_fp4_forward"),
 }
 FIXED_IO_ERROR = [

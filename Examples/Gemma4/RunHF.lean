@@ -66,7 +66,7 @@ private def printHelp : IO Unit := do
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
-  IO.println "  --image <path>               Image file for multimodal generation (repeatable, Apple-only)"
+  IO.println "  --image <path>               Image file for multimodal generation (repeatable)"
   IO.println "  --batch-size <n>             Prompts per decode batch (default: 1)"
   IO.println "  --max-new-tokens <n>         Number of tokens to generate"
   IO.println "  --stream                     Stream generated tokens per decode step"

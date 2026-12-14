@@ -69,8 +69,8 @@ private def printHelp : IO Unit := do
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
-  IO.println "  --image <path>               Rejected: the Apple media loader gives no image grid"
-  IO.println "  --video <path>               Rejected: the Apple media loader gives no video grid"
+  IO.println "  --image <path>               Rejected: the media loader gives no image grid"
+  IO.println "  --video <path>               Rejected: the media loader gives no video grid"
   IO.println "  --batch-size <n>             Prompts per decode batch (default: 1)"
   IO.println "  --max-new-tokens <n>         Number of tokens to generate"
   IO.println "  --stream                     Stream generated tokens per decode step"
@@ -198,7 +198,7 @@ def runMain (argv : List String) : IO UInt32 := do
       Qwen35ForConditionalGeneration.load modelDir cfg device
     if hasMedia then
       throw <| IO.userError
-        "--image/--video: the Apple media loader returns patches without their grids, which Qwen3.5's multimodal positions need"
+        "--image/--video: the media loader returns patches without their grids, which Qwen3.5's multimodal positions need"
     IO.println "Warning: --multimodal enabled but no --image/--video provided; running text-only path."
 
     runMultimodalBatches tok cfg model args prompts 0 0 none none

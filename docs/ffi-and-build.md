@@ -363,8 +363,7 @@ setup/result errors without leaks, and fatal callback errors in separate process
 | `tyr_gated_delta.cpp` | `lean_torch_{chunk,recurrent}_gated_delta_rule` linear attention | `Tyr/Core/FFI/GatedDelta.lean` |
 | `tyr_media.cpp` | `lean_tyr_media_*` image and video files to RGB24 pixels over FFmpeg | `Tyr/Core/FFI/Media.lean` |
 | `tyr_audio.cpp` | `lean_tyr_audio_*` microphone capture and tones over miniaudio | `Tyr/Core/FFI/AudioInput.lean`, `Tyr/Core/FFI/AudioOutput.lean` |
-| `apple_*.mm` (Darwin only) | MPS probing, VL image/video preprocessing | the media and device modules |
-| `tyr_media_stub.cpp` | non-Apple error stubs for the media entry points | same |
+| `apple_mps.mm` (Darwin only) | MPS probing | the device modules |
 
 Only `tyr_gated_delta.cpp` includes `cc/include/tyr_tensor.h`; the other units
 forward-declare the three helpers themselves.
