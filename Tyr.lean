@@ -44,6 +44,7 @@ import Tyr.IO.Archive
 import Tyr.IO.HuggingFace
 import Tyr.IO.Fetch
 import Tyr.IO.Parquet
+import Tyr.IO.Media
 
 -- Shared model utilities and generation infrastructure
 import Tyr.Lib.Inference.Generation
