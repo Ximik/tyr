@@ -147,7 +147,7 @@ inductive LayerType where
 
 Presets: `Config.qwen35_0_8B`, `Config.qwen35_9B`, `Config.qwen35_35B_A3B`, `Config.qwen36_35B_A3B`. Derived dimensions (`rotaryDim`, `linearKeyDim`, `linearConvDim`, `numHeadsPerKVGroup`, `isMoE`) are functions of the config; `Config.normalize` fills in `layer_types` from `full_attention_interval` when absent.
 
-`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, routed experts through `Experts.GatedExperts`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `Tyr.Qwen35.Media` are Apple-only. `Tyr.Qwen35.Qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
+`Qwen35ForCausalLM` (`Qwen35/Model.lean`) assembles: `Qwen35RMSNorm` (zero-centered `(1 + w)` convention; `fromCheckpointWeight` absorbs the HF offset), `Qwen35RMSNormGated`, `Qwen35MLP`, a MoE block (`Qwen35TopKRouter` + `Qwen35MoeExperts` + `Qwen35SparseMoeBlock`, routed experts through `Experts.GatedExperts`), `Qwen35Attention` (fused Q-gate projection, per-head Q/K norm, partial RoPE), and `Qwen35GatedDeltaNet` (linear attention: fused QKV projection + depthwise causal conv1d + gated delta rule through the C++ externs below). The multimodal wrapper `Qwen35ForConditionalGeneration (cfg : VLConfig)` (`Qwen35/Multimodal.lean`) pairs a `Qwen35VisionModel` tower with the text model and scatters image/video features into token embeddings; image/video patch loaders in `Tyr.Qwen35.Media` decode files through FFmpeg. `Tyr.Qwen35.Qwen36` re-exports all of this with Qwen3.6 defaults and its own repo list.
 
 ### Gemma 4 (`Tyr.Gemma4`)
 
@@ -315,7 +315,6 @@ let txtEmb := qwen.encodeMasked qwenCfg maxSeqLen tokens attnMask
 
 - `config.json` keys that do not change inference, such as `attention_dropout`, `mtp_*` and `use_cache`, are not read.
 - Qwen3 / Qwen2.5-Omni generation is greedy-only; `SamplingStrategy.multinomial` is honored by Qwen3.5/Qwen3.6 and Gemma 4 only.
-- `Tyr.Qwen35.Media` / `Tyr.Gemma4` media loaders are Apple-only; there is no runtime capability check.
 
 ## Related guides
 

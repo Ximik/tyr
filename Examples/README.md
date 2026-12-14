@@ -132,15 +132,10 @@ lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.6-35B-A3B --prompt "Summa
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --device mps --prompt "Summarize dependent types."
 
-# Multimodal with Apple system media path (ImageIO/AVFoundation).
-# Passing --image/--video auto-enables multimodal mode.
+# Multimodal: images and videos are prepared as transformers' Qwen3-VL processors prepare them.
+# Passing --image or --video auto-enables multimodal mode.
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --image input.jpg --prompt "Describe this image."
-
-# Multimodal video with temporal downsampling
-lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
-  --video clip.mp4 --video-max-frames 64 --video-frame-stride 4 \
-  --prompt "Summarize this clip."
 
 # Multimodal streaming decode
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
@@ -160,10 +155,8 @@ Useful flags:
 - `--max-new-tokens <n>` number of generated tokens
 - `--stream` stream tokens as they are decoded
 - `--multimodal` force `Qwen35ForConditionalGeneration` (auto-enabled by `--image/--video`)
-- `--image <path>` image input for multimodal prefix-feature injection (Apple-only media path)
-- `--video <path>` video input for multimodal prefix-feature injection (Apple-only media path)
-- `--video-max-frames <n>` cap decoded video frames for preprocessing cost (streamed decode + patchify)
-- `--video-frame-stride <n>` keep every Nth decoded frame before patchification
+- `--image <path>` image input for multimodal prefix-feature injection
+- `--video <path>` video input: frames sampled and prepared as transformers' `Qwen3VLVideoProcessor` with `cap_pixels_per_frame`, with their times in the prompt
 
 ## Qwen25OmniRunHF
 
