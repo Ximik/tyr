@@ -63,10 +63,17 @@ structure PartStats where
 
 initialize partStats : IO.Ref (Array PartStats) ← IO.mkRef #[]
 
+/-- Whether every part is timed warm: set by `run` when `--speed` is given. -/
+initialize warmParts : IO.Ref Bool ← IO.mkRef false
+
 /-- `act`, its wall time and its value-update copies recorded as the part
 `name`. On CUDA the device is synchronized before and after, so work `act`
-queues counts in `act`. -/
-def part (device : Device) (name : String) (act : IO α) : IO α := do
+queues counts in `act`. Under `--speed` and with `warm`, `act` first runs once
+untimed and its result is dropped, so the timed run finds files, kernels and
+allocator warm; a load is then timed as the second load of the same files. -/
+def part (device : Device) (name : String) (act : IO α) (warm : Bool := true) : IO α := do
+  if warm && (← warmParts.get) then
+    discard act
   let sync : IO Unit := match device.val with
     | .CUDA _ => cuda_synchronize
     | _ => pure ()
@@ -83,11 +90,10 @@ def part (device : Device) (name : String) (act : IO α) : IO α := do
   return result
 
 /-- `act` run `args.speedRuns` times, timed as the parts `speed_generate_1`
-and on, its results dropped. A probe runs it after its own runs, so it is
-timed warm. -/
+and on, after one untimed run, its results dropped. -/
 def speedPart (args : Args) (device : Device) (act : IO α) : IO Unit := do
   for run in [1:args.speedRuns + 1] do
-    discard (part device s!"speed_generate_{run}" act)
+    discard (part device s!"speed_generate_{run}" act (warm := run == 1))
 
 /-- Parse the command line, run `body` on the acquired device and the parsed
 request, and write its output. -/
@@ -98,6 +104,7 @@ def run (argv : List String) (body : Args → Device → Json → IO Output) : I
       IO.eprintln s!"{message}\nusage: --request <file> --weights <dir> --device <device> --out <dir> [--speed <runs>]"
       return 2
   let device ← Device.acquire args.device
+  warmParts.set (args.speedRuns > 0)
   let request ← IO.ofExcept (Json.parse (← IO.FS.readFile args.request))
   let output ← body args device request
   IO.FS.createDirAll args.out

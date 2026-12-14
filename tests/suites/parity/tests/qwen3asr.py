@@ -42,8 +42,8 @@ def reference(case, weights, device, dtype, out):
     rows = [processor.apply_transcription_request(audio=audio.read(path)[1], language=language, return_tensors="pt")
             for path in audios(case)]
     torch_dtype = getattr(torch, dtype)
-    with timing.part("load", device):
-        model = Qwen3ASRForConditionalGeneration.from_pretrained(weights, dtype=torch_dtype, device_map=device).eval()
+    model = timing.part("load", device, lambda: Qwen3ASRForConditionalGeneration.from_pretrained(
+        weights, dtype=torch_dtype, device_map=device).eval())
 
     width = max(r["input_ids"].shape[1] for r in rows)
     frames = max(r["input_features"].shape[-1] for r in rows)
@@ -63,12 +63,13 @@ def reference(case, weights, device, dtype, out):
     positions = (mask.cumsum(-1) - 1).clamp(min=0)
     prompt_mask = mask
 
-    tokens, logits, margins = [], [], []
-    with timing.part("encoder", device), torch.inference_mode():
-        encoder = torch.cat([
+    def encode():
+        return torch.cat([
             model.get_audio_features(features[i:i + 1], features_mask[i:i + 1]).pooler_output.reshape(-1, model.config.text_config.hidden_size)
             for i in range(len(rows))])
-    with timing.part("generate", device), torch.inference_mode():
+
+    def decode(mask, positions):
+        tokens, logits, margins = [], [], []
         output = model(input_ids=prompt, input_features=features, input_features_mask=features_mask,
                        attention_mask=mask, position_ids=positions, use_cache=True)
         for step in range(lm.STEPS):
@@ -84,12 +85,17 @@ def reference(case, weights, device, dtype, out):
             positions = positions[:, -1:] + 1
             output = model(input_ids=token[:, None], attention_mask=mask, position_ids=positions,
                            past_key_values=output.past_key_values, use_cache=True)
+        return tokens, logits, margins
+
+    with torch.inference_mode():
+        encoder = timing.part("encoder", device, encode)
+        tokens, logits, margins = timing.part("generate", device, lambda: decode(mask, positions))
 
     if timing.SPEED_RUNS:
         lm.fast_generate(model, device, input_ids=prompt, input_features=features,
                          input_features_mask=features_mask, attention_mask=prompt_mask)
 
-    with timing.part("write", device):
+    def write() -> None:
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps(
             {"tokens": torch.stack(tokens, 1).tolist(), "prompt": [t for r in rows for t in r["input_ids"][0].tolist()]}))
@@ -99,6 +105,8 @@ def reference(case, weights, device, dtype, out):
             "logits": torch.stack(logits, 1).cpu().contiguous(),
             "margin": torch.stack(margins, 1).cpu().contiguous(),
         }, str(out / "tensors.safetensors"))
+
+    timing.part("write", device, write)
 
 
 def tyr(case, weights, device, dtype, out):

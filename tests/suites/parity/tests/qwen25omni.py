@@ -18,9 +18,8 @@ def reference(case, weights, device, dtype, out):
     import torch
     from transformers import Qwen2_5OmniForConditionalGeneration
 
-    with timing.part("load", device):
-        model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
-            weights, dtype=getattr(torch, dtype), enable_audio_output=False, device_map=device).thinker.eval()
+    model = timing.part("load", device, lambda: Qwen2_5OmniForConditionalGeneration.from_pretrained(
+        weights, dtype=getattr(torch, dtype), enable_audio_output=False, device_map=device).thinker.eval())
     lm.reference(model, case, device, out)
 
 
