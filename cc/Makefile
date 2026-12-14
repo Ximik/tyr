@@ -241,8 +241,7 @@ MM_SRCS += apple_mps.mm
 APPLE_FRAMEWORK_FLAGS := \
 	-framework Foundation \
 	-framework CoreFoundation \
-	-framework Metal \
-	-framework Accelerate
+	-framework Metal
 else
 APPLE_FRAMEWORK_FLAGS :=
 endif
