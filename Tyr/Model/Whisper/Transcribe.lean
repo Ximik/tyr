@@ -1143,7 +1143,7 @@ private def maybeAppendTailRescue
       Audio.logMelFeaturesDynamic
         pre
         tail
-        (minSeconds := 0.05)
+        (minSeconds := chunkSeconds)
         (maxSeconds := some chunkSeconds)
         (device := model.model.decoderTokenEmbedding.device)
     match pack with
@@ -1303,11 +1303,14 @@ private def transcribeWavCore
         -- Very short tail chunks tend to hallucinate with carried text context.
         rollingContext := #[]
 
+      -- Whisper was trained on windows padded with silence to the full chunk
+      -- (30 s); a window cut to the audio's length shifts its output, and a short
+      -- phrase then ends in its last words repeated up to the token limit.
       let pack ←
         Audio.logMelFeaturesDynamic
           pre
           chunk
-          (minSeconds := 0.05)
+          (minSeconds := chunkSeconds)
           (maxSeconds := some chunkSeconds)
           (device := frontendDevice)
       match pack with
