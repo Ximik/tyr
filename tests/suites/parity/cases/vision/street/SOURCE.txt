@@ -1,0 +1,7 @@
+Frames of "Calle Morelos, Mazatlán, 22 de mayo de 2026" (Morelos Street,
+Mazatlán), by Roedor Pacheco, 2026-05-22, CC0 1.0:
+https://commons.wikimedia.org/wiki/File:Calle_Morelos,_Mazatl%C3%A1n,_22_de_mayo_de_2026.webm
+(file SHA-1 cdf542251469f5e2bc3240cf465c367465fe75b3). Its first four seconds at
+2 frames per second, scaled to 320x180:
+
+    ffmpeg -i <file>.webm -vf "fps=2,scale=320:180:flags=lanczos" -frames:v 8 -q:v 3 %03d.jpg

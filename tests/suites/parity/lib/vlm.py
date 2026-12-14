@@ -4,8 +4,8 @@ logits and top-1/top-2 gap; tyr decodes greedily from the same inputs, then is
 fed the reference's tokens.
 
 A case file holds `{"image": <path under tests/suites/parity/cases>, "prompt"}`, one user
-turn of the image followed by the prompt, or `{"video": <directory of frames, in name
-order>, "fps", "prompt"}`, the frames a video at `fps` that the processor samples
+turn of the image followed by the prompt, or `{"video": <directory of PNG or JPEG
+frames, in name order>, "fps", "prompt"}`, the frames a video at `fps` that the processor samples
 with its per-frame pixel cap. The inputs are the model's own
 processor output: `input_ids` and the processor's integer tensors go to
 `result.json` under `inputs`, its real-valued tensors (`pixel_values`) to the
@@ -32,7 +32,8 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     if "video" in spec:
         import numpy as np
         frames = np.stack([np.asarray(Image.open(path).convert("RGB"))
-                           for path in sorted((CASES / spec["video"]).glob("*.png"))])
+                           for path in sorted((CASES / spec["video"]).iterdir())
+                           if path.suffix in (".png", ".jpg")])
         messages = [{"role": "user", "content": [{"type": "video"}, {"type": "text", "text": spec["prompt"]}]}]
         text = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False, **(chat or {}))
         metadata = {"fps": spec["fps"], "total_num_frames": len(frames), "duration": len(frames) / spec["fps"],
