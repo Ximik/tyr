@@ -107,7 +107,8 @@ private def injectImageExpansions (prompt : String) (softTokenCounts : Array Nat
     let prefixText := prefixImageExpansions softTokenCounts
     if prefixText.isEmpty then pure prompt
     else if prompt.trimAscii.isEmpty then pure prefixText
-    else pure s!"{prefixText}\n{prompt}"
+    -- As Gemma 4's chat template places an image: the text follows `<image|>` directly.
+    else pure s!"{prefixText}{prompt}"
   else
     let occurrences := parts.size - 1
     if occurrences != softTokenCounts.size then
