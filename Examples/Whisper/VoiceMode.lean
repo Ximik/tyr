@@ -4,7 +4,7 @@
   Interactive voice mode for Whisper ASR in Tyr.
   Mirrors the hermes-agent CLI voice mode:
 
-  - Records from the microphone at 16kHz mono via Apple AudioQueue
+  - Records from the default microphone at 16kHz mono
   - Silence detection with configurable RMS threshold and dip tolerance
   - Audio feedback: beep on recording start, double-beep on transcription
   - Continuous mode: auto-restarts recording after each utterance;
@@ -12,8 +12,8 @@
   - Prints transcribed text to stdout
 -/
 import Tyr.Model.Whisper
-import Tyr.Core.FFI.AppleAudioInput
-import Tyr.Core.FFI.AppleAudioOutput
+import Tyr.Core.FFI.AudioInput
+import Tyr.Core.FFI.AudioOutput
 import Tyr.Lib.Tokenizer.ByteLevelBPE
 import Examples.Whisper.Args
 
@@ -179,7 +179,7 @@ private def runOnce
   IO.print "Listening... "
   (← IO.getStdout).flush
   if args.beeps then
-    Tyr.Audio.AppleOutput.beepStart
+    Tyr.Audio.Output.beepStart
 
   let readChunkSamples : Nat := sampleRate / 10  -- 100ms chunks
   let silenceThresholdSamples := toSamples args.silenceDuration
@@ -201,7 +201,7 @@ private def runOnce
   let mut lastText := ""
 
   while phase != RecordPhase.done do
-    let pcm ← Tyr.Audio.AppleInput.readBuffer readChunkSamples 250
+    let pcm ← Tyr.Audio.Input.readBuffer readChunkSamples 250
     let pcmSize := pcm.size
     if pcmSize == 0 then
       continue
@@ -259,7 +259,7 @@ private def runOnce
   if audioBuf.size == 0 || audioBuf.size < toSamples 0.3 then
     IO.println "\x1b[2K\r(no speech detected)"
     if args.beeps then
-      Tyr.Audio.AppleOutput.beepNoSpeech
+      Tyr.Audio.Output.beepNoSpeech
     return false
 
   let wav := audioBuf.data
@@ -269,12 +269,12 @@ private def runOnce
   if text.isEmpty then
     IO.println "\x1b[2K\r(empty transcription)"
     if args.beeps then
-      Tyr.Audio.AppleOutput.beepNoSpeech
+      Tyr.Audio.Output.beepNoSpeech
     return false
   else
     IO.println s!"\x1b[2K\r  {text}\n"
     if args.beeps then
-      Tyr.Audio.AppleOutput.beepDone
+      Tyr.Audio.Output.beepDone
     return true
 
 def runMain (argv : List String) : IO UInt32 := do
@@ -295,7 +295,7 @@ def runMain (argv : List String) : IO UInt32 := do
   IO.println s!"Language: {args.language}, continuous: {args.continuous}"
   IO.println ""
 
-  Tyr.Audio.AppleInput.start sampleRate 1 100
+  Tyr.Audio.Input.start sampleRate 1 100
 
   try
     if args.continuous then
@@ -318,9 +318,9 @@ def runMain (argv : List String) : IO UInt32 := do
       IO.println ""
       let _ ← runOnce bundle.model bundle.tok bundle.preprocessor bundle.melBinsMatch args decodeOpts
 
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
   catch e =>
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
     throw e
 
   pure 0

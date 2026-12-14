@@ -205,7 +205,7 @@ model configs and pretrained-weight loading (Qwen3/3.5/3.6, Qwen2.5-Omni,
 KittenTTS, Qwen3TTS, Qwen3ASR, SileroVAD), the SafeTensors type
 provider, checkpoints, manifolds/optimizers, and NanoChat tokenizer/tasks.
 
-No test file imports these modules directly (verified by grep): `Tyr.Core.FFI.AppleAudioInput`, `Tyr.Core.FFI.AppleAudioOutput`,
+No test file imports these modules directly (verified by grep): `Tyr.Core.FFI.AudioInput`, `Tyr.Core.FFI.AudioOutput`,
 `Tyr.RL`, `Tyr.Lib.Widget`, `Tyr.IO.Log`, `Tyr.Text`,
 `Tyr.Inference`. Coverage is thin (one or two files) for `Tyr.Lib.Distributed`,
 `Tyr.Lib.Distributed.Sharding`, and `Tyr.Lib.Data`. Multi-process collective behavior is

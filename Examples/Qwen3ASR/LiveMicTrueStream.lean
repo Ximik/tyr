@@ -1,6 +1,6 @@
 import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR.StreamModel
-import Tyr.Core.FFI.AppleAudioInput
+import Tyr.Core.FFI.AudioInput
 
 namespace Examples.Qwen3ASR
 
@@ -104,12 +104,12 @@ def runMain (argv : List String) : IO UInt32 := do
   let steps := Nat.max 1 ((args.runSec / args.hopSec).round.toUInt64.toNat)
 
   IO.println s!"true-stream session: chunk_sec={args.chunkSec} hop_sec={args.hopSec} run_sec={args.runSec}"
-  Tyr.Audio.AppleInput.start 16000 1 100
+  Tyr.Audio.Input.start 16000 1 100
 
   try
     let mut lastUnstable := ""
     for _ in [:steps] do
-      let pcm ← Tyr.Audio.AppleInput.read hopSamples 1500
+      let pcm ← Tyr.Audio.Input.read hopSamples 1500
       let (ssNext, out) ← pushAudio sm ss pcm (maxNewTokens := args.maxNewTokens)
       ss := ssNext
       if out.didDecode then
@@ -125,9 +125,9 @@ def runMain (argv : List String) : IO UInt32 := do
         IO.println s!"STABLE+= {outFinal.stableAppend}"
       if !outFinal.unstableText.isEmpty && outFinal.unstableText != lastUnstable then
         IO.println s!"UNSTABLE= {outFinal.unstableText}"
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
   catch e =>
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
     throw e
 
   pure 0
