@@ -311,12 +311,16 @@ DYLIB_RPATH_FLAGS := \
 	$(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../external/wheels/$(dir)) \
 	$(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../../external/wheels/$(dir))
 endif
+# The static archives come before the shared libraries: libtorch exports its
+# own miniz, and an archive linked after it would leave libTyrC's references
+# bound to libtorch's copy.
 DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
-	$(FFMPEG_LIBS) $(ZLIB_LIB) -lm \
+	$(FFMPEG_LIBS) $(ZLIB_LIB) \
+	-L$(SOXR_LIBPATH) -lsoxr \
+	$(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) \
 	-L$(TORCH_LIBPATH) -ltorch -ltorch_cpu -lc10 $(TORCH_CUDA_LINK_FLAGS) \
 	$(ARROW_LINK_FLAGS) \
-	-L$(SOXR_LIBPATH) -lsoxr \
-	$(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(MINIAUDIO_LINK_FLAGS) \
+	$(MINIAUDIO_LINK_FLAGS) -lm \
 	$(CUDA_LIB_FLAGS) $(NCCL_LIB_FLAGS) \
 	$(DYLIB_RPATH_FLAGS) \
 	$(APPLE_FRAMEWORK_FLAGS)
