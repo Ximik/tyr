@@ -27,13 +27,13 @@ open Tyr.Checkpoint.PlanM
 /-- The tensor `name` in Float32, whatever dtype it is stored in. -/
 private def float32Plan (name : String) (shape : Shape) :
     PlanM device (Build (Tensor { device := device, shape := shape, dtype := .Float32 })) :=
-  tensorOf #[name] ⟨shape, .Float32⟩ (cast := true)
+  tensorOf #[name] ⟨shape, .Float32⟩
 
 /-- The linear weight `<name>.weight` in Float32: dequantized when the
-checkpoint has `<name>.weight_scale_inv`, cast from its stored dtype otherwise. -/
+checkpoint has `<name>.weight_scale_inv`, converted from its stored dtype otherwise. -/
 private def linearWeightPlan (name : String) (outDim inDim : Nat) :
     PlanM device (Build (Tensor { device := device, shape := #[outDim, inDim], dtype := .Float32 })) :=
-  linearOrFP8 s!"{name}.weight" s!"{name}.weight_scale_inv" outDim inDim .Float32 (cast := true)
+  linearOrFP8 s!"{name}.weight" s!"{name}.weight_scale_inv" outDim inDim .Float32
 
 /-- One attention layer. With `loadQKNorms`, the per-head Q/K norm weights
 are required. -/

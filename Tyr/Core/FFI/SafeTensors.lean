@@ -15,11 +15,24 @@ structure Stored where
   length : Nat
   deriving Repr
 
+/-- A read of a stored tensor: delivered in `dtype`, converted from the dtype
+it is stored in when the two differ. -/
+structure Read where
+  stored : Stored
+  dtype : DType
+  deriving Repr
+
+/-- `stored`, delivered in the dtype it is stored in. -/
+def Read.exact (stored : Stored) : Read := { stored, dtype := stored.dtype }
+
 end Tyr.SafeTensors
 
 namespace Tyr.RawTensor
 
-/-- The tensors `stored`, in order, on `device`. On the CPU a tensor whose
+/-- The tensors `reads` name, in order, on `device`, each in its read's dtype.
+A tensor read in another dtype than it is stored in is a new tensor, converted
+from the stored bytes: on the CPU directly from the file, elsewhere on the
+device after the transfer. Of the rest, on the CPU a tensor whose
 bytes start at a 64-byte boundary, the alignment of every tensor libtorch
 allocates, is a view of a private mapping of its file. Any other tensor is copied. A
 value update never writes into a view: it copies its destination first, as it
@@ -27,7 +40,7 @@ does for every tensor whose storage libtorch did not allocate. A file must not
 change while a view of it lives. Fails unless
 every length is its tensor's byte size and lies inside its file. -/
 @[extern "lean_tyr_safetensors_load"]
-opaque safeTensorsLoad (stored : @& Array SafeTensors.Stored) (device : @& Device) :
+opaque safeTensorsLoad (reads : @& Array SafeTensors.Read) (device : @& Device) :
     IO (Array RawTensor)
 
 /-- Write a SafeTensors file: the header's byte size, the header, then each

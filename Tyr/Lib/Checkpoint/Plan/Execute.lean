@@ -15,10 +15,10 @@ copy (`RawTensor.safeTensorsLoad`). -/
 
 namespace Tyr.Checkpoint
 
-open Tyr.SafeTensors (Source Stored)
+open Tyr.SafeTensors (Source Stored Read)
 
-private def storedOf (item : Item) : Array Stored :=
-  item.inputs.filterMap fun | .stored stored => some stored | _ => none
+private def readsOf (item : Item) : Array Read :=
+  item.inputs.filterMap fun | .stored read => some read | _ => none
 
 /-- The stored bytes one native call reads: enough for the reads of a batch to
 run back to back, and a bound on what a step's inputs hold at once. -/
@@ -29,7 +29,7 @@ private def batches (items : Array Item) : Array (Array Item) := Id.run do
   let mut current : Array Item := #[]
   let mut bytes := 0
   for item in items do
-    let size := (storedOf item).foldl (· + ·.length) 0
+    let size := (readsOf item).foldl (· + ·.stored.length) 0
     if !current.isEmpty && bytes + size > batchBytes then
       out := out.push current
       current := #[]
@@ -79,7 +79,7 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
       s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate (errors.map toString).toList}"
   let mut values : Array RawTensor := Array.mkEmpty state.items.size
   for group in batches state.items do
-    let mut loaded := (← RawTensor.safeTensorsLoad (group.flatMap storedOf) device).toSubarray
+    let mut loaded := (← RawTensor.safeTensorsLoad (group.flatMap readsOf) device).toSubarray
     for item in group do
       let mut inputs := Array.mkEmpty item.inputs.size
       for input in item.inputs do

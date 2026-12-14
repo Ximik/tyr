@@ -21,7 +21,7 @@ namespace Qwen3ForCausalLM
 has no `lm_head.weight`. -/
 def plan (cfg : Config := Config.qwen3_4B) : PlanM device (Build (Qwen3ForCausalLM (device := device) cfg)) := do
   let model ← Qwen.qwen3ModelPlan cfg true
-  let head? ← tensorOf? #["lm_head.weight"] ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩ (cast := true)
+  let head? ← tensorOf? #["lm_head.weight"] ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩
   return do
     let model ← model
     match head? with

@@ -12,22 +12,18 @@ def tensor (name : String) (spec : TensorSpec) :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
   step (.stored name spec)
 
-/-- The first of `names` the checkpoint has, missing if none is. Its stored
-dtype must be `spec.dtype`, unless `cast`: then it is converted to
-`spec.dtype` from whatever dtype it is stored in. -/
-def tensorOf (names : Array String) (spec : TensorSpec) (cast : Bool := false) :
+/-- The first of `names` the checkpoint has, missing if none is, in dtype
+`spec.dtype`: converted as it is read when it is stored in another dtype. -/
+def tensorOf (names : Array String) (spec : TensorSpec) :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) := do
-  let some (name, stored) ← firstStored? names | abort (.missing names)
-  if cast then
-    step ((·.castDType spec.dtype) <$> Step.stored name ⟨spec.shape, stored.dtype⟩)
-  else
-    tensor name spec
+  let some name ← firstPresent? names | abort (.missing names)
+  step (.converted name spec)
 
 /-- `tensorOf`, `none` if the checkpoint has none of `names`. -/
-def tensorOf? (names : Array String) (spec : TensorSpec) (cast : Bool := false) :
+def tensorOf? (names : Array String) (spec : TensorSpec) :
     PlanM device (Option (Build (Tensor ⟨spec.shape, spec.dtype, device⟩))) := do
   if (← firstPresent? names).isNone then return none
-  return some (← tensorOf names spec cast)
+  return some (← tensorOf names spec)
 
 /-- Zeros of shape and dtype `spec`, read from no stored tensor. -/
 def zeros (spec : TensorSpec) : PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=

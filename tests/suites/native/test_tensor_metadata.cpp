@@ -122,7 +122,7 @@ torch::Tensor scalarFixture(c10::ScalarType dtype) {
 }
 
 // The fixture's bytes, written raw to a file and read through the SafeTensors
-// load export as one `Tyr.SafeTensors.Stored` record.
+// load export as one exact `Tyr.SafeTensors.Read`.
 LeanObject loadThroughRawABI(const std::filesystem::path& directory,
                             c10::ScalarType dtype, const std::string& name) {
   const auto path = directory / (name + ".bin");
@@ -139,8 +139,12 @@ LeanObject loadThroughRawABI(const std::filesystem::path& directory,
   lean_ctor_set(stored, 2, lean_box(0));
   lean_ctor_set(stored, 3, lean_usize_to_nat(fixture.nbytes()));
   lean_ctor_set_uint8(stored, 4 * sizeof(void*), static_cast<uint8_t>(tyr::metadata::leanDTypeTag(dtype)));
+  // `Read`: the stored record, and the dtype to read it at as a scalar field.
+  auto* read = lean_alloc_ctor(0, 1, 1);
+  lean_ctor_set(read, 0, stored);
+  lean_ctor_set_uint8(read, sizeof(void*), static_cast<uint8_t>(tyr::metadata::leanDTypeTag(dtype)));
   LeanObject records(lean_alloc_array(1, 1), lean_dec);
-  lean_array_set_core(records.get(), 0, stored);
+  lean_array_set_core(records.get(), 0, read);
   LeanObject result(lean_tyr_safetensors_load(records.get(), cpuDevice()), lean_dec);
   requireIoSuccess(result.get(), "RawTensor load " + name);
   auto* raw = lean_array_get_core(lean_io_result_get_value(result.get()), 0);

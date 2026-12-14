@@ -571,8 +571,8 @@ def maskedLoss {batch seq vocab : Nat}
 
 /-! ## Weights
 
-Tensors are named as in the `state_dict` of upstream's `GPT`; each is cast to
-its field's dtype. -/
+Tensors are named as in the `state_dict` of upstream's `GPT`; each is converted
+to its field's dtype. -/
 
 open Tyr.SafeTensors (Source)
 
@@ -601,7 +601,7 @@ open Tyr.Checkpoint.PlanM
 /-- The tensor `name`, converted to `spec` from the dtype it is stored in. -/
 private def weightPlan (name : String) (spec : TensorSpec) :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
-  tensorOf #[name] spec (cast := true)
+  tensorOf #[name] spec
 
 private def attentionPlan (cfg : Config) (i : Nat) :
     PlanM device (Build (Attention (device := device) cfg (cfg.hasVe i))) := do

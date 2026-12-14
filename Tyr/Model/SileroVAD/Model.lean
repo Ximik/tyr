@@ -143,7 +143,7 @@ def init (device : Device := .CPU) : IO (SileroVAD (device := device)) := do
 from the dtype it is stored in. -/
 def plan : Checkpoint.PlanM device (Checkpoint.Build (SileroVAD (device := device))) := do
   let weight (name : String) (shape : Shape) :=
-    Checkpoint.PlanM.tensorOf (device := device) #[name] ⟨shape, .Float32⟩ (cast := true)
+    Checkpoint.PlanM.tensorOf (device := device) #[name] ⟨shape, .Float32⟩
   let stftConvWeight ← weight "stft_conv.weight" #[258, 1, 256]
   let conv1Weight ← weight "conv1.weight" #[128, 129, 3]
   let conv1Bias ← weight "conv1.bias" #[128]
