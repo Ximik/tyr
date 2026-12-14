@@ -181,11 +181,15 @@ private def buildPromptIds
     let startId :=
       (tokenIdByText? tok "<|startoftranscript|>").getD cfg.decoderStartTokenId
     let mut out : Array UInt32 := #[startId]
-    let langTok := languageTokenString language
-    if let some langId := tokenIdByText? tok langTok then
-      out := out.push langId
-    if let some transcribeId := tokenIdByText? tok "<|transcribe|>" then
-      out := out.push transcribeId
+    -- English-only checkpoints (`*.en`, vocabularies below 51865, as openai/whisper
+    -- tells them apart) were trained without language and task tokens, though
+    -- their tokenizers define them.
+    if cfg.vocabSize.val ≥ 51865 then
+      let langTok := languageTokenString language
+      if let some langId := tokenIdByText? tok langTok then
+        out := out.push langId
+      if let some transcribeId := tokenIdByText? tok "<|transcribe|>" then
+        out := out.push transcribeId
     if noTimestamps then
       if let some noTsId := tokenIdByText? tok "<|notimestamps|>" then
         out := out.push noTsId
