@@ -1,5 +1,6 @@
 import Tyr.Core.FFI.Basic
 import Tyr.Core.FFI.ConstantSupport
+import Tyr.Core.FFI.Runtime
 import Tyr.Lib.Checkpoint.Plan.Tensors
 
 /-! Running a plan: one executor for every loader.
@@ -77,10 +78,25 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
   unless errors.isEmpty do
     throw <| IO.userError
       s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate (errors.map toString).toList}"
+  let profile := (← IO.getEnv "TYR_LOAD_PROFILE").isSome
+  let sync : IO Unit := if profile then (match device.val with | .CUDA _ => cuda_synchronize | _ => pure ()) else pure ()
+  let now : IO Nat := do sync; IO.monoNanosNow
+  let mut readNs := 0
+  let mut stepNs := 0
+  let mut readBytes := 0
+  let mut readCount := 0
+  let mut slow : Array (Nat × String × Nat) := #[]
   let mut values : Array RawTensor := Array.mkEmpty state.items.size
   for group in batches state.items do
-    let mut loaded := (← RawTensor.safeTensorsLoad (group.flatMap readsOf) device).toSubarray
+    let reads := group.flatMap readsOf
+    let t0 ← now
+    let mut loaded := (← RawTensor.safeTensorsLoad reads device).toSubarray
+    let t1 ← now
+    readNs := readNs + (t1 - t0)
+    readBytes := readBytes + reads.foldl (· + ·.stored.length) 0
+    readCount := readCount + reads.size
     for item in group do
+      let s0 ← now
       let mut inputs := Array.mkEmpty item.inputs.size
       for input in item.inputs do
         match input with
@@ -95,6 +111,15 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
       let some value := item.finish inputs
         | throw <| IO.userError s!"{src.path}: {item.names}: the step got too few tensors"
       values := values.push value
+      if profile then
+        let s1 ← now
+        stepNs := stepNs + (s1 - s0)
+        slow := slow.push (s1 - s0, toString item.names, item.inputs.size)
+  if profile then
+    let gb := readBytes.toFloat / 1e9
+    IO.eprintln s!"[load-profile] items {state.items.size} reads {readCount} bytes {gb} GB read {readNs.toFloat / 1e9} s ({gb / (readNs.toFloat / 1e9)} GB/s) steps {stepNs.toFloat / 1e9} s"
+    for (ns, names, inputs) in (slow.qsort (·.1 > ·.1)).extract 0 8 do
+      IO.eprintln s!"[load-profile] step {ns.toFloat / 1e6} ms inputs {inputs} {names}"
   let some value := build.run values
     | throw <| IO.userError s!"{src.path}: the plan recorded no error, yet a part of it has no value"
   return value

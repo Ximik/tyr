@@ -2298,6 +2298,8 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
   std::deque<FileDescriptor> descriptors;
   // Owns the result array until it is handed to Lean, so a throw below releases it.
   OwnedLeanObject out_owner(lean_mk_empty_array_with_capacity(lean_box(count)), lean_dec);
+  double profile_alloc = 0, profile_read = 0, profile_transfer = 0;
+  uint64_t profile_bytes = 0;
   for (size_t i = 0; i < count; i++) {
     // `Tyr.SafeTensors.Read`: the `Stored` record, then the target dtype tag.
     b_lean_obj_arg read = lean_array_get_core(stored_obj, i);
@@ -2354,14 +2356,26 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
       }
       // A pinned host buffer lets the copy to a CUDA device run asynchronously;
       // the caching host allocator keeps the buffer until that copy finishes.
+      const auto p0 = std::chrono::steady_clock::now();
       auto host = torch::empty(shape, options.pinned_memory(device.is_cuda()));
+      const auto p1 = std::chrono::steady_clock::now();
       if (length > 0) readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), length, offset);
+      const auto p2 = std::chrono::steady_clock::now();
       tensor = host.to(device, /*non_blocking=*/device.is_cuda());
       if (target != dtype) tensor = tensor.to(target);
+      const auto p3 = std::chrono::steady_clock::now();
+      profile_alloc += std::chrono::duration<double>(p1 - p0).count();
+      profile_read += std::chrono::duration<double>(p2 - p1).count();
+      profile_transfer += std::chrono::duration<double>(p3 - p2).count();
+      profile_bytes += length;
     }
     lean_object* handle = giveTensor(std::move(tensor));
     out_owner.reset(lean_array_push(out_owner.release(), handle));
   }
+  if (std::getenv("TYR_LOAD_PROFILE") && !device.is_cpu())
+    std::fprintf(stderr, "[load-profile] native %zu tensors %.3f GB alloc %.3f s pread %.3f s (%.2f GB/s) transfer-enqueue %.3f s\n",
+                 count, profile_bytes / 1e9, profile_alloc, profile_read,
+                 profile_read > 0 ? profile_bytes / 1e9 / profile_read : 0.0, profile_transfer);
   return lean_io_result_mk_ok(out_owner.release());
   });
 }
