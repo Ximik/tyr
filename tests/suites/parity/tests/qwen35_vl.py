@@ -8,7 +8,7 @@ TEST = Test(
     probe="Qwen35VL",
     devices=("cpu", "cuda"),
     gpu_dtype="float32",
-    cases=["vision/describe", "vision/wide", "vision/tall"],
+    cases=["vision/describe", "vision/wide", "vision/tall", "vision/motion"],
     env="vision",
 )
 
