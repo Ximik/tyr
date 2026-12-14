@@ -137,10 +137,16 @@ def plan (cfg : WhisperConfig) (dtype : DType) :
     | some w => return { model, projOut := Tensor.detach (← w) }
     | none => return { model, projOut := model.decoderTokenEmbedding }
 
-/-- Load the checkpoint in `modelDir` at the stored dtype of its first convolution. -/
-def loadSharded (modelDir : System.FilePath) (cfg : WhisperConfig) (device : Device) : IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
+/-- Load the checkpoint in `modelDir`. The model dtype is `dtype?`, or else the
+stored dtype of its first convolution; every weight is converted to it as it is
+loaded. -/
+def loadSharded (modelDir : System.FilePath) (cfg : WhisperConfig) (device : Device)
+    (dtype? : Option RealFloatingDType := none) :
+    IO (Σ dtype : RealFloatingDType, WhisperForConditionalGeneration (device := device) (dtype := dtype.val) cfg) := do
   let src ← Source.open modelDir
-  let dtype ← src.floatingDType #["model.encoder.conv1.weight"]
+  let dtype ← match dtype? with
+    | some dtype => pure dtype
+    | none => src.floatingDType #["model.encoder.conv1.weight"]
   pure ⟨dtype, ← execute src device (plan cfg dtype.val)⟩
 
 end WhisperForConditionalGeneration

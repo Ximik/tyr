@@ -65,6 +65,18 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         LeanTest.assertEqual logits.actualSpec.dtype .BFloat16
         LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
+/-- With an explicit model dtype, the weights of the model dtype are converted
+to it and the norms keep their stored dtype. -/
+@[test] def testLagunaLoaderConvertsToTheRequestedDType : IO Unit := IO.FS.withTempDir fun directory => do
+  writeFixture directory 0
+  let ⟨selected, model⟩ ← LagunaForCausalLM.load directory cfg (dtype? := some ⟨.Float32, rfl⟩)
+  LeanTest.assertEqual selected.val .Float32
+  LeanTest.assertEqual model.model.norm.1 .Float32
+  let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
+  let logits := model.forward cfg ids
+  LeanTest.assertEqual logits.actualSpec.dtype .Float32
+  LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
+
 @[test] def testLagunaLoaderRejectsNonFloatingCompute : IO Unit := do
   for sharded in #[false, true] do
     IO.FS.withTempDir fun directory => do
