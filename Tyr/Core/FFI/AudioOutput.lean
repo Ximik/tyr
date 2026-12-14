@@ -1,14 +1,12 @@
-namespace Tyr.Audio.AppleOutput
+namespace Tyr.Audio.Output
 
-/-- Play a sine tone at the given frequency for `durationMs` milliseconds.
-    Uses AudioQueue on macOS; raises an IO error on other platforms.
-    Blocks until done. -/
+/-- Play a sine tone at `freqHz` for `durationMs` milliseconds on the default
+    output device. Blocks until it has played. -/
 @[extern "lean_tyr_audio_output_beep"]
 opaque beep (freqHz : Float) (durationMs : Nat := 120) (sampleRate : Nat := 44100) : IO Unit
 
-/-- Fire-and-forget beep on a background thread. Returns immediately.
-    WARNING: holds g_output_mu while playing — do not mix with sync beep
-    in the same run without ensuring the async beep has finished. -/
+/-- `beep` on a detached thread; returns immediately. A playback failure is not
+    reported. Tones play one at a time: a `beep` issued meanwhile waits for it. -/
 @[extern "lean_tyr_audio_output_beep_async"]
 opaque beepAsync (freqHz : Float) (durationMs : Nat := 120) (sampleRate : Nat := 44100) : IO Unit
 
@@ -23,4 +21,4 @@ def beepDone : IO Unit := do
 /-- Low beep (440 Hz, 100ms) — signals no speech detected. -/
 def beepNoSpeech : IO Unit := beep 440.0 100
 
-end Tyr.Audio.AppleOutput
+end Tyr.Audio.Output
