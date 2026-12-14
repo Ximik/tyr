@@ -2354,19 +2354,29 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
           return tyr::ioErrorResult("safeTensorsLoad", "cannot open " + path + ": " + std::strerror(errno));
         }
       }
-      // A pinned host buffer lets the copy to a CUDA device run asynchronously;
-      // the caching host allocator keeps the buffer until that copy finishes.
-      const auto p0 = std::chrono::steady_clock::now();
-      auto host = torch::empty(shape, options.pinned_memory(device.is_cuda()));
-      const auto p1 = std::chrono::steady_clock::now();
-      if (length > 0) readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), length, offset);
-      const auto p2 = std::chrono::steady_clock::now();
-      tensor = host.to(device, /*non_blocking=*/device.is_cuda());
+      // Read in pieces, each copied to the device as soon as it is read, so a
+      // large tensor's copy runs while its later pieces are still being read.
+      // A pinned piece lets the copy to a CUDA device run asynchronously; the
+      // caching host allocator keeps it until that copy finishes.
+      constexpr uint64_t piece = 64ull << 20;
+      tensor = torch::empty(shape, options.device(device));
+      auto bytes = tensor.reshape({-1}).view(torch::kUInt8);
+      for (uint64_t done = 0; done < length; done += piece) {
+        const uint64_t size = std::min(piece, length - done);
+        const auto p0 = std::chrono::steady_clock::now();
+        auto host = torch::empty({static_cast<int64_t>(size)},
+                                 torch::TensorOptions().dtype(torch::kUInt8).pinned_memory(device.is_cuda()));
+        const auto p1 = std::chrono::steady_clock::now();
+        readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), size, offset + done);
+        const auto p2 = std::chrono::steady_clock::now();
+        bytes.narrow(0, static_cast<int64_t>(done), static_cast<int64_t>(size))
+            .copy_(host, /*non_blocking=*/device.is_cuda());
+        const auto p3 = std::chrono::steady_clock::now();
+        profile_alloc += std::chrono::duration<double>(p1 - p0).count();
+        profile_read += std::chrono::duration<double>(p2 - p1).count();
+        profile_transfer += std::chrono::duration<double>(p3 - p2).count();
+      }
       if (target != dtype) tensor = tensor.to(target);
-      const auto p3 = std::chrono::steady_clock::now();
-      profile_alloc += std::chrono::duration<double>(p1 - p0).count();
-      profile_read += std::chrono::duration<double>(p2 - p1).count();
-      profile_transfer += std::chrono::duration<double>(p3 - p2).count();
       profile_bytes += length;
     }
     lean_object* handle = giveTensor(std::move(tensor));
