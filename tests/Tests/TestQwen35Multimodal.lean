@@ -203,12 +203,9 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   let path := dir / "pixels.png"
   let bytes := ByteArray.mk #[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 112, 104, 56, 0, 68, 12, 16, 10, 0, 40, 14, 6, 1, 67, 58, 99, 218, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
   IO.FS.writeBinFile path bytes
-  if System.Platform.isOSX then
-    let ⟨count, patches⟩ ← Media.loadImagePatches tinyVLCfg path.toString
-    LeanTest.assertEqual count 1
-    LeanTest.assertEqual patches.runtimeShape #[1, 12]
-    LeanTest.assertEqual patches.actualSpec.dtype DType.Float32
-    LeanTest.assertTrue ((patches.toFloatArray).all Float.isFinite)
-  else
-    Tests.assertThrows (Media.loadImagePatches tinyVLCfg path.toString) (some "requires macOS")
+  let ⟨count, patches⟩ ← Media.loadImagePatches tinyVLCfg path
+  LeanTest.assertEqual count 1
+  LeanTest.assertEqual patches.runtimeShape #[1, 12]
+  LeanTest.assertEqual patches.actualSpec.dtype DType.Float32
+  LeanTest.assertTrue ((patches.toFloatArray).all Float.isFinite)
   Tests.assertThrows (Media.loadVideoPatches tinyVLCfg (dir / "missing.mov").toString)

@@ -20,8 +20,8 @@ def loadImagePatches (cfg : VLConfig) (path : System.FilePath)
 def loadVideoPatches
     (cfg : VLConfig)
     (path : System.FilePath)
-    (maxFrames : Nat := 64)
-    (frameStride : Nat := 1)
+    (maxFrames : Option PosNat := some 64)
+    (frameStride : PosNat := 1)
     : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) :=
   Qwen35.Media.loadVideoPatches cfg path maxFrames frameStride
 
