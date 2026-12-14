@@ -57,7 +57,7 @@ Native dependencies are pinned and live in `external/`; nothing else is
 installed system-wide. You need a C++20 compiler (GCC with C++ (`g++`) on
 Linux, Xcode command line tools on macOS), `python3`, `curl`, `unzip`, `make`,
 and optionally the CUDA toolkit on Linux. On Debian/Ubuntu:
-`sudo apt install g++ make curl unzip git python3`. Supported platforms are
+`sudo apt install g++ make curl unzip git python3 nasm` (`nasm` assembles FFmpeg on x86_64). Supported platforms are
 Linux x86_64, Linux aarch64 and macOS arm64.
 
 ```bash
@@ -70,7 +70,7 @@ next `lake -R`. The CPU/CUDA choice must match the fetched wheels, and the
 build stops with the command to run if it does not.
 
 `deps/fetch.sh` runs two fetchers. `deps/fetch_git.sh` checks out the git
-repos pinned by commit in `deps/git.lock` (soxr, gloo, cpp-httplib, Mbed TLS, miniz, certifi), fetching only
+repos pinned by commit in `deps/git.lock` (soxr, gloo, cpp-httplib, Mbed TLS, certifi, miniaudio, zlib, FFmpeg), fetching only
 that commit. `deps/fetch_wheels.sh` unpacks the wheels pinned with sha256 in
 `deps/wheels.lock` (torch 2.10.0, pyarrow 25.0.1) into `external/wheels`; it
 fetches the variant named on the command line; `cuda` adds
