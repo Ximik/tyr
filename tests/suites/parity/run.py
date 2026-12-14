@@ -21,9 +21,11 @@ stage wrote to its `stats.json`: each part's seconds and, from a probe, its
 value-update copies), `build.log`,
 `run.json`. Exits 1 if any case is
 FAIL or ERROR. `--prepare` does only steps 1 to 3 and exits 1 if any of them
-failed. `--speed N` (5 without N) makes the stages of the tests that support it
-also time N warm runs on each side's fast path as the parts `speed_generate_1`
-to `speed_generate_N`.
+failed. `--speed N` (5 without N) times every part warm: each side runs it
+once untimed first, a load included, so no part is timed on a cold page cache
+or with cold kernels. The stages of the tests that support it also time N
+warm runs on each side's fast path as the parts `speed_generate_1` to
+`speed_generate_N`.
 
 A test module in `tests/` defines `TEST` (`lib.test.Test`), `CHECKS` (callables
 `(case_dir, device) -> {"verdict", ...}` with distinct `name`s) and
@@ -263,7 +265,7 @@ def main() -> int:
     parser.add_argument("--envs", type=Path, default=DEFAULT_VENVS, help="where the venvs live")
     parser.add_argument("--prepare", action="store_true", help="only the venvs, weights and probe builds")
     parser.add_argument("--speed", type=int, nargs="?", const=5, default=0, metavar="N",
-                        help="also time N warm runs on each side's fast path (5 without N)")
+                        help="time every part warm, and N warm runs on each side's fast path (5 without N)")
     parser.add_argument("--stage", choices=STAGES, help=argparse.SUPPRESS)
     parser.add_argument("--test", help=argparse.SUPPRESS)
     parser.add_argument("--case", help=argparse.SUPPRESS)

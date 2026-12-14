@@ -19,9 +19,8 @@ def reference(case, weights, device, dtype, out):
     import torch
     from transformers import AutoModelForCausalLM
 
-    with timing.part("load", device):
-        model = AutoModelForCausalLM.from_pretrained(
-            weights, dtype=getattr(torch, dtype), trust_remote_code=True, device_map=device).eval()
+    model = timing.part("load", device, lambda: AutoModelForCausalLM.from_pretrained(
+        weights, dtype=getattr(torch, dtype), trust_remote_code=True, device_map=device).eval())
     lm.reference(model, case, device, out)
 
 

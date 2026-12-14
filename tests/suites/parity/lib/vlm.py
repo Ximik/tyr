@@ -24,9 +24,9 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
     spec = json.loads(case.read_text())
-    with timing.part("load", device):
-        processor = AutoProcessor.from_pretrained(weights)
-        model = AutoModelForImageTextToText.from_pretrained(weights, dtype=getattr(torch, dtype), device_map=device).eval()
+    processor, model = timing.part("load", device, lambda: (
+        AutoProcessor.from_pretrained(weights),
+        AutoModelForImageTextToText.from_pretrained(weights, dtype=getattr(torch, dtype), device_map=device).eval()))
     image = Image.open(CASES / spec["image"]).convert("RGB")
     messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": spec["prompt"]}]}]
     inputs = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True,
@@ -38,9 +38,9 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     # The model's own `generate` keeps its multimodal positions; without an EOS
     # it runs the full `lm.STEPS`, and `output_logits` are the unprocessed logits.
     model.generation_config.eos_token_id = None
-    with timing.part("generate", device), torch.inference_mode():
-        generated = model.generate(**inputs, max_new_tokens=lm.STEPS, do_sample=False,
-                                   output_logits=True, return_dict_in_generate=True)
+    with torch.inference_mode():
+        generated = timing.part("generate", device, lambda: model.generate(
+            **inputs, max_new_tokens=lm.STEPS, do_sample=False, output_logits=True, return_dict_in_generate=True))
     logits = [step.float() for step in generated.logits]
     tokens = generated.sequences[:, inputs["input_ids"].shape[1]:]
     stacked = torch.stack(logits, 1)
@@ -51,12 +51,14 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     if timing.SPEED_RUNS:
         lm.fast_generate(model, device, **inputs)
 
-    with timing.part("write", device):
+    def write() -> None:
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps({"tokens": tokens.tolist(), "inputs": saved_inputs}))
         save_file({"logits": stacked.cpu().contiguous(),
                    "margin": torch.stack(margins, 1).cpu().contiguous(), **floats},
                   str(out / "tensors.safetensors"))
+
+    timing.part("write", device, write)
 
 
 def tyr(probe_name: str, weights: Path, device: str, dtype: str, out: Path) -> None:
