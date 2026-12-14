@@ -21,6 +21,13 @@ can make a supported conversion fail. -/
 def castDType {σ : StaticSpec} (t : Tensor σ) (dtype : DType) : Tensor (σ.withDType dtype) :=
   Tensor.ofRaw! (RawTensor.castDType t.raw dtype)
 
+/-- `(x - mean[i]) / std[i]` at every position of channel `i` of the middle axis,
+    in `x`'s dtype. -/
+def normalizeChannels {n c k : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (x : Tensor ⟨#[n, c, k], d, dev⟩) (mean std : Tensor ⟨#[c], d, dev⟩) : Tensor ⟨#[n, c, k], d, dev⟩ :=
+  let perChannel (t : Tensor ⟨#[c], d, dev⟩) := RawTensor.reshape! t.raw #[1, c, 1]
+  Tensor.ofRaw! (RawTensor.div! (RawTensor.sub! x.raw (perChannel mean)) (perChannel std))
+
 /-- Cast `t` to the reference's dtype, preserving its shape and placement. -/
 def castLike {σ τ : StaticSpec} (_reference : Tensor τ) (t : Tensor σ) :
     Tensor (σ.withDType τ.dtype) :=
