@@ -219,6 +219,11 @@ def testQwen3ASRParseAsrOutput : IO Unit := do
   LeanTest.assertEqual lang4 "English" "forced language should survive an empty decoded output"
   LeanTest.assertEqual txt4 "" "empty decoded output should remain empty under a forced language"
 
+  -- A language fixed mid-stream: the rolled-back prefix still carries the header.
+  let (lang5, txt5) := parseAsrOutput "language German<asr_text>Test, more words" (userLanguage := some "German")
+  LeanTest.assertEqual lang5 "German" "forced language should be kept"
+  LeanTest.assertEqual txt5 "Test, more words" "the header before <asr_text> should not reach the text"
+
 @[test]
 def testQwen3ASRAudioInputAutoDetect : IO Unit := do
   let autoUrl := ASRAudioInput.ofStringAuto "https://example.com/demo.wav"

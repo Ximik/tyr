@@ -536,10 +536,13 @@ def parseAsrOutput (raw : String) (userLanguage : Option String := none) : Strin
     match userLanguage with
     | some forced =>
       let f := forced.trimAscii.toString
+      -- A language fixed mid-stream still leaves the earlier
+      -- `language …<asr_text>` header in the rolled-back prefix of `raw`.
+      let text := (s.splitOn asrTextTag).getLastD s
       if f.isEmpty then
-        ("", stripSpecialTokens s)
+        ("", stripSpecialTokens text)
       else
-        (f, stripSpecialTokens s)
+        (f, stripSpecialTokens text)
     | none =>
       match splitFirst s asrTextTag with
       | none => ("", stripSpecialTokens s)
