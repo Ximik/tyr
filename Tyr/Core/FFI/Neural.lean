@@ -18,6 +18,10 @@ inductive InterpolateMode where
   | bicubic
   | trilinear
   | area
+  /-- `bilinear`, low-pass filtered when shrinking: PIL's bilinear resize up to rounding. -/
+  | antialiasedBilinear
+  /-- PIL's bicubic resize up to rounding: its kernel, low-pass filtered when shrinking. -/
+  | antialiasedBicubic
   deriving Repr, DecidableEq
 
 namespace RawTensor

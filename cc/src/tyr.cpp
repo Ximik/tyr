@@ -3188,6 +3188,10 @@ lean_object* lean_torch_interpolate(b_lean_obj_arg input,
       options.mode(torch::kBicubic); options.align_corners(align_corners != 0); break;
     case tyr::lean::InterpolateMode::trilinear:
       options.mode(torch::kTrilinear); options.align_corners(align_corners != 0); break;
+    case tyr::lean::InterpolateMode::antialiasedBilinear:
+      options.mode(torch::kBilinear); options.align_corners(align_corners != 0); options.antialias(true); break;
+    case tyr::lean::InterpolateMode::antialiasedBicubic:
+      options.mode(torch::kBicubic); options.align_corners(align_corners != 0); options.antialias(true); break;
     default: TORCH_CHECK(false, "interpolate: unknown mode");
   }
 
