@@ -95,7 +95,7 @@ def build_image() -> modal.Image:
         modal.Image.from_registry(BASE_IMAGE, add_python="3.12")
         # The base image's entrypoint prints a banner and a missing-driver warning on CPU machines.
         .entrypoint([])
-        .apt_install("ca-certificates", "git", "curl", "unzip", "make", "g++")
+        .apt_install("ca-certificates", "git", "curl", "unzip", "make", "g++", "nasm")
         .run_commands("curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh"
                       " | sh -s -- -y --default-toolchain none")
         .env({"PATH": "/root/.elan/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})

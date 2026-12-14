@@ -406,8 +406,9 @@ The Makefile takes every native dependency from `external/` — libtorch
 (`external/wheels/torch`), soxr (built from the `external/git/soxr` checkout without
 cmake), Gloo headers (`external/git/gloo`, pinned to the wheel's matching
 PyTorch submodule revision), Arrow/Parquet (`external/wheels/pyarrow`, linked by the file names the
-wheel provides, e.g. `libarrow.so.2500`), cpp-httplib, Mbed TLS and miniz (`external/git/`, built into
-static archives; Mbed TLS with its threading layer), the certifi root certificates (compiled into the
+wheel provides, e.g. `libarrow.so.2500`), cpp-httplib, Mbed TLS, miniz, miniaudio and zlib (`external/git/`, built into
+static archives; Mbed TLS with its threading layer), FFmpeg (`external/git/ffmpeg`, configured with
+only the decoders and demuxers tyr reads and installed as static archives under `cc/build/ffmpeg`), the certifi root certificates (compiled into the
 library), and the CUDA runtime and NCCL (`external/wheels/nvidia`, CUDA
 variant only); `deps/fetch.sh` populates them. It probes only Lean
 (`lean --print-prefix`) and the CUDA toolkit (`nvcc`). GPU targets are a table

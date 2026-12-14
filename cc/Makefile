@@ -91,6 +91,30 @@ endif
 MINIAUDIO_CFLAGS := -std=gnu99 -O2 -fPIC -I$(MINIAUDIO_DIR) $(MINIAUDIO_DEFINES)
 CA_BUNDLE_SRC := build/tyr_ca_bundle.cpp
 
+# Image and video decoding: FFmpeg with its PNG decoder's zlib, from
+# deps/git.lock and compiled into libTyrC. Only the decoders, demuxers and
+# parsers listed here are built; --disable-autodetect keeps FFmpeg from
+# picking up whatever libraries the build machine has.
+ZLIB_DIR := $(EXTERNAL_DIR)/git/zlib
+ZLIB_BUILD_DIR := build/zlib
+ZLIB_LIB := $(ZLIB_BUILD_DIR)/libz.a
+ZLIB_SRCS := adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil
+ZLIB_OBJS := $(addprefix $(ZLIB_BUILD_DIR)/obj/,$(addsuffix .o,$(ZLIB_SRCS)))
+ZLIB_CFLAGS := -O2 -fPIC -I$(ZLIB_DIR)
+FFMPEG_DIR := $(EXTERNAL_DIR)/git/ffmpeg
+FFMPEG_BUILD_DIR := build/ffmpeg
+FFMPEG_PREFIX := $(FFMPEG_BUILD_DIR)/install
+FFMPEG_STAMP := $(FFMPEG_PREFIX)/built
+FFMPEG_LIBS := $(addprefix $(FFMPEG_PREFIX)/lib/,libavformat.a libavcodec.a libswscale.a libavutil.a)
+FFMPEG_CONFIGURE_FLAGS := --disable-everything --disable-autodetect --disable-programs \
+	--disable-doc --disable-network --disable-debug --disable-avdevice --disable-avfilter \
+	--disable-swresample --enable-static --disable-shared --enable-pic --enable-zlib \
+	--enable-protocol=file \
+	--enable-demuxer=mov,matroska,image2,image_png_pipe,image_jpeg_pipe \
+	--enable-decoder=h264,hevc,vp9,png,mjpeg \
+	--enable-parser=h264,hevc,vp9,png,mjpeg
+FFMPEG_ARGS := $(FFMPEG_BUILD_DIR)/configure-args.txt
+
 
 
 # Config
@@ -260,7 +284,8 @@ CPP_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(SRCS:.cpp=.o))
 MM_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(MM_SRCS:.mm=.o))
 CU_OBJ_FILES := $(patsubst $(SRC_DIR)/%.cu,$(OUT_DIR)/%.o,$(CU_SRCS))
 OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(LAGUNA_MOE_STUB_OBJ) $(OUT_DIR)/tyr_ca_bundle.o
-DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIZ_OBJS:.o=.d) $(MINIAUDIO_OBJS:.o=.d)
+DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIZ_OBJS:.o=.d) $(MINIAUDIO_OBJS:.o=.d) \
+	$(ZLIB_OBJS:.o=.d)
 
 # Lean runtime library
 LEAN_LIB := $(LEAN_HOME)/lib/lean
@@ -294,6 +319,7 @@ DYLIB_RPATH_FLAGS := \
 	$(foreach dir,torch/lib pyarrow nvidia/cu13/lib,-Wl,-rpath,$(RPATH_ORIGIN)/../../../external/wheels/$(dir))
 endif
 DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
+	$(FFMPEG_LIBS) $(ZLIB_LIB) -lm \
 	-L$(TORCH_LIBPATH) -ltorch -ltorch_cpu -lc10 $(TORCH_CUDA_LINK_FLAGS) \
 	$(ARROW_LINK_FLAGS) \
 	-L$(SOXR_LIBPATH) -lsoxr \
@@ -310,8 +336,8 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 # every time; an unchanged timestamp leaves dependents alone).
 shell_quote = '$(subst ','"'"',$(1))'
 BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR ARROW_DIR \
-	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR MINIAUDIO_DIR \
-	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS MINIAUDIO_CFLAGS \
+	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR MINIAUDIO_DIR ZLIB_DIR \
+	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS MINIAUDIO_CFLAGS ZLIB_CFLAGS \
 	TORCH_INC_FLAGS CUDA_INC_FLAGS NCCL_INC_FLAGS ARROW_INC_FLAGS \
 	GPU GPU_COMPUTE GPU_CODE HAS_NVCC HAS_CUDA_TOOLKIT \
 	CUDA_HOME CUDA_MAJOR_VERSION OBJ_FILES DYLIB_LINK_FLAGS
@@ -345,7 +371,7 @@ check-deps:
 		echo "Missing Gloo headers at $(GLOO_DIR). Run: deps/fetch.sh"; \
 		exit 1; \
 	fi
-	@for dep in $(HTTPLIB_DIR)/httplib.h $(MBEDTLS_DIR)/library/ssl_tls.c $(CERTIFI_DIR)/certifi/cacert.pem $(MINIZ_DIR)/miniz.c $(MINIAUDIO_DIR)/miniaudio.c; do \
+	@for dep in $(HTTPLIB_DIR)/httplib.h $(MBEDTLS_DIR)/library/ssl_tls.c $(CERTIFI_DIR)/certifi/cacert.pem $(MINIZ_DIR)/miniz.c $(MINIAUDIO_DIR)/miniaudio.c $(ZLIB_DIR)/zlib.h $(FFMPEG_DIR)/configure; do \
 		if [ ! -f "$$dep" ]; then echo "Missing $$dep. Run: deps/fetch.sh"; exit 1; fi; \
 	done
 	@if [ "$(words $(ARROW_LIBS))" != 2 ]; then \
@@ -355,7 +381,7 @@ check-deps:
 
 all: dylib
 
-dylib: check-deps soxr $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(OUT_DIR)/$(DYLIB)
+dylib: check-deps soxr $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(ZLIB_LIB) $(FFMPEG_STAMP) $(OUT_DIR)/$(DYLIB)
 
 soxr: check-deps $(SOXR_LIB)
 
@@ -426,6 +452,36 @@ $(MINIAUDIO_BUILD_DIR)/obj/%.o: $(MINIAUDIO_DIR)/%.c $(BUILD_FLAGS) $(TYR_MAKEFI
 	$(MKPATH) $(dir $@)
 	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(MINIAUDIO_CFLAGS)
 
+$(ZLIB_LIB): $(ZLIB_OBJS)
+	$(MKPATH) $(dir $@)
+	$(RMPATH) $@
+	$(AR) rcs $@ $(ZLIB_OBJS)
+
+$(ZLIB_BUILD_DIR)/obj/%.o: $(ZLIB_DIR)/%.c $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps
+	$(MKPATH) $(dir $@)
+	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(ZLIB_CFLAGS)
+
+# FFmpeg rebuilds only when its sources, its compiler or its configure flags
+# change, not with the rest of the build flags.
+$(FFMPEG_ARGS): FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(call shell_quote,CC=$(CC)) $(foreach flag,$(FFMPEG_CONFIGURE_FLAGS),$(call shell_quote,$(flag))) > $@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+$(FFMPEG_STAMP): $(FFMPEG_ARGS) $(FFMPEG_DIR)/configure $(ZLIB_LIB) | check-deps
+	@if [ "$$(uname -m)" = x86_64 ] && ! command -v nasm >/dev/null 2>&1; then \
+		echo "Missing nasm for FFmpeg's x86 assembly. On Debian/Ubuntu: sudo apt install nasm; on macOS: brew install nasm"; \
+		exit 1; \
+	fi
+	$(RMPATH) $(FFMPEG_BUILD_DIR)/obj $(FFMPEG_PREFIX)
+	$(MKPATH) $(FFMPEG_BUILD_DIR)/obj
+	cd $(FFMPEG_BUILD_DIR)/obj && $(abspath $(FFMPEG_DIR))/configure --cc=$(call shell_quote,$(CC)) \
+		--prefix=$(abspath $(FFMPEG_PREFIX)) $(FFMPEG_CONFIGURE_FLAGS) \
+		--extra-cflags=-I$(abspath $(ZLIB_DIR)) --extra-ldflags=-L$(abspath $(ZLIB_BUILD_DIR)) \
+		> configure.log 2>&1 || { tail -n 30 configure.log; exit 1; }
+	$(MAKE) -C $(FFMPEG_BUILD_DIR)/obj install
+	touch $@
+
 # The root certificates as one C++ string. A raw string literal keeps the PEM
 # text unchanged; the generator is the shell, so the build needs no other tool.
 $(CA_BUNDLE_SRC): $(CERTIFI_DIR)/certifi/cacert.pem $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
@@ -446,7 +502,7 @@ $(OUT_DIR)/tyr_audio.o: CPP_DEP_INC_FLAGS := -I$(MINIAUDIO_DIR) $(MINIAUDIO_DEFI
 $(OUT_DIR):
 	$(MKPATH) $@
 
-$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
+$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(ZLIB_LIB) $(FFMPEG_STAMP) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	$(CXX) $(SHARED_FLAG) -o $@ $(OBJ_FILES) $(DYLIB_LINK_FLAGS) $(DYLIB_EXPORT_FLAGS)
 	@$(TOOLS_DIR)/check_libstdcxx.sh $(CXX) $@
 
@@ -472,3 +528,5 @@ clean:
 	$(RMPATH) $(MBEDTLS_BUILD_DIR)
 	$(RMPATH) $(MINIZ_BUILD_DIR)
 	$(RMPATH) $(MINIAUDIO_BUILD_DIR)
+	$(RMPATH) $(ZLIB_BUILD_DIR)
+	$(RMPATH) $(FFMPEG_BUILD_DIR)

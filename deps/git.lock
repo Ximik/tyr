@@ -12,3 +12,6 @@ certifi 662df63d7906df66f1f07c0751a3dfe9da14d914 https://github.com/certifi/pyth
 miniz 77d0dce8627735138c51770d1799a1ef48f2117d https://github.com/richgel999/miniz.git
 # Audio capture and playback: miniaudio 0.11.26.
 miniaudio 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6 https://github.com/mackron/miniaudio.git
+# Image and video decoding: FFmpeg 8.1.4, built with only the decoders and demuxers tyr reads; zlib 1.3.2 for its PNG decoder.
+ffmpeg b591b1fc0f69af869a2462963b96ef8aeeb456b6 https://github.com/FFmpeg/FFmpeg.git
+zlib da607da739fa6047df13e66a2af6b8bec7c2a498 https://github.com/madler/zlib.git

@@ -57,7 +57,7 @@ Native dependencies are pinned and live in `external/`; nothing else is
 installed system-wide. You need a C++20 compiler (GCC with C++ (`g++`) on
 Linux, Xcode command line tools on macOS), `python3`, `curl`, `unzip`, `make`,
 and optionally the CUDA toolkit on Linux. On Debian/Ubuntu:
-`sudo apt install g++ make curl unzip git python3`. Supported platforms are
+`sudo apt install g++ make curl unzip git python3 nasm` (`nasm` assembles FFmpeg on x86_64). Supported platforms are
 Linux x86_64, Linux aarch64 and macOS arm64.
 
 ```bash
