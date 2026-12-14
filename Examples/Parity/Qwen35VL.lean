@@ -3,8 +3,9 @@
 
   Parity probe for `tests/suites/parity/tests/qwen35_vl.py`. Request as in
   `Examples.Parity.LM`, plus `"inputs"` holding the processor's `image_grid_thw`
-  and `"tensors"`: a safetensors path holding its `pixel_values`
-  (`[patches, patch_dim]`). Result as in
+  and `video_grid_thw`, either of them absent, and `"tensors"`: a safetensors
+  path holding its `pixel_values` and `pixel_values_videos`
+  (`[patches, patch_dim]`) for the grids given. Result as in
   `Examples.Parity.LM`.
 -/
 import Examples.Parity.LM
@@ -17,10 +18,11 @@ namespace Examples.Parity.Qwen35VL
 open Lean Tyr Tyr.Qwen35
 
 structure ProcessorInputs where
-  image_grid_thw : Array (Array Nat)
+  image_grid_thw : Option (Array (Array Nat)) := none
+  video_grid_thw : Option (Array (Array Nat)) := none
   deriving FromJson
 
-structure Images where
+structure Media where
   inputs : ProcessorInputs
   tensors : String
   deriving FromJson
@@ -28,7 +30,7 @@ structure Images where
 set_option synthInstance.maxSize 1024 in
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : LM.Request ← IO.ofExcept (fromJson? json)
-  let images : Images ← IO.ofExcept (fromJson? json)
+  let media : Media ← IO.ofExcept (fromJson? json)
   let dtype ← request.realDType
   let weights := args.weights.toString
   let cfg ← VLConfig.loadFromPretrainedDir weights
@@ -36,20 +38,35 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let model ← part device "load" do
     let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
     TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
-  let src ← SafeTensors.Source.open images.tensors
-  let some spec := src.spec? "pixel_values" | throw <| IO.userError s!"{images.tensors} has no 'pixel_values'"
-  let some patches := spec.shape[0]? | throw <| IO.userError s!"'pixel_values' has shape {spec.shape}"
-  let pixels ← src.loadAs "pixel_values" ⟨#[patches, VisionConfig.patchDim cfg.vision_config], .Float32⟩ device
-  let grids ← images.inputs.image_grid_thw.mapM fun
-    | #[1, h, w] => pure (h, w)
-    | grid => throw <| IO.userError s!"image grid {grid} is not one frame"
-  let features ← part device "vision" (model.getImageFeatures cfg (pixels.castDType dtype.val) grids)
-  let ⟨_, generated⟩ ← part device "generate" (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features))
-  let logits ← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced (some features))
-  -- The image is encoded again: the reference's `generate` encodes it too.
+  let src ← SafeTensors.Source.open media.tensors
+  let pixels (name : String) := do
+    let some spec := src.spec? name | throw <| IO.userError s!"{media.tensors} has no '{name}'"
+    let some patches := spec.shape[0]? | throw <| IO.userError s!"'{name}' has shape {spec.shape}"
+    let loaded ← src.loadAs name ⟨#[patches, VisionConfig.patchDim cfg.vision_config], .Float32⟩ device
+    pure (Sigma.mk patches (loaded.castDType dtype.val))
+  let grid3 (grid : Array Nat) : IO (Nat × Nat × Nat) := match grid with
+    | #[t, h, w] => pure (t, h, w)
+    | _ => throw <| IO.userError s!"grid {grid} is not (t, h, w)"
+  let encode := do
+    let images ← media.inputs.image_grid_thw.mapM fun grids => do
+      let grids ← grids.mapM fun grid => do
+        match ← grid3 grid with
+        | (1, h, w) => pure (h, w)
+        | _ => throw <| IO.userError s!"image grid {grid} is not one frame"
+      let ⟨_, values⟩ ← pixels "pixel_values"
+      model.getImageFeatures cfg values grids
+    let videos ← media.inputs.video_grid_thw.mapM fun grids => do
+      let ⟨_, values⟩ ← pixels "pixel_values_videos"
+      model.getVideoFeatures cfg values (← grids.mapM grid3)
+    pure (images, videos)
+  let (images, videos) ← part device "vision" encode
+  let ⟨_, generated⟩ ← part device "generate"
+    (model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] images videos)
+  let logits ← part device "forced" (model.forcedLogitsByStep cfg inputs.prompts inputs.forced images videos)
+  -- The media are encoded again: the reference's `generate` encodes them too.
   speedPart args device do
-    let features ← model.getImageFeatures cfg (pixels.castDType dtype.val) grids
-    model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] (some features)
+    let (images, videos) ← encode
+    model.generate cfg inputs.prompts inputs.request.max_new_tokens .greedy #[] images videos
   LM.output inputs.seq generated logits
 
 end Examples.Parity.Qwen35VL

@@ -4,7 +4,9 @@ logits and top-1/top-2 gap; tyr decodes greedily from the same inputs, then is
 fed the reference's tokens.
 
 A case file holds `{"image": <path under tests/suites/parity/cases>, "prompt"}`, one user
-turn of the image followed by the prompt. The inputs are the model's own
+turn of the image followed by the prompt, or `{"video": <directory of PNG or JPEG
+frames, in name order>, "fps", "prompt"}`, the frames a video at `fps` that the processor samples
+with its per-frame pixel cap. The inputs are the model's own
 processor output: `input_ids` and the processor's integer tensors go to
 `result.json` under `inputs`, its real-valued tensors (`pixel_values`) to the
 tensor file."""
@@ -27,10 +29,22 @@ def reference(case: Path, weights: Path, device: str, dtype: str, out: Path, cha
     processor, model = timing.part("load", device, lambda: (
         AutoProcessor.from_pretrained(weights),
         AutoModelForImageTextToText.from_pretrained(weights, dtype=getattr(torch, dtype), device_map=device).eval()))
-    image = Image.open(CASES / spec["image"]).convert("RGB")
-    messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": spec["prompt"]}]}]
-    inputs = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True,
-                                           return_tensors="pt", **(chat or {}))
+    if "video" in spec:
+        import numpy as np
+        frames = np.stack([np.asarray(Image.open(path).convert("RGB"))
+                           for path in sorted((CASES / spec["video"]).iterdir())
+                           if path.suffix in (".png", ".jpg")])
+        messages = [{"role": "user", "content": [{"type": "video"}, {"type": "text", "text": spec["prompt"]}]}]
+        text = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False, **(chat or {}))
+        metadata = {"fps": spec["fps"], "total_num_frames": len(frames), "duration": len(frames) / spec["fps"],
+                    "height": frames.shape[1], "width": frames.shape[2]}
+        inputs = processor(text=[text], videos=[frames], video_metadata=[metadata], return_tensors="pt",
+                           do_sample_frames=True, cap_pixels_per_frame=True)
+    else:
+        image = Image.open(CASES / spec["image"]).convert("RGB")
+        messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": spec["prompt"]}]}]
+        inputs = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True,
+                                               return_tensors="pt", **(chat or {}))
     saved_inputs = {k: v.tolist() for k, v in inputs.items() if not v.is_floating_point()}
     floats = {k: v.float().contiguous() for k, v in inputs.items() if v.is_floating_point()}
     inputs = {k: (v.to(device, getattr(torch, dtype)) if v.is_floating_point() else v.to(device)) for k, v in inputs.items()}
