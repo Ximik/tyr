@@ -8,8 +8,9 @@ structure VideoInfo where
   height : Nat
   /-- Frames per second; `0` when the file gives no rate. -/
   frameRate : Float
-  /-- The frame count the container records, if it records one. -/
-  frameCount : Option Nat
+  /-- Frames of the video stream: the container's count, else its packets
+      counted, one frame per packet. -/
+  frameCount : Nat
   deriving Repr
 
 namespace RawTensor
@@ -23,6 +24,11 @@ opaque readImage (path : @& String) : IO RawTensor
     at least one frame. -/
 @[extern "lean_tyr_media_read_video"]
 opaque readVideo (path : @& String) (frameStride : @& Nat) (maxFrames : @& Option Nat) : IO RawTensor
+
+/-- The frames numbered by `indices` (not decreasing; a number given twice gives
+    its frame twice), as `readVideo` returns frames. -/
+@[extern "lean_tyr_media_read_video_frames"]
+opaque readVideoFrames (path : @& String) (indices : @& Array Nat) : IO RawTensor
 
 @[extern "lean_tyr_media_read_video_info"]
 opaque readVideoInfo (path : @& String) : IO VideoInfo

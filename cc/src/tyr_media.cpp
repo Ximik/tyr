@@ -10,6 +10,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -92,9 +93,11 @@ AVPixelFormat without_jpeg_range(AVPixelFormat format) {
   }
 }
 
-// Decodes every `stride`-th frame, at most `max_frames` of them (all when
-// none), as RGB24 frames `[frames, height, width, 3]`.
-torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> max_frames) {
+// Decodes the frames `copies` selects as RGB24 frames `[frames, height, width, 3]`:
+// decoded frame `i` is kept `copies(i)` times, and decoding stops once `done()`
+// holds or the stream ends. Returns the frames and how many were decoded.
+template <typename Copies, typename Done>
+std::pair<torch::Tensor, uint64_t> decode(const char* path, Copies copies, Done done) {
   Input input(path);
   const AVCodecParameters* parameters = input.video()->codecpar;
   const AVCodec* codec = avcodec_find_decoder(parameters->codec_id);
@@ -117,18 +120,17 @@ torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> 
   int height = 0;
   uint64_t decoded = 0;
   uint64_t kept = 0;
-  const auto full = [&] { return max_frames && kept >= *max_frames; };
 
   // Takes every frame the decoder has ready; false at the end of the stream.
   const auto drain = [&] {
-    while (!full()) {
+    while (!done()) {
       const int status = avcodec_receive_frame(decoder.value, frame.value);
       if (status == AVERROR(EAGAIN)) return true;
       if (status == AVERROR_EOF) return false;
       check(status, "cannot decode");
-      const bool keep = decoded % stride == 0;
+      const uint64_t count = copies(decoded);
       ++decoded;
-      if (keep) {
+      if (count > 0) {
         if (kept == 0) {
           width = frame.value->width;
           height = frame.value->height;
@@ -149,12 +151,16 @@ torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> 
             full_range, sws_getCoefficients(SWS_CS_DEFAULT), 1,
             0, 1 << 16, 1 << 16);
         const size_t frame_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 3;
-        pixels.resize(pixels.size() + frame_bytes);
-        uint8_t* destination[4] = {pixels.data() + pixels.size() - frame_bytes, nullptr, nullptr, nullptr};
+        const size_t start = pixels.size();
+        pixels.resize(start + count * frame_bytes);
+        uint8_t* destination[4] = {pixels.data() + start, nullptr, nullptr, nullptr};
         int destination_stride[4] = {width * 3, 0, 0, 0};
         sws_scale(scaler.value, frame.value->data, frame.value->linesize, 0, height, destination,
                   destination_stride);
-        ++kept;
+        for (uint64_t copy = 1; copy < count; ++copy) {
+          std::memcpy(pixels.data() + start + copy * frame_bytes, pixels.data() + start, frame_bytes);
+        }
+        kept += count;
       }
       av_frame_unref(frame.value);
     }
@@ -162,7 +168,7 @@ torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> 
   };
 
   bool more = true;
-  while (more && !full()) {
+  while (more && !done()) {
     const int status = av_read_frame(input.format.value, packet.value);
     if (status == AVERROR_EOF) break;
     check(status, "cannot read");
@@ -172,7 +178,7 @@ torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> 
     }
     av_packet_unref(packet.value);
   }
-  if (more && !full()) {
+  if (more && !done()) {
     check(avcodec_send_packet(decoder.value, nullptr), "cannot decode");
     drain();
   }
@@ -180,7 +186,64 @@ torch::Tensor decode(const char* path, uint64_t stride, std::optional<uint64_t> 
 
   auto result = torch::empty({static_cast<int64_t>(kept), height, width, 3}, torch::kUInt8);
   std::memcpy(result.data_ptr<uint8_t>(), pixels.data(), pixels.size());
-  return result;
+  return {result, decoded};
+}
+
+// Every `stride`-th frame, at most `max_frames` of them (all when none).
+torch::Tensor decode_strided(const char* path, uint64_t stride, std::optional<uint64_t> max_frames) {
+  uint64_t kept = 0;
+  return decode(
+      path,
+      [&](uint64_t index) -> uint64_t {
+        if (index % stride != 0) return 0;
+        ++kept;
+        return 1;
+      },
+      [&] { return max_frames && kept >= *max_frames; }).first;
+}
+
+// The frames numbered by `indices`, in their order; a number given twice gives
+// its frame twice.
+torch::Tensor decode_indices(const char* path, const std::vector<uint64_t>& indices) {
+  if (indices.empty()) throw std::runtime_error("no frame numbers");
+  if (!std::is_sorted(indices.begin(), indices.end())) {
+    throw std::runtime_error("frame numbers must not decrease");
+  }
+  size_t next = 0;
+  auto [frames, decoded] = decode(
+      path,
+      [&](uint64_t index) -> uint64_t {
+        uint64_t count = 0;
+        while (next < indices.size() && indices[next] == index) {
+          ++count;
+          ++next;
+        }
+        return count;
+      },
+      [&] { return next == indices.size(); });
+  if (next < indices.size()) {
+    throw std::runtime_error("frame " + std::to_string(indices[next]) + " requested of a video with " +
+                             std::to_string(decoded) + " frames");
+  }
+  return frames;
+}
+
+// The number of frames of the video stream: the container's count, else its
+// packets counted without decoding them (one frame per packet).
+uint64_t frame_count(Input& input) {
+  const int64_t recorded = input.video()->nb_frames;
+  if (recorded > 0) return static_cast<uint64_t>(recorded);
+  Packet packet;
+  if (packet.value == nullptr) throw std::bad_alloc();
+  uint64_t count = 0;
+  for (;;) {
+    const int status = av_read_frame(input.format.value, packet.value);
+    if (status == AVERROR_EOF) break;
+    check(status, "cannot read");
+    if (packet.value->stream_index == input.stream) ++count;
+    av_packet_unref(packet.value);
+  }
+  return count;
 }
 
 }  // namespace
@@ -189,7 +252,7 @@ extern "C" {
 
 lean_object* lean_tyr_media_read_image(b_lean_obj_arg path) {
   return tyr::ioCall("readImage", [&] {
-    auto frames = decode(lean_string_cstr(path), 1, 1);
+    auto frames = decode_strided(lean_string_cstr(path), 1, 1);
     return lean_io_result_mk_ok(giveTensor(frames[0]));
   });
 }
@@ -202,7 +265,17 @@ lean_object* lean_tyr_media_read_video(
     if (!lean_is_scalar(max_frames_obj)) {
       max_frames = tyr::natTo<uint64_t>(lean_ctor_get(max_frames_obj, 0), "maxFrames");
     }
-    return lean_io_result_mk_ok(giveTensor(decode(lean_string_cstr(path), stride, max_frames)));
+    return lean_io_result_mk_ok(giveTensor(decode_strided(lean_string_cstr(path), stride, max_frames)));
+  });
+}
+
+lean_object* lean_tyr_media_read_video_frames(b_lean_obj_arg path, b_lean_obj_arg indices_obj) {
+  return tyr::ioCall("readVideoFrames", [&] {
+    std::vector<uint64_t> indices(lean_array_size(indices_obj));
+    for (size_t i = 0; i < indices.size(); ++i) {
+      indices[i] = tyr::natTo<uint64_t>(lean_array_get_core(indices_obj, i), "frame number");
+    }
+    return lean_io_result_mk_ok(giveTensor(decode_indices(lean_string_cstr(path), indices)));
   });
 }
 
@@ -211,15 +284,11 @@ lean_object* lean_tyr_media_read_video_info(b_lean_obj_arg path) {
     Input input(lean_string_cstr(path));
     const AVStream* stream = input.video();
     const AVRational rate = av_guess_frame_rate(input.format.value, input.video(), nullptr);
-    lean_object* count = lean_box(0);
-    if (stream->nb_frames > 0) {
-      count = lean_alloc_ctor(1, 1, 0);
-      lean_ctor_set(count, 0, lean_uint64_to_nat(static_cast<uint64_t>(stream->nb_frames)));
-    }
+    const uint64_t count = frame_count(input);
     lean_object* info = lean_alloc_ctor(0, 3, sizeof(double));
     lean_ctor_set(info, 0, lean_uint64_to_nat(static_cast<uint64_t>(stream->codecpar->width)));
     lean_ctor_set(info, 1, lean_uint64_to_nat(static_cast<uint64_t>(stream->codecpar->height)));
-    lean_ctor_set(info, 2, count);
+    lean_ctor_set(info, 2, lean_uint64_to_nat(count));
     lean_ctor_set_float(info, 3 * sizeof(void*), rate.den == 0 ? 0.0 : av_q2d(rate));
     return lean_io_result_mk_ok(info);
   });

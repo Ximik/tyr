@@ -45,22 +45,32 @@ def readImage (path : System.FilePath) : IO Image := do
     else nativeInvariantFailure s!"{decl_name%}: empty image {raw.runtimeShape}"
   | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected [height, width, 3]"
 
+/-- The frames a native video read returned; a result of another shape is a binding bug. -/
+private def framesOfNative (raw : RawTensor) (operation : Lean.Name) : IO Frames :=
+  match raw.runtimeShape with
+  | #[count, height, width, 3] =>
+    if h : 0 < count ∧ 0 < height ∧ 0 < width then
+      pure ⟨count, height, width, Tensor.ofRaw! raw operation, h.1, h.2.1, h.2.2⟩
+    else nativeInvariantFailure s!"{operation}: empty frames {raw.runtimeShape}"
+  | shape =>
+    nativeInvariantFailure s!"{operation}: result of shape {shape}, expected [count, height, width, 3]"
+
 /-- Every `frameStride`-th frame of the video at `path`, from the first, at most
     `maxFrames` of them. Containers: MP4/MOV, Matroska/WebM; codecs: H.264,
     HEVC, VP9. -/
 def readVideo (path : System.FilePath) (frameStride : PosNat := 1) (maxFrames : Option PosNat := none) :
     IO Frames := do
-  let raw ← RawTensor.readVideo path.toString frameStride.val (maxFrames.map (·.val))
-  match raw.runtimeShape with
-  | #[count, height, width, 3] =>
-    if h : 0 < count ∧ 0 < height ∧ 0 < width then
-      pure ⟨count, height, width, Tensor.ofRaw! raw, h.1, h.2.1, h.2.2⟩
-    else nativeInvariantFailure s!"{decl_name%}: empty frames {raw.runtimeShape}"
-  | shape =>
-    nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected [count, height, width, 3]"
+  framesOfNative (← RawTensor.readVideo path.toString frameStride.val (maxFrames.map (·.val))) decl_name%
 
-/-- The size, frame rate and recorded frame count of the video at `path`,
-    without decoding it. -/
+/-- The frames of the video at `path` numbered by `indices`, counted from 0 in
+    decoding order; the numbers must not decrease, and one given twice gives its
+    frame twice. -/
+def readVideoFrames (path : System.FilePath) (indices : Array Nat) (_nonempty : 0 < indices.size) :
+    IO Frames := do
+  framesOfNative (← RawTensor.readVideoFrames path.toString indices) decl_name%
+
+/-- The size, frame rate and frame count of the video at `path`, without
+    decoding it. -/
 def readVideoInfo (path : System.FilePath) : IO VideoInfo :=
   RawTensor.readVideoInfo path.toString
 
