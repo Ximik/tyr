@@ -132,8 +132,8 @@ lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.6-35B-A3B --prompt "Summa
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --device mps --prompt "Summarize dependent types."
 
-# Multimodal: the image is prepared as transformers' Qwen2VLImageProcessor prepares it.
-# Passing --image auto-enables multimodal mode.
+# Multimodal: images and videos are prepared as transformers' Qwen3-VL processors prepare them.
+# Passing --image or --video auto-enables multimodal mode.
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --image input.jpg --prompt "Describe this image."
 
@@ -154,9 +154,9 @@ Useful flags:
 - `--batch-size <n>` prompts per decode batch
 - `--max-new-tokens <n>` number of generated tokens
 - `--stream` stream tokens as they are decoded
-- `--multimodal` force `Qwen35ForConditionalGeneration` (auto-enabled by `--image`)
+- `--multimodal` force `Qwen35ForConditionalGeneration` (auto-enabled by `--image/--video`)
 - `--image <path>` image input for multimodal prefix-feature injection
-- `--video <path>` rejected: Qwen3.5's video processor (frames sampled by rate, timestamps in the prompt) is not implemented
+- `--video <path>` video input: frames sampled and prepared as transformers' `Qwen3VLVideoProcessor` with `cap_pixels_per_frame`, with their times in the prompt
 
 ## Qwen25OmniRunHF
 
