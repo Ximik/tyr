@@ -2335,7 +2335,7 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
         tensor = torch::from_blob(data, shape, [keep](void*) mutable { keep.reset(); }, options);
       } else {
         tensor = torch::empty(shape, options);
-        if (length > 0) std::memcpy(tensor.data_ptr(), data, length);
+        if (length > 0) tensor.copy_(torch::from_blob(data, shape, options));
       }
     } else {
       auto& descriptor = descriptors[file];
@@ -2345,11 +2345,21 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
           return tyr::ioErrorResult("safeTensorsLoad", "cannot open " + path + ": " + std::strerror(errno));
         }
       }
-      // A pinned host buffer lets the copy to a CUDA device run asynchronously;
-      // the caching host allocator keeps the buffer until that copy finishes.
-      auto host = torch::empty(shape, options.pinned_memory(device.is_cuda()));
-      if (length > 0) readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), length, offset);
-      tensor = host.to(device, /*non_blocking=*/device.is_cuda());
+      // Read in pieces, each copied to the device as soon as it is read, so a
+      // large tensor's copy runs while its later pieces are still being read.
+      // A pinned piece lets the copy to a CUDA device run asynchronously; the
+      // caching host allocator keeps it until that copy finishes.
+      constexpr uint64_t piece = 64ull << 20;
+      tensor = torch::empty(shape, options.device(device));
+      auto bytes = tensor.reshape({-1}).view(torch::kUInt8);
+      for (uint64_t done = 0; done < length; done += piece) {
+        const uint64_t size = std::min(piece, length - done);
+        auto host = torch::empty({static_cast<int64_t>(size)},
+                                 torch::TensorOptions().dtype(torch::kUInt8).pinned_memory(device.is_cuda()));
+        readAt(descriptor.fd, path, static_cast<char*>(host.data_ptr()), size, offset + done);
+        bytes.narrow(0, static_cast<int64_t>(done), static_cast<int64_t>(size))
+            .copy_(host, /*non_blocking=*/device.is_cuda());
+      }
     }
     lean_object* handle = giveTensor(std::move(tensor));
     out_owner.reset(lean_array_push(out_owner.release(), handle));
