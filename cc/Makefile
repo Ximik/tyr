@@ -235,7 +235,8 @@ SRCS := \
 	tyr_parquet.cpp\
 	tyr_http.cpp\
 	tyr_archive.cpp\
-	tyr_audio.cpp
+	tyr_audio.cpp\
+	tyr_media.cpp
 MM_SRCS :=
 ifeq ($(UNAME_S),Darwin)
 MM_SRCS += apple_mps.mm
@@ -336,8 +337,8 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 # every time; an unchanged timestamp leaves dependents alone).
 shell_quote = '$(subst ','"'"',$(1))'
 BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR ARROW_DIR \
-	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR MINIAUDIO_DIR ZLIB_DIR \
-	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS MINIAUDIO_CFLAGS ZLIB_CFLAGS \
+	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR MINIAUDIO_DIR \
+	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS MINIAUDIO_CFLAGS \
 	TORCH_INC_FLAGS CUDA_INC_FLAGS NCCL_INC_FLAGS ARROW_INC_FLAGS \
 	GPU GPU_COMPUTE GPU_CODE HAS_NVCC HAS_CUDA_TOOLKIT \
 	CUDA_HOME CUDA_MAJOR_VERSION OBJ_FILES DYLIB_LINK_FLAGS
@@ -457,18 +458,19 @@ $(ZLIB_LIB): $(ZLIB_OBJS)
 	$(RMPATH) $@
 	$(AR) rcs $@ $(ZLIB_OBJS)
 
-$(ZLIB_BUILD_DIR)/obj/%.o: $(ZLIB_DIR)/%.c $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps
+$(ZLIB_BUILD_DIR)/obj/%.o: $(ZLIB_DIR)/%.c $(FFMPEG_ARGS) | check-deps
 	$(MKPATH) $(dir $@)
 	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(ZLIB_CFLAGS)
 
-# FFmpeg rebuilds only when its sources, its compiler or its configure flags
-# change, not with the rest of the build flags.
+# zlib and FFmpeg rebuild only when their sources, the C compiler or their
+# flags change, not with the rest of the build flags. FFmpeg needs only zlib's
+# headers to configure: libTyrC links zlib itself.
 $(FFMPEG_ARGS): FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' $(call shell_quote,CC=$(CC)) $(foreach flag,$(FFMPEG_CONFIGURE_FLAGS),$(call shell_quote,$(flag))) > $@.new
+	@printf '%s\n' $(call shell_quote,CC=$(CC)) $(call shell_quote,ZLIB_CFLAGS=$(ZLIB_CFLAGS)) $(foreach flag,$(FFMPEG_CONFIGURE_FLAGS),$(call shell_quote,$(flag))) > $@.new
 	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
-$(FFMPEG_STAMP): $(FFMPEG_ARGS) $(FFMPEG_DIR)/configure $(ZLIB_LIB) | check-deps
+$(FFMPEG_STAMP): $(FFMPEG_ARGS) $(FFMPEG_DIR)/configure | check-deps $(ZLIB_LIB)
 	@if [ "$$(uname -m)" = x86_64 ] && ! command -v nasm >/dev/null 2>&1; then \
 		echo "Missing nasm for FFmpeg's x86 assembly. On Debian/Ubuntu: sudo apt install nasm; on macOS: brew install nasm"; \
 		exit 1; \
@@ -498,6 +500,8 @@ $(OUT_DIR)/tyr_http.o: CPP_DEP_INC_FLAGS := -I$(HTTPLIB_DIR) -I$(MBEDTLS_DIR)/in
 $(OUT_DIR)/tyr_archive.o: CPP_DEP_INC_FLAGS := -I$(MINIZ_DIR) -I$(MINIZ_BUILD_DIR) $(MINIZ_DEFINES)
 $(OUT_DIR)/tyr_archive.o: $(MINIZ_EXPORT_H)
 $(OUT_DIR)/tyr_audio.o: CPP_DEP_INC_FLAGS := -I$(MINIAUDIO_DIR) $(MINIAUDIO_DEFINES)
+$(OUT_DIR)/tyr_media.o: CPP_DEP_INC_FLAGS := -I$(FFMPEG_PREFIX)/include
+$(OUT_DIR)/tyr_media.o: $(FFMPEG_STAMP)
 
 $(OUT_DIR):
 	$(MKPATH) $@
