@@ -62,11 +62,10 @@ struct Input {
   int stream = -1;
 
   explicit Input(const char* path) {
-    // FFmpeg logs to the process's stderr; only its errors are kept, not its
-    // warnings about a file it still decodes (an unknown profile, a damaged
-    // frame it conceals).
+    // FFmpeg would log to the process's stderr; a failure reaches the caller
+    // as an IO error from its return code instead.
     static std::once_flag quiet;
-    std::call_once(quiet, [] { av_log_set_level(AV_LOG_ERROR); });
+    std::call_once(quiet, [] { av_log_set_level(AV_LOG_QUIET); });
     check(avformat_open_input(&format.value, path, nullptr, nullptr), "cannot open");
     check(avformat_find_stream_info(format.value, nullptr), "cannot read stream info");
     stream = av_find_best_stream(format.value, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
