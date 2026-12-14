@@ -1,7 +1,7 @@
 import Examples.ModelRunner
 import Tyr.Model.Qwen3ASR
 import Tyr.Lib.Tokenizer.ByteLevelBPE
-import Tyr.Core.FFI.AppleAudioInput
+import Tyr.Core.FFI.AudioInput
 
 namespace Examples.Qwen3ASR
 
@@ -294,7 +294,7 @@ def runMain (argv : List String) : IO UInt32 := do
     IO.println s!"conversation gate: silence_sec={args.silenceSec} min_speech_sec={args.minSpeechSec} speech_rms_threshold={args.speechRmsThreshold}"
   if args.prettyUI then
     IO.println "ui: pretty (inline partial updates)"
-  Tyr.Audio.AppleInput.start 16000 1 100
+  Tyr.Audio.Input.start 16000 1 100
 
   try
     match args.useCase with
@@ -311,7 +311,7 @@ def runMain (argv : List String) : IO UInt32 := do
         let mut seenSpeech := false
         let mut lastTranscribeSize : Nat := 0
         for _ in [:steps] do
-          let pcm ← Tyr.Audio.AppleInput.read hopSamples 1500
+          let pcm ← Tyr.Audio.Input.read hopSamples 1500
           if pcm.isEmpty then continue
 
           let frameRms := rms pcm
@@ -400,7 +400,7 @@ def runMain (argv : List String) : IO UInt32 := do
         let mut lockedLanguage : Option String := args.language
         let mut backpressureDrops : Nat := 0
         for _ in [:steps] do
-          let pcm ← Tyr.Audio.AppleInput.read hopSamples 1500
+          let pcm ← Tyr.Audio.Input.read hopSamples 1500
           if !pcm.isEmpty then
             pcmNew := pcmNew.pushChunk pcm
 
@@ -493,9 +493,9 @@ def runMain (argv : List String) : IO UInt32 := do
             uiClearInline
           else
             IO.println "UNSTABLE= "
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
   catch e =>
-    Tyr.Audio.AppleInput.stop
+    Tyr.Audio.Input.stop
     throw e
 
   pure 0

@@ -53,12 +53,14 @@ ARROW_INC_FLAGS := -isystem $(ARROW_DIR)/include
 ARROW_LINK_FLAGS := $(ARROW_LIBS)
 
 
-# HTTP (cpp-httplib over Mbed TLS), root certificates (certifi's cacert.pem)
-# and archives (miniz), all from deps/git.lock and compiled into libTyrC.
+# HTTP (cpp-httplib over Mbed TLS), root certificates (certifi's cacert.pem),
+# archives (miniz) and audio devices (miniaudio), all from deps/git.lock and
+# compiled into libTyrC.
 HTTPLIB_DIR := $(EXTERNAL_DIR)/git/cpp-httplib
 MBEDTLS_DIR := $(EXTERNAL_DIR)/git/mbedtls
 CERTIFI_DIR := $(EXTERNAL_DIR)/git/certifi
 MINIZ_DIR := $(EXTERNAL_DIR)/git/miniz
+MINIAUDIO_DIR := $(EXTERNAL_DIR)/git/miniaudio
 MBEDTLS_CONFIG_FLAG := -DMBEDTLS_USER_CONFIG_FILE='"tyr_mbedtls_config.h"'
 MBEDTLS_BUILD_DIR := build/mbedtls
 MBEDTLS_LIB := $(MBEDTLS_BUILD_DIR)/libmbedtls.a
@@ -72,6 +74,21 @@ MINIZ_OBJS := $(addprefix $(MINIZ_BUILD_DIR)/obj/,$(addsuffix .o,$(MINIZ_SRCS)))
 MINIZ_DEFINES := -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_TIME
 MINIZ_CFLAGS := -std=gnu99 -O2 -fPIC -I$(MINIZ_DIR) -I$(MINIZ_BUILD_DIR) $(MINIZ_DEFINES)
 MINIZ_EXPORT_H := $(MINIZ_BUILD_DIR)/miniz_export.h
+MINIAUDIO_BUILD_DIR := build/miniaudio
+MINIAUDIO_LIB := $(MINIAUDIO_BUILD_DIR)/libminiaudio.a
+MINIAUDIO_OBJS := $(MINIAUDIO_BUILD_DIR)/obj/miniaudio.o
+# Only the device API. On Linux miniaudio dlopens ALSA, PulseAudio or JACK at
+# run time, so the build needs none of them. On macOS it links CoreAudio
+# directly: its run-time loading of the frameworks fails notarization.
+MINIAUDIO_DEFINES := -DMA_NO_DECODING -DMA_NO_ENCODING -DMA_NO_GENERATION \
+	-DMA_NO_RESOURCE_MANAGER -DMA_NO_NODE_GRAPH -DMA_NO_ENGINE
+ifeq ($(UNAME_S),Darwin)
+MINIAUDIO_DEFINES += -DMA_NO_RUNTIME_LINKING
+MINIAUDIO_LINK_FLAGS := -framework CoreFoundation -framework CoreAudio -framework AudioToolbox
+else
+MINIAUDIO_LINK_FLAGS := -ldl -lpthread -lm
+endif
+MINIAUDIO_CFLAGS := -std=gnu99 -O2 -fPIC -I$(MINIAUDIO_DIR) $(MINIAUDIO_DEFINES)
 CA_BUNDLE_SRC := build/tyr_ca_bundle.cpp
 
 
@@ -193,13 +210,12 @@ SRCS := \
 	tyr_media_stub.cpp\
 	tyr_parquet.cpp\
 	tyr_http.cpp\
-	tyr_archive.cpp
+	tyr_archive.cpp\
+	tyr_audio.cpp
 MM_SRCS :=
 ifeq ($(UNAME_S),Darwin)
 MM_SRCS += apple_mps.mm
 MM_SRCS += apple_vl_processor.mm
-MM_SRCS += apple_audio_input.mm
-MM_SRCS += apple_audio_output.mm
 APPLE_FRAMEWORK_FLAGS := \
 	-framework Foundation \
 	-framework CoreFoundation \
@@ -210,8 +226,7 @@ APPLE_FRAMEWORK_FLAGS := \
 	-framework CoreMedia \
 	-framework CoreVideo \
 	-framework VideoToolbox \
-	-framework Accelerate \
-	-framework AudioToolbox
+	-framework Accelerate
 else
 APPLE_FRAMEWORK_FLAGS :=
 endif
@@ -245,7 +260,7 @@ CPP_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(SRCS:.cpp=.o))
 MM_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(MM_SRCS:.mm=.o))
 CU_OBJ_FILES := $(patsubst $(SRC_DIR)/%.cu,$(OUT_DIR)/%.o,$(CU_SRCS))
 OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(LAGUNA_MOE_STUB_OBJ) $(OUT_DIR)/tyr_ca_bundle.o
-DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIZ_OBJS:.o=.d)
+DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIZ_OBJS:.o=.d) $(MINIAUDIO_OBJS:.o=.d)
 
 # Lean runtime library
 LEAN_LIB := $(LEAN_HOME)/lib/lean
@@ -282,7 +297,7 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 	-L$(TORCH_LIBPATH) -ltorch -ltorch_cpu -lc10 $(TORCH_CUDA_LINK_FLAGS) \
 	$(ARROW_LINK_FLAGS) \
 	-L$(SOXR_LIBPATH) -lsoxr \
-	$(MBEDTLS_LIB) $(MINIZ_LIB) \
+	$(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(MINIAUDIO_LINK_FLAGS) \
 	$(CUDA_LIB_FLAGS) $(NCCL_LIB_FLAGS) \
 	$(DYLIB_RPATH_FLAGS) \
 	$(APPLE_FRAMEWORK_FLAGS)
@@ -295,8 +310,8 @@ DYLIB_LINK_FLAGS := $(DYLIB_LEAN_FLAGS) \
 # every time; an unchanged timestamp leaves dependents alone).
 shell_quote = '$(subst ','"'"',$(1))'
 BUILD_FLAGS_KEYS := CC CXX NVCC LEAN_HOME TORCHDIR SOXR_DIR GLOO_DIR ARROW_DIR \
-	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR \
-	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS \
+	HTTPLIB_DIR MBEDTLS_DIR CERTIFI_DIR MINIZ_DIR MINIAUDIO_DIR \
+	CXX_STD_FLAG EXTRA_CXX_FLAGS NVCCFLAGS SOXR_CFLAGS MBEDTLS_CFLAGS MINIZ_CFLAGS MINIAUDIO_CFLAGS \
 	TORCH_INC_FLAGS CUDA_INC_FLAGS NCCL_INC_FLAGS ARROW_INC_FLAGS \
 	GPU GPU_COMPUTE GPU_CODE HAS_NVCC HAS_CUDA_TOOLKIT \
 	CUDA_HOME CUDA_MAJOR_VERSION OBJ_FILES DYLIB_LINK_FLAGS
@@ -330,7 +345,7 @@ check-deps:
 		echo "Missing Gloo headers at $(GLOO_DIR). Run: deps/fetch.sh"; \
 		exit 1; \
 	fi
-	@for dep in $(HTTPLIB_DIR)/httplib.h $(MBEDTLS_DIR)/library/ssl_tls.c $(CERTIFI_DIR)/certifi/cacert.pem $(MINIZ_DIR)/miniz.c; do \
+	@for dep in $(HTTPLIB_DIR)/httplib.h $(MBEDTLS_DIR)/library/ssl_tls.c $(CERTIFI_DIR)/certifi/cacert.pem $(MINIZ_DIR)/miniz.c $(MINIAUDIO_DIR)/miniaudio.c; do \
 		if [ ! -f "$$dep" ]; then echo "Missing $$dep. Run: deps/fetch.sh"; exit 1; fi; \
 	done
 	@if [ "$(words $(ARROW_LIBS))" != 2 ]; then \
@@ -340,7 +355,7 @@ check-deps:
 
 all: dylib
 
-dylib: check-deps soxr $(MBEDTLS_LIB) $(MINIZ_LIB) $(OUT_DIR)/$(DYLIB)
+dylib: check-deps soxr $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(OUT_DIR)/$(DYLIB)
 
 soxr: check-deps $(SOXR_LIB)
 
@@ -402,6 +417,15 @@ $(MINIZ_BUILD_DIR)/obj/%.o: $(MINIZ_DIR)/%.c $(MINIZ_EXPORT_H) $(BUILD_FLAGS) $(
 	$(MKPATH) $(dir $@)
 	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(MINIZ_CFLAGS)
 
+$(MINIAUDIO_LIB): $(MINIAUDIO_OBJS)
+	$(MKPATH) $(dir $@)
+	$(RMPATH) $@
+	$(AR) rcs $@ $(MINIAUDIO_OBJS)
+
+$(MINIAUDIO_BUILD_DIR)/obj/%.o: $(MINIAUDIO_DIR)/%.c $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps
+	$(MKPATH) $(dir $@)
+	$(CC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< $(MINIAUDIO_CFLAGS)
+
 # The root certificates as one C++ string. A raw string literal keeps the PEM
 # text unchanged; the generator is the shell, so the build needs no other tool.
 $(CA_BUNDLE_SRC): $(CERTIFI_DIR)/certifi/cacert.pem $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
@@ -417,11 +441,12 @@ $(OUT_DIR)/tyr_ca_bundle.o: $(CA_BUNDLE_SRC) $(BUILD_FLAGS)
 $(OUT_DIR)/tyr_http.o: CPP_DEP_INC_FLAGS := -I$(HTTPLIB_DIR) -I$(MBEDTLS_DIR)/include $(MBEDTLS_CONFIG_FLAG)
 $(OUT_DIR)/tyr_archive.o: CPP_DEP_INC_FLAGS := -I$(MINIZ_DIR) -I$(MINIZ_BUILD_DIR) $(MINIZ_DEFINES)
 $(OUT_DIR)/tyr_archive.o: $(MINIZ_EXPORT_H)
+$(OUT_DIR)/tyr_audio.o: CPP_DEP_INC_FLAGS := -I$(MINIAUDIO_DIR) $(MINIAUDIO_DEFINES)
 
 $(OUT_DIR):
 	$(MKPATH) $@
 
-$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(MBEDTLS_LIB) $(MINIZ_LIB) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
+$(OUT_DIR)/$(DYLIB) : $(OBJ_FILES) $(SOXR_LIB) $(MBEDTLS_LIB) $(MINIZ_LIB) $(MINIAUDIO_LIB) $(DYLIB_EXPORTS) $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	$(CXX) $(SHARED_FLAG) -o $@ $(OBJ_FILES) $(DYLIB_LINK_FLAGS) $(DYLIB_EXPORT_FLAGS)
 	@$(TOOLS_DIR)/check_libstdcxx.sh $(CXX) $@
 
@@ -446,3 +471,4 @@ clean:
 	$(RMPATH) $(SOXR_BUILD_DIR)
 	$(RMPATH) $(MBEDTLS_BUILD_DIR)
 	$(RMPATH) $(MINIZ_BUILD_DIR)
+	$(RMPATH) $(MINIAUDIO_BUILD_DIR)

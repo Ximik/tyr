@@ -29,7 +29,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE_SUFFIXES = {".cpp", ".cc", ".cxx", ".cu", ".mm", ".c", ".h", ".hpp"}
 # Modules whose IO externs are not yet held to this convention.
-OUT_OF_SCOPE = {"Tyr.Core.FFI.OwnedKV", "Tyr.Core.FFI.AppleAudioInput", "Tyr.Core.FFI.AppleAudioOutput"}
+OUT_OF_SCOPE = {"Tyr.Core.FFI.OwnedKV"}
 RESULTS = Path(".lake/build/ffi/tyr_ffi_results.tsv")
 FIXED_ABORT_BODY = [
     "std", "::", "fprintf", "(", "stderr", ",", "<string>", ",",
