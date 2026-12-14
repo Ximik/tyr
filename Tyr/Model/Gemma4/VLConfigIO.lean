@@ -61,6 +61,10 @@ and zero token budgets to `softTokens`. -/
 def ImageProcessorConfig.parseJson (j : Json) (vision : VisionConfig) (softTokens : Nat)
     (d : ImageProcessorConfig := {}) : Except String ImageProcessorConfig := do
   let orElse (n fallback : Nat) := if n == 0 then fallback else n
+  -- 3 is PIL's BICUBIC, the resize the patch grid implements.
+  let resample : Nat ← fieldD? j "resample" 3
+  unless resample == 3 do
+    throw s!"unsupported Gemma4 image processor: resample={resample}, only 3 (bicubic) is implemented"
   pure {
     do_resize := ← fieldD? j "do_resize" d.do_resize
     do_rescale := ← fieldD? j "do_rescale" d.do_rescale
