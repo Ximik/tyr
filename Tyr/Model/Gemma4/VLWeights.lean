@@ -113,13 +113,13 @@ private def visionModelPlan (cfg : VLConfig) (dtype : DType) :
   let inputProj ← visionLinearPlan "model.vision_tower.patch_embedder.input_proj"
     cfg.vision_config.hidden_size (VisionConfig.patchDim cfg.vision_config) dtype
   let posEmbed ← tensorOf (visionTensorNameCandidates "model.vision_tower.patch_embedder.position_embedding_table")
-    ⟨#[2, cfg.vision_config.position_embedding_size, cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+    ⟨#[2, cfg.vision_config.position_embedding_size, cfg.vision_config.hidden_size], .Float32⟩
   let blocks ← vector fun (i : Fin cfg.vision_config.num_hidden_layers) =>
     visionBlockPlan (dtype := dtype) cfg.vision_config i
   let stdBias ← tensorOf? (visionParameterNameCandidates "model.vision_tower.std_bias")
-    ⟨#[cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+    ⟨#[cfg.vision_config.hidden_size], .Float32⟩
   let stdScale ← tensorOf? (visionParameterNameCandidates "model.vision_tower.std_scale")
-    ⟨#[cfg.vision_config.hidden_size], .Float32⟩ (cast := true)
+    ⟨#[cfg.vision_config.hidden_size], .Float32⟩
   return return {
     patch_embedder := { input_proj := ← inputProj, position_embedding_table := Tensor.detach (← posEmbed) }
     blocks := ← blocks
@@ -128,14 +128,15 @@ private def visionModelPlan (cfg : VLConfig) (dtype : DType) :
 
 namespace Gemma4ForConditionalGeneration
 
-/-- The multimodal model: the text model at `textDType` (weights cast to it
-when `cast`), the vision tower and the projector at their stored dtypes. -/
-def plan (cfg : VLConfig) (textDType visionDType projectorDType : DType) (cast : Bool) :
+/-- The multimodal model: the text model at `textDType`, the vision tower at
+`visionDType` and the projector at `projectorDType`; every weight is converted
+to its dtype as it is loaded. -/
+def plan (cfg : VLConfig) (textDType visionDType projectorDType : DType) :
     PlanM device (Build (Gemma4ForConditionalGeneration (device := device) cfg textDType visionDType projectorDType)) := do
   let visionTower ← visionModelPlan cfg visionDType
   let projection ← tensorOf projectorNames
     ⟨#[cfg.text_config.hidden_size, cfg.vision_config.hidden_size], projectorDType⟩
-  let languageModel ← Gemma4ForCausalLM.plan cfg.text_config textDType cast
+  let languageModel ← Gemma4ForCausalLM.plan cfg.text_config textDType
   return return {
     vision_tower := ← visionTower
     embed_vision := { embedding_projection := Tensor.detach (← projection) }
@@ -150,7 +151,7 @@ def load (path : System.FilePath) (cfg : VLConfig := {}) (device : Device := .CP
   let textDType ← Gemma4ForCausalLM.modelDType src textDType?
   let visionDType ← src.floatingDType patchEmbedderNames
   let projectorDType ← src.floatingDType projectorNames
-  let model ← execute src device (plan cfg textDType.val visionDType.val projectorDType.val textDType?.isSome)
+  let model ← execute src device (plan cfg textDType.val visionDType.val projectorDType.val)
   pure ⟨textDType, visionDType, projectorDType, model⟩
 
 end Gemma4ForConditionalGeneration

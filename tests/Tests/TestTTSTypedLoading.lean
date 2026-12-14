@@ -141,7 +141,8 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
           LeanTest.assertEqual generated.codes.toTensor.runtimeShape (#[1, 2, 2] : Shape)
           LeanTest.assertEqual generated.lengths (#[2] : Array Nat)
 
-@[test] def testTTSLoadingRejectsInconsistentTalkerDType : IO Unit := do
+/-- A talker weight stored in another dtype is converted to the talker dtype. -/
+@[test] def testTTSLoadingConvertsInconsistentTalkerDType : IO Unit := do
   for name in #["talker.model.text_embedding.weight",
       "talker.model.layers.0.self_attn.q_proj.weight",
       "talker.model.layers.0.self_attn.k_norm.weight",
@@ -151,8 +152,9 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 projection sharded : B
       "talker.code_predictor.lm_head.0.weight", "talker.codec_head.weight"] do
     IO.FS.withTempDir fun dir => do
       writeCheckpoint dir true true true { dtypeOverrides := #[(name, false)] }
-      Tests.assertThrows (Qwen3TTSForConditionalGeneration.loadSharded dir.toString cfg .CPU)
-        (some "expected dtype")
+      let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded dir.toString cfg .CPU
+      LeanTest.assertEqual dtypes.talker.val .BFloat16
+      LeanTest.assertEqual model.talker.codecHead.raw.dtype .BFloat16
 
 @[test] def testTTSLoadingRejectsMalformedOptionalEntries : IO Unit := do
   for (name, shape) in #[
@@ -198,13 +200,17 @@ example (cfg : Qwen3TTSConfig) (dtypes : DTypeLayout)
       LeanTest.assertEqual embedding.dtype speakerDType
       LeanTest.assertTrue ((embedding.toFloatArray).all Float.isFinite)
 
-@[test] def testTTSLoadingRejectsInconsistentSpeakerDType : IO Unit := do
+/-- A speaker-encoder weight stored in another dtype is converted to the
+speaker dtype. -/
+@[test] def testTTSLoadingConvertsInconsistentSpeakerDType : IO Unit := do
   IO.FS.withTempDir fun dir => do
     writeCheckpoint dir true true true {
       speaker := true, speakerBF16 := false,
       dtypeOverrides := #[("speaker_encoder.fc.weight", true)] }
-    Tests.assertThrows (Qwen3TTSForConditionalGeneration.loadSharded dir.toString baseCfg .CPU)
-      (some "expected dtype")
+    let ⟨dtypes, model⟩ ← Qwen3TTSForConditionalGeneration.loadSharded dir.toString baseCfg .CPU
+    LeanTest.assertEqual dtypes.speaker.val .Float32
+    let some encoder := model.speakerEncoder | throw (IO.userError "expected speaker encoder")
+    LeanTest.assertEqual encoder.fcWeight.raw.dtype .Float32
 
 @[test] def testTTSLoadingAllowsAbsentQKNorms : IO Unit := do
   IO.FS.withTempDir fun dir => do

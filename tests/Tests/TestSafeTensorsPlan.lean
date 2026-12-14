@@ -42,7 +42,7 @@ element width and position in the file. -/
   let written := mixed ++ blocks
   RawTensor.saveSafeTensors path written
   let src ← Source.open path
-  let all ← RawTensor.safeTensorsLoad ((written.map (·.1)).filterMap (src.tensors[·]?)) .CPU
+  let all ← RawTensor.safeTensorsLoad ((written.map (·.1)).filterMap (src.tensors[·]?) |>.map .exact) .CPU
   for ((_, expected), actual) in written.zip all do
     LeanTest.assertEqual actual.dtype expected.dtype
     LeanTest.assertEqual (actual.castDType .Float32).toFloatArray (expected.castDType .Float32).toFloatArray
@@ -57,14 +57,14 @@ values. -/
   writeRaw path header (ByteArray.mk #[9, 0, 0, 192, 63])
   let src ← Source.open path.toString
   let some b := src.tensors["b"]? | LeanTest.fail "no b"
-  let loaded ← RawTensor.safeTensorsLoad #[b] .CPU
+  let loaded ← RawTensor.safeTensorsLoad #[.exact b] .CPU
   LeanTest.assertEqual (loaded.map (·.toFloatArray)) #[#[1.5]]
 
 /-- The tensor `name` of the file at `path`, read on the CPU. Returned out of
 the array it was read into, it is the only reference to its value. -/
 private def readOne (path : System.FilePath) (name : String) : IO RawTensor := do
   let some stored := (← Source.open path).tensors[name]? | throw <| IO.userError s!"no {name}"
-  let some tensor := (← RawTensor.safeTensorsLoad #[stored] .CPU).back?
+  let some tensor := (← RawTensor.safeTensorsLoad #[.exact stored] .CPU).back?
     | throw <| IO.userError "one tensor expected"
   return tensor
 
@@ -85,7 +85,7 @@ copies it, and the file keeps its bytes. -/
   RawTensor.saveSafeTensors path #[("f32", (Tensor.fromFloatArray values).raw)]
   LeanTest.assertTrue (← updateCopies path "f32" (Tensor.fromFloatArray (Array.replicate 16 0)).raw)
   let some stored := (← Source.open path).tensors["f32"]? | LeanTest.fail "no f32"
-  let again ← RawTensor.safeTensorsLoad #[stored] .CPU
+  let again ← RawTensor.safeTensorsLoad #[.exact stored] .CPU
   LeanTest.assertEqual (again.map (·.toFloatArray)) #[values]
 
 /-- A tensor away from a 64-byte boundary is copied out of the file: an update
@@ -98,6 +98,28 @@ writes it in place. -/
   writeRaw path header (ByteArray.mk #[0, 0, 192, 63])
   LeanTest.assertTrue (!(← updateCopies path "b" (Tensor.fromFloatArray #[0]).raw))
 
+/-- A tensor read at another dtype equals the stored tensor converted after
+the read, at a 64-byte boundary or away from one, and is not a view of the
+file: an update writes it in place. -/
+@[test] def testConvertedReadEqualsCastAfterRead : IO Unit := IO.FS.withTempDir fun dir => do
+  let path := dir / "converted.safetensors"
+  let values := (Array.range 32).map fun i => i.toFloat / 4 - 3
+  RawTensor.saveSafeTensors path
+    #[("a", (Tensor.fromFloatArray #[1, 2, 3]).castDType .BFloat16 |>.raw),
+      ("h16", (Tensor.fromFloatArray values).castDType .BFloat16 |>.raw)]
+  let src ← Source.open path
+  for name in #["a", "h16"] do
+    let some stored := src.tensors[name]? | LeanTest.fail s!"no {name}"
+    let loaded ← RawTensor.safeTensorsLoad #[.exact stored, { stored, dtype := .Float32 }] .CPU
+    let some exact := loaded[0]? | LeanTest.fail "two tensors expected"
+    let some converted := loaded[1]? | LeanTest.fail "two tensors expected"
+    LeanTest.assertEqual converted.dtype .Float32
+    LeanTest.assertEqual converted.toFloatArray (exact.castDType .Float32).toFloatArray
+    let before ← Tyr.Data.valueUpdateCopies
+    let _ ← RawTensor.copyInto converted (Tensor.fromFloatArray (Array.replicate converted.toFloatArray.size 0)).raw
+    LeanTest.assertTrue ((← Tyr.Data.valueUpdateCopies).count == before.count)
+      "A converted tensor owns its storage"
+
 /-- Overlapping ranges are rejected; a gap between ranges is accepted. -/
 @[test] def testHeaderRanges : IO Unit := IO.FS.withTempDir fun dir => do
   let overlap := dir / "overlap.safetensors"
@@ -109,7 +131,7 @@ writes it in place. -/
   writeRaw gap "{\"a\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[1,2]}}" (ByteArray.mk #[0, 7])
   let src ← Source.open gap.toString
   let some a := src.tensors["a"]? | LeanTest.fail "no a"
-  let loaded ← RawTensor.safeTensorsLoad #[a] .CPU
+  let loaded ← RawTensor.safeTensorsLoad #[.exact a] .CPU
   LeanTest.assertEqual (loaded.map fun t => (t.castDType .Float32).toFloatArray) #[#[7]]
 
 @[test] def testHeaderWithMalformedMetadataIsRejected : IO Unit := IO.FS.withTempDir fun dir => do

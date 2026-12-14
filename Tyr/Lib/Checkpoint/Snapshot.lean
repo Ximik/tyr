@@ -208,7 +208,7 @@ private def loadTree [TensorStruct α] (src : SafeTensors.Source) (root : String
     if devices.contains leaf.device then devices else devices.push leaf.device) #[]
   for device in devices do
     let group := reads.filter (·.1.device == device)
-    let tensors ← RawTensor.safeTensorsLoad (group.map (·.2)) device
+    let tensors ← RawTensor.safeTensorsLoad (group.map (SafeTensors.Read.exact ·.2)) device
     for ((leaf, _), tensor) in group.zip tensors do
       loaded := loaded.insert leaf.name tensor
   TensorStruct.mapAtM (m := IO) (fun _ path _ => do

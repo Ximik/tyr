@@ -596,14 +596,14 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
       LeanTest.assertEqual logits.actualSpec.dtype DType.BFloat16
       LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
-@[test] def testQwen35LoaderRejectsMixedProjectionDType : IO Unit := do
+/-- A projection stored in another dtype is converted to the model dtype. -/
+@[test] def testQwen35LoaderConvertsMixedProjectionDType : IO Unit := do
   for sharded in #[false, true] do
     IO.FS.withTempDir fun dir => do
       writeQwen35Fixture dir tinyDenseCfg true sharded true
         (some ("model.layers.1.self_attn.q_proj.weight", false))
-      Tests.assertThrows (do
-        discard <| Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg)
-        (some "expected dtype")
+      let ⟨selected, _⟩ ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg
+      LeanTest.assertEqual selected.val .BFloat16
 
 @[test] def testQwen35LoaderRejectsMalformedOptionalWeights : IO Unit := do
   for sharded in #[false, true] do

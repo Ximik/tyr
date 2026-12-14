@@ -49,9 +49,10 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
     length := length.push ((json.size >>> (i * 8)).toUInt8)
   IO.FS.writeBinFile (directory / "model.safetensors") (length ++ json ++ bytes)
 
+/-- The head stored in F32 (mode 1) is converted to the model dtype. -/
 @[test] def testLagunaLoaderPreservesDTypeRoles : IO Unit := do
   for sharded in #[false, true] do
-    for mode in #[0, 3] do
+    for mode in #[0, 1, 3] do
       IO.FS.withTempDir fun directory => do
         writeFixture directory mode
         let ⟨selected, model⟩ ← LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg
@@ -74,11 +75,10 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
 
 @[test] def testLagunaLoaderRejectsIncompatibleHead : IO Unit := do
   for sharded in #[false, true] do
-    for mode in #[1, 2] do
-      IO.FS.withTempDir fun directory => do
-        writeFixture directory mode
-        Tests.assertThrows (do
-          discard <| LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg)
-          (if mode == 1 then some "expected dtype" else some "shape")
+    IO.FS.withTempDir fun directory => do
+      writeFixture directory 2
+      Tests.assertThrows (do
+        discard <| LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg)
+        (some "shape")
 
 end Tests.LagunaDTypes

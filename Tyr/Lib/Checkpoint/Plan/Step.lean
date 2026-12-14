@@ -5,10 +5,12 @@ import Tyr.Core.FFI.Neural
 
 namespace Tyr.Checkpoint
 
-/-- An input of a step: a stored tensor of an expected shape and dtype, or a
-constant the executor makes: zeros, ones, or the identity matrix of `n` rows. -/
+/-- An input of a step: a stored tensor of an expected shape and dtype, a
+stored tensor of an expected shape delivered in a dtype, or a constant the
+executor makes: zeros, ones, or the identity matrix of `n` rows. -/
 inductive Input where
   | stored (name : String) (spec : TensorSpec)
+  | converted (name : String) (spec : TensorSpec)
   | zeros (spec : TensorSpec)
   | ones (spec : TensorSpec)
   | eye (n : Nat) (dtype : DType)
@@ -31,6 +33,11 @@ variable {device : Device} {α β : Type}
 /-- The stored tensor `name`, required to have shape and dtype `spec`. -/
 def stored (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
   { inputs := #[.stored name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+
+/-- The stored tensor `name`, required to have shape `spec.shape`, in dtype
+`spec.dtype`: converted as it is read when it is stored in another dtype. -/
+def converted (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.converted name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 /-- Zeros of shape and dtype `spec`. -/
 def zeros (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=

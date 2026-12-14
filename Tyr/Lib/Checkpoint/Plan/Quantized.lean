@@ -35,13 +35,13 @@ private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outD
     abort (.partialBlocks weight (lead ++ #[outDim, inDim]) 128)
 
 /-- The linear weight `weight`, of shape `[outDim, inDim]`, at `dtype`.
-Without a tensor `scale` in the checkpoint it is the stored tensor, whose
-dtype must be `dtype` unless `cast` converts it. With one it is FP8 in blocks
-with inverse scales `scale`: it is dequantized and converted to `dtype`. -/
-def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) (cast : Bool) :
+Without a tensor `scale` in the checkpoint it is the stored tensor converted
+to `dtype`. With one it is FP8 in blocks with inverse scales `scale`: it is
+dequantized and converted to `dtype`. -/
+def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[] outDim inDim
-    (tensorOf #[weight] ⟨#[outDim, inDim], dtype⟩ cast)
+    (tensorOf #[weight] ⟨#[outDim, inDim], dtype⟩)
     fun weightDType scaleDType h =>
       step ((fun w sc => (dequantizeFP8 w sc h).castDType dtype)
         <$> Step.stored weight ⟨#[outDim, inDim], weightDType⟩
@@ -50,9 +50,9 @@ def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) (ca
 /-- `linearOrFP8` for the weights of `experts` experts in one tensor of shape
 `[experts, outDim, inDim]`, with scales of shape
 `[experts, outDim / 128, inDim / 128]`. -/
-def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) (cast : Bool) : PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
+def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) : PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[experts] outDim inDim
-    (tensorOf #[weight] ⟨#[experts, outDim, inDim], dtype⟩ cast)
+    (tensorOf #[weight] ⟨#[experts, outDim, inDim], dtype⟩)
     fun weightDType scaleDType h =>
       step ((fun w sc => (dequantizeFP8Experts w sc h).castDType dtype)
         <$> Step.stored weight ⟨#[experts, outDim, inDim], weightDType⟩

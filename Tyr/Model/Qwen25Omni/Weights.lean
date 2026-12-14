@@ -37,14 +37,14 @@ private def nameCandidates (name : String) : Array String :=
 /-- The first of `names` in Float32, whatever dtype it is stored in. -/
 private def float32Plan (names : Array String) (shape : Shape) :
     PlanM device (Build (Tensor { device := device, shape := shape, dtype := .Float32 })) :=
-  tensorOf names ⟨shape, .Float32⟩ (cast := true)
+  tensorOf names ⟨shape, .Float32⟩
 
 private def linearWeightPlan (baseName : String) (outDim inDim : Nat) :
     PlanM device (Build (Tensor { device := device, shape := #[outDim, inDim], dtype := .Float32 })) := do
   let bases := nameCandidates baseName
   let some b ← bases.findM? fun b => present s!"{b}.weight"
     | abort (.missing (bases.map (· ++ ".weight")))
-  linearOrFP8 s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim .Float32 (cast := true)
+  linearOrFP8 s!"{b}.weight" s!"{b}.weight_scale_inv" outDim inDim .Float32
 
 private def attentionPlan (layerIdx : Nat) (hidden_size num_heads num_kv_heads head_dim : Nat) :
     PlanM device (Build (GroupedQueryAttention (device := device) hidden_size num_heads num_kv_heads head_dim)) := do
@@ -53,8 +53,8 @@ private def attentionPlan (layerIdx : Nat) (hidden_size num_heads num_kv_heads h
   let kProj ← linearWeightPlan s!"{p}.k_proj" (num_kv_heads * head_dim) hidden_size
   let vProj ← linearWeightPlan s!"{p}.v_proj" (num_kv_heads * head_dim) hidden_size
   let oProj ← linearWeightPlan s!"{p}.o_proj" hidden_size (num_heads * head_dim)
-  let qNorm ← tensorOf? (nameCandidates s!"{p}.q_norm.weight") ⟨#[head_dim], .Float32⟩ (cast := true)
-  let kNorm ← tensorOf? (nameCandidates s!"{p}.k_norm.weight") ⟨#[head_dim], .Float32⟩ (cast := true)
+  let qNorm ← tensorOf? (nameCandidates s!"{p}.q_norm.weight") ⟨#[head_dim], .Float32⟩
+  let kNorm ← tensorOf? (nameCandidates s!"{p}.k_norm.weight") ⟨#[head_dim], .Float32⟩
   let qBias ← float32Plan (nameCandidates s!"{p}.q_proj.bias") #[num_heads * head_dim]
   let kBias ← float32Plan (nameCandidates s!"{p}.k_proj.bias") #[num_kv_heads * head_dim]
   let vBias ← float32Plan (nameCandidates s!"{p}.v_proj.bias") #[num_kv_heads * head_dim]
@@ -122,7 +122,7 @@ when the checkpoint has no `lm_head.weight`. -/
 def plan (cfg : Config := Config.qwen25omni_3B) :
     PlanM device (Build (Qwen25OmniForCausalLM (device := device) cfg)) := do
   let model ← thinkerModelPlan cfg
-  let head? ← tensorOf? lmHeadCandidates ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩ (cast := true)
+  let head? ← tensorOf? lmHeadCandidates ⟨#[cfg.vocab_size, cfg.hidden_size], .Float32⟩
   return do
     let model ← model
     match head? with
