@@ -5,7 +5,7 @@ does not fit, and gets a `Build` for every result. -/
 
 namespace Tyr.Checkpoint
 
-open Tyr.SafeTensors (Source Stored)
+open Tyr.SafeTensors (Source Stored Read)
 
 /-- A reason a plan cannot run, found against the checkpoint's header. -/
 inductive LoadError where
@@ -32,7 +32,7 @@ instance : ToString LoadError := ⟨LoadError.toString⟩
 
 /-- An input checked against the header. -/
 inductive Resolved where
-  | stored (stored : Stored)
+  | stored (read : Read)
   | zeros (spec : TensorSpec)
   | ones (spec : TensorSpec)
   | eye (n : Nat) (dtype : DType)
@@ -111,11 +111,12 @@ def abort (error : LoadError) : PlanM device (Build α) := do
   return ⟨fun _ => none⟩
 
 /-- `name` checked against the header. -/
-private def check (name : String) (spec : TensorSpec) : PlanM device (Option Stored) := do
+private def check (name : String) (spec : TensorSpec) (converted : Bool := false) :
+    PlanM device (Option Stored) := do
   let src ← source
   let some stored := src.tensors[name]? | fail (.missing #[name]); return none
   if stored.shape != spec.shape then fail (.shape name spec.shape stored.shape); return none
-  if stored.dtype != spec.dtype then fail (.dtype name spec.dtype stored.dtype); return none
+  if !converted && stored.dtype != spec.dtype then fail (.dtype name spec.dtype stored.dtype); return none
   return some stored
 
 /-- Check that the checkpoint has `name` with shape and dtype `spec`,
@@ -136,7 +137,11 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
     | .eye n dtype => resolved := resolved.push (.eye n dtype)
     | .stored name spec =>
       names := names.push name
-      if let some stored ← check name spec then resolved := resolved.push (.stored stored)
+      if let some stored ← check name spec then resolved := resolved.push (.stored (Read.exact stored))
+    | .converted name spec =>
+      names := names.push name
+      if let some stored ← check name spec (converted := true) then
+        resolved := resolved.push (.stored { stored, dtype := spec.dtype })
   if resolved.size != step.inputs.size then return ⟨fun _ => none⟩
   let index := (← get).items.size
   modify fun s => { s with

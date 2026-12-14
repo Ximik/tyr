@@ -2299,8 +2299,11 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
   // Owns the result array until it is handed to Lean, so a throw below releases it.
   OwnedLeanObject out_owner(lean_mk_empty_array_with_capacity(lean_box(count)), lean_dec);
   for (size_t i = 0; i < count; i++) {
+    // `Tyr.SafeTensors.Read`: the `Stored` record, then the target dtype tag.
+    b_lean_obj_arg read = lean_array_get_core(stored_obj, i);
+    const auto target = scalarTypeOfLeanDType(lean_ctor_get_uint8(read, sizeof(void*)));
     // `Tyr.SafeTensors.Stored`: file, shape, offset, length, then the dtype tag.
-    b_lean_obj_arg stored = lean_array_get_core(stored_obj, i);
+    b_lean_obj_arg stored = lean_ctor_get(read, 0);
     const std::string path(lean_string_cstr(lean_ctor_get(stored, 0)));
     const auto shape = getShape(lean_ctor_get(stored, 1));
     const uint64_t offset = tyr::natTo<int64_t>(lean_ctor_get(stored, 2), "offset");
@@ -2329,8 +2332,12 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
       }
       char* data = static_cast<char*>(mapping->base) + offset;
       // A view is aligned like any tensor libtorch allocates; some kernels
-      // (grouped matmul) reject data that is only element-aligned.
-      if (reinterpret_cast<uintptr_t>(data) % c10::gAlignment == 0) {
+      // (grouped matmul) reject data that is only element-aligned. A converted
+      // tensor is made from a view that lives only in this call, so the view
+      // may be unaligned.
+      if (target != dtype) {
+        tensor = torch::from_blob(data, shape, options).to(target);
+      } else if (reinterpret_cast<uintptr_t>(data) % c10::gAlignment == 0) {
         auto keep = mapping;
         tensor = torch::from_blob(data, shape, [keep](void*) mutable { keep.reset(); }, options);
       } else {
@@ -2360,6 +2367,7 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
         bytes.narrow(0, static_cast<int64_t>(done), static_cast<int64_t>(size))
             .copy_(host, /*non_blocking=*/device.is_cuda());
       }
+      if (target != dtype) tensor = tensor.to(target);
     }
     lean_object* handle = giveTensor(std::move(tensor));
     out_owner.reset(lean_array_push(out_owner.release(), handle));

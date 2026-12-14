@@ -80,14 +80,15 @@ private def writeCheckpoint (dir : System.FilePath) (bf16 : Bool)
       for value in (logits.toFloatArray) do
         LeanTest.assertTrue value.isFinite "loaded exact model produces finite logits"
 
-@[test] def testExactASRRejectsInconsistentStoredDTypes : IO Unit := do
+/-- A weight stored in another dtype is converted to the model dtype. -/
+@[test] def testExactASRConvertsInconsistentStoredDTypes : IO Unit := do
   for name in #["thinker.audio_tower.proj2.weight", "thinker.model.embed_tokens.weight",
       "thinker.lm_head.weight"] do
     IO.FS.withTempDir fun dir => do
       writeCheckpoint dir true (mismatchedDType := name)
-      Tests.assertThrows (do
-        let _ ← Qwen3ASRForConditionalGeneration.loadSharded dir.toString cfg .CPU
-        pure ())
+      let ⟨dtype, model⟩ ← Qwen3ASRForConditionalGeneration.loadSharded dir.toString cfg .CPU
+      LeanTest.assertEqual dtype.val .BFloat16
+      LeanTest.assertEqual model.thinker.audioProjectionWeight.actualSpec.dtype .BFloat16
 
 @[test] def testExactASRRejectsMalformedOptionalNorm : IO Unit :=
   IO.FS.withTempDir fun dir => do

@@ -112,7 +112,7 @@ namespace Qwen35ForConditionalGeneration
 def plan (cfg : VLConfig) (dtype visionDType : DType) :
     PlanM device (Build (Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)) := do
   let visual ← visionModelPlan cfg.vision_config visionDType
-  let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype false
+  let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype
   return return { visual := ← visual, language_model := ← languageModel }
 
 /-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of shards. -/
