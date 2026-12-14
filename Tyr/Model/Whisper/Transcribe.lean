@@ -181,11 +181,15 @@ private def buildPromptIds
     let startId :=
       (tokenIdByText? tok "<|startoftranscript|>").getD cfg.decoderStartTokenId
     let mut out : Array UInt32 := #[startId]
-    let langTok := languageTokenString language
-    if let some langId := tokenIdByText? tok langTok then
-      out := out.push langId
-    if let some transcribeId := tokenIdByText? tok "<|transcribe|>" then
-      out := out.push transcribeId
+    -- English-only checkpoints (`*.en`, vocabularies below 51865, as openai/whisper
+    -- tells them apart) were trained without language and task tokens, though
+    -- their tokenizers define them.
+    if cfg.vocabSize.val ≥ 51865 then
+      let langTok := languageTokenString language
+      if let some langId := tokenIdByText? tok langTok then
+        out := out.push langId
+      if let some transcribeId := tokenIdByText? tok "<|transcribe|>" then
+        out := out.push transcribeId
     if noTimestamps then
       if let some noTsId := tokenIdByText? tok "<|notimestamps|>" then
         out := out.push noTsId
@@ -217,32 +221,6 @@ private def mergeChunkTexts (parts : Array String) : String :=
         else
           out := out ++ " " ++ t
     out
-
-private def trimDanglingTailAfterPeriod (text : String) : String :=
-  let t := text.trimAscii.toString
-  let parts := t.splitOn "."
-  match parts.reverse with
-  | [] => t
-  | suffixRaw :: restRev =>
-      let suffix := suffixRaw.trimAscii.toString
-      if suffix.isEmpty then
-        t
-      else
-        let suffixWords :=
-          (suffix.splitOn " ").foldl
-            (fun acc w =>
-              let ww := w.trimAscii.toString
-              if ww.isEmpty then acc else acc + 1)
-            0
-        let isLongText := t.length > 200
-        if isLongText && suffixWords <= 8 then
-          let body := (String.intercalate "." restRev.reverse).trimAscii.toString
-          if body.isEmpty then
-            t
-          else
-            body ++ "."
-        else
-          t
 
 private def splitWaveformFixed
     (wav : Array Float)
@@ -1113,81 +1091,6 @@ private def decodeWithFallback
     later
     false
 
-private def maybeAppendTailRescue
-    {cfg : WhisperConfig}
-    (model : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
-    (tok : Tyr.Tokenizer.ByteLevelBPETokenizer)
-    (pre : Audio.LogMelConfig)
-    (hMel : pre.featureSize = cfg.numMelBins)
-    (wav16k : Array Float)
-    (basePrompt : Array UInt32) (hBase : basePrompt.size ≤ cfg.maxTargetPositions)
-    (noSpeechTokenId : Option (Fin cfg.vocabSize))
-    (rules : DecodeTokenRules)
-    (decodeOpts : WhisperDecodeOptions)
-    (chunkSeconds : Float)
-    (requestedMaxNew : Nat)
-    (maxTarget : Nat)
-    (currentText : String)
-    : IO String := do
-  if wav16k.isEmpty then
-    pure currentText
-  else
-    let targetSamples := (chunkSeconds * pre.samplingRate.val.toFloat).round.toUInt64.toNat
-    let tailSpan := Nat.max 1 (Nat.min wav16k.size targetSamples)
-    let tail := wav16k.extract (wav16k.size - tailSpan) wav16k.size
-    let pack ←
-      Audio.logMelFeaturesDynamic
-        pre
-        tail
-        (minSeconds := 0.05)
-        (maxSeconds := some chunkSeconds)
-        (device := model.model.decoderTokenEmbedding.device)
-    match pack with
-    | ⟨frames, out⟩ =>
-      let inputFeatures : Tensor { dtype := .Float32, device := device, shape := #[1, cfg.numMelBins, frames] } :=
-        (Tensor.reshape out.inputFeatures #[1, cfg.numMelBins, frames] (by simp [hMel]))
-      let encoderHidden : Tensor { dtype := dtype, device := device, shape := #[1, WhisperConfig.conv2OutputSeq frames, cfg.dModel] } ←
-        model.encode (frames := frames) inputFeatures out.framesPos
-      let maxNewCapPrompt :=
-        if maxTarget <= basePrompt.size + 1 then
-          1
-        else
-          maxTarget - basePrompt.size - 1
-      let maxNewNat := Nat.min requestedMaxNew maxNewCapPrompt
-      let rescueOpts : WhisperDecodeOptions := {
-        decodeOpts with
-          beamSize := ⟨max 5 decodeOpts.beamSize.val, by omega⟩
-          bestOf := ⟨max 5 decodeOpts.bestOf.val, by omega⟩
-          noFallback := false
-          conditionOnPreviousText := false
-          maxContextTokens := none
-      }
-      let (cand, _) ←
-        decodeWithFallback
-          model
-          tok
-          encoderHidden
-          basePrompt hBase
-          basePrompt hBase
-          noSpeechTokenId
-          rules
-          cfg.eosTokenId
-          maxNewNat
-          rescueOpts
-      let tailText := cand.text.trimAscii.toString
-      if tailText.isEmpty then
-        pure currentText
-      else if cand.avgLogprob < (-2.5) then
-        pure currentText
-      else
-        let cur := currentText.trimAscii.toString
-        let curLower := cur.toLower
-        let tailLower := tailText.toLower
-        if curLower.contains tailLower then
-          pure cur
-        else
-          pure ((cur ++ " " ++ tailText).trimAscii.toString)
-
 def loadFromPretrainedDir (modelDir : System.FilePath) (device : Device) : IO WhisperBundle := do
   let cfg ← WhisperConfig.loadFromPretrainedDir modelDir {}
   let tok ← Tyr.Tokenizer.ByteLevelBPETokenizer.load modelDir
@@ -1299,11 +1202,14 @@ private def transcribeWavCore
         -- Very short tail chunks tend to hallucinate with carried text context.
         rollingContext := #[]
 
+      -- Whisper was trained on windows padded with silence to the full chunk
+      -- (30 s); a window cut to the audio's length shifts its output, and a short
+      -- phrase then ends in its last words repeated up to the token limit.
       let pack ←
         Audio.logMelFeaturesDynamic
           pre
           chunk
-          (minSeconds := 0.05)
+          (minSeconds := chunkSeconds)
           (maxSeconds := some chunkSeconds)
           (device := frontendDevice)
       match pack with
@@ -1384,26 +1290,7 @@ private def transcribeWavCore
 
   let stitchedText := decodeGeneratedText tok allTokenIds
   let mergedText := mergeChunkTexts texts
-  let finalTextRaw := if stitchedText.isEmpty then mergedText else stitchedText
-  let finalText0 := trimDanglingTailAfterPeriod finalTextRaw
-  let finalText ←
-    if noTimestamps then
-      maybeAppendTailRescue
-        model
-        tok
-        pre
-        hMel
-        wav16k
-        basePrompt hBase
-        noSpeechTokenId
-        rules
-        decodeOpts
-        chunkSeconds
-        requestedMaxNew
-        maxTarget
-        finalText0
-    else
-      pure finalText0
+  let finalText := if stitchedText.isEmpty then mergedText else stitchedText
   pure {
     language := normalizeLanguageCode language
     text := finalText
