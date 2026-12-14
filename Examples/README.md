@@ -132,15 +132,10 @@ lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.6-35B-A3B --prompt "Summa
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --device mps --prompt "Summarize dependent types."
 
-# Multimodal (images and videos are decoded by FFmpeg, compiled into libTyrC).
-# Passing --image/--video auto-enables multimodal mode.
+# Multimodal: the image is prepared as transformers' Qwen2VLImageProcessor prepares it.
+# Passing --image auto-enables multimodal mode.
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
   --image input.jpg --prompt "Describe this image."
-
-# Multimodal video with temporal downsampling
-lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
-  --video clip.mp4 --video-max-frames 64 --video-frame-stride 4 \
-  --prompt "Summarize this clip."
 
 # Multimodal streaming decode
 lake exe Qwen35RunHF --device cuda --source Qwen/Qwen3.5-0.8B \
@@ -159,11 +154,9 @@ Useful flags:
 - `--batch-size <n>` prompts per decode batch
 - `--max-new-tokens <n>` number of generated tokens
 - `--stream` stream tokens as they are decoded
-- `--multimodal` force `Qwen35ForConditionalGeneration` (auto-enabled by `--image/--video`)
-- `--image <path>` image input for multimodal prefix-feature injection (media decoded by FFmpeg)
-- `--video <path>` video input for multimodal prefix-feature injection (media decoded by FFmpeg)
-- `--video-max-frames <n>` cap decoded video frames for preprocessing cost (streamed decode + patchify)
-- `--video-frame-stride <n>` keep every Nth decoded frame before patchification
+- `--multimodal` force `Qwen35ForConditionalGeneration` (auto-enabled by `--image`)
+- `--image <path>` image input for multimodal prefix-feature injection
+- `--video <path>` rejected: Qwen3.5's video processor (frames sampled by rate, timestamps in the prompt) is not implemented
 
 ## Qwen25OmniRunHF
 

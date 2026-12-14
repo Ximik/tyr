@@ -69,12 +69,12 @@ private def printHelp : IO Unit := do
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
-  IO.println "  --image <path>               Rejected: the media loader gives no image grid"
-  IO.println "  --video <path>               Rejected: the media loader gives no video grid"
+  IO.println "  --image <path>               Image file for multimodal generation"
+  IO.println "  --video <path>               Rejected: the video processor is not implemented"
   IO.println "  --batch-size <n>             Prompts per decode batch (default: 1)"
   IO.println "  --max-new-tokens <n>         Number of tokens to generate"
   IO.println "  --stream                     Stream generated tokens per decode step"
-  IO.println "  --multimodal                 Force multimodal model load (auto-enabled by --image/--video)"
+  IO.println "  --multimodal                 Force multimodal model load (auto-enabled by --image)"
   IO.println "  --enable-thinking            Use the Qwen3.5 thinking-enabled generation suffix"
   IO.println "  --debug-ids                  Print generated token ids alongside decoded text"
   IO.println "Examples:"
@@ -194,14 +194,21 @@ def runMain (argv : List String) : IO UInt32 := do
 
   if useMultimodal then
     let cfg ← VLConfig.loadFromPretrainedDir modelDir {}
+    if args.videoPath.isSome then
+      throw <| IO.userError
+        "--video: Qwen3.5's video processor (frames sampled by rate, timestamps in the prompt) is not implemented"
     let ⟨_textDType, visionDType, model⟩ ←
       Qwen35ForConditionalGeneration.load modelDir cfg device
-    if hasMedia then
-      throw <| IO.userError
-        "--image/--video: the media loader returns patches without their grids, which Qwen3.5's multimodal positions need"
-    IO.println "Warning: --multimodal enabled but no --image/--video provided; running text-only path."
-
-    runMultimodalBatches tok cfg model args prompts 0 0 none none
+    match args.imagePath with
+    | some path =>
+      IO.println s!"Loading image patches from {path}..."
+      let patches ← Media.loadImagePatches cfg path
+      let features ← model.getImageFeatures cfg ((patches.pixels.castDType visionDType).to device)
+        #[(patches.rows, patches.cols)]
+      runMultimodalBatches tok cfg model args prompts features.tokens 0 (some features) none
+    | none =>
+      IO.println "Warning: --multimodal enabled but no --image provided; running text-only path."
+      runMultimodalBatches tok cfg model args prompts 0 0 none none
   else
     let cfg ← Config.loadFromPretrainedDir modelDir Config.qwen35_9B
     let ⟨_dtype, model⟩ ← Qwen35ForCausalLM.load modelDir cfg device

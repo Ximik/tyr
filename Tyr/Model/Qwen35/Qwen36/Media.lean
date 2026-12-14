@@ -13,8 +13,7 @@ namespace Tyr.Qwen35.Qwen36.Media
 
 open Tyr
 
-def loadImagePatches (cfg : VLConfig) (path : System.FilePath)
-    : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) :=
+def loadImagePatches (cfg : VLConfig) (path : System.FilePath) : IO (Qwen35.Media.Patches cfg.vision_config) :=
   Qwen35.Media.loadImagePatches cfg path
 
 def loadVideoPatches
@@ -22,7 +21,7 @@ def loadVideoPatches
     (path : System.FilePath)
     (maxFrames : Option PosNat := some 64)
     (frameStride : PosNat := 1)
-    : IO (Sigma (fun n => Tensor { device := .CPU, shape := #[n, VisionConfig.patchDim cfg.vision_config], dtype := .Float32 })) :=
+    : IO (Qwen35.Media.Patches cfg.vision_config) :=
   Qwen35.Media.loadVideoPatches cfg path maxFrames frameStride
 
 end Tyr.Qwen35.Qwen36.Media

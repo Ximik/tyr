@@ -79,10 +79,23 @@ def mergedTokenCount (cfg : Qwen35VisionConfig) (nPatches : Nat) : Nat :=
 
 end Qwen35VisionConfig
 
+/-- How images and video frames become vision patches (`preprocessor_config.json`).
+    Patch, temporal patch and merge sizes are the vision tower's. -/
+structure Qwen35ImageProcessorConfig where
+  /-- Fewest pixels a resized image may have (`size.shortest_edge`). -/
+  min_pixels : Nat := 65536
+  /-- Most pixels a resized image may have (`size.longest_edge`). -/
+  max_pixels : Nat := 16777216
+  image_mean : Vector Float 3 := #v[0.5, 0.5, 0.5]
+  image_std : Vector Float 3 := #v[0.5, 0.5, 0.5]
+  rescale_factor : Float := 1.0 / 255.0
+  deriving Repr
+
 /-- Composite Qwen3.5 multimodal config (`text_config` + `vision_config`). -/
 structure Qwen35VLConfig where
   text_config : Config := Config.qwen35_0_8B
   vision_config : Qwen35VisionConfig := Qwen35VisionConfig.qwen35_0_8B
+  image_processor : Qwen35ImageProcessorConfig := {}
   image_token_id : UInt32 := 248056
   video_token_id : UInt32 := 248057
   vision_start_token_id : UInt32 := 248053
@@ -123,6 +136,7 @@ def qwen36_35B_A3B : Qwen35VLConfig := {
 end Qwen35VLConfig
 
 abbrev VisionConfig := Qwen35VisionConfig
+abbrev ImageProcessorConfig := Qwen35ImageProcessorConfig
 abbrev VLConfig := Qwen35VLConfig
 
 namespace VisionConfig
