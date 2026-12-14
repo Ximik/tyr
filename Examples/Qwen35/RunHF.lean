@@ -69,8 +69,8 @@ private def printHelp : IO Unit := do
   IO.println "  --device <cpu|mps|cuda[:n]>  Execution device (required)"
   IO.println "  --prompt <text>              Prompt text"
   IO.println "  --prompt-file <path>         One prompt per non-empty line"
-  IO.println "  --image <path>               Rejected: the Apple media loader gives no image grid"
-  IO.println "  --video <path>               Rejected: the Apple media loader gives no video grid"
+  IO.println "  --image <path>               Image file for multimodal generation"
+  IO.println "  --video <path>               Video file for multimodal generation"
   IO.println "  --batch-size <n>             Prompts per decode batch (default: 1)"
   IO.println "  --max-new-tokens <n>         Number of tokens to generate"
   IO.println "  --stream                     Stream generated tokens per decode step"
@@ -92,24 +92,48 @@ private def encodePromptToIds
     else Tyr.Qwen35.Tokenizer.chatTemplate prompt
   (Tyr.Qwen35.Tokenizer.encodeText tok text).map (fun t => t.toUInt64)
 
-private def visionPrefixIds (cfg : VLConfig) (imageTokenCount videoTokenCount : Nat) : Array UInt64 :=
+/-- A video's placeholder tokens: its time in seconds, one decimal, then its
+    tokens between vision boundaries for every temporal group, all between vision
+    boundaries, as transformers' `Qwen3VLProcessor` lays a video out. -/
+structure VideoPrompt where
+  timestamps : Array String
+  tokensPerGroup : Nat
+
+/-- `x ≥ 0` with one decimal, the tie between two tenths going to the even one,
+    as Python's `f"{x:.1f}"` writes it. -/
+private def formatTenths (x : Float) : String :=
+  let scaled := x * 10.0
+  let whole := scaled.floor
+  let n := whole.toUInt64.toNat
+  let fraction := scaled - whole
+  let tenths := if fraction > 0.5 || (fraction == 0.5 && n % 2 == 1) then n + 1 else n
+  s!"{tenths / 10}.{tenths % 10}"
+
+private def visionPrefixIds (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer) (cfg : VLConfig)
+    (imageTokenCount : Nat) (video : Option VideoPrompt) : Array UInt64 :=
   Id.run do
+    let start := cfg.vision_start_token_id.toUInt64
+    let stop := cfg.vision_end_token_id.toUInt64
     let mut out : Array UInt64 := #[]
     if imageTokenCount > 0 then
-      out := out.push cfg.vision_start_token_id.toUInt64
+      out := out.push start
       for _ in [:imageTokenCount] do out := out.push cfg.image_token_id.toUInt64
-      out := out.push cfg.vision_end_token_id.toUInt64
-    if videoTokenCount > 0 then
-      out := out.push cfg.vision_start_token_id.toUInt64
-      for _ in [:videoTokenCount] do out := out.push cfg.video_token_id.toUInt64
-      out := out.push cfg.vision_end_token_id.toUInt64
+      out := out.push stop
+    if let some v := video then
+      out := out.push start
+      for stamp in v.timestamps do
+        out := out ++ (Tyr.Qwen35.Tokenizer.encodeText tok s!"<{stamp} seconds>").map (·.toUInt64)
+        out := out.push start
+        for _ in [:v.tokensPerGroup] do out := out.push cfg.video_token_id.toUInt64
+        out := out.push stop
+      out := out.push stop
     out
 
 private def encodePromptToIdsMultimodal
     (tok : Tyr.Qwen35.Tokenizer.QwenTokenizer)
     (enableThinking : Bool)
     (cfg : VLConfig)
-    (imageTokenCount videoTokenCount : Nat)
+    (imageTokenCount : Nat) (video : Option VideoPrompt)
     (prompt : String)
     : Array UInt64 := Id.run do
   let userPrefixIds := (Tyr.Qwen35.Tokenizer.encodeText tok Tyr.Qwen35.Tokenizer.userPrefix).map (fun t => t.toUInt64)
@@ -118,7 +142,7 @@ private def encodePromptToIdsMultimodal
     if enableThinking then Tyr.Qwen35.Tokenizer.assistantGenerationSuffixThinking
     else Tyr.Qwen35.Tokenizer.assistantGenerationSuffix
   let suffix := (Tyr.Qwen35.Tokenizer.encodeText tok suffixText).map (fun t => t.toUInt64)
-  return userPrefixIds ++ (visionPrefixIds cfg imageTokenCount videoTokenCount) ++ promptIds ++ suffix
+  return userPrefixIds ++ (visionPrefixIds tok cfg imageTokenCount video) ++ promptIds ++ suffix
 
 private def eosFromCfg (cfg : Config) : Array UInt32 :=
   match cfg.eos_token_id with
@@ -154,12 +178,12 @@ private def runMultimodalBatches [DType.RealFloating dtype]
     (args : Args)
     (prompts : Array String)
     (imageTokenCount : Nat)
-    (videoTokenCount : Nat)
+    (video : Option VideoPrompt)
     (imageFeatures videoFeatures : Option (Qwen35ForConditionalGeneration.VisualFeatures (device := device) cfg visionDType))
     : IO Unit := do
   let eos := eosFromCfg cfg.text_config
   let buildBatch chunk := do
-    let enc := encodePromptToIdsMultimodal tok args.enableThinking cfg imageTokenCount videoTokenCount
+    let enc := encodePromptToIdsMultimodal tok args.enableThinking cfg imageTokenCount video
     let ⟨batch, ⟨seq, (inputIds, promptLens)⟩⟩ ←
       buildBatchInputWithEncoder cfg.text_config.vocab_size (← requirePadToken tok.padToken) chunk (fun p => pure (enc p))
     pure ⟨batch, ⟨seq, (inputIds.to device, promptLens)⟩⟩
@@ -196,12 +220,29 @@ def runMain (argv : List String) : IO UInt32 := do
     let cfg ← VLConfig.loadFromPretrainedDir modelDir {}
     let ⟨_textDType, visionDType, model⟩ ←
       Qwen35ForConditionalGeneration.load modelDir cfg device
-    if hasMedia then
-      throw <| IO.userError
-        "--image/--video: the Apple media loader returns patches without their grids, which Qwen3.5's multimodal positions need"
-    IO.println "Warning: --multimodal enabled but no --image/--video provided; running text-only path."
-
-    runMultimodalBatches tok cfg model args prompts 0 0 none none
+    let mut imageTokens := 0
+    let mut imageFeatures := none
+    if let some path := args.imagePath then
+      IO.println s!"Loading image patches from {path}..."
+      let patches ← Media.loadImagePatches cfg path
+      let features ← model.getImageFeatures cfg ((patches.pixels.castDType visionDType).to device)
+        #[(patches.rows, patches.cols)]
+      imageTokens := features.tokens
+      imageFeatures := some features
+    let mut video := none
+    let mut videoFeatures := none
+    if let some path := args.videoPath then
+      IO.println s!"Loading video patches from {path}..."
+      let patches ← Media.loadVideoPatches cfg path
+      let features ← model.getVideoFeatures cfg ((patches.pixels.castDType visionDType).to device)
+        #[(patches.temporal, patches.rows, patches.cols)]
+      let merge := cfg.vision_config.spatial_merge_size.val
+      video := some { timestamps := patches.timestamps.map formatTenths
+                      tokensPerGroup := patches.rows * patches.cols / (merge * merge) }
+      videoFeatures := some features
+    if !hasMedia then
+      IO.println "Warning: --multimodal enabled but no --image or --video provided; running text-only path."
+    runMultimodalBatches tok cfg model args prompts imageTokens video imageFeatures videoFeatures
   else
     let cfg ← Config.loadFromPretrainedDir modelDir Config.qwen35_9B
     let ⟨_dtype, model⟩ ← Qwen35ForCausalLM.load modelDir cfg device

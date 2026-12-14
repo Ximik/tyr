@@ -56,7 +56,72 @@ private def parseVisionConfig (j : Json) (d : VisionConfig := {}) : Except Strin
     positionGridSquare := hSquare.1
   }
 
-private def parseVLConfig (root : Json) (d : VLConfig := {}) : Except String VLConfig := do
+private def vector3? (j : Json) (key : String) (d : Vector Float 3) : Except String (Vector Float 3) := do
+  let values ← fieldD? j key d.toArray
+  if h : values.size = 3 then pure ⟨values, h⟩ else
+    throw s!"'{key}' must have 3 entries, one per RGB channel, got {values.size}"
+
+/-- The processor of `preprocessor_config.json`, whose patch, temporal patch and
+    merge sizes must be the vision tower's. Pixel bounds come from `size`
+    (`shortest_edge`, `longest_edge`); top-level `min_pixels` and `max_pixels`
+    override them, as in transformers. -/
+private def parseImageProcessorConfig (j : Json) (vision : VisionConfig) (d : ImageProcessorConfig := {}) :
+    Except String ImageProcessorConfig := do
+  for (key, value) in [("do_resize", true), ("do_rescale", true), ("do_normalize", true), ("do_convert_rgb", true)] do
+    unless (← fieldD? j key value) == value do
+      throw s!"unsupported Qwen3.5 image processor: '{key}' must be {value}"
+  for (key, value) in [("patch_size", vision.patch_size), ("temporal_patch_size", vision.temporal_patch_size),
+      ("merge_size", vision.spatial_merge_size.val)] do
+    let given ← fieldD? j key value
+    unless given == value do
+      throw s!"Invalid Qwen3.5 image processor: {key}={given} differs from the vision config's {value}"
+  let size ← objectField? j "size"
+  let fromSize (key : String) (fallback : Nat) : Except String Nat :=
+    match size with
+    | some s => fieldD? s key fallback
+    | none => pure fallback
+  pure {
+    min_pixels := ← fieldD? j "min_pixels" (← fromSize "shortest_edge" d.min_pixels)
+    max_pixels := ← fieldD? j "max_pixels" (← fromSize "longest_edge" d.max_pixels)
+    image_mean := ← vector3? j "image_mean" d.image_mean
+    image_std := ← vector3? j "image_std" d.image_std
+    rescale_factor := ← fieldD? j "rescale_factor" d.rescale_factor
+  }
+
+/-- The processor of `video_preprocessor_config.json`, under the same checks as
+    the image processor's. -/
+private def parseVideoProcessorConfig (j : Json) (vision : VisionConfig) (d : VideoProcessorConfig := {}) :
+    Except String VideoProcessorConfig := do
+  for (key, value) in [("do_resize", true), ("do_rescale", true), ("do_normalize", true), ("do_convert_rgb", true),
+      ("do_sample_frames", true)] do
+    unless (← fieldD? j key value) == value do
+      throw s!"unsupported Qwen3.5 video processor: '{key}' must be {value}"
+  for (key, value) in [("patch_size", vision.patch_size), ("temporal_patch_size", vision.temporal_patch_size),
+      ("merge_size", vision.spatial_merge_size.val)] do
+    let given ← fieldD? j key value
+    unless given == value do
+      throw s!"Invalid Qwen3.5 video processor: {key}={given} differs from the vision config's {value}"
+  let size ← objectField? j "size"
+  let fromSize (key : String) (fallback : Nat) : Except String Nat :=
+    match size with
+    | some s => fieldD? s key fallback
+    | none => pure fallback
+  let fps ← fieldD? j "fps" d.fps
+  unless 0 < fps do throw s!"Invalid Qwen3.5 video processor: fps={fps} must be positive"
+  pure {
+    min_pixels := ← fromSize "shortest_edge" d.min_pixels
+    max_pixels := ← fromSize "longest_edge" d.max_pixels
+    image_mean := ← vector3? j "image_mean" d.image_mean
+    image_std := ← vector3? j "image_std" d.image_std
+    rescale_factor := ← fieldD? j "rescale_factor" d.rescale_factor
+    fps
+    min_frames := ← fieldD? j "min_frames" d.min_frames
+    max_frames := ← fieldD? j "max_frames" d.max_frames
+    max_video_tokens := ← fieldD? j "max_video_tokens" d.max_video_tokens
+  }
+
+private def parseVLConfig (root : Json) (processor? : Option Json := none) (video? : Option Json := none)
+    (d : VLConfig := {}) : Except String VLConfig := do
   let textCfg ← Config.parseJson root d.text_config
   let visionCfg ← match ← objectField? root "vision_config" with
     | some v => parseVisionConfig v d.vision_config
@@ -67,6 +132,12 @@ private def parseVLConfig (root : Json) (d : VLConfig := {}) : Except String VLC
   let video_token_id ← tokenIdFieldD? root "video_token_id" d.video_token_id
   let vision_start_token_id ← tokenIdFieldD? root "vision_start_token_id" d.vision_start_token_id
   let vision_end_token_id ← tokenIdFieldD? root "vision_end_token_id" d.vision_end_token_id
+  let image_processor ← match processor? with
+    | some j => parseImageProcessorConfig j visionCfg d.image_processor
+    | none => pure d.image_processor
+  let video_processor ← match video? with
+    | some j => parseVideoProcessorConfig j visionCfg d.video_processor
+    | none => pure d.video_processor
   let vocab := textCfg.vocab_size
   let ⟨hIds⟩ ← if h : image_token_id.toNat < vocab ∧ video_token_id.toNat < vocab ∧
       vision_start_token_id.toNat < vocab ∧ vision_end_token_id.toNat < vocab then pure (PLift.up h) else
@@ -74,6 +145,8 @@ private def parseVLConfig (root : Json) (d : VLConfig := {}) : Except String VLC
   pure {
     text_config := textCfg
     vision_config := visionCfg
+    image_processor
+    video_processor
     image_token_id, video_token_id, vision_start_token_id, vision_end_token_id
     tie_word_embeddings := textCfg.tie_word_embeddings
     visionMatchesText := hMatch
@@ -82,13 +155,22 @@ private def parseVLConfig (root : Json) (d : VLConfig := {}) : Except String VLC
 
 namespace VLConfig
 
-/-- Load Qwen3.5 multimodal config from HuggingFace-style `config.json`. -/
-def loadFromFile (path : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig := do
-  IO.ofExcept (parseVLConfig (← parseFile path) defaults)
+/-- Load Qwen3.5 multimodal config from HuggingFace-style `config.json`, with the
+    image and video processors of `processorPath` and `videoProcessorPath` when given. -/
+def loadFromFile (path : System.FilePath) (defaults : VLConfig := {})
+    (processorPath videoProcessorPath : Option System.FilePath := none) : IO VLConfig := do
+  let processor ← processorPath.mapM parseFile
+  let video ← videoProcessorPath.mapM parseFile
+  IO.ofExcept (parseVLConfig (← parseFile path) processor video defaults)
 
-/-- Load Qwen3.5 multimodal config from a model directory containing `config.json`. -/
-def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig :=
+/-- Load Qwen3.5 multimodal config from a model directory containing `config.json`
+    and, if present, `preprocessor_config.json` and `video_preprocessor_config.json`. -/
+def loadFromPretrainedDir (modelDir : System.FilePath) (defaults : VLConfig := {}) : IO VLConfig := do
+  let ifExists (name : String) : IO (Option System.FilePath) := do
+    let path := modelDir / name
+    pure (if ← path.pathExists then some path else none)
   loadFromFile (modelDir / "config.json") defaults
+    (← ifExists "preprocessor_config.json") (← ifExists "video_preprocessor_config.json")
 
 end VLConfig
 

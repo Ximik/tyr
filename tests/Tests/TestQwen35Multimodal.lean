@@ -59,6 +59,7 @@ private def tinyVLCfg : VLConfig := {
   vision_start_token_id := 52
   vision_end_token_id := 53
   tie_word_embeddings := false
+  image_processor := { min_pixels := 4, max_pixels := 64 }
 }
 
 @[test]
@@ -199,16 +200,25 @@ def testQwen35MultimodalGenerateStreamWithImageAndVideoFeatures : IO Unit := do
   LeanTest.assertEqual nCallbacks 3
     "stream callback should run once per generated step with multimodal features"
 
+/-- Frame sampling and the video resize as transformers' `Qwen3VLVideoProcessor`
+    gives them: the expected values are its outputs. -/
+@[test] def testQwen35VideoSamplingAndResize : IO Unit := do
+  let proc : VideoProcessorConfig := {}
+  LeanTest.assertEqual (Media.sampleFrameIndices proc 90 30.0) #[0, 18, 36, 53, 71, 89]
+  -- One second at 30 fps wants 2 frames; `min_frames` raises that to 4.
+  LeanTest.assertEqual (Media.sampleFrameIndices proc 30 30.0) #[0, 10, 19, 29]
+  LeanTest.assertEqual (Media.sampleFrameIndices proc 3 30.0) #[0, 1, 2]
+  LeanTest.assertEqual (Media.smartResizeVideoUnits 6 240 320 2 32 4096 (786432 * 6)).toOption (some (8, 10))
+  LeanTest.assertTrue (Media.smartResizeVideoUnits 1 240 320 2 32 4096 786432 |>.toOption |>.isNone)
+
 @[test] def testQwen35MediaTypedPatchBoundary : IO Unit := IO.FS.withTempDir fun dir => do
   let path := dir / "pixels.png"
   let bytes := ByteArray.mk #[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 112, 104, 56, 0, 68, 12, 16, 10, 0, 40, 14, 6, 1, 67, 58, 99, 218, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
   IO.FS.writeBinFile path bytes
-  if System.Platform.isOSX then
-    let ⟨count, patches⟩ ← Media.loadImagePatches tinyVLCfg path.toString
-    LeanTest.assertEqual count 1
-    LeanTest.assertEqual patches.runtimeShape #[1, 12]
-    LeanTest.assertEqual patches.actualSpec.dtype DType.Float32
-    LeanTest.assertTrue ((patches.toFloatArray).all Float.isFinite)
-  else
-    Tests.assertThrows (Media.loadImagePatches tinyVLCfg path.toString) (some "requires macOS")
+  let patches ← Media.loadImagePatches tinyVLCfg path
+  LeanTest.assertEqual (patches.temporal, patches.rows, patches.cols) (1, 1, 1)
+  LeanTest.assertEqual patches.pixels.runtimeShape #[1, 12]
+  LeanTest.assertEqual patches.pixels.actualSpec.dtype DType.Float32
+  -- Normalized by mean 0.5 and std 0.5: every value lies in [-1, 1].
+  LeanTest.assertTrue ((patches.pixels.toFloatArray).all fun v => -1 ≤ v && v ≤ 1)
   Tests.assertThrows (Media.loadVideoPatches tinyVLCfg (dir / "missing.mov").toString)
