@@ -1,10 +1,12 @@
-// Extraction of zip and gzip-compressed tar archives (miniz for deflate and
-// the zip directory). Every entry name is checked before anything is written:
-// absolute names, `..` components and links are refused, so an archive cannot
-// write outside the destination directory. Modes, owners and times stored in
-// the archive are not applied: every file gets the permissions the umask gives.
+// Extraction of zip and gzip-compressed tar archives (zlib for deflate, its
+// minizip for the zip directory). Every entry name is checked before anything
+// is written: absolute names, `..` components and links are refused, so an
+// archive cannot write outside the destination directory. Modes, owners and
+// times stored in the archive are not applied: every file gets the permissions
+// the umask gives.
 
-#include "miniz.h"
+#include <unzip.h>
+#include <zlib.h>
 
 #include <lean/lean.h>
 
@@ -53,37 +55,61 @@ std::optional<fs::path> entryPath(const fs::path& dest, const std::string& name)
 
 // ---- zip ----
 
-void extractZip(const std::string& archive, const fs::path& dest) {
-  mz_zip_archive zip;
-  std::memset(&zip, 0, sizeof(zip));
-  if (!mz_zip_reader_init_file(&zip, archive.c_str(), 0)) {
-    throw std::runtime_error("not a readable zip archive: " + archive + " (" +
-                             mz_zip_get_error_string(mz_zip_get_last_error(&zip)) + ")");
+// A zip entry's name: its `size_filename` bytes, which need not end with a NUL.
+std::string zipEntryName(unzFile zip, const unz_file_info64& info) {
+  std::string name(info.size_filename, '\0');
+  unz_file_info64 again;
+  if (unzGetCurrentFileInfo64(zip, &again, name.data(), name.size(), nullptr, 0, nullptr, 0) != UNZ_OK) {
+    throw std::runtime_error("corrupt zip directory");
   }
-  std::unique_ptr<mz_zip_archive, mz_bool (*)(mz_zip_archive*)> guard(&zip, mz_zip_reader_end);
-  const mz_uint count = mz_zip_reader_get_num_files(&zip);
-  for (mz_uint i = 0; i < count; i++) {
-    mz_zip_archive_file_stat stat;
-    if (!mz_zip_reader_file_stat(&zip, i, &stat)) throw std::runtime_error("corrupt zip directory in " + archive);
-    const std::string name = stat.m_filename;
-    if (stat.m_is_encrypted || !stat.m_is_supported) {
+  return name;
+}
+
+void extractZip(const std::string& archive, const fs::path& dest) {
+  std::unique_ptr<void, int (*)(unzFile)> zip(unzOpen64(archive.c_str()), unzClose);
+  if (!zip) throw std::runtime_error("not a readable zip archive: " + archive);
+  int status = unzGoToFirstFile(zip.get());
+  for (; status == UNZ_OK; status = unzGoToNextFile(zip.get())) {
+    unz_file_info64 info;
+    if (unzGetCurrentFileInfo64(zip.get(), &info, nullptr, 0, nullptr, 0, nullptr, 0) != UNZ_OK) {
+      throw std::runtime_error("corrupt zip directory in " + archive);
+    }
+    const std::string name = zipEntryName(zip.get(), info);
+    // Bit 0 of the general-purpose flags marks encryption; 0 is stored, 8 deflate.
+    if ((info.flag & 1) || (info.compression_method != 0 && info.compression_method != Z_DEFLATED)) {
       throw std::runtime_error("zip entry '" + name + "' is encrypted or uses an unsupported method");
     }
-    if (((stat.m_external_attr >> 16) & 0170000) == 0120000) {
+    if (((info.external_fa >> 16) & 0170000) == 0120000) {
       throw std::runtime_error("zip entry '" + name + "' is a link");
     }
     const auto path = entryPath(dest, name);
     if (!path) continue;
-    if (stat.m_is_directory) {
+    // A directory entry ends with '/' or carries the MS-DOS directory attribute.
+    if (name.back() == '/' || (info.external_fa & 0x10)) {
       fs::create_directories(*path);
       continue;
     }
     fs::create_directories(path->parent_path());
-    if (!mz_zip_reader_extract_to_file(&zip, i, path->c_str(), 0)) {
-      throw std::runtime_error("cannot extract zip entry '" + name + "': " +
-                               mz_zip_get_error_string(mz_zip_get_last_error(&zip)));
+    if (unzOpenCurrentFile(zip.get()) != UNZ_OK) {
+      throw std::runtime_error("cannot extract zip entry '" + name + "'");
     }
+    std::ofstream out(*path, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("cannot write " + path->string());
+    std::vector<char> buffer(kChunk);
+    int read;
+    while ((read = unzReadCurrentFile(zip.get(), buffer.data(), static_cast<unsigned>(buffer.size()))) > 0) {
+      out.write(buffer.data(), read);
+      if (!out) throw std::runtime_error("cannot write " + path->string());
+    }
+    // Closing the entry checks its CRC-32 once it has been read to the end.
+    const int closed = unzCloseCurrentFile(zip.get());
+    if (read < 0 || closed != UNZ_OK) {
+      throw std::runtime_error("cannot extract zip entry '" + name + "': corrupt data");
+    }
+    out.close();
+    if (!out) throw std::runtime_error("cannot write " + path->string());
   }
+  if (status != UNZ_END_OF_LIST_OF_FILE) throw std::runtime_error("corrupt zip directory in " + archive);
 }
 
 // ---- tar ----
@@ -323,12 +349,13 @@ void skipGzipHeader(Input& in) {
 // Inflates one gzip member into `sink` and checks its CRC-32 and length.
 void inflateMember(Input& in, TarWriter& sink) {
   skipGzipHeader(in);
-  mz_stream stream;
+  z_stream stream;
   std::memset(&stream, 0, sizeof(stream));
-  if (mz_inflateInit2(&stream, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) throw std::runtime_error("inflate init failed");
-  std::unique_ptr<mz_stream, int (*)(mz_streamp)> guard(&stream, mz_inflateEnd);
+  // Negative window bits: raw deflate, the gzip header having been read above.
+  if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) throw std::runtime_error("inflate init failed");
+  std::unique_ptr<z_stream, int (*)(z_streamp)> guard(&stream, inflateEnd);
   std::vector<unsigned char> out(kChunk);
-  mz_ulong crc = mz_crc32(MZ_CRC32_INIT, nullptr, 0);
+  uLong crc = crc32(0L, Z_NULL, 0);
   uint64_t total = 0;
   for (;;) {
     if (!in.fill()) throw std::runtime_error("gzip stream of " + in.path() + " is truncated");
@@ -337,14 +364,14 @@ void inflateMember(Input& in, TarWriter& sink) {
     stream.next_out = out.data();
     stream.avail_out = static_cast<unsigned>(out.size());
     const unsigned before = stream.avail_in;
-    const int status = mz_inflate(&stream, MZ_NO_FLUSH);
+    const int status = inflate(&stream, Z_NO_FLUSH);
     in.advance(before - stream.avail_in);
     const size_t produced = out.size() - stream.avail_out;
-    crc = mz_crc32(crc, out.data(), produced);
+    crc = crc32(crc, out.data(), static_cast<uInt>(produced));
     total += produced;
     sink.feed(out.data(), produced);
-    if (status == MZ_STREAM_END) break;
-    if ((status != MZ_OK && status != MZ_BUF_ERROR) || (produced == 0 && before == stream.avail_in)) {
+    if (status == Z_STREAM_END) break;
+    if ((status != Z_OK && status != Z_BUF_ERROR) || (produced == 0 && before == stream.avail_in)) {
       throw std::runtime_error("corrupt deflate data in " + in.path());
     }
   }

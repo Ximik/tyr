@@ -107,6 +107,15 @@ def testSeveralTopLevelEntriesAreKept : IO Unit := IO.FS.withTempDir fun dir => 
   LeanTest.assertEqual (← IO.FS.readFile (dest / "d" / "b.txt")) "beta\n"
   LeanTest.assertTrue (!(← (dir / "out.partial").pathExists))
 
+/-- A zip entry whose data does not match the CRC-32 of the zip directory fails
+the extraction. -/
+@[test]
+def testZipCrcMismatchFails : IO Unit := IO.FS.withTempDir fun dir => do
+  -- Byte 103 is the first byte of `a.txt`'s CRC-32 in the central directory.
+  let archive ← write dir "crc.zip" (flatZip.set! 103 237)
+  expectFailure (Archive.extract #[archive] (dir / "out"))
+  LeanTest.assertTrue (!(← (dir / "out").pathExists))
+
 /-- An entry that names a path outside the destination, or a link, fails the
 extraction, and the destination does not appear. -/
 @[test]

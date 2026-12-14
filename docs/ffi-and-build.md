@@ -359,7 +359,7 @@ setup/result errors without leaks, and fatal callback errors in separate process
 | `tyr_polar.cpp` | `lean_torch_xxt`, `ba_plus_cAA`, `newton_schulz_step`, `polar_express`, `muon_orthogonalize`, `cautious_update` | manifold/optimizer modules |
 | `tyr_parquet.cpp` | `lean_parquet_*` Arrow/Parquet readers | `Tyr/Core/FFI/Parquet.lean` |
 | `tyr_http.cpp` | `lean_tyr_http_download_once`, `lean_tyr_sha256_of_file`: HTTPS over cpp-httplib and Mbed TLS, root certificates compiled in | `Tyr/Core/FFI/Http.lean`, `Tyr/Core/FFI/Sha256.lean` |
-| `tyr_archive.cpp` | `lean_tyr_archive_extract_zip`, `lean_tyr_archive_extract_tar_gz` over miniz | `Tyr/Core/FFI/Archive.lean` |
+| `tyr_archive.cpp` | `lean_tyr_archive_extract_zip`, `lean_tyr_archive_extract_tar_gz` over zlib and its minizip | `Tyr/Core/FFI/Archive.lean` |
 | `tyr_gated_delta.cpp` | `lean_torch_{chunk,recurrent}_gated_delta_rule` linear attention | `Tyr/Core/FFI/GatedDelta.lean` |
 | `tyr_media.cpp` | `lean_tyr_media_*` image and video files to RGB24 pixels over FFmpeg | `Tyr/Core/FFI/Media.lean` |
 | `tyr_audio.cpp` | `lean_tyr_audio_*` microphone capture and tones over miniaudio | `Tyr/Core/FFI/AudioInput.lean`, `Tyr/Core/FFI/AudioOutput.lean` |
@@ -406,7 +406,7 @@ The Makefile takes every native dependency from `external/` — libtorch
 (`external/wheels/torch`), soxr (built from the `external/git/soxr` checkout without
 cmake), Gloo headers (`external/git/gloo`, pinned to the wheel's matching
 PyTorch submodule revision), Arrow/Parquet (`external/wheels/pyarrow`, linked by the file names the
-wheel provides, e.g. `libarrow.so.2500`), cpp-httplib, Mbed TLS, miniz, miniaudio and zlib (`external/git/`, built into
+wheel provides, e.g. `libarrow.so.2500`), cpp-httplib, Mbed TLS, miniaudio, zlib and its minizip (`external/git/`, built into
 static archives; Mbed TLS with its threading layer), FFmpeg (`external/git/ffmpeg`, configured with
 only the decoders and demuxers tyr reads and installed as static archives under `cc/build/ffmpeg`), the certifi root certificates (compiled into the
 library), and the CUDA runtime and NCCL (`external/wheels/nvidia`, CUDA

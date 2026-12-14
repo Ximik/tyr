@@ -5,10 +5,9 @@ Gloo                        BSD-3-Clause                   https://github.com/py
 cpp-httplib                 MIT                            https://github.com/yhirose/cpp-httplib
 Mbed TLS                    Apache-2.0                     https://github.com/Mbed-TLS/mbedtls
 certifi (cacert.pem)        MPL-2.0                        https://github.com/certifi/python-certifi
-miniz                       MIT                            https://github.com/richgel999/miniz
 miniaudio                   Unlicense OR MIT-0             https://github.com/mackron/miniaudio
 FFmpeg                      LGPL-2.1-or-later              https://github.com/FFmpeg/FFmpeg
-zlib                        Zlib                           https://github.com/madler/zlib
+zlib, with contrib/minizip  Zlib                           https://github.com/madler/zlib
 PyTorch                     BSD-3-Clause                   https://github.com/pytorch/pytorch
 Apache Arrow (pyarrow)      Apache-2.0                     https://github.com/apache/arrow
 NVIDIA CUDA libraries       license of each package        https://pypi.org/user/nvidia/

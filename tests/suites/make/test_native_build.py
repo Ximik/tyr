@@ -25,8 +25,8 @@ class NativeBuildTests(unittest.TestCase):
         for directory in ("cc/src", "cc/include/nested", "cc/tools",
                           "external/git/soxr", "external/git/gloo/gloo",
                           "external/git/cpp-httplib", "external/git/mbedtls/library",
-                          "external/git/certifi/certifi", "external/git/miniz", "external/git/miniaudio",
-                          "external/git/zlib", "external/git/ffmpeg",
+                          "external/git/certifi/certifi", "external/git/miniaudio",
+                          "external/git/zlib/contrib/minizip", "external/git/ffmpeg",
                           "external/wheels/torch/lib", "external/wheels/pyarrow",
                           "external/wheels/torch/include/torch/csrc/api/include/torch",
                           "lean/include"):
@@ -38,8 +38,8 @@ class NativeBuildTests(unittest.TestCase):
         (self.root / "external/git/soxr/CMakeLists.txt").touch()
         (self.root / "external/git/gloo/gloo/algorithm.h").touch()
         for name in ("cpp-httplib/httplib.h", "mbedtls/library/ssl_tls.c",
-                     "certifi/certifi/cacert.pem", "miniz/miniz.c", "miniaudio/miniaudio.c",
-                     "zlib/zlib.h", "ffmpeg/configure"):
+                     "certifi/certifi/cacert.pem", "miniaudio/miniaudio.c",
+                     "zlib/zlib.h", "zlib/contrib/minizip/unzip.c", "ffmpeg/configure"):
             (self.root / "external/git" / name).touch()
         (self.root / "external/wheels/torch/include/torch/csrc/api/include/torch/torch.h").touch()
         arrow_libs = (("libarrow.2500.dylib", "libparquet.2500.dylib") if sys.platform == "darwin"
@@ -51,7 +51,7 @@ class NativeBuildTests(unittest.TestCase):
         (self.cc / "src/probe.cpp").write_text(
             '#include "nested/config.h"\nextern "C" int lean_tyr_probe() { return VALUE; }\n')
         # Apple's ar requires at least one member even for this unused fixture archive.
-        for stub in ("soxr", "mbedtls", "miniz", "miniaudio", "zlib"):
+        for stub in ("soxr", "mbedtls", "miniaudio", "zlib", "minizip"):
             (self.cc / f"src/{stub}_stub.cpp").write_text(
                 f'extern "C" int fixture_{stub}_stub() {{ return 0; }}\n')
         self.obj = self.cc / "build/probe.o"
@@ -64,7 +64,7 @@ class NativeBuildTests(unittest.TestCase):
             "LEAN_HOME": str(self.root / "lean"), "CUDA_HOME": "",
             "OBJ_FILES": "build/probe.o", "SRCS": "probe.cpp", "CU_SRCS": "",
             "MM_SRCS": "", "SOXR_SRCS": "", "SOXR_OBJS": "build/soxr_stub.o", "GPU": "H100",
-            "MBEDTLS_OBJS": "build/mbedtls_stub.o", "MINIZ_OBJS": "build/miniz_stub.o",
+            "MBEDTLS_OBJS": "build/mbedtls_stub.o", "MINIZIP_OBJS": "build/minizip_stub.o",
             "MINIAUDIO_OBJS": "build/miniaudio_stub.o", "ZLIB_OBJS": "build/zlib_stub.o",
             "FFMPEG_STAMP": "",
             "DEP_FILES": "build/probe.d build/soxr_stub.d", "DYLIB_LINK_FLAGS": "",
