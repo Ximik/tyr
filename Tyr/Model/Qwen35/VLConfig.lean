@@ -91,11 +91,31 @@ structure Qwen35ImageProcessorConfig where
   rescale_factor : Float := 1.0 / 255.0
   deriving Repr
 
+/-- How videos become vision patches (`video_preprocessor_config.json`); defaults
+    are transformers' `Qwen3VLVideoProcessor`'s. Patch, temporal patch and merge
+    sizes are the vision tower's. -/
+structure Qwen35VideoProcessorConfig where
+  /-- Fewest pixels a resized clip may have over all its frames (`size.shortest_edge`). -/
+  min_pixels : Nat := 131072
+  /-- Most pixels a resized clip may have over all its frames (`size.longest_edge`). -/
+  max_pixels : Nat := 786432
+  image_mean : Vector Float 3 := #v[0.5, 0.5, 0.5]
+  image_std : Vector Float 3 := #v[0.5, 0.5, 0.5]
+  rescale_factor : Float := 1.0 / 255.0
+  /-- Frames sampled per second of video. -/
+  fps : Float := 2.0
+  min_frames : PosNat := 4
+  max_frames : PosNat := 768
+  /-- Vision tokens a frame may cost at most. -/
+  max_video_tokens : PosNat := 768
+  deriving Repr
+
 /-- Composite Qwen3.5 multimodal config (`text_config` + `vision_config`). -/
 structure Qwen35VLConfig where
   text_config : Config := Config.qwen35_0_8B
   vision_config : Qwen35VisionConfig := Qwen35VisionConfig.qwen35_0_8B
   image_processor : Qwen35ImageProcessorConfig := {}
+  video_processor : Qwen35VideoProcessorConfig := {}
   image_token_id : UInt32 := 248056
   video_token_id : UInt32 := 248057
   vision_start_token_id : UInt32 := 248053
@@ -137,6 +157,7 @@ end Qwen35VLConfig
 
 abbrev VisionConfig := Qwen35VisionConfig
 abbrev ImageProcessorConfig := Qwen35ImageProcessorConfig
+abbrev VideoProcessorConfig := Qwen35VideoProcessorConfig
 abbrev VLConfig := Qwen35VLConfig
 
 namespace VisionConfig

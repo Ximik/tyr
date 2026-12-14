@@ -16,12 +16,8 @@ open Tyr
 def loadImagePatches (cfg : VLConfig) (path : System.FilePath) : IO (Qwen35.Media.Patches cfg.vision_config) :=
   Qwen35.Media.loadImagePatches cfg path
 
-def loadVideoPatches
-    (cfg : VLConfig)
-    (path : System.FilePath)
-    (maxFrames : Option PosNat := some 64)
-    (frameStride : PosNat := 1)
-    : IO (Qwen35.Media.Patches cfg.vision_config) :=
-  Qwen35.Media.loadVideoPatches cfg path maxFrames frameStride
+def loadVideoPatches (cfg : VLConfig) (path : System.FilePath) :
+    IO (Qwen35.Media.VideoPatches cfg.vision_config) :=
+  Qwen35.Media.loadVideoPatches cfg path
 
 end Tyr.Qwen35.Qwen36.Media
