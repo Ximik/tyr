@@ -27,9 +27,8 @@ def reference(case, weights, device, dtype, out):
     _, samples = audio.read(audio.case_audio(case))
     prompt = json.loads(case.read_text())["prompt"]
     mel = WhisperFeatureExtractor.from_pretrained(weights)(samples, sampling_rate=16000, return_tensors="pt").input_features
-    with timing.part("load", device):
-        model = WhisperForConditionalGeneration.from_pretrained(
-            weights, dtype=getattr(torch, dtype), device_map=device).eval()
+    model = timing.part("load", device, lambda: WhisperForConditionalGeneration.from_pretrained(
+        weights, dtype=getattr(torch, dtype), device_map=device).eval())
 
     tokens, logits, margins = [], [], []
     with torch.inference_mode():
