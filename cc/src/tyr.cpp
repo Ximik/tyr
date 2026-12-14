@@ -2335,7 +2335,7 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
         tensor = torch::from_blob(data, shape, [keep](void*) mutable { keep.reset(); }, options);
       } else {
         tensor = torch::empty(shape, options);
-        if (length > 0) std::memcpy(tensor.data_ptr(), data, length);
+        if (length > 0) tensor.copy_(torch::from_blob(data, shape, options));
       }
     } else {
       auto& descriptor = descriptors[file];
