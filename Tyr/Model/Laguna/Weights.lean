@@ -212,17 +212,18 @@ def plan (cfg : Config) (dtype : DType) :
       lmHead, tieWordEmbeddings }
 
 /-- Load a Laguna model from a SafeTensors file or a directory of shards. The
-model dtype is the stored dtype of the token embedding. -/
+model dtype is `dtype?`, or else the stored dtype of the token embedding; every
+weight read in the model dtype is converted to it as it is loaded. -/
 def load (path : System.FilePath) (cfg : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
+    (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do
   let src ← Source.open path
-  let some embed := src.find? (nameCandidates "model.embed_tokens.weight")
-    | throw <| IO.userError s!"{path}: no token embedding (model.embed_tokens.weight)"
-  let some spec := src.spec? embed | throw <| IO.userError s!"{path}: no stored spec for {embed}"
-  let floating ← IO.ofExcept (DType.realFloating? spec.dtype)
-  let model ← Checkpoint.execute src device (plan cfg spec.dtype)
-  pure ⟨⟨spec.dtype, floating.down.valid⟩, model⟩
+  let dtype ← match dtype? with
+    | some dtype => pure dtype
+    | none => src.floatingDType (nameCandidates "model.embed_tokens.weight")
+  let model ← Checkpoint.execute src device (plan cfg dtype.val)
+  pure ⟨dtype, model⟩
 
 end LagunaForCausalLM
 

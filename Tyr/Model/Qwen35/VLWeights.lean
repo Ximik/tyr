@@ -108,20 +108,23 @@ private def visionModelPlan (cfg : VisionConfig) (dtype : DType) :
 namespace Qwen35ForConditionalGeneration
 
 /-- The multimodal model: the text model at `dtype` and the vision tower at
-`visionDType`, the stored dtypes of their first weights. -/
+`visionDType`; every weight is converted to its dtype as it is loaded. -/
 def plan (cfg : VLConfig) (dtype visionDType : DType) :
     PlanM device (Build (Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)) := do
   let visual ← visionModelPlan cfg.vision_config visionDType
   let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype
   return return { visual := ← visual, language_model := ← languageModel }
 
-/-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of shards. -/
+/-- Load Qwen3.5 multimodal model from a SafeTensors file or a directory of
+shards: the text model at `dtype?`, or else the stored dtype of the embeddings,
+and the vision tower at the stored dtype of its patch embedding. -/
 def load (path : System.FilePath) (cfg : VLConfig := {})
     (device : Device := Device.CPU)
+    (dtype? : Option RealFloatingDType := none)
     : IO (Σ dtype : RealFloatingDType, Σ visionDType : RealFloatingDType,
       Qwen35ForConditionalGeneration (device := device) cfg dtype.val visionDType.val) := do
   let src ← Source.open path
-  let dtype ← Qwen35ForCausalLM.modelDType src none
+  let dtype ← Qwen35ForCausalLM.modelDType src dtype?
   let visionDType ← src.floatingDType patchEmbedNames
   let model ← execute src device (plan cfg dtype.val visionDType.val)
   pure ⟨dtype, visionDType, model⟩
