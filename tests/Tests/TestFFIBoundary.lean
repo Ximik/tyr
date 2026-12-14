@@ -1,9 +1,8 @@
 import Tests.Assertions
 import LeanTest
 import Tyr.Core.Typed.Neural
-import Tyr.Core.FFI.Qwen35
 import Tyr.Core.FFI.GatedDelta
-import Tyr.Core.FFI.Gemma4
+import Tyr.Core.FFI.Media
 
 open Tyr
 
@@ -67,28 +66,24 @@ def testStftShape : IO Unit := do
   LeanTest.assertTrue (result.actualSpec.dtype == .Float32)
   LeanTest.assertTrue (result.raw.device == .CPU)
 
-/-- Media IO catches native size errors without allocating an enormous buffer. -/
+/-- Media reading turns unreadable input into IO errors and decodes a 1x1 PNG
+    as one RGB pixel. -/
 @[test]
 def testMediaNativeFailuresAreRecoverable : IO Unit := IO.FS.withTempDir fun dir => do
-  if !System.Platform.isOSX then return
   let path := dir / "pixel.png"
   let bytes := ByteArray.mk #[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
     0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12,
     73, 68, 65, 84, 120, 156, 99, 96, 96, 96, 0, 0, 0, 4, 0, 1, 246, 23, 56, 85,
     0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
   IO.FS.writeBinFile path bytes
-  -- More than vector<float>::max_size(): throws before attempting allocation.
-  Tests.assertThrows
-    (RawTensor.loadImagePatchified path.toString 3 1 2305843009213693952)
-    (some "loadImagePatchified")
-  Tests.assertThrows
-    (RawTensor.loadVideoPatchified (dir / "missing.mov").toString 3 1 1 1 1)
-    (some "loadVideoPatchified")
-  Tests.assertThrows (RawTensor.gemma4LoadImage path.toString 0 1 1 (1 / 255))
-    (some "loadGemma4ImagePatchGrid")
-  let image ← RawTensor.loadImagePatchified path.toString 3 1 1
-  LeanTest.assertEqual image.runtimeShape #[1, 3]
-  let grid ← RawTensor.gemma4LoadImage path.toString 1 1 1 (1 / 255)
-  LeanTest.assertEqual grid.runtimeShape #[1, 1, 3]
+  IO.FS.writeFile (dir / "text.mp4") "not a video"
+  Tests.assertThrows (RawTensor.readImage (dir / "missing.png").toString) (some "readImage")
+  Tests.assertThrows (RawTensor.readVideo (dir / "text.mp4").toString 1 none) (some "readVideo")
+  Tests.assertThrows (RawTensor.readVideoInfo (dir / "missing.mov").toString) (some "readVideoInfo")
+  -- A stride above the native range fails before decoding.
+  Tests.assertThrows (RawTensor.readVideo path.toString (2 ^ 64) none) (some "frameStride")
+  let image ← RawTensor.readImage path.toString
+  LeanTest.assertEqual image.runtimeShape #[1, 1, 3]
+  LeanTest.assertTrue (image.dtype == .UInt8)
 
 end Tests.TestFFIBoundary
