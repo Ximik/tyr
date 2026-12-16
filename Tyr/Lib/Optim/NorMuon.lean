@@ -139,7 +139,7 @@ def stepSingle {σ : StaticSpec} [DType.RealFloating σ.dtype] (param : Tensor �
   let update ← if nesterovAbsMax == 0.0 then
       pure nesterovGrad
     else do
-      let orthGrad ← PolarExpress.muonOrthogonalize nesterovGrad cfg.numIters hRank
+      let orthGrad := PolarExpress.muonOrthogonalize nesterovGrad cfg.numIters hRank
       -- Match native Muon: scale in BF16, then restore the parameter dtype
       -- for subtraction. Never claim the BF16 kernel result has the input dtype.
       pure (Tensor.castLike param (Tensor.mulScalar (Tensor.detach orthGrad) effectiveLr))
@@ -349,6 +349,12 @@ def getMomentum (step totalSteps : Nat) (baseMomentum : Float := 0.95)
     minMomentum + progress * (baseMomentum - minMomentum)
   else
     baseMomentum
+
+/-- Cautious weight decay update: `param - lr * (update + wd * mask * param)`,
+where `mask` is one where `update` and `param` have the same sign. -/
+def cautiousUpdate {σ : StaticSpec} [DType.RealFloating σ.dtype] (param update : Tensor σ)
+    (lr wd : Float) : Tensor σ :=
+  Tensor.ofRaw! (RawTensor.cautiousUpdate! param.raw update.raw lr wd)
 
 /-! ## nanochat's Muon
 

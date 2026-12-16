@@ -9,7 +9,8 @@
   - Supports batched and unbatched matrices
   - Handles tall vs wide matrices differently
 -/
-import Tyr.Lib.Distributed
+import Tyr.Core.Typed.Neural
+import Tyr.Core.FFI.Polar
 
 namespace Tyr.Optim.PolarExpress
 
@@ -40,9 +41,9 @@ structure Config where
     Returns: Orthogonalized gradient of the same spec
 -/
 def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg : Config := {})
-    (hRank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
-    IO (Tensor σ) := do
-  Distributed.polarExpress G cfg.numIters hRank
+    (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
+    Tensor σ :=
+  Tensor.ofRaw! (RawTensor.polarExpress! G.raw cfg.numIters)
 
 /-- Muon-style orthogonalization that handles tall vs wide matrices.
 
@@ -53,9 +54,26 @@ def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg :
     This ensures the orthogonalization is always applied to the "short" dimension.
 -/
 def muonOrthogonalize {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Nat := 5)
-    (hRank : 2 ≤ σ.shape.size := by simp) :
-    IO (Tensor (σ.withDType .BFloat16)) := do
-  Distributed.muonOrthogonalize G numIters hRank
+    (_rank : 2 ≤ σ.shape.size := by simp) :
+    Tensor (σ.withDType .BFloat16) :=
+  Tensor.ofRaw! (RawTensor.muonOrthogonalize! G.raw numIters)
+
+/-- `A @ Aᵀ`. -/
+def xxt {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (A : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, m], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.xxt! A.raw)
+
+/-- `beta * A + alpha * (A @ Aᵀ)`. -/
+def baPlusCaa {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (A : Tensor ⟨#[n, n], d, dev⟩) (alpha beta : Float) : Tensor ⟨#[n, n], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.baPlusCaa! A.raw alpha beta)
+
+/-- One Newton-Schulz step `a*X + b*X@X.T@X + c*X@X.T@X@X.T@X` for a matrix or a
+batch of matrices. -/
+def newtonSchulzStep {σ : StaticSpec} [DType.RealFloating σ.dtype] (X : Tensor σ) (a b c : Float)
+    (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
+    Tensor σ :=
+  Tensor.ofRaw! (RawTensor.newtonSchulzStep! X.raw a b c)
 
 /-! ## nanochat's orthogonalization -/
 

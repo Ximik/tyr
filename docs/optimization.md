@@ -144,10 +144,10 @@ Frobenius-normalized dual map), `Hyperbolic` (Minkowski metric + L2 normalizatio
 
 ### First-order optimizers: PolarExpress, NorMuon, DistAdam
 
-`PolarExpress` (`Tyr/Lib/Optim/PolarExpress.lean`) is a thin wrapper over the `Tyr.Lib.Distributed`
-FFI kernels: `apply G cfg` → `dist.polarExpress` (Newton–Schulz matrix-sign approximation)
-and `muonOrthogonalize G (numIters := 5)`, which orthogonalizes along the short dimension.
-Both run in `IO`. `PolarExpress.orthogonalize g steps` is nanochat's orthogonalization
+`PolarExpress` (`Tyr/Lib/Optim/PolarExpress.lean`) wraps native kernels:
+`apply G cfg` (Newton–Schulz matrix-sign approximation), `muonOrthogonalize G (numIters := 5)`,
+which orthogonalizes along the short dimension, and the building blocks `xxt`, `baPlusCaa`
+and `newtonSchulzStep`. All are pure. `PolarExpress.orthogonalize g steps` is nanochat's orthogonalization
 of a Float32 matrix, outside `IO`: row rescaling (MuonEq), normalization, then the
 first `steps` iterations of `coefficients`, computed in a chosen dtype.
 

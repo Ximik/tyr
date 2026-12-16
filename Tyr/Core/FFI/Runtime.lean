@@ -59,10 +59,9 @@ namespace Data
 @[extern "lean_torch_bin_file_token_count"]
 opaque binFileTokenCount (path : @& String) : IO Nat
 
-/-- High-quality mono resampling. Zero rates, unrepresentable output sizes, and
-native failures return IO errors. Equal-rate and empty inputs retain the input array. -/
+/-- High-quality mono resampling. Equal-rate and empty inputs retain the input array. -/
 @[extern "lean_torch_resample_soxr_hq"]
-opaque resampleSoxrHQ (samples : @& Array Float) (origSr targetSr : @& Nat) : IO (Array Float)
+opaque resampleSoxrHq (samples : @& Array Float) (origSr targetSr : @& PosNat) : Array Float
 
 end Data
 

@@ -43,9 +43,9 @@ private def castTensorAt {σ τ : StaticSpec} (path : String)
     let targetDevice := τ.device
     -- Request dtype and placement together: an intermediate dtype may be
     -- unsupported on the source device (e.g. MPS Float32 -> CPU Float64).
-    let raw ← if requestedDType.isNone && targetDevice == tensor.raw.device then
-        pure tensor.raw
-      else RawTensor.convertIO σ.shape tensor.raw targetDevice requestedDType
+    let raw := if requestedDType.isNone && targetDevice == tensor.raw.device then
+        tensor.raw
+      else RawTensor.convert! σ.shape tensor.raw targetDevice requestedDType
     pure (Tensor.ofRaw! raw)
   catch error =>
     throw <| IO.userError s!"TensorStruct.castTo at {renderPath path}: {error}"

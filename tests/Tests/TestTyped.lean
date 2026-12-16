@@ -363,10 +363,10 @@ def testTypedExplicitCotangentBackward : IO Unit := do
 @[test]
 def testTypedTokenPositions : IO Unit := do
   let tokens := Tensor.fromInt64Array #[-1, 4, -1, 7]
-  let ⟨count, positions⟩ ← Tensor.findTokenPositions tokens (-1)
+  let ⟨count, positions⟩ := Tensor.findTokenPositions tokens (-1)
   LeanTest.assertEqual count 2
   LeanTest.assertEqual (positions.toUInt64Array) #[0, 2]
-  let ⟨count, positions⟩ ← Tensor.findTokenPositions tokens 99
+  let ⟨count, positions⟩ := Tensor.findTokenPositions tokens 99
   LeanTest.assertEqual count 0
   LeanTest.assertEqual (positions.toUInt64Array) #[]
 

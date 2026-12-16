@@ -173,7 +173,7 @@ structure BOSFinder (n : Nat) where
 document too. -/
 def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, device := device }) (bosToken : UInt64)
     : IO (BOSFinder n) := do
-  let ⟨_, positionsTensor⟩ ← Tensor.findTokenPositions tokens bosToken.toInt64
+  let ⟨_, positionsTensor⟩ := Tensor.findTokenPositions tokens bosToken.toInt64
   let positions ← IO.ofExcept (positionsTensor.toFinArray? n)
   -- Rank partitions may begin inside a document; no tokens are discarded.
   let positions :=

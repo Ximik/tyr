@@ -643,7 +643,6 @@ lean_object* lean_torch_ones_like(b_lean_obj_arg self) {
 
 lean_object* lean_torch_copy_(lean_obj_arg dst,
                               b_lean_obj_arg src) {
-  return tyr::ioCall("copyInto", [&] {
   OwnedLeanObject destination_owner(dst, lean_dec);
   // Borrow first: src may be the very same Lean object as consumed dst.
   auto source = borrowTensor(src);
@@ -651,8 +650,7 @@ lean_object* lean_torch_copy_(lean_obj_arg dst,
   checkCopyMetadata(destination, source);
   auto result = tensorForValueUpdate(std::move(destination));
   result.copy_(source);
-  return lean_io_result_mk_ok(giveTensor(std::move(result)));
-  });
+  return giveTensor(std::move(result));
 }
 
 lean_object* lean_torch_arange(b_lean_obj_arg start_obj, b_lean_obj_arg stop_obj, b_lean_obj_arg step_obj) {
@@ -1561,19 +1559,16 @@ lean_object* lean_torch_from_float_array(b_lean_obj_arg arr) {
 lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
     b_lean_obj_arg orig_sr_obj,
     b_lean_obj_arg target_sr_obj) {
-  return tyr::ioCall("resample_soxr_hq", [&] {
   const uint64_t orig_sr = tyr::natTo<uint64_t>(orig_sr_obj, "orig_sr");
   const uint64_t target_sr = tyr::natTo<uint64_t>(target_sr_obj, "target_sr");
-  if (orig_sr == 0 || target_sr == 0) {
-    return tyr::ioErrorResult("resample_soxr_hq", "sample rates must be non-zero");
-  }
+  TORCH_CHECK(orig_sr != 0 && target_sr != 0, "resampleSoxrHq: sample rates must be non-zero");
 
   size_t in_len = lean_array_size(samples);
   if (in_len == 0 || orig_sr == target_sr) {
     // The argument is borrowed. Retain the immutable array for the result;
     // transferring its borrowed elements individually would leave them dangling.
     lean_inc(samples);
-    return lean_io_result_mk_ok(samples);
+    return samples;
   }
 
   std::vector<float> in_data(in_len);
@@ -1589,9 +1584,8 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
   const auto max_lean_length = (std::numeric_limits<size_t>::max() -
       sizeof(lean_array_object)) / sizeof(void*);
   const auto max_output_length = std::min(std::vector<float>().max_size(), max_lean_length);
-  if (output_length > max_output_length) {
-    return tyr::ioErrorResult("resample_soxr_hq", "output length exceeds the native array limit");
-  }
+  TORCH_CHECK(output_length <= max_output_length,
+              "resampleSoxrHq: output length exceeds the native array limit");
   const size_t out_len = static_cast<size_t>(output_length);
   std::vector<float> out_data(out_len, 0.0f);
 
@@ -1606,9 +1600,7 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
       in_data.data(), in_len, &idone,
       out_data.data(), out_len, &odone,
       &io_spec, &q_spec, nullptr);
-  if (err != nullptr) {
-    return tyr::ioErrorResult("resample_soxr_hq", err);
-  }
+  TORCH_CHECK(err == nullptr, "resampleSoxrHq: ", err);
   if (odone < out_len) {
     for (size_t i = odone; i < out_len; i++) {
       out_data[i] = 0.0f;
@@ -1620,8 +1612,7 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
   for (size_t i = 0; i < out_len; i++) {
     lean_array_set_core(out, i, lean_box_float(static_cast<double>(out_data[i])));
   }
-  return lean_io_result_mk_ok(out);
-  });
+  return out;
 }
 
 // Backward pass
@@ -2198,7 +2189,6 @@ extern "C" LEAN_EXPORT lean_object* lean_torch_cast_dtype(b_lean_obj_arg tensor,
 extern "C" LEAN_EXPORT lean_object* lean_torch_convert_tensor(
     lean_obj_arg shape, b_lean_obj_arg tensor, b_lean_obj_arg device,
     b_lean_obj_arg dtype_option) {
-  return tyr::ioCall("convertIO", [&] {
   OwnedLeanObject shape_owner(shape, lean_dec);
   const auto expected_shape = getShape(shape);
   auto source = borrowTensor(tensor);
@@ -2220,8 +2210,7 @@ extern "C" LEAN_EXPORT lean_object* lean_torch_convert_tensor(
                            source.scalar_type() != target_dtype
       ? source.to(target_device).to(target_dtype)
       : source.to(target_device, target_dtype);
-  return lean_io_result_mk_ok(giveTensor(converted));
-  });
+  return giveTensor(converted);
 }
 
 // SafeTensors files: Lean parses and writes the JSON header; native code only
@@ -2419,7 +2408,6 @@ lean_object* lean_torch_find_bos_positions(
     b_lean_obj_arg tokens,
     uint64_t bos_token
 ) {
-  return tyr::ioCall("findTokenPositions", [&] {
   auto tokens_ = borrowTensor(tokens);
 
   // Create mask where tokens == bos_token
@@ -2436,8 +2424,7 @@ lean_object* lean_torch_find_bos_positions(
   // Ensure int64 dtype
   positions = positions.to(torch::kInt64);
 
-  return lean_io_result_mk_ok(giveTensor(positions));
-  });
+  return giveTensor(positions);
 }
 
 // Convert a 1D int64 tensor to a Lean Array UInt64

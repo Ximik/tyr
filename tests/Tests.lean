@@ -14,7 +14,6 @@ import Tests.TestParquetRecovery
 import Tests.TestArchive
 import Tests.TestFetchLock
 import Tests.TestResampleOwnership
-import Tests.TestTorchRecovery
 import Tests.TestSelectionContracts
 import Tests.TestLossContracts
 import Tests.TestConvolutionContracts

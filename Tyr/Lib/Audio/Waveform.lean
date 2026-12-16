@@ -65,6 +65,6 @@ def normalizeAudioTo16kFromWav (path : System.FilePath) : IO (Array Float) := do
   if sr.val == 16000 then
     pure (normalizeFloatRange wav)
   else
-    pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr.val 16000))
+    pure (normalizeFloatRange (Data.resampleSoxrHq wav sr 16000))
 
 end Tyr.Audio

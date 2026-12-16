@@ -130,54 +130,6 @@ opaque allGatherListImpl (outputs : @& Array RawTensor) (input : @& RawTensor) :
 @[extern "lean_torch_dist_is_completed"]
 opaque isCompletedImpl (workId : UInt64) : IO Bool
 
-/-- Symmetric matrix multiplication: C = A @ A.T (raw handle boundary).
-
-    For batched input [batch, rows, cols], output is [batch, rows, rows]
-    For 2D input [rows, cols], output is [rows, rows]
--/
-@[extern "lean_torch_xxt"]
-opaque xxtImpl (A : @& RawTensor) : IO RawTensor
-
-/-- Fused operation: C = beta * A + alpha * (A @ A.T)
-
-    Used in Newton-Schulz iteration. Input must be square (last two dims equal).
--/
-@[extern "lean_torch_ba_plus_cAA"]
-opaque baPlusCaaImpl (A : @& RawTensor) (alpha beta : Float) : IO RawTensor
-
-/-- Single Newton-Schulz iteration step (raw handle boundary).
-
-    Computes: Y = a*X + b*X@X.T@X + c*X@X.T@X@X.T@X
--/
-@[extern "lean_torch_newton_schulz_step"]
-opaque newtonSchulzStepImpl (X : @& RawTensor) (a b c : Float) : IO RawTensor
-
-/-- Polar Express orthogonalization via Newton-Schulz iterations (raw boundary).
-
-    Approximates the matrix sign function for orthogonalization.
-    Typically uses 5 iterations with precomputed stable coefficients.
--/
-@[extern "lean_torch_polar_express"]
-opaque polarExpressImpl (G : @& RawTensor) (numIters : @& Nat) : IO RawTensor
-
-/-- Muon-style orthogonalized gradient (raw boundary).
-
-    For [out, in] gradient:
-    - If out > in: orthogonalize along rows (transpose, orthogonalize, transpose back)
-    - If out <= in: orthogonalize directly
--/
-@[extern "lean_torch_muon_orthogonalize"]
-opaque muonOrthogonalizeImpl (G : @& RawTensor) (numIters : @& Nat) : IO RawTensor
-
-/-- Cautious weight decay update (raw boundary).
-
-    Only applies weight decay when update and parameter have the same sign:
-    mask = sign(update) == sign(param)
-    newParam = param - lr * (update + wd * mask * param)
--/
-@[extern "lean_torch_cautious_update"]
-opaque cautiousUpdateImpl (param update : @& RawTensor) (lr wd : Float) : IO RawTensor
-
 end Native
 
 end Tyr.Distributed

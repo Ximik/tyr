@@ -118,11 +118,6 @@ state is published only after native construction succeeds. A
 deterministically per rank with an LCG-seeded Fisher–Yates shuffle; the
 examples currently shard data ad hoc instead.
 
-`Tyr/Lib/Distributed.lean` also hosts the Polar Express / Muon FFI kernels
-(`polarExpress`, `muonOrthogonalize`, `newtonSchulzStep`, `cautiousUpdate`,
-native declarations in `Tyr/Core/FFI/Distributed.lean`) — orthogonalization math, not communication;
-see [Optimization](optimization.md).
-
 ### Sharding: `Tyr.Distributed.Sharding` (`Tyr/Lib/Distributed/Sharding.lean`)
 
 `shardSize` and `shardOffset` give one shard's size and start when a dimension

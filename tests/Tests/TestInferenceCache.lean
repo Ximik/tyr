@@ -20,7 +20,7 @@ private def alloc (cap : Nat) (h : 0 < cap := by decide) : IO (KVCache (device :
 @[test] def testInferenceCloneChecksMetadataAndOwnsStorage : IO Unit := do
   let src := Tensor.full #[2] 3
   let copy ← Data.cloneInferenceIO src
-  let copy ← Tensor.copyInto copy (Tensor.full #[2] 7)
+  let copy := Tensor.copyInto copy (Tensor.full #[2] 7)
   LeanTest.assertEqual (src.toFloatArray) #[3, 3]
     "Writing an inference clone must not mutate its source"
   LeanTest.assertEqual (copy.toFloatArray) #[7, 7]

@@ -8,7 +8,7 @@ open Tyr
 @[test] def testCopyIntoPreservesDestinationAlias : IO Unit := do
   let original := Tensor.full #[2] 3
   let source := Tensor.full #[2] 7
-  let updated ← Tensor.copyInto original source
+  let updated := Tensor.copyInto original source
   LeanTest.assertEqual (original.toFloatArray) #[3, 3]
     "A returned-value copy must preserve retained destination aliases"
   LeanTest.assertEqual (updated.toFloatArray) #[7, 7]
@@ -17,14 +17,14 @@ open Tyr
 @[test] def testCopyIntoPreservesStorageView : IO Unit := do
   let original := Tensor.full #[4] 3
   let view := original.slice 0 1 2
-  let updated ← Tensor.copyInto original (Tensor.full #[4] 7)
+  let updated := Tensor.copyInto original (Tensor.full #[4] 7)
   LeanTest.assertEqual (view.toFloatArray) #[3, 3]
     "A retained storage view must preserve its original values"
   LeanTest.assertEqual (updated.toFloatArray) #[7, 7, 7, 7]
 
 @[test] def testCopyIntoPreservesDetachedAlias : IO Unit := do
   let original := Tensor.full #[2] 3
-  let updated ← Tensor.copyInto original.detach (Tensor.full #[2] 7)
+  let updated := Tensor.copyInto original.detach (Tensor.full #[2] 7)
   LeanTest.assertEqual (original.toFloatArray) #[3, 3]
     "Detached tensors still alias storage and must be protected by COW"
   LeanTest.assertEqual (updated.toFloatArray) #[7, 7]
@@ -39,7 +39,7 @@ open Tyr
 
 @[test] def testDynamicCopyPreservesDTypeAndRejectsImplicitCast : IO Unit := do
   let original := (Tensor.fullInt #[2] 3)
-  let copied ← Tensor.copyInto original (Tensor.fullInt #[2] 7)
+  let copied := Tensor.copyInto original (Tensor.fullInt #[2] 7)
   LeanTest.assertEqual copied.raw.dtype DType.Int64
   LeanTest.assertTrue (copied.raw.device == original.raw.device)
   LeanTest.assertEqual (copied.toFloatArray) #[7, 7]

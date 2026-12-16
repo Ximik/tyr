@@ -61,7 +61,7 @@ example (_destination : Tensor ⟨#[2], .Int64, .CPU⟩)
 def testCopyIntoAfterExplicitConversion : IO Unit := do
   let destination := Tensor.fullInt #[2] 9
   let source := Tensor.fromFloatArray #[1.75, 2.25]
-  let destination ← Tensor.copyInto destination source.toInt64
+  let destination := Tensor.copyInto destination source.toInt64
   LeanTest.assertEqual (destination.toFloatArray) #[1, 2]
     "Explicit native conversion remains available"
 

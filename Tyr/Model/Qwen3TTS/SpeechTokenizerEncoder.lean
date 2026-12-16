@@ -200,7 +200,7 @@ structure SpeechTokenizer12HzEncoder (dtypes : SpeechTokenizerDTypes := float32S
   semanticRVQ : (EncodeRVQ (device := device) (dtypes := dtypes))
   acousticRVQ : (EncodeRVQ (device := device) (dtypes := dtypes))
 
-  inputSampleRate : Nat := 24000
+  inputSampleRate : Static PosNat := ⟨24000⟩
   encodeDownsampleRate : Nat := 1920
   deriving TensorStruct
 
@@ -267,7 +267,8 @@ private def encodeRVQPlan
     codebooks := ← codebooks }
 
 /-- The encoder with `semanticLayers` semantic and `acousticLayers` acoustic codebooks. -/
-private def plan (semanticLayers acousticLayers inputSampleRate encodeDownsampleRate : Nat) :
+private def plan (semanticLayers acousticLayers : Nat) (inputSampleRate : PosNat)
+    (encodeDownsampleRate : Nat) :
     PlanM device (Build (SpeechTokenizer12HzEncoder (device := device) (dtypes := dtypes))) := do
   let compute := dtypes.compute.val
   let conv0Weight ← frozenPlan (dtype := compute) "encoder.encoder.layers.0.conv.weight" #[64, 1, 7]
@@ -311,7 +312,7 @@ private def plan (semanticLayers acousticLayers inputSampleRate encodeDownsample
     downsampleWeight := ← downsampleWeight
     semanticRVQ := ← semanticRVQ
     acousticRVQ := ← acousticRVQ
-    inputSampleRate
+    inputSampleRate := ⟨inputSampleRate⟩
     encodeDownsampleRate }
 
 /-- The checkpoint of `speechTokenizerDir` and the dtypes of its encoder. -/

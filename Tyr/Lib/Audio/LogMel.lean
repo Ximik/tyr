@@ -342,11 +342,9 @@ def wavLogMelFeatures
     (valid : cfg.FixedLength := by decide)
     : IO (LogMelFeatures (device := .CPU) cfg.featureSize (LogMelConfig.expectedFrames cfg)) := do
   let (sr, wav) ← loadMonoPcm16Wav path
-  let wavTarget ←
-    if sr == cfg.samplingRate then
-      pure wav
-    else
-      Data.resampleSoxrHQ wav sr.val cfg.samplingRate.val
+  let wavTarget :=
+    if sr == cfg.samplingRate then wav
+    else Data.resampleSoxrHq wav sr cfg.samplingRate
   logMelFeatures cfg wavTarget valid
 
 end Tyr.Audio
