@@ -189,12 +189,12 @@ private def computeSpeakerMelFromWave
   let mel3 : Tensor { shape := #[1, frames, melDim], dtype := .Float32, device := .CPU } := Tensor.reshape melFrameMajor #[1, frames, melDim]
   pure ⟨frames, mel3⟩
 
-private def loadResampledMonoWav (path : System.FilePath) (targetSr : Nat) : IO (Array Float) := do
+private def loadResampledMonoWav (path : System.FilePath) (targetSr : PosNat) : IO (Array Float) := do
   let (sr, wav) ← Audio.loadMonoPcm16Wav path
-  if sr.val == targetSr then
+  if sr == targetSr then
     pure wav
   else
-    Data.resampleSoxrHQ wav sr.val targetSr
+    pure (Data.resampleSoxrHq wav sr targetSr)
 
 private def formatCodesRows (flat : Array UInt64) (numCodeGroups : Nat) : String := Id.run do
   let g := numCodeGroups
@@ -225,20 +225,20 @@ def encodeAudioToCodes
   ensureParentDir codesPath
   if (← isTokenizer25Hz speechTokenizerDir) then
     let ⟨_dtype, encoder25⟩ ← SpeechTokenizer25HzEncoder.loadFromDir speechTokenizerDir device
-    let wave ← loadResampledMonoWav audioPath encoder25.inputSampleRate.val.val
+    let wave ← loadResampledMonoWav audioPath encoder25.inputSampleRate.val
     if wave.isEmpty then
       throw <| IO.userError s!"Audio encode input is empty: {audioPath}"
     let (groups, vals) ← encoder25.encodeWaveToCodes wave
     IO.FS.writeFile codesPath (formatCodesRows vals groups)
   else
     let ⟨_dtypes, encoder⟩ ← SpeechTokenizer12HzEncoder.loadFromDirFlexible speechTokenizerDir device
-    let wave ← loadResampledMonoWav audioPath encoder.inputSampleRate
+    let wave ← loadResampledMonoWav audioPath encoder.inputSampleRate.val
     let ⟨hWave⟩ ← if hWave : 0 < wave.size then pure (PLift.up hWave) else
       throw <| IO.userError s!"Audio encode input is empty: {audioPath}"
     let samples : Nat := wave.size
     -- Keep long-form encode numerically stable by processing in bounded chunks.
-    let chunkSamples : Nat := (encoder.inputSampleRate * 10)
-    let leftContextSamples : Nat := (encoder.inputSampleRate * 12)
+    let chunkSamples : Nat := (encoder.inputSampleRate.val.val * 10)
+    let leftContextSamples : Nat := (encoder.inputSampleRate.val.val * 12)
     if wave.size <= chunkSamples then
       let audio0 : Tensor { shape := #[samples], dtype := .Float32, device := .CPU } := Tensor.reshape (Tensor.fromFloatArray wave) #[samples]
       let audio : Tensor { shape := #[samples], dtype := .Float32, device := device } :=

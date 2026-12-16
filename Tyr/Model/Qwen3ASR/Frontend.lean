@@ -22,7 +22,7 @@ inductive ASRAudioInput where
   /-- Base64-encoded audio payload (raw base64 or data URL), decoded as WAV PCM16. -/
   | base64 (value : String)
   /-- In-memory mono waveform with explicit source sampling rate. -/
-  | waveform (samples : Array Float) (sampleRate : Nat)
+  | waveform (samples : Array Float) (sampleRate : PosNat)
   deriving Repr
 
 private def isHttpUrl (s : String) : Bool :=
@@ -96,10 +96,10 @@ def normalizeAudioInputTo16k (input : ASRAudioInput) : IO (Array Float) := do
   match input with
   | .waveform samples srcRate =>
       let mono := normalizeFloatRange samples
-      if srcRate == 16000 || srcRate == 0 then
+      if srcRate.val == 16000 then
         pure mono
       else
-        pure (normalizeFloatRange (← Data.resampleSoxrHQ mono srcRate 16000))
+        pure (normalizeFloatRange (Data.resampleSoxrHq mono srcRate 16000))
   | .wavPath path =>
       normalizeAudioTo16kFromWav path
   | .url value => do
@@ -119,6 +119,6 @@ def normalizeAudioInputTo16k (input : ASRAudioInput) : IO (Array Float) := do
       if sr.val == 16000 then
         pure (normalizeFloatRange wav)
       else
-        pure (normalizeFloatRange (← Data.resampleSoxrHQ wav sr.val 16000))
+        pure (normalizeFloatRange (Data.resampleSoxrHq wav sr 16000))
 
 end Tyr.Qwen3ASR

@@ -26,8 +26,8 @@ private structure LoadedCheckpointWeights where
 /-- Move a checkpoint tensor to the model device. -/
 private def onDevice {s : Shape} {sourceDevice : Device}
     (tensor : Tensor { shape := s, dtype := .Float32, device := sourceDevice }) :
-    IO (Tensor { shape := s, dtype := .Float32, device := device }) := do
-  pure (Tensor.ofRaw! (← RawTensor.convertIO s tensor.raw device none))
+    Tensor { shape := s, dtype := .Float32, device := device } :=
+  Tensor.ofRaw! (RawTensor.convert! s tensor.raw device none)
 
 /-- The configuration of the Kokoro v1 checkpoint (`Checkpoint.lean`). The
     decoder blocks are 1024 channels wide, independent of `max_conv_dim`. -/
@@ -159,12 +159,12 @@ private def loadGenResUnit {α β γ δ ε ζ : Type} {styleDim channels kernel 
 /-- Load one unit of a generator residual block from its checkpoint node arrays. -/
 macro "loadGenResUnit%" blk:term "," name:term "," k:term : term => `(
   loadGenResUnit ($blk).convs1 ($blk).convs2 ($blk).adain1 ($blk).adain2 ($blk).alpha1 ($blk).alpha2
-    (fun node => do pure (wnConv1dFromWeightNorm (← onDevice node.weight_v) (← onDevice node.weight_g) (← onDevice node.bias)))
-    (fun node => do pure (wnConv1dFromWeightNorm (← onDevice node.weight_v) (← onDevice node.weight_g) (← onDevice node.bias)))
-    (fun node => do adaIN1dFromLinear (← onDevice node.fc.weight) (← onDevice node.fc.bias))
-    (fun node => do adaIN1dFromLinear (← onDevice node.fc.weight) (← onDevice node.fc.bias))
-    (fun alpha => do pure (Tensor.detach (← onDevice alpha)))
-    (fun alpha => do pure (Tensor.detach (← onDevice alpha)))
+    (fun node => do pure (wnConv1dFromWeightNorm (onDevice node.weight_v) (onDevice node.weight_g) (onDevice node.bias)))
+    (fun node => do pure (wnConv1dFromWeightNorm (onDevice node.weight_v) (onDevice node.weight_g) (onDevice node.bias)))
+    (fun node => do adaIN1dFromLinear (onDevice node.fc.weight) (onDevice node.fc.bias))
+    (fun node => do adaIN1dFromLinear (onDevice node.fc.weight) (onDevice node.fc.bias))
+    (fun alpha => do pure (Tensor.detach (onDevice alpha)))
+    (fun alpha => do pure (Tensor.detach (onDevice alpha)))
     $name $k)
 
 /-- Load a three-unit generator residual block from its checkpoint node arrays. -/
@@ -179,27 +179,27 @@ private def loadKittenAlbertFromCheckpoint
     (weights : KokoroCheckpoint.WeightsBert)
     : IO (KittenAlbert (device := device) kokoro.nToken kokoro.plbert) := do
   let embeddings : AlbertEmbeddings (device := device) kokoro.nToken kokoro.plbert := {
-    wordEmbeddings := Tensor.detach (← onDevice weights.embeddings.word_embeddings.weight)
-    positionEmbeddings := Tensor.detach (← onDevice weights.embeddings.position_embeddings.weight)
-    tokenTypeEmbeddings := Tensor.detach (← onDevice weights.embeddings.token_type_embeddings.weight)
-    layerNormWeight := Tensor.detach (← onDevice weights.embeddings.layernorm.weight)
-    layerNormBias := Tensor.detach (← onDevice weights.embeddings.layernorm.bias)
+    wordEmbeddings := Tensor.detach (onDevice weights.embeddings.word_embeddings.weight)
+    positionEmbeddings := Tensor.detach (onDevice weights.embeddings.position_embeddings.weight)
+    tokenTypeEmbeddings := Tensor.detach (onDevice weights.embeddings.token_type_embeddings.weight)
+    layerNormWeight := Tensor.detach (onDevice weights.embeddings.layernorm.weight)
+    layerNormBias := Tensor.detach (onDevice weights.embeddings.layernorm.bias)
   }
   let groups : Array (KittenAlbertLayerGroup (device := device) kokoro.plbert) ←
     weights.encoder.albert_layer_groups.mapM fun group => do
       let layers ← group.albert_layers.mapM fun layer => do pure {
         attention := {
-          query := linearFromTensors (← onDevice layer.attention.query.weight) (← onDevice layer.attention.query.bias)
-          key := linearFromTensors (← onDevice layer.attention.key.weight) (← onDevice layer.attention.key.bias)
-          value := linearFromTensors (← onDevice layer.attention.value.weight) (← onDevice layer.attention.value.bias)
-          dense := linearFromTensors (← onDevice layer.attention.dense.weight) (← onDevice layer.attention.dense.bias)
-          layerNormWeight := Tensor.detach (← onDevice layer.attention.layernorm.weight)
-          layerNormBias := Tensor.detach (← onDevice layer.attention.layernorm.bias)
+          query := linearFromTensors (onDevice layer.attention.query.weight) (onDevice layer.attention.query.bias)
+          key := linearFromTensors (onDevice layer.attention.key.weight) (onDevice layer.attention.key.bias)
+          value := linearFromTensors (onDevice layer.attention.value.weight) (onDevice layer.attention.value.bias)
+          dense := linearFromTensors (onDevice layer.attention.dense.weight) (onDevice layer.attention.dense.bias)
+          layerNormWeight := Tensor.detach (onDevice layer.attention.layernorm.weight)
+          layerNormBias := Tensor.detach (onDevice layer.attention.layernorm.bias)
         }
-        fullLayerNormWeight := Tensor.detach (← onDevice layer.full_layer_layer_norm.weight)
-        fullLayerNormBias := Tensor.detach (← onDevice layer.full_layer_layer_norm.bias)
-        ffn := linearFromTensors (← onDevice layer.ffn.weight) (← onDevice layer.ffn.bias)
-        ffnOutput := linearFromTensors (← onDevice layer.ffn_output.weight) (← onDevice layer.ffn_output.bias)
+        fullLayerNormWeight := Tensor.detach (onDevice layer.full_layer_layer_norm.weight)
+        fullLayerNormBias := Tensor.detach (onDevice layer.full_layer_layer_norm.bias)
+        ffn := linearFromTensors (onDevice layer.ffn.weight) (onDevice layer.ffn.bias)
+        ffnOutput := linearFromTensors (onDevice layer.ffn_output.weight) (onDevice layer.ffn_output.bias)
       }
       let ⟨hLayers⟩ ← if h : layers.size = kokoro.plbert.innerGroupNum then pure (PLift.up h) else
         throw <| IO.userError
@@ -211,12 +211,12 @@ private def loadKittenAlbertFromCheckpoint
   let encoder : KittenAlbertEncoder (device := device) kokoro.plbert := {
     embeddingHiddenMappingIn :=
       linearFromTensors
-        (← onDevice weights.encoder.embedding_hidden_mapping_in.weight)
-        (← onDevice weights.encoder.embedding_hidden_mapping_in.bias)
+        (onDevice weights.encoder.embedding_hidden_mapping_in.weight)
+        (onDevice weights.encoder.embedding_hidden_mapping_in.bias)
     groups := ⟨groups, hGroups⟩
   }
   let pooler : LinearNorm (device := device) kokoro.plbert.hiddenSize kokoro.plbert.hiddenSize :=
-    linearFromTensors (← onDevice weights.pooler.weight) (← onDevice weights.pooler.bias)
+    linearFromTensors (onDevice weights.pooler.weight) (onDevice weights.pooler.bias)
   pure { embeddings, encoder, pooler }
 
 private def loadTextEncoderFromCheckpoint
@@ -224,22 +224,22 @@ private def loadTextEncoderFromCheckpoint
     : IO (TextEncoder (device := device) kokoro) := do
   let convs : Array (TextConvLayer (device := device) kokoro) ←
     weights.cnn.mapM fun layer => do pure {
-      conv := conv1dFromWeightNorm (← onDevice layer.i0.weight_v) (← onDevice layer.i0.weight_g) (← onDevice layer.i0.bias)
-      lnWeight := Tensor.detach (← onDevice layer.i1.gamma)
-      lnBias := Tensor.detach (← onDevice layer.i1.beta)
+      conv := conv1dFromWeightNorm (onDevice layer.i0.weight_v) (onDevice layer.i0.weight_g) (onDevice layer.i0.bias)
+      lnWeight := Tensor.detach (onDevice layer.i1.gamma)
+      lnBias := Tensor.detach (onDevice layer.i1.beta)
     }
   let lstm :=
     biLSTMFromTensors
-      (← onDevice weights.lstm.weight_ih_l0)
-      (← onDevice weights.lstm.weight_hh_l0)
-      (← onDevice weights.lstm.bias_ih_l0)
-      (← onDevice weights.lstm.bias_hh_l0)
-      (← onDevice weights.lstm.weight_ih_l0_reverse)
-      (← onDevice weights.lstm.weight_hh_l0_reverse)
-      (← onDevice weights.lstm.bias_ih_l0_reverse)
-      (← onDevice weights.lstm.bias_hh_l0_reverse)
+      (onDevice weights.lstm.weight_ih_l0)
+      (onDevice weights.lstm.weight_hh_l0)
+      (onDevice weights.lstm.bias_ih_l0)
+      (onDevice weights.lstm.bias_hh_l0)
+      (onDevice weights.lstm.weight_ih_l0_reverse)
+      (onDevice weights.lstm.weight_hh_l0_reverse)
+      (onDevice weights.lstm.bias_ih_l0_reverse)
+      (onDevice weights.lstm.bias_hh_l0_reverse)
   pure {
-    embedding := Tensor.detach (← onDevice weights.embedding.weight)
+    embedding := Tensor.detach (onDevice weights.embedding.weight)
     convs
     lstm
   }
@@ -250,37 +250,37 @@ private def loadDurationEncoderFromCheckpoint
   pure {
       lstms := ⟨#[
         biLSTMFromTensors
-          (← onDevice weights.lstms.i0.weight_ih_l0)
-          (← onDevice weights.lstms.i0.weight_hh_l0)
-          (← onDevice weights.lstms.i0.bias_ih_l0)
-          (← onDevice weights.lstms.i0.bias_hh_l0)
-          (← onDevice weights.lstms.i0.weight_ih_l0_reverse)
-          (← onDevice weights.lstms.i0.weight_hh_l0_reverse)
-          (← onDevice weights.lstms.i0.bias_ih_l0_reverse)
-          (← onDevice weights.lstms.i0.bias_hh_l0_reverse),
+          (onDevice weights.lstms.i0.weight_ih_l0)
+          (onDevice weights.lstms.i0.weight_hh_l0)
+          (onDevice weights.lstms.i0.bias_ih_l0)
+          (onDevice weights.lstms.i0.bias_hh_l0)
+          (onDevice weights.lstms.i0.weight_ih_l0_reverse)
+          (onDevice weights.lstms.i0.weight_hh_l0_reverse)
+          (onDevice weights.lstms.i0.bias_ih_l0_reverse)
+          (onDevice weights.lstms.i0.bias_hh_l0_reverse),
         biLSTMFromTensors
-          (← onDevice weights.lstms.i2.weight_ih_l0)
-          (← onDevice weights.lstms.i2.weight_hh_l0)
-          (← onDevice weights.lstms.i2.bias_ih_l0)
-          (← onDevice weights.lstms.i2.bias_hh_l0)
-          (← onDevice weights.lstms.i2.weight_ih_l0_reverse)
-          (← onDevice weights.lstms.i2.weight_hh_l0_reverse)
-          (← onDevice weights.lstms.i2.bias_ih_l0_reverse)
-          (← onDevice weights.lstms.i2.bias_hh_l0_reverse),
+          (onDevice weights.lstms.i2.weight_ih_l0)
+          (onDevice weights.lstms.i2.weight_hh_l0)
+          (onDevice weights.lstms.i2.bias_ih_l0)
+          (onDevice weights.lstms.i2.bias_hh_l0)
+          (onDevice weights.lstms.i2.weight_ih_l0_reverse)
+          (onDevice weights.lstms.i2.weight_hh_l0_reverse)
+          (onDevice weights.lstms.i2.bias_ih_l0_reverse)
+          (onDevice weights.lstms.i2.bias_hh_l0_reverse),
         biLSTMFromTensors
-          (← onDevice weights.lstms.i4.weight_ih_l0)
-          (← onDevice weights.lstms.i4.weight_hh_l0)
-          (← onDevice weights.lstms.i4.bias_ih_l0)
-          (← onDevice weights.lstms.i4.bias_hh_l0)
-          (← onDevice weights.lstms.i4.weight_ih_l0_reverse)
-          (← onDevice weights.lstms.i4.weight_hh_l0_reverse)
-          (← onDevice weights.lstms.i4.bias_ih_l0_reverse)
-          (← onDevice weights.lstms.i4.bias_hh_l0_reverse)
+          (onDevice weights.lstms.i4.weight_ih_l0)
+          (onDevice weights.lstms.i4.weight_hh_l0)
+          (onDevice weights.lstms.i4.bias_ih_l0)
+          (onDevice weights.lstms.i4.bias_hh_l0)
+          (onDevice weights.lstms.i4.weight_ih_l0_reverse)
+          (onDevice weights.lstms.i4.weight_hh_l0_reverse)
+          (onDevice weights.lstms.i4.bias_ih_l0_reverse)
+          (onDevice weights.lstms.i4.bias_hh_l0_reverse)
       ], rfl⟩
       norms := ⟨#[
-        adaLayerNormFromLinear (← onDevice weights.lstms.i1.fc.weight) (← onDevice weights.lstms.i1.fc.bias),
-        adaLayerNormFromLinear (← onDevice weights.lstms.i3.fc.weight) (← onDevice weights.lstms.i3.fc.bias),
-        adaLayerNormFromLinear (← onDevice weights.lstms.i5.fc.weight) (← onDevice weights.lstms.i5.fc.bias)
+        adaLayerNormFromLinear (onDevice weights.lstms.i1.fc.weight) (onDevice weights.lstms.i1.fc.bias),
+        adaLayerNormFromLinear (onDevice weights.lstms.i3.fc.weight) (onDevice weights.lstms.i3.fc.bias),
+        adaLayerNormFromLinear (onDevice weights.lstms.i5.fc.weight) (onDevice weights.lstms.i5.fc.bias)
       ], rfl⟩
     }
 
@@ -290,70 +290,70 @@ private def loadProsodyPredictorFromCheckpoint
   let durationEncoder ← loadDurationEncoderFromCheckpoint weights.text_encoder
   let lstm :=
     biLSTMFromTensors
-      (← onDevice weights.lstm.weight_ih_l0)
-      (← onDevice weights.lstm.weight_hh_l0)
-      (← onDevice weights.lstm.bias_ih_l0)
-      (← onDevice weights.lstm.bias_hh_l0)
-      (← onDevice weights.lstm.weight_ih_l0_reverse)
-      (← onDevice weights.lstm.weight_hh_l0_reverse)
-      (← onDevice weights.lstm.bias_ih_l0_reverse)
-      (← onDevice weights.lstm.bias_hh_l0_reverse)
+      (onDevice weights.lstm.weight_ih_l0)
+      (onDevice weights.lstm.weight_hh_l0)
+      (onDevice weights.lstm.bias_ih_l0)
+      (onDevice weights.lstm.bias_hh_l0)
+      (onDevice weights.lstm.weight_ih_l0_reverse)
+      (onDevice weights.lstm.weight_hh_l0_reverse)
+      (onDevice weights.lstm.bias_ih_l0_reverse)
+      (onDevice weights.lstm.bias_hh_l0_reverse)
   let durationProj : LinearNorm (device := device) kokoro.hiddenDim kokoro.maxDur :=
     linearFromTensors
-      (← onDevice weights.duration_proj.linear_layer.weight)
-      (← onDevice weights.duration_proj.linear_layer.bias)
+      (onDevice weights.duration_proj.linear_layer.weight)
+      (onDevice weights.duration_proj.linear_layer.bias)
   let shared :=
     biLSTMFromTensors
-      (← onDevice weights.shared.weight_ih_l0)
-      (← onDevice weights.shared.weight_hh_l0)
-      (← onDevice weights.shared.bias_ih_l0)
-      (← onDevice weights.shared.bias_hh_l0)
-      (← onDevice weights.shared.weight_ih_l0_reverse)
-      (← onDevice weights.shared.weight_hh_l0_reverse)
-      (← onDevice weights.shared.bias_ih_l0_reverse)
-      (← onDevice weights.shared.bias_hh_l0_reverse)
+      (onDevice weights.shared.weight_ih_l0)
+      (onDevice weights.shared.weight_hh_l0)
+      (onDevice weights.shared.bias_ih_l0)
+      (onDevice weights.shared.bias_hh_l0)
+      (onDevice weights.shared.weight_ih_l0_reverse)
+      (onDevice weights.shared.weight_hh_l0_reverse)
+      (onDevice weights.shared.bias_ih_l0_reverse)
+      (onDevice weights.shared.bias_hh_l0_reverse)
   let f0Blk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv1.weight_v) (← onDevice weights.f0.i0.conv1.weight_g) (← onDevice weights.f0.i0.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.f0.i0.conv2.weight_v) (← onDevice weights.f0.i0.conv2.weight_g) (← onDevice weights.f0.i0.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.f0.i0.norm1.fc.weight) (← onDevice weights.f0.i0.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.f0.i0.norm2.fc.weight) (← onDevice weights.f0.i0.norm2.fc.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.f0.i0.conv1.weight_v) (onDevice weights.f0.i0.conv1.weight_g) (onDevice weights.f0.i0.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.f0.i0.conv2.weight_v) (onDevice weights.f0.i0.conv2.weight_g) (onDevice weights.f0.i0.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.f0.i0.norm1.fc.weight) (onDevice weights.f0.i0.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.f0.i0.norm2.fc.weight) (onDevice weights.f0.i0.norm2.fc.bias)
     shortcut := .identity rfl
   }
   let f0Blk1 : AdainResBlk1dUp (device := device) kokoro.hiddenDim (kokoro.hiddenDim / 2) kokoro.styleDim := {
-    pool := wnDepthwiseTransConv1dFromWeightNorm (← onDevice weights.f0.i1.pool.weight_v) (← onDevice weights.f0.i1.pool.weight_g) (← onDevice weights.f0.i1.pool.bias)
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.f0.i1.conv1.weight_v) (← onDevice weights.f0.i1.conv1.weight_g) (← onDevice weights.f0.i1.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.f0.i1.conv2.weight_v) (← onDevice weights.f0.i1.conv2.weight_g) (← onDevice weights.f0.i1.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.f0.i1.norm1.fc.weight) (← onDevice weights.f0.i1.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.f0.i1.norm2.fc.weight) (← onDevice weights.f0.i1.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.f0.i1.conv1x1.weight_v) (← onDevice weights.f0.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.hiddenDim / 2] (device := device))
+    pool := wnDepthwiseTransConv1dFromWeightNorm (onDevice weights.f0.i1.pool.weight_v) (onDevice weights.f0.i1.pool.weight_g) (onDevice weights.f0.i1.pool.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.f0.i1.conv1.weight_v) (onDevice weights.f0.i1.conv1.weight_g) (onDevice weights.f0.i1.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.f0.i1.conv2.weight_v) (onDevice weights.f0.i1.conv2.weight_g) (onDevice weights.f0.i1.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.f0.i1.norm1.fc.weight) (onDevice weights.f0.i1.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.f0.i1.norm2.fc.weight) (onDevice weights.f0.i1.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.f0.i1.conv1x1.weight_v) (onDevice weights.f0.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.hiddenDim / 2] (device := device))
   }
   let f0Blk2 : AdainResBlk1dSame (device := device) (kokoro.hiddenDim / 2) (kokoro.hiddenDim / 2) kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.f0.i2.conv1.weight_v) (← onDevice weights.f0.i2.conv1.weight_g) (← onDevice weights.f0.i2.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.f0.i2.conv2.weight_v) (← onDevice weights.f0.i2.conv2.weight_g) (← onDevice weights.f0.i2.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.f0.i2.norm1.fc.weight) (← onDevice weights.f0.i2.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.f0.i2.norm2.fc.weight) (← onDevice weights.f0.i2.norm2.fc.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.f0.i2.conv1.weight_v) (onDevice weights.f0.i2.conv1.weight_g) (onDevice weights.f0.i2.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.f0.i2.conv2.weight_v) (onDevice weights.f0.i2.conv2.weight_g) (onDevice weights.f0.i2.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.f0.i2.norm1.fc.weight) (onDevice weights.f0.i2.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.f0.i2.norm2.fc.weight) (onDevice weights.f0.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
   let nBlk0 : AdainResBlk1dSame (device := device) kokoro.hiddenDim kokoro.hiddenDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv1.weight_v) (← onDevice weights.n.i0.conv1.weight_g) (← onDevice weights.n.i0.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.n.i0.conv2.weight_v) (← onDevice weights.n.i0.conv2.weight_g) (← onDevice weights.n.i0.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.n.i0.norm1.fc.weight) (← onDevice weights.n.i0.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.n.i0.norm2.fc.weight) (← onDevice weights.n.i0.norm2.fc.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.n.i0.conv1.weight_v) (onDevice weights.n.i0.conv1.weight_g) (onDevice weights.n.i0.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.n.i0.conv2.weight_v) (onDevice weights.n.i0.conv2.weight_g) (onDevice weights.n.i0.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.n.i0.norm1.fc.weight) (onDevice weights.n.i0.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.n.i0.norm2.fc.weight) (onDevice weights.n.i0.norm2.fc.bias)
     shortcut := .identity rfl
   }
   let nBlk1 : AdainResBlk1dUp (device := device) kokoro.hiddenDim (kokoro.hiddenDim / 2) kokoro.styleDim := {
-    pool := wnDepthwiseTransConv1dFromWeightNorm (← onDevice weights.n.i1.pool.weight_v) (← onDevice weights.n.i1.pool.weight_g) (← onDevice weights.n.i1.pool.bias)
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.n.i1.conv1.weight_v) (← onDevice weights.n.i1.conv1.weight_g) (← onDevice weights.n.i1.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.n.i1.conv2.weight_v) (← onDevice weights.n.i1.conv2.weight_g) (← onDevice weights.n.i1.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.n.i1.norm1.fc.weight) (← onDevice weights.n.i1.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.n.i1.norm2.fc.weight) (← onDevice weights.n.i1.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.n.i1.conv1x1.weight_v) (← onDevice weights.n.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.hiddenDim / 2] (device := device))
+    pool := wnDepthwiseTransConv1dFromWeightNorm (onDevice weights.n.i1.pool.weight_v) (onDevice weights.n.i1.pool.weight_g) (onDevice weights.n.i1.pool.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.n.i1.conv1.weight_v) (onDevice weights.n.i1.conv1.weight_g) (onDevice weights.n.i1.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.n.i1.conv2.weight_v) (onDevice weights.n.i1.conv2.weight_g) (onDevice weights.n.i1.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.n.i1.norm1.fc.weight) (onDevice weights.n.i1.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.n.i1.norm2.fc.weight) (onDevice weights.n.i1.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.n.i1.conv1x1.weight_v) (onDevice weights.n.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.hiddenDim / 2] (device := device))
   }
   let nBlk2 : AdainResBlk1dSame (device := device) (kokoro.hiddenDim / 2) (kokoro.hiddenDim / 2) kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.n.i2.conv1.weight_v) (← onDevice weights.n.i2.conv1.weight_g) (← onDevice weights.n.i2.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.n.i2.conv2.weight_v) (← onDevice weights.n.i2.conv2.weight_g) (← onDevice weights.n.i2.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.n.i2.norm1.fc.weight) (← onDevice weights.n.i2.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.n.i2.norm2.fc.weight) (← onDevice weights.n.i2.norm2.fc.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.n.i2.conv1.weight_v) (onDevice weights.n.i2.conv1.weight_g) (onDevice weights.n.i2.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.n.i2.conv2.weight_v) (onDevice weights.n.i2.conv2.weight_g) (onDevice weights.n.i2.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.n.i2.norm1.fc.weight) (onDevice weights.n.i2.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.n.i2.norm2.fc.weight) (onDevice weights.n.i2.norm2.fc.bias)
     shortcut := .identity rfl
   }
   pure {
@@ -368,12 +368,12 @@ private def loadProsodyPredictorFromCheckpoint
     nBlk1
     nBlk2
     f0Proj := {
-      weight := Tensor.detach (← onDevice weights.f0_proj.weight)
-      bias := Tensor.detach (← onDevice weights.f0_proj.bias)
+      weight := Tensor.detach (onDevice weights.f0_proj.weight)
+      bias := Tensor.detach (onDevice weights.f0_proj.bias)
     }
     nProj := {
-      weight := Tensor.detach (← onDevice weights.n_proj.weight)
-      bias := Tensor.detach (← onDevice weights.n_proj.bias)
+      weight := Tensor.detach (onDevice weights.n_proj.weight)
+      bias := Tensor.detach (onDevice weights.n_proj.bias)
     }
   }
 
@@ -381,7 +381,7 @@ private def loadGeneratorFromCheckpoint
     (weights : KokoroCheckpoint.WeightsDecoderGenerator)
     : IO (Generator (device := device) kokoro) := do
   let source : SourceModuleHnNSF (device := device) kokoro := {
-    linear := linearFromTensors (← onDevice weights.m_source.l_linear.weight) (← onDevice weights.m_source.l_linear.bias)
+    linear := linearFromTensors (onDevice weights.m_source.l_linear.weight) (onDevice weights.m_source.l_linear.bias)
   }
   have hStages : kokoro.generator.stages.size = 2 := rfl
   have hBlocks : kokoro.generator.resblocks.size = 3 := rfl
@@ -389,8 +389,8 @@ private def loadGeneratorFromCheckpoint
   have hBlock1 : 1 < kokoro.generator.resblocks.size := by omega
   have hBlock2 : 2 < kokoro.generator.resblocks.size := by omega
   let stage0 : GeneratorStage (device := device) kokoro 0 (by omega) := {
-    up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i0.weight_v) (← onDevice weights.ups.i0.weight_g) (← onDevice weights.ups.i0.bias)
-    noiseConv := wnConv1dFromPlain (← onDevice weights.noise_convs.i0.weight) (← onDevice weights.noise_convs.i0.bias)
+    up := wnConvTranspose1dFromWeightNorm (onDevice weights.ups.i0.weight_v) (onDevice weights.ups.i0.weight_g) (onDevice weights.ups.i0.bias)
+    noiseConv := wnConv1dFromPlain (onDevice weights.noise_convs.i0.weight) (onDevice weights.noise_convs.i0.bias)
     noiseRes := ← loadGenResBlock% weights.noise_res.i0, "decoder.generator.noise_res.0"
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i0, "decoder.generator.resblocks.0")
@@ -399,8 +399,8 @@ private def loadGeneratorFromCheckpoint
             (.nil (by omega))))
   }
   let stage1 : GeneratorStage (device := device) kokoro 1 (by omega) := {
-    up := wnConvTranspose1dFromWeightNorm (← onDevice weights.ups.i1.weight_v) (← onDevice weights.ups.i1.weight_g) (← onDevice weights.ups.i1.bias)
-    noiseConv := wnConv1dFromPlain (← onDevice weights.noise_convs.i1.weight) (← onDevice weights.noise_convs.i1.bias)
+    up := wnConvTranspose1dFromWeightNorm (onDevice weights.ups.i1.weight_v) (onDevice weights.ups.i1.weight_g) (onDevice weights.ups.i1.bias)
+    noiseConv := wnConv1dFromPlain (onDevice weights.noise_convs.i1.weight) (onDevice weights.noise_convs.i1.bias)
     noiseRes := ← loadGenResBlock% weights.noise_res.i1, "decoder.generator.noise_res.1"
     resBlocks :=
       .cons hBlock0 (← loadGenResBlock% weights.resblocks.i3, "decoder.generator.resblocks.3")
@@ -408,12 +408,12 @@ private def loadGeneratorFromCheckpoint
           (.cons hBlock2 (← loadGenResBlock% weights.resblocks.i5, "decoder.generator.resblocks.5")
             (.nil (by omega))))
   }
-  let convPost := wnConv1dFromWeightNorm (← onDevice weights.conv_post.weight_v) (← onDevice weights.conv_post.weight_g) (← onDevice weights.conv_post.bias)
+  let convPost := wnConv1dFromWeightNorm (onDevice weights.conv_post.weight_v) (onDevice weights.conv_post.weight_g) (onDevice weights.conv_post.bias)
   pure {
     source
     stages := .cons (by omega) stage0 (.cons (by omega) stage1 (.nil (by omega)))
     convPost
-    window := ← onDevice (Tensor.hannWindow kokoro.generator.genIstftNFft)
+    window := onDevice (Tensor.hannWindow kokoro.generator.genIstftNFft)
   }
 
 private def loadDecoderFromCheckpoint
@@ -422,46 +422,46 @@ private def loadDecoderFromCheckpoint
   let asrResNode ← getOrThrow weights.asr_res 0 "Missing decoder.asr_res.0"
   let generator ← loadGeneratorFromCheckpoint weights.generator
   let encode : AdainResBlk1dSame (device := device) (kokoro.hiddenDim + 2) kokoro.maxConvDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.encode.conv1.weight_v) (← onDevice weights.encode.conv1.weight_g) (← onDevice weights.encode.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.encode.conv2.weight_v) (← onDevice weights.encode.conv2.weight_g) (← onDevice weights.encode.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.encode.norm1.fc.weight) (← onDevice weights.encode.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.encode.norm2.fc.weight) (← onDevice weights.encode.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.encode.conv1x1.weight_v) (← onDevice weights.encode.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.encode.conv1.weight_v) (onDevice weights.encode.conv1.weight_g) (onDevice weights.encode.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.encode.conv2.weight_v) (onDevice weights.encode.conv2.weight_g) (onDevice weights.encode.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.encode.norm1.fc.weight) (onDevice weights.encode.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.encode.norm2.fc.weight) (onDevice weights.encode.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.encode.conv1x1.weight_v) (onDevice weights.encode.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
   }
   let decode0 : AdainResBlk1dSame (device := device) (kokoro.maxConvDim + kokoro.asrResDim + 2) kokoro.maxConvDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.decode.i0.conv1.weight_v) (← onDevice weights.decode.i0.conv1.weight_g) (← onDevice weights.decode.i0.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.decode.i0.conv2.weight_v) (← onDevice weights.decode.i0.conv2.weight_g) (← onDevice weights.decode.i0.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.decode.i0.norm1.fc.weight) (← onDevice weights.decode.i0.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.decode.i0.norm2.fc.weight) (← onDevice weights.decode.i0.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.decode.i0.conv1x1.weight_v) (← onDevice weights.decode.i0.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.decode.i0.conv1.weight_v) (onDevice weights.decode.i0.conv1.weight_g) (onDevice weights.decode.i0.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.decode.i0.conv2.weight_v) (onDevice weights.decode.i0.conv2.weight_g) (onDevice weights.decode.i0.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.decode.i0.norm1.fc.weight) (onDevice weights.decode.i0.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.decode.i0.norm2.fc.weight) (onDevice weights.decode.i0.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.decode.i0.conv1x1.weight_v) (onDevice weights.decode.i0.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
   }
   let decode1 : AdainResBlk1dSame (device := device) (kokoro.maxConvDim + kokoro.asrResDim + 2) kokoro.maxConvDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.decode.i1.conv1.weight_v) (← onDevice weights.decode.i1.conv1.weight_g) (← onDevice weights.decode.i1.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.decode.i1.conv2.weight_v) (← onDevice weights.decode.i1.conv2.weight_g) (← onDevice weights.decode.i1.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.decode.i1.norm1.fc.weight) (← onDevice weights.decode.i1.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.decode.i1.norm2.fc.weight) (← onDevice weights.decode.i1.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.decode.i1.conv1x1.weight_v) (← onDevice weights.decode.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.decode.i1.conv1.weight_v) (onDevice weights.decode.i1.conv1.weight_g) (onDevice weights.decode.i1.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.decode.i1.conv2.weight_v) (onDevice weights.decode.i1.conv2.weight_g) (onDevice weights.decode.i1.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.decode.i1.norm1.fc.weight) (onDevice weights.decode.i1.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.decode.i1.norm2.fc.weight) (onDevice weights.decode.i1.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.decode.i1.conv1x1.weight_v) (onDevice weights.decode.i1.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
   }
   let decode2 : AdainResBlk1dSame (device := device) (kokoro.maxConvDim + kokoro.asrResDim + 2) kokoro.maxConvDim kokoro.styleDim := {
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.decode.i2.conv1.weight_v) (← onDevice weights.decode.i2.conv1.weight_g) (← onDevice weights.decode.i2.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.decode.i2.conv2.weight_v) (← onDevice weights.decode.i2.conv2.weight_g) (← onDevice weights.decode.i2.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.decode.i2.norm1.fc.weight) (← onDevice weights.decode.i2.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.decode.i2.norm2.fc.weight) (← onDevice weights.decode.i2.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.decode.i2.conv1x1.weight_v) (← onDevice weights.decode.i2.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.decode.i2.conv1.weight_v) (onDevice weights.decode.i2.conv1.weight_g) (onDevice weights.decode.i2.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.decode.i2.conv2.weight_v) (onDevice weights.decode.i2.conv2.weight_g) (onDevice weights.decode.i2.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.decode.i2.norm1.fc.weight) (onDevice weights.decode.i2.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.decode.i2.norm2.fc.weight) (onDevice weights.decode.i2.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.decode.i2.conv1x1.weight_v) (onDevice weights.decode.i2.conv1x1.weight_g) (Tensor.zeros #[kokoro.maxConvDim] (device := device))
   }
   let decode3 : AdainResBlk1dUp (device := device) (kokoro.maxConvDim + kokoro.asrResDim + 2) (KittenTTSConfig.decoderChannels kokoro) kokoro.styleDim := {
-    pool := wnDepthwiseTransConv1dFromWeightNorm (← onDevice weights.decode.i3.pool.weight_v) (← onDevice weights.decode.i3.pool.weight_g) (← onDevice weights.decode.i3.pool.bias)
-    conv1 := wnConv1dFromWeightNorm (← onDevice weights.decode.i3.conv1.weight_v) (← onDevice weights.decode.i3.conv1.weight_g) (← onDevice weights.decode.i3.conv1.bias)
-    conv2 := wnConv1dFromWeightNorm (← onDevice weights.decode.i3.conv2.weight_v) (← onDevice weights.decode.i3.conv2.weight_g) (← onDevice weights.decode.i3.conv2.bias)
-    norm1 := ← adaIN1dFromLinear (← onDevice weights.decode.i3.norm1.fc.weight) (← onDevice weights.decode.i3.norm1.fc.bias)
-    norm2 := ← adaIN1dFromLinear (← onDevice weights.decode.i3.norm2.fc.weight) (← onDevice weights.decode.i3.norm2.fc.bias)
-    shortcut := .conv <| wnConv1dFromWeightNorm (← onDevice weights.decode.i3.conv1x1.weight_v) (← onDevice weights.decode.i3.conv1x1.weight_g) (Tensor.zeros #[KittenTTSConfig.decoderChannels kokoro] (device := device))
+    pool := wnDepthwiseTransConv1dFromWeightNorm (onDevice weights.decode.i3.pool.weight_v) (onDevice weights.decode.i3.pool.weight_g) (onDevice weights.decode.i3.pool.bias)
+    conv1 := wnConv1dFromWeightNorm (onDevice weights.decode.i3.conv1.weight_v) (onDevice weights.decode.i3.conv1.weight_g) (onDevice weights.decode.i3.conv1.bias)
+    conv2 := wnConv1dFromWeightNorm (onDevice weights.decode.i3.conv2.weight_v) (onDevice weights.decode.i3.conv2.weight_g) (onDevice weights.decode.i3.conv2.bias)
+    norm1 := ← adaIN1dFromLinear (onDevice weights.decode.i3.norm1.fc.weight) (onDevice weights.decode.i3.norm1.fc.bias)
+    norm2 := ← adaIN1dFromLinear (onDevice weights.decode.i3.norm2.fc.weight) (onDevice weights.decode.i3.norm2.fc.bias)
+    shortcut := .conv <| wnConv1dFromWeightNorm (onDevice weights.decode.i3.conv1x1.weight_v) (onDevice weights.decode.i3.conv1x1.weight_g) (Tensor.zeros #[KittenTTSConfig.decoderChannels kokoro] (device := device))
   }
   pure {
-    f0Conv := wnConv1dFromWeightNorm (← onDevice weights.f0_conv.weight_v) (← onDevice weights.f0_conv.weight_g) (← onDevice weights.f0_conv.bias)
-    nConv := wnConv1dFromWeightNorm (← onDevice weights.n_conv.weight_v) (← onDevice weights.n_conv.weight_g) (← onDevice weights.n_conv.bias)
+    f0Conv := wnConv1dFromWeightNorm (onDevice weights.f0_conv.weight_v) (onDevice weights.f0_conv.weight_g) (onDevice weights.f0_conv.bias)
+    nConv := wnConv1dFromWeightNorm (onDevice weights.n_conv.weight_v) (onDevice weights.n_conv.weight_g) (onDevice weights.n_conv.bias)
     encode
-    asrRes := wnConv1dFromWeightNorm (← onDevice asrResNode.weight_v) (← onDevice asrResNode.weight_g) (← onDevice asrResNode.bias)
+    asrRes := wnConv1dFromWeightNorm (onDevice asrResNode.weight_v) (onDevice asrResNode.weight_g) (onDevice asrResNode.bias)
     decode0
     decode1
     decode2
@@ -488,7 +488,7 @@ private def buildModelFromCheckpointWeights
     : IO (Model (device := device) kokoro) := do
   let bert ← loadKittenAlbertFromCheckpoint weights.bert
   let bertEncoder : LinearNorm (device := device) kokoro.plbert.hiddenSize kokoro.hiddenDim :=
-    linearFromTensors (← onDevice weights.bertEncoder.weight) (← onDevice weights.bertEncoder.bias)
+    linearFromTensors (onDevice weights.bertEncoder.weight) (onDevice weights.bertEncoder.bias)
   let predictor ← loadProsodyPredictorFromCheckpoint weights.predictor
   let textEncoder ← loadTextEncoderFromCheckpoint weights.textEncoder
   let decoder ← loadDecoderFromCheckpoint weights.decoder

@@ -74,7 +74,8 @@ is written in place. -/
 private def updateCopies (path : System.FilePath) (name : String) (zeros : RawTensor) : IO Bool := do
   let tensor ← readOne path name
   let before ← Tyr.Data.valueUpdateCopies
-  let _ ← RawTensor.copyInto tensor zeros
+  -- `lazyPure` runs the pure update here, between the two counter readings.
+  let _ ← IO.lazyPure fun _ => RawTensor.copyInto! tensor zeros
   return (← Tyr.Data.valueUpdateCopies).count > before.count
 
 /-- On the CPU a tensor at a 64-byte boundary is a view of the file: an update
@@ -116,7 +117,8 @@ file: an update writes it in place. -/
     LeanTest.assertEqual converted.dtype .Float32
     LeanTest.assertEqual converted.toFloatArray (exact.castDType .Float32).toFloatArray
     let before ← Tyr.Data.valueUpdateCopies
-    let _ ← RawTensor.copyInto converted (Tensor.fromFloatArray (Array.replicate converted.toFloatArray.size 0)).raw
+    let _ ← IO.lazyPure fun _ =>
+      RawTensor.copyInto! converted (Tensor.fromFloatArray (Array.replicate converted.toFloatArray.size 0)).raw
     LeanTest.assertTrue ((← Tyr.Data.valueUpdateCopies).count == before.count)
       "A converted tensor owns its storage"
 

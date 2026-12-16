@@ -137,7 +137,7 @@ The tensor values remain readable after backward, but another backward through
 consumed saved state returns an IO error. Pure forward expressions may be shared;
 repeating an equal expression does not promise a fresh graph. `hasGradFn` reports
 the presence of a gradient function, not whether saved intermediates remain usable.
-`copyInto : Tensor σ → Tensor σ → IO (Tensor σ)` returns the updated destination.
+`copyInto : Tensor σ → Tensor σ → Tensor σ` returns the updated destination.
 Always use its result: retained aliases keep their original values. Native code
 consumes the destination reference and reuses storage only after proving native
 ownership permits it; otherwise it copies. Reuse covers uniquely owned CPU and CUDA

@@ -136,7 +136,7 @@ def solveDirectionDualAscent {m n : Nat}
       let lambdaPrev := lambda
       let lambdaPlus := Tensor.add lambda (Tensor.transpose2d lambda)
       let adjusted := Tensor.add G (Tensor.mulScalar (Tensor.mm W lambdaPlus) 2.0)
-      signedDir ← PolarExpress.apply adjusted { numIters := cfg.numIters }
+      signedDir := PolarExpress.apply adjusted { numIters := cfg.numIters }
       let h := tangentResidual W signedDir
       lambda := Tensor.add lambda (Tensor.mulScalar h cfg.dualAscentLr)
       residual := Tensor.frobeniusNorm h
@@ -173,7 +173,7 @@ def solveDirectionFixedPoint {m n : Nat}
       let lambdaPrev := lambda
       let lambdaPlus := Tensor.add lambda (Tensor.transpose2d lambda)
       let adjusted := Tensor.add G (Tensor.mulScalar (Tensor.mm W lambdaPlus) 2.0)
-      signedDir ← PolarExpress.apply adjusted { numIters := cfg.numIters }
+      signedDir := PolarExpress.apply adjusted { numIters := cfg.numIters }
       let h := tangentResidual W signedDir
       let candidate := Tensor.sub lambda (Tensor.mulScalar h cfg.dualAscentLr)
       lambda := Tensor.add (Tensor.mulScalar lambda (1.0 - damp))
@@ -236,7 +236,7 @@ def stepSingleWithDiagnostics {m n : Nat}
   let dual0 := state.dualVar.getD (Tensor.zerosFor ⟨#[n, n], d, dev⟩)
   let (signedDir, dualVar', solveDiag) ←
     if cfg.dualAscentSteps == 0 then
-      let signed ← PolarExpress.apply nesterovGrad { numIters := cfg.numIters }
+      let signed := PolarExpress.apply nesterovGrad { numIters := cfg.numIters }
       let diag : SolveDiagnostics := {
         iterations := 0
         residual := Tensor.frobeniusNorm (tangentResidual param signed)

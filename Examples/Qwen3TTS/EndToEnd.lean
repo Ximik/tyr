@@ -341,7 +341,7 @@ private def loadSpeakerEmbedding? (cfg : Qwen3TTSConfig) (dtype : RealFloatingDT
           s!"speaker embedding dim mismatch: speaker enc_dim={cfg.speakerEncoderConfig.encDim}, talker hidden={cfg.talkerConfig.hiddenSize}"
       let path ← expandHome p
       let stored ← (← SafeTensors.Source.open path).load "embedding" #[cfg.speakerEncoderConfig.encDim]
-      let converted ← RawTensor.convertIO #[cfg.speakerEncoderConfig.encDim] stored.2.raw
+      let converted := RawTensor.convert! #[cfg.speakerEncoderConfig.encDim] stored.2.raw
         device (some dtype.val)
       let emb : Tensor ⟨#[cfg.speakerEncoderConfig.encDim], dtype.val, device⟩ :=
         Tensor.ofRaw! converted

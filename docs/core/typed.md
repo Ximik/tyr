@@ -409,7 +409,7 @@ def matchingPositions (tokens : Tensor { shape := #[4], dtype := .Int64, device 
   Tensor.findTokenPositions tokens 7
 ```
 
-This returns `IO (Sigma fun count => Tensor { shape := #[count], dtype := .Int64, device := .CPU })`.
+This returns `Sigma fun count => Tensor { shape := #[count], dtype := .Int64, device := .CPU }`.
 `Tensor.packShape` packages an existing indexed tensor's shape while retaining
 its dtype and device parameters. `catMany?` accepts an array of such
 packages and validates a requested result shape. `Tensor.toSome` instead returns

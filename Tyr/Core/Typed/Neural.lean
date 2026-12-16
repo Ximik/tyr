@@ -9,12 +9,10 @@ Dynamic specifications do not authorize implicit dtype conversion; copying
 between actual devices remains supported by the native transfer. -/
 def copyInto {s : Shape} {d : DType} {dstDevice srcDevice : Device}
     (dst : Tensor ⟨s, d, dstDevice⟩) (src : Tensor ⟨s, d, srcDevice⟩) :
-    IO (Tensor ⟨s, d, dstDevice⟩) := do
+    Tensor ⟨s, d, dstDevice⟩ :=
   match TensorSpec.checkCompatible dst.actualSpec src.actualSpec with
-  | .error message => throw (IO.userError s!"Tensor.copyInto: {message}")
-  | .ok () => pure ()
-  let raw ← RawTensor.copyInto dst.raw src.raw
-  pure (Tensor.ofRaw! raw)
+  | .error message => nativeInvariantFailure s!"{decl_name%}: {message}"
+  | .ok () => Tensor.ofRaw! (RawTensor.copyInto! dst.raw src.raw)
 
 /-- Cast to `dtype`. A conversion the backend does not implement aborts; no value
 can make a supported conversion fail. -/
@@ -453,12 +451,12 @@ def hasGradFn {σ : StaticSpec} (input : Tensor σ) : Bool :=
 /-- Find matching token positions, retaining the runtime-dependent vector length. -/
 def findTokenPositions {n : Nat} {dev : Device}
     (tokens : Tensor ⟨#[n], .Int64, dev⟩) (token : Int64) :
-    IO (Sigma fun count => Tensor ⟨#[count], .Int64, dev⟩) := do
-  let raw ← RawTensor.findTokenPositions tokens.raw token
+    Sigma fun count => Tensor ⟨#[count], .Int64, dev⟩ :=
+  let raw := RawTensor.findTokenPositions tokens.raw token
   let count : Nat := match raw.runtimeShape with
     | #[count] => count
     | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
-  pure ⟨count, Tensor.ofRaw! raw⟩
+  ⟨count, Tensor.ofRaw! raw⟩
 
 /-- `log (1 + exp x)` elementwise. -/
 def softplus {σ : StaticSpec} (t : Tensor σ)

@@ -55,7 +55,7 @@ namespace SpeechTokenizer12HzConfig
 
 open ConfigJson
 
-def inputSampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 24000
+def inputSampleRate (_cfg : SpeechTokenizer12HzConfig) : PosNat := 24000
 def encodeDownsampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 1920
 def outputSampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 24000
 def decodeUpsampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 1920

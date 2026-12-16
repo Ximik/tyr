@@ -29,8 +29,8 @@ namespace RawTensor
 @[extern "lean_torch_gated_experts"] opaque gatedExperts!
     (x gate up down ids weights : @& RawTensor) (activation : GatedActivation) : RawTensor
 
-@[extern "lean_torch_copy_"] opaque copyInto
-    (dst : RawTensor) (src : @& RawTensor) : IO RawTensor
+@[extern "lean_torch_copy_"] opaque copyInto!
+    (dst : RawTensor) (src : @& RawTensor) : RawTensor
 
 @[extern "lean_torch_conv2d_bias"] opaque conv2dBias!
     (input weight bias : @& RawTensor) (stride padding dilation : Array Nat) : RawTensor
@@ -116,7 +116,7 @@ namespace RawTensor
     (input : @& RawTensor) : Bool
 
 @[extern "lean_torch_find_bos_positions"] opaque findTokenPositions
-    (tokens : @& RawTensor) (token : Int64) : IO RawTensor
+    (tokens : @& RawTensor) (token : Int64) : RawTensor
 
 @[extern "lean_torch_tensor_softplus"] opaque softplus (input : @& RawTensor) : RawTensor
 @[extern "lean_torch_leaky_relu"] opaque leakyRelu (input : @& RawTensor) (slope : Float) : RawTensor

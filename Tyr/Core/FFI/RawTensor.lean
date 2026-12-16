@@ -18,11 +18,11 @@ namespace Tyr.RawTensor
 
 @[extern "lean_torch_to"] opaque toDevice (t : @& RawTensor) (device : Device) : RawTensor
 
-/-- Convert dtype and device together, with native failures returned through IO.
+/-- Convert dtype and device together.
 `none` retains the source dtype; a supplied dtype must have a native conversion.
 The source shape is checked before conversion and never reshaped. -/
-@[extern "lean_torch_convert_tensor"] opaque convertIO (shape : Shape)
-    (t : @& RawTensor) (device : @& Device) (dtype : @& Option DType) : IO RawTensor
+@[extern "lean_torch_convert_tensor"] opaque convert! (shape : Shape)
+    (t : @& RawTensor) (device : @& Device) (dtype : @& Option DType) : RawTensor
 
 @[extern "lean_torch_requires_grad"] opaque requiresGrad (t : @& RawTensor) : Bool
 
