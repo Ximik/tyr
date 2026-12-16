@@ -278,27 +278,27 @@ instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
 
 instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim]
     (hasBias : Bool) : NormedModule (ManifoldLinear (device := device) M in_dim out_dim hasBias) where
-  norm lin :=
-    let weightNorm := Tensor.spectralNorm (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
-    match lin.bias.toOption with
-    | some b => max weightNorm (Tensor.l2Norm b)
-    | none => weightNorm
-  dualNorm lin :=
-    let weightDual := Tensor.nuclearNorm (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
-    match lin.bias.toOption with
-    | some b => weightDual + Tensor.l2Norm b
-    | none => weightDual
-  nu lin := Tensor.spectralNorm (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
-  mu _ := 1.0
-  normalize lin :=
+  norm lin := do
+    let weightNorm ← Tensor.spectralNorm? (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    pure <| match lin.bias.toOption with
+      | some b => max weightNorm (Tensor.l2Norm b)
+      | none => weightNorm
+  dualNorm lin := do
+    let weightDual ← Tensor.nuclearNorm? (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    pure <| match lin.bias.toOption with
+      | some b => weightDual + Tensor.l2Norm b
+      | none => weightDual
+  nu lin := Tensor.spectralNorm? (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+  mu _ := pure 1.0
+  normalize lin := do
     let w := MatrixManifoldCarrier.toMatrix (device := device) lin.weight
-    let sNorm := Tensor.spectralNorm w
+    let sNorm ← Tensor.spectralNorm? w
     let w' := if sNorm == 0.0 then w else Tensor.mulScalar w (1.0 / sNorm)
     let weight := MatrixManifoldCarrier.projectLike (device := device) lin.weight w'
     let bias := lin.bias.map fun b =>
       let bNorm := Tensor.l2Norm b
       if bNorm == 0.0 then b else Tensor.mulScalar b (1.0 / bNorm)
-    { lin with weight, bias }
+    pure { lin with weight, bias }
   normalizeDual lin :=
     let w := MatrixManifoldCarrier.toMatrix (device := device) lin.weight
     let fnorm := Tensor.frobeniusNorm w
@@ -311,16 +311,16 @@ instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim]
 
 instance [VectorManifoldCarrier V device] (n : Nat) :
     NormedModule (ManifoldVectorParam (device := device) V n) where
-  norm p := Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value)
-  dualNorm p := Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value)
-  nu _ := 1.0
-  mu _ := 1.0
+  norm p := pure (Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value))
+  dualNorm p := pure (Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value))
+  nu _ := pure 1.0
+  mu _ := pure 1.0
   normalize p :=
     let n' := n
     let v := VectorManifoldCarrier.toVector (device := device) p.value
     let d := Tensor.l2Norm v
     let v' := if d == 0.0 then v else Tensor.mulScalar v (1.0 / d)
-    { value := VectorManifoldCarrier.project (device := device) n' v' }
+    pure { value := VectorManifoldCarrier.project (device := device) n' v' }
   normalizeDual p :=
     let n' := n
     let v := VectorManifoldCarrier.toVector (device := device) p.value
@@ -402,10 +402,10 @@ def applyMatrixBudgetFromModules [NormedModule M]
     (optCfg : Tyr.Optim.DualOptimizer.Config)
     (budgetCfg : BudgetConfig := {})
     (modules : Array M)
-    : Tyr.Optim.DualOptimizer.Config :=
-  let scales := sequentialDownstreamScales budgetCfg modules
+    : Except String Tyr.Optim.DualOptimizer.Config := do
+  let scales ← sequentialDownstreamScales budgetCfg modules
   let matrixMul := meanOrOne scales
-  { optCfg with
+  pure { optCfg with
     useModularBudget := true
     budget := { optCfg.budget with matrix := matrixMul } }
 

@@ -60,8 +60,7 @@ void resampleSuccess(uint64_t from, uint64_t to, size_t count, size_t expected) 
   require(lean_is_exclusive(input.get()), "input should initially have one owner");
   {
     Object result(lean_torch_resample_soxr_hq(input.get(), Nat(from), Nat(to)), lean_dec);
-    require(lean_io_result_is_ok(result.get()), "resampling returned IO.error");
-    auto* output = lean_io_result_get_value(result.get());
+    auto* output = result.get();
     require(lean_array_size(output) == expected, "unexpected resampled length");
     for (size_t i = 0; i < expected; ++i)
       require(std::isfinite(lean_unbox_float(lean_array_get_core(output, i))),
@@ -96,39 +95,10 @@ int main() {
     }
   };
 
-  test("oversized resampler output is IO.error", [] {
-    auto input = samples(1);
-    expectError(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(uint64_t{1} << 63)));
-    require(lean_is_exclusive(input.get()), "error path retained borrowed input");
-  });
-  test("resampler UInt64 rate rounding overflow is IO.error", [] {
-    auto input = samples(1);
-    expectError(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(std::numeric_limits<uint64_t>::max())));
-  });
-  test("resampler length-times-ratio overflow is IO.error", [] {
-    auto input = samples(2);
-    expectError(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(uint64_t{1} << 63)));
-  });
-  test("resampler rejects unrepresentable Lean array capacity", [] {
-    auto input = samples(1);
-    const auto tooMany = (std::numeric_limits<size_t>::max() -
-      sizeof(lean_array_object)) / sizeof(void*) + 1;
-    Object result(lean_torch_resample_soxr_hq(input.get(), Nat(1), Nat(tooMany)), lean_dec);
-    require(userErrorContains(result.get(), "output length exceeds the native array limit"),
-      "unrepresentable Lean array capacity must be rejected before allocation");
-  });
   test("same-rate resampler retains borrowed input", [] { resampleSuccess(24000, 24000, 16, 16); });
   test("empty resampler retains borrowed input", [] { resampleSuccess(48000, 24000, 0, 0); });
   test("valid downsample", [] { resampleSuccess(48000, 24000, 16, 8); });
   test("non-integral resample length rounds upward", [] { resampleSuccess(2, 3, 3, 5); });
-  test("zero source rate is IO.error", [] {
-    auto input = samples(1);
-    expectError(lean_torch_resample_soxr_hq(input.get(), Nat(0), Nat(24000)));
-  });
-  test("zero target rate is IO.error", [] {
-    auto input = samples(1);
-    expectError(lean_torch_resample_soxr_hq(input.get(), Nat(24000), Nat(0)));
-  });
   test("missing token file is IO.error", [] {
     Object path(lean_mk_string("/tyr-nonexistent-runtime-test-directory/tokens.bin"), lean_dec);
     expectError(lean_torch_bin_file_token_count(path.get()));

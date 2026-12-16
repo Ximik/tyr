@@ -78,22 +78,7 @@ example (_q : Tensor ⟨#[1, 1, 2, 2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[1
   let result := Tensor.attentionGQAQKV q q v
   LeanTest.assertEqual (result.toFloatArray) #[4, 6, 4, 6]
   LeanTest.assertTrue (result.actualSpec == q.actualSpec)
-  for dropout in #[-0.5, 1.5] do
-    let rejected ← try
-      let _ ← Tensor.attentionGQAQKVIO q q v dropout true
-      pure false
-    catch error =>
-      LeanTest.assertTrue (!error.toString.isEmpty)
-      pure true
-    LeanTest.assertTrue rejected "Invalid attention dropout must return IO.error"
 
-@[test] def testTypedRandintRecoverableErrors : IO Unit := do
-  for (low, high, device) in #[(3, 3, Device.CPU), (4, 3, Device.CPU)] do
-    let rejected ← try
-        let _ ← Tensor.randint low high #[2] device
-        pure false
-      catch _ => pure true
-    LeanTest.assertTrue rejected "Invalid randint arguments must return IO.error"
 
 example (_matrix : Tensor ⟨#[2, 3], .Float32, .CPU⟩) : True := by
   have _ := _matrix.transpose 1 0

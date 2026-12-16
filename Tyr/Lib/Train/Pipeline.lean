@@ -590,7 +590,7 @@ def withTorchrun (action : Launch → IO α) : IO α := do
   let masterAddr := (← IO.getEnv "MASTER_ADDR").getD "localhost"
   let masterPort := (← IO.getEnv "MASTER_PORT").bind (·.toNat?) |>.getD 29500
   if worldSize > 1 then
-    if ← cuda_is_available then
+    if ← cudaIsAvailable then
       Distributed.setCudaDevice localRank
     Distributed.initProcessGroup "nccl" masterAddr masterPort rank worldSize
   try

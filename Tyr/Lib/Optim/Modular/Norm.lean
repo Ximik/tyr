@@ -40,25 +40,27 @@ For composed modules, norms combine via recursive formulas involving:
     - `norm w` measures the "size" of weights in the modular norm
     - `dualNorm g` measures gradients in the dual norm
     - `nu` bounds the Lipschitz constant w.r.t. inputs
-    - `mu` bounds the Lipschitz constant w.r.t. weights -/
+    - `mu` bounds the Lipschitz constant w.r.t. weights
+
+    A norm computed from a factorization that does not converge is an error. -/
 class NormedModule (M : Type) extends TensorStruct M where
   /-- Modular norm on weight space: ||w||_M -/
-  norm : M → Float
+  norm : M → Except String Float
 
   /-- Dual norm for gradients: ||g||_M*.
       For spectral norm, the dual is the nuclear norm. -/
-  dualNorm : M → Float
+  dualNorm : M → Except String Float
 
   /-- Input sensitivity: ||∂f/∂x|| ≤ ν.
       For linear layers, this equals the spectral norm. -/
-  nu : M → Float
+  nu : M → Except String Float
 
   /-- Weight sensitivity: ||∂f/∂w|| ≤ μ.
       For normalized modules, this is typically 1. -/
-  mu : M → Float
+  mu : M → Except String Float
 
   /-- Normalize weights to unit modular norm: w / ||w||_M -/
-  normalize : M → M
+  normalize : M → Except String M
 
   /-- Normalize in dual norm (for gradient updates).
       This "saturates" the norm constraint for optimal descent. -/
@@ -67,13 +69,13 @@ class NormedModule (M : Type) extends TensorStruct M where
 namespace NormedModule
 
 /-- Check if module is well-normed (norm ≤ 1) -/
-def isWellNormed [NormedModule M] (m : M) : Bool :=
-  norm m ≤ 1.0
+def isWellNormed [NormedModule M] (m : M) : Except String Bool := do
+  pure ((← norm m) ≤ 1.0)
 
 /-- Lipschitz constant for the full module.
     This is the product ν · μ for the composed network. -/
-def lipschitzConstant [NormedModule M] (m : M) : Float :=
-  nu m * mu m
+def lipschitzConstant [NormedModule M] (m : M) : Except String Float := do
+  pure ((← nu m) * (← mu m))
 
 /-- Scale weights by a constant factor -/
 def scale [NormedModule M] [Tyr.FloatingTensorStruct M] (s : Float) (m : M) : M :=
@@ -91,20 +93,20 @@ end NormedModule
 
 /-- Float is a trivial 0-dimensional normed module. -/
 instance : NormedModule Float where
-  norm x := Float.abs x
-  dualNorm x := Float.abs x
-  nu _ := 1.0
-  mu _ := 1.0
-  normalize x := if x == 0.0 then 0.0 else x / Float.abs x
+  norm x := pure (Float.abs x)
+  dualNorm x := pure (Float.abs x)
+  nu _ := pure 1.0
+  mu _ := pure 1.0
+  normalize x := pure (if x == 0.0 then 0.0 else x / Float.abs x)
   normalizeDual x := if x == 0.0 then 0.0 else x / Float.abs x
 
 /-- Static values have trivial zero norm (they don't contribute to optimization) -/
 instance : NormedModule (Tyr.Static α) where
-  norm _ := 0.0
-  dualNorm _ := 0.0
-  nu _ := 1.0  -- Identity for composition
-  mu _ := 0.0  -- No contribution
-  normalize s := s
+  norm _ := pure 0.0
+  dualNorm _ := pure 0.0
+  nu _ := pure 1.0  -- Identity for composition
+  mu _ := pure 0.0  -- No contribution
+  normalize s := pure s
   normalizeDual s := s
 
 end Tyr.Optim.Modular

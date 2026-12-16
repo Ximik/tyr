@@ -19,8 +19,8 @@
   Backend selection is internal to the C++ operation. Decode, small prefills,
   older CUDA toolkits, and non-SM12x GPUs use the portable weight-streaming
   implementation. Eligible SM12x prefills use native block-scaled W4A4
-  cuBLASLt GEMMs with exact compact expert-row batching. Set
-  `TYR_LAGUNA_DISABLE_NATIVE_FP4=1` to force the portable path. The Lean API is
+  cuBLASLt GEMMs with exact compact expert-row batching, unless
+  `nativePrefill` is false. The Lean API is
   intentionally architecture-neutral so server-Blackwell acceleration can be
   added as another backend without changing model code.
 
@@ -54,12 +54,12 @@ def lagunaMoeFp4Forward {tokens k experts moeInt hidden : Nat}
     (gate up : NVFP4.Bank (device := device) experts moeInt hidden)
     (down : NVFP4.Bank (device := device) experts hidden moeInt)
     (_cuda : onCuda device = true) (_dims : 32 ∣ hidden ∧ 32 ∣ moeInt) (_experts : 0 < experts)
-    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) :
+    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) (nativePrefill : Bool := true) :
     Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 } :=
-  Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward x.raw topIdx.toTensor.raw topW.raw
+  Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward! x.raw topIdx.toTensor.raw topW.raw
     gate.packed.raw gate.scale.raw gate.global.raw
     up.packed.raw up.scale.raw up.global.raw
     down.packed.raw down.scale.raw down.global.raw
-    experts moeInt hidden)
+    experts moeInt hidden nativePrefill)
 
 end Tyr.Laguna

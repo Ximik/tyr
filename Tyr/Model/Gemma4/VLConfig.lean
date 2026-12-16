@@ -53,8 +53,8 @@ structure Gemma4ImageProcessorConfig where
   do_normalize : Bool := false
   image_mean : Array Float := #[0.0, 0.0, 0.0]
   image_std : Array Float := #[1.0, 1.0, 1.0]
-  image_seq_length : Nat := 280
-  max_soft_tokens : Nat := 280
+  image_seq_length : Option PosNat := some 280
+  max_soft_tokens : Option PosNat := some 280
   patch_size : Nat := 16
   pooling_kernel_size : Nat := 3
   rescale_factor : Float := 1.0 / 255.0
@@ -62,8 +62,10 @@ structure Gemma4ImageProcessorConfig where
 
 namespace Gemma4ImageProcessorConfig
 
-def softTokenCount (cfg : Gemma4ImageProcessorConfig) : Nat :=
-  if cfg.max_soft_tokens > 0 then cfg.max_soft_tokens else cfg.image_seq_length
+/-- The processor's soft token budget per image: `max_soft_tokens`, else
+`image_seq_length`, else none. -/
+def softTokenCount (cfg : Gemma4ImageProcessorConfig) : Option PosNat :=
+  cfg.max_soft_tokens <|> cfg.image_seq_length
 
 end Gemma4ImageProcessorConfig
 
@@ -77,7 +79,7 @@ structure Gemma4VLConfig where
   eoi_token_id : UInt32 := 258882
   video_token_id : UInt32 := 258884
   audio_token_id : UInt32 := 258881
-  vision_soft_tokens_per_image : Nat := 280
+  vision_soft_tokens_per_image : PosNat := 280
   tie_word_embeddings : Bool := true
   /-- Media placeholder and boundary ids are text tokens; checked when the config is built. -/
   tokenIdsInVocab :
@@ -94,9 +96,9 @@ structure Gemma4VLConfig where
 
 namespace Gemma4VLConfig
 
-def imageSoftTokenCount (cfg : Gemma4VLConfig) : Nat :=
-  let procBudget := cfg.image_processor.softTokenCount
-  if procBudget > 0 then procBudget else cfg.vision_soft_tokens_per_image
+/-- Soft tokens per image: the processor's budget, else the model's. -/
+def imageSoftTokenCount (cfg : Gemma4VLConfig) : PosNat :=
+  cfg.image_processor.softTokenCount.getD cfg.vision_soft_tokens_per_image
 
 end Gemma4VLConfig
 
@@ -112,13 +114,13 @@ end VisionConfig
 
 namespace ImageProcessorConfig
 
-def softTokenCount (cfg : ImageProcessorConfig) : Nat := Gemma4ImageProcessorConfig.softTokenCount cfg
+def softTokenCount (cfg : ImageProcessorConfig) : Option PosNat := Gemma4ImageProcessorConfig.softTokenCount cfg
 
 end ImageProcessorConfig
 
 namespace VLConfig
 
-def imageSoftTokenCount (cfg : VLConfig) : Nat := Gemma4VLConfig.imageSoftTokenCount cfg
+def imageSoftTokenCount (cfg : VLConfig) : PosNat := Gemma4VLConfig.imageSoftTokenCount cfg
 
 end VLConfig
 

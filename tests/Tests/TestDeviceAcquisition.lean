@@ -30,14 +30,14 @@ def testDeviceAcquisitionRejectsInvalidOrdinals : IO Unit := do
 
 @[test]
 def testDeviceAcquisitionMatchesBackendAvailability : IO Unit := do
-  if ← cuda_is_available then
+  if ← cudaIsAvailable then
     let first ← Device.cuda 0
     let second ← Device.cuda 0
     LeanTest.assertTrue (first.kind == .CUDA 0)
     LeanTest.assertTrue (first == second)
   else
     Tests.assertThrows (Device.cuda 0)
-  if ← mps_is_available_stable then
+  if ← mpsIsAvailableStable then
     let first ← Device.mps
     let second ← Device.mps
     LeanTest.assertTrue (first.kind == .MPS)

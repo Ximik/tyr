@@ -127,12 +127,12 @@ private def assertValid {σ : StaticSpec}
 @[test]
 def testTypedShapeBoundary : IO Unit := do
   let raw := Tyr.RawTensor.ones #[2]
-  LeanTest.assertTrue (Tensor.ofTensor? (shape := #[99]) .Float32 raw).isNone
+  LeanTest.assertTrue (Tensor.ofTensor? (shape := #[99]) .Float32 raw).toOption.isNone
     "a native handle cannot establish the typed shape invariant"
-  match Tensor.ofTensor (shape := #[99]) .Float32 raw with
+  match Tensor.ofTensor? (shape := #[99]) .Float32 raw with
   | .ok _ => LeanTest.fail "a mismatched runtime shape must be rejected"
   | .error error => LeanTest.assertTrue (error.containsSubstr "Expected shape")
-  match Tensor.ofTensor (shape := #[2]) .Float32 raw with
+  match Tensor.ofTensor? (shape := #[2]) .Float32 raw with
   | .ok tensor => assertValid tensor "constructor"
   | .error error => LeanTest.fail error
   assertValid ((Tensor.ones #[1]).reshape #[]) "scalar reshape"

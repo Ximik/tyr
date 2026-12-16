@@ -26,11 +26,11 @@ abbrev Source := Model 2 ⟨.Float32, .Float64⟩ .CPU
 abbrev Target := Model 2 ⟨.BFloat16, .Float32⟩ .CPU
 
 -- Ordinary derivation must provide the conversion, including nested records.
-example (input : Source) : IO Target := TensorStruct.castTo Target input
+example (input : Source) : Target := TensorStruct.castTo Target input
 
 -- Source and destination parameters can be runtime values.
 example {size : Nat} {source target : Precision} {sourceDevice targetDevice : Device}
-    (input : Model size source sourceDevice) : IO (Model size target targetDevice) :=
+    (input : Model size source sourceDevice) : Model size target targetDevice :=
   TensorStruct.castTo (Model size target targetDevice) input
 
 private def input : Source := {
@@ -44,7 +44,7 @@ private def input : Source := {
 }
 
 @[test] def testDerivedMixedPrecisionTreeCast : IO Unit := do
-  let result ← TensorStruct.castTo Target input
+  let result := TensorStruct.castTo Target input
   LeanTest.assertEqual result.blocks.size 2
   LeanTest.assertTrue result.blocks[1]!.isNone
   let some block := result.blocks[0]! | LeanTest.fail "Missing converted block"
@@ -56,28 +56,24 @@ private def input : Source := {
   LeanTest.assertEqual block.label.val "retained metadata"
   LeanTest.assertEqual result.step 9
 
-@[test] def testDerivedCastChecksNestedShape : IO Unit := do
-  let rejected ← try
-    let _ ← TensorStruct.castTo (Model 3 ⟨.BFloat16, .Float32⟩ .CPU) input
-    pure false
-  catch error =>
-    LeanTest.assertTrue (error.toString.containsSubstr "blocks[0].weight")
-      "Shape errors must identify the nested field"
-    pure true
-  LeanTest.assertTrue rejected "Derivation must never turn a cast into a reshape"
+-- Derivation never turns a cast into a reshape: a record converts only to one of its own size.
+example : True := by
+  fail_if_success
+    have _ : TensorTreeCast Source (Model 3 ⟨.BFloat16, .Float32⟩ .CPU) := inferInstance
+  trivial
 
 structure UnifiedModel (dtype : DType) where
   weight : Tensor ⟨#[2], dtype, .CPU⟩
   deriving TensorStruct
 
-example (source : UnifiedModel .Float32) : IO (UnifiedModel .BFloat16) :=
+example (source : UnifiedModel .Float32) : UnifiedModel .BFloat16 :=
   TensorStruct.castTo (UnifiedModel .BFloat16) source
 
 structure Metadata (α : Type) [Inhabited α] where
   value : Static α
   deriving TensorStruct
 
-example (input : Metadata Nat) : IO (Metadata Nat) :=
+example (input : Metadata Nat) : Metadata Nat :=
   TensorStruct.castTo (Metadata Nat) input
 
 example : True := by
@@ -89,9 +85,9 @@ structure DependentParameters (size : Nat) (selected : Fin size) (dtype : DType)
   weight : Tensor ⟨#[selected.val], dtype, .CPU⟩
   deriving TensorStruct
 
-example {n m : Nat} {i : Fin n} {j : Fin m} {source target : DType}
-    (input : DependentParameters n i source) : IO (DependentParameters m j target) :=
-  TensorStruct.castTo (DependentParameters m j target) input
+example {n : Nat} {i : Fin n} {source target : DType}
+    (input : DependentParameters n i source) : DependentParameters n i target :=
+  TensorStruct.castTo (DependentParameters n i target) input
 
 structure DependentFields where
   size : Nat

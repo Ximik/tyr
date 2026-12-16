@@ -121,11 +121,11 @@ private def parseArgs (xs : List String) : IO Args :=
 -- Audio helpers
 -- ============================================================================
 
-private def sampleRate : Nat := 16000
+private def sampleRate : PosNat := 16000
 
 /-- Convert seconds to sample count at 16kHz. -/
 private def toSamples (sec : Float) : Nat :=
-  let n := (sec * sampleRate.toFloat).round.toUInt64.toNat
+  let n := (sec * sampleRate.val.toFloat).round.toUInt64.toNat
   if n == 0 then 1 else n
 
 -- ============================================================================
@@ -181,7 +181,7 @@ private def runOnce
   if args.beeps then
     Tyr.Audio.Output.beepStart
 
-  let readChunkSamples : Nat := sampleRate / 10  -- 100ms chunks
+  let readChunkSamples : Nat := sampleRate.val / 10  -- 100ms chunks
   let silenceThresholdSamples := toSamples args.silenceDuration
   let dipToleranceSamples := toSamples args.dipTolerance
   let minSpeechSamples := toSamples args.minSpeechDuration
@@ -191,7 +191,7 @@ private def runOnce
   -- Transcribe every ~2s of new audio while recording.
   let transcribeInterval := toSamples 2.0
 
-  let mut audioBuf := FloatArray.emptyWithCapacity (sampleRate * 10)
+  let mut audioBuf := FloatArray.emptyWithCapacity (sampleRate.val * 10)
   let mut phase := RecordPhase.waitingForSpeech
   let mut speechSamples : Nat := 0
   let mut silenceSamples : Nat := 0

@@ -44,12 +44,12 @@ example (t : Tensor ⟨#[2, 2], .Float32, .CPU⟩) : True := by
 @[test]
 def testOfTensorAdmitsOnlyTheExactShapeAndDType : IO Unit := do
   let raw := (Tensor.full #[2, 3] 7).raw
-  match Tensor.ofTensor (shape := #[2, 3]) .Float32 raw with
+  match Tensor.ofTensor? (shape := #[2, 3]) .Float32 raw with
   | .error message => LeanTest.fail message
   | .ok tensor => LeanTest.assertEqual (tensor.toFloatArray) #[7, 7, 7, 7, 7, 7]
-  LeanTest.assertTrue ((Tensor.ofTensor (shape := #[6]) .Float32 raw).toOption.isNone)
+  LeanTest.assertTrue ((Tensor.ofTensor? (shape := #[6]) .Float32 raw).toOption.isNone)
     "Checked raw conversion must not reshape equal-size storage"
-  LeanTest.assertTrue ((Tensor.ofTensor (shape := #[2, 3]) .Int64 raw).toOption.isNone)
+  LeanTest.assertTrue ((Tensor.ofTensor? (shape := #[2, 3]) .Int64 raw).toOption.isNone)
     "Checked raw conversion must not cast the native dtype"
 
 example (_destination : Tensor ⟨#[2], .Int64, .CPU⟩)
@@ -86,7 +86,7 @@ def testExplicitConversionsCheckNativeResults : IO Unit := do
   LeanTest.assertEqual converted.raw.dtype .Int64
   LeanTest.assertEqual (original.reshape #[4]).runtimeShape #[4]
   let pinned := Tensor.onesFor { shape := #[2], dtype := .Float32, device := .CPU }
-  let converted ← TensorStruct.castTo (Tensor ⟨#[2], .BFloat16, .CPU⟩) pinned
+  let converted := TensorStruct.castTo (Tensor ⟨#[2], .BFloat16, .CPU⟩) pinned
   LeanTest.assertEqual converted.raw.dtype .BFloat16
   LeanTest.assertTrue (converted.staticSpec.device == .CPU)
     "Explicit tree conversion retains placement policy"

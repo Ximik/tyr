@@ -1,5 +1,7 @@
 import Tyr.Core.FFI.Basic.Types
 import Tyr.Core.FFI.Basic.PosNat
+import Tyr.Core.FFI.Basic.Probability
+import Tyr.Core.FFI.Basic.Interval
 import Tyr.Core.FFI.ConstantSupport.Types
 
 /-!

@@ -20,10 +20,11 @@ open Tyr
   LeanTest.assertTrue (complex128.raw.device == original.raw.device)
 
 @[test] def testTreeComplexConversionRoundtrip : IO Unit := do
-  let original := Tensor.fromFloatArray #[1.25, -2.5]
-  let complex ← TensorStruct.castTo
+  let original : Tensor { shape := #[2], dtype := .Float32, device := .CPU } :=
+    Tensor.fromFloatArray #[1.25, -2.5]
+  let complex := TensorStruct.castTo
     (Tensor { shape := #[2], dtype := .Complex128, device := .CPU }) original
-  let restored ← TensorStruct.castTo
+  let restored := TensorStruct.castTo
     (Tensor { shape := #[2], dtype := .Float32, device := .CPU }) complex
   LeanTest.assertEqual complex.raw.dtype .Complex128
   LeanTest.assertEqual (restored.toFloatArray) (original.toFloatArray)
@@ -35,31 +36,6 @@ open Tyr
   LeanTest.assertTrue (identity.raw.device == .CPU)
   let restored := identity.castDType .Float32
   LeanTest.assertEqual (restored.toFloatArray) #[1, 0, 0, 1]
-
-@[test] def testUnsupportedTreeConversionsReportIOErrors : IO Unit := do
-  let original := Tensor.ones #[2]
-  for dtype in #[DType.QInt8, DType.Bits1x8] do
-    let rejected ← try
-        let _ ← TensorStruct.castTo (Tensor { shape := #[2], dtype, device := .CPU }) original
-        pure false
-      catch error =>
-        LeanTest.assertTrue (error.toString.containsSubstr "castTo at <root>")
-        pure true
-    LeanTest.assertTrue rejected "Tree conversion must report native rejection through IO."
-  LeanTest.assertEqual (original.toFloatArray) #[1, 1]
-
-example (_left _right : Tensor ⟨#[2], .Bool, .CPU⟩) (_floats : Tensor ⟨#[2], .Float32, .CPU⟩) : True := by
-  have _ := Tensor.sub _floats _floats
-  fail_if_success have _ := Tensor.sub _left _right
-  fail_if_success have _ := Tensor.sub _left _floats
-  fail_if_success have _ := Tensor.subScalar _left 1
-  trivial
-
-example (_float8 : Tensor ⟨#[1], .Float8E4M3FN, .CPU⟩) (_floats : Tensor ⟨#[1], .Float32, .CPU⟩) : True := by
-  have _ := Tensor.add _floats _floats
-  fail_if_success have _ := Tensor.add _float8 _floats
-  fail_if_success have _ := Tensor.mul _floats _float8
-  trivial
 
 @[test] def testFloatingArithmeticRetainsResultDTypeAndValues : IO Unit := do
   let lhs := (Tensor.fromFloatArray #[6, 12])

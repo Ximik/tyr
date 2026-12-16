@@ -37,7 +37,7 @@ structure PrototypeConfig where
     n_embd := 16
     n_head := 1
     n_layer := 1
-    dropout := 0.0
+    dropout := 0
   }
   trainConfig : Examples.GPT.Train.TrainConfig := {
     maxIters := 4
@@ -348,7 +348,7 @@ def runTraining {n : Nat} (modelCfg : Config) (trainCfg : TrainConfig)
 
     if iterNum % trainCfg.logInterval == 0 && iterNum > 0 then
       let avgLoss := totalLoss / trainCfg.logInterval.toFloat
-      let liveTensors ← get_live_tensors
+      let liveTensors ← getLiveTensors
       IO.println <|
         s!"iter {iterNum}: loss={lossVal}, avg_loss={avgLoss}, lr={lr}, " ++
         s!"factor_rank={diagnostics.factorRank}, grad_norm={diagnostics.gradientNorm}, " ++
@@ -390,7 +390,7 @@ def runTrainingWithVal {nTrain nVal : Nat} (modelCfg : Config) (trainCfg : Train
 
     if iterNum % trainCfg.logInterval == 0 && iterNum > 0 then
       let avgLoss := totalLoss / trainCfg.logInterval.toFloat
-      let liveTensors ← get_live_tensors
+      let liveTensors ← getLiveTensors
       IO.println <|
         s!"iter {iterNum}: loss={lossVal}, avg_loss={avgLoss}, lr={lr}, " ++
         s!"factor_rank={diagnostics.factorRank}, grad_norm={diagnostics.gradientNorm}, " ++

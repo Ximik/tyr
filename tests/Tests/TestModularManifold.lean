@@ -76,14 +76,14 @@ def testModularBudgetBridgeProducesFiniteMultiplier : IO Unit := do
 
   let merged : Array (Sequential (StiefelLinear 8 16 (hasBias := false)) (StiefelLinear 16 16 (hasBias := false))) :=
     modules.map (fun (a, b) => ⟨a, b⟩)
-  let scales := sequentialDownstreamScales {} merged
+  let scales ← IO.ofExcept (sequentialDownstreamScales {} merged)
   LeanTest.assertTrue (!scales.isEmpty) "Expected non-empty modular scale array"
   for s in scales do
     LeanTest.assertTrue (Float.isFinite s && s > 0.0)
       s!"Expected positive finite modular scale, got {s}"
 
   let baseCfg : Tyr.Optim.DualOptimizer.Config := {}
-  let cfg' := applyMatrixBudgetFromModules baseCfg {} merged
+  let cfg' ← IO.ofExcept (applyMatrixBudgetFromModules baseCfg {} merged)
   LeanTest.assertTrue cfg'.useModularBudget
     "applyMatrixBudgetFromModules should enable modular budgeting"
   LeanTest.assertTrue (Float.isFinite cfg'.budget.matrix && cfg'.budget.matrix > 0.0)

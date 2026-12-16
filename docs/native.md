@@ -194,4 +194,4 @@ Some state belongs to libtorch, and exports read or change it:
 - **A tensor's gradient and `requires_grad` flag.** Backward, zeroing gradients and setting the flag change them.
 - **The current CUDA stream**, on which every kernel is queued.
 
-Three environment variables are read at run time. `TYR_VERBOSE_ERRORS` and `TYR_DEBUG_MPS` change only what is printed to stderr. `TYR_LAGUNA_DISABLE_NATIVE_FP4` makes the NVFP4 MoE kernel avoid its cuBLASLt path; it is read on every call, and the two paths do not produce the same numbers.
+Two environment variables are read at run time. `TYR_VERBOSE_ERRORS` and `TYR_DEBUG_MPS` change only what is printed to stderr.

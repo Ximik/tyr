@@ -34,7 +34,7 @@ def testModelConstantInitializers : IO Unit := do
 
 @[test]
 def testRandomTemplateFactories : IO Unit := do
-  let values ← KittenTTS.uniformTensor (device := .CPU) #[2] 0 1
+  let values ← KittenTTS.uniformTensor (device := .CPU) #[2] .unit
   LeanTest.assertTrue ((values.toFloatArray).all fun x => x >= 0 && x <= 1)
   LeanTest.assertEqual values.runtimeShape #[2]
 

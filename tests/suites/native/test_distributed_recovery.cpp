@@ -16,16 +16,9 @@
 #define lean_torch_dist_all_gather_into_tensor unit_lean_torch_dist_all_gather_into_tensor
 #define lean_torch_dist_all_gather_list unit_lean_torch_dist_all_gather_list
 #define lean_torch_dist_is_completed unit_lean_torch_dist_is_completed
-#define lean_torch_xxt unit_lean_torch_xxt
-#define lean_torch_ba_plus_cAA unit_lean_torch_ba_plus_cAA
-#define lean_torch_newton_schulz_step unit_lean_torch_newton_schulz_step
-#define lean_torch_polar_express unit_lean_torch_polar_express
-#define lean_torch_muon_orthogonalize unit_lean_torch_muon_orthogonalize
-#define lean_torch_cautious_update unit_lean_torch_cautious_update
 #define borrowTensor unitBorrowTensor
 #define giveTensor unitGiveTensor
 #include "tyr_distributed.cpp"
-#include "tyr_polar.cpp"
 #undef borrowTensor
 #undef giveTensor
 #include <torch/csrc/distributed/c10d/HashStore.hpp>
@@ -415,29 +408,6 @@ int main() {
     require(lean_is_exclusive(array.get()), "borrowed array leaked");
     array.reset();
     require(lean_is_exclusive(raw.get()), "borrowed tensor leaked");
-  });
-  test("polar invalid rank returns IO errors", [] {
-    auto raw = tensor({2});
-    expectError(lean_torch_xxt(raw.get()));
-    expectError(lean_torch_ba_plus_cAA(raw.get(), 1, 1));
-    expectError(lean_torch_newton_schulz_step(raw.get(), 1, 1, 1));
-    expectError(lean_torch_polar_express(raw.get(), Nat(1)));
-    expectError(lean_torch_muon_orthogonalize(raw.get(), Nat(1)));
-    require(lean_is_exclusive(raw.get()), "borrowed polar input leaked");
-  });
-  test("all six polar success carriers preserve input", [] {
-    auto raw = tensor({2, 2});
-    expectSuccess(lean_torch_xxt(raw.get()));
-    expectSuccess(lean_torch_ba_plus_cAA(raw.get(), 1, 1));
-    expectSuccess(lean_torch_newton_schulz_step(raw.get(), 1, 1, 1));
-    expectSuccess(lean_torch_polar_express(raw.get(), Nat(1)));
-    expectSuccess(lean_torch_muon_orthogonalize(raw.get(), Nat(1)));
-    expectSuccess(lean_torch_cautious_update(raw.get(), raw.get(), 0.1, 0.1));
-    require(lean_is_exclusive(raw.get()), "borrowed polar input leaked");
-    Object values(lean_torch_get_values(raw.get(), Nat(4)), lean_dec);
-    require(lean_sarray_size(values.get()) == 4, "input shape changed");
-    auto* data = reinterpret_cast<double*>(lean_sarray_cptr(values.get()));
-    for (size_t i = 0; i < 4; ++i) require(data[i] == 1, "borrowed polar input mutated");
   });
   test("idle teardown is repeatable", [] {
     expectSuccess(lean_torch_dist_destroy_process_group());

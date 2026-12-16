@@ -65,8 +65,8 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let selected : RealFloatingDType :=
       if bf16 then ⟨.BFloat16, by decide⟩ else ⟨.Float32, by decide⟩
     let dtype := selected.val
-    let attn ← TensorStruct.castTo (AttnBlock (device := .CPU) 32 dtype) attn
-    let block ← TensorStruct.castTo (ResnetBlock (device := .CPU) 32 64 dtype) block
+    let attn := TensorStruct.castTo (AttnBlock (device := .CPU) 32 dtype) attn
+    let block := TensorStruct.castTo (ResnetBlock (device := .CPU) 32 64 dtype) block
     let x ← Tensor.randn #[2, 32, 2, 3]
     let x := Tensor.castLike attn.q.weight x
     let y := attn.forward x (by decide) (by decide)

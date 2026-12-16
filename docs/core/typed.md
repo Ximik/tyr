@@ -353,9 +353,8 @@ let output ← Tensor.attentionIO query key value dropout training isCausal
 
 The required dropout and training arguments follow the tensor operands;
 remaining causal, GQA, mask, window, and scale options retain their operation's
-order. Training uses the supplied probability; evaluation uses zero. The IO
-adapters first validate the original probability as finite and in `[0, 1]`,
-including during evaluation. The operation preserves the native autograd graph,
+order. Training uses the supplied `Probability`, a value in `[0, 1]` by
+construction; evaluation uses zero. The operation preserves the native autograd graph,
 including the sampled mask.
 Pure attention's zero-dropout contract is not a guarantee of bitwise
 reproducibility across devices or backend algorithms.
@@ -375,8 +374,8 @@ and device with the destination index and aborts with the operation name on a
 mismatch, which can only come from a wrong binding or shape formula. Data from
 outside the program is validated on its own metadata where it enters, with
 recoverable errors: SafeTensors header shapes and dtypes, configuration JSON,
-loaded files' dtype and device. `Tensor.ofTensor` and `ofTensor?` check a
-requested shape and dtype and index the result by `raw.device`.
+loaded files' dtype and device. `Tensor.ofTensor?` checks a
+requested shape and dtype and indexes the result by `raw.device`.
 
 There is no public unchecked raw constructor or implicit coercion to
 `RawTensor`. The opaque carrier prevents anonymous construction, structural
@@ -451,7 +450,7 @@ structure RuntimeWeights where
 
 derive_tensor_tree_cast StoredWeights => RuntimeWeights
 
-def prepareWeights (source : StoredWeights) : IO RuntimeWeights :=
+def prepareWeights (source : StoredWeights) : RuntimeWeights :=
   TensorStruct.castTo RuntimeWeights source
 ```
 
@@ -463,17 +462,15 @@ transfers retain the source dtype until they reach CPU, then apply the requested
 cast. This lets an MPS Float32 tensor request CPU Float64 without an unsupported
 MPS Float64 intermediate.
 An existential `SomeDTypeTensor` target retains the source's exact dtype and
-its witness. The target always names a concrete device. Every leaf keeps its
-shape, so callers perform any reshape
-explicitly beforehand.
+its witness. The target always names a concrete device. A leaf has a cast only
+to a leaf of its own shape, so callers perform any reshape explicitly beforehand.
 
 `TensorTreeCast SourceType TargetType` supplies the traversal. Products, arrays,
 lists, options, and fixed-length vectors compose supported leaf casts. Array and
 list lengths, option branches, vector lengths, `Frozen` roles, and `Static`
 values are preserved. The record command requires matching field names in the
-same declaration order and delegates each field to its cast instance. For
-`castTo`, metadata validation failures and caught native conversion exceptions
-produce IO errors containing the field or element path.
+same declaration order and delegates each field to its cast instance. `castTo`
+is pure: a conversion the backend does not implement aborts.
 
 For parameterizations of one record, `deriving TensorStruct`
 automatically supplies the cast traversal. A record such as `Weights dtype device`

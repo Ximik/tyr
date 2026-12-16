@@ -4,8 +4,7 @@ import Tyr.Core.Shape.Basic
 /-!
 # Typed tensor specs
 
-A small, LeanMLX-inspired tensor spec layer for Tyr: shape plus dtype, with
-pure result-spec algebra for common tensor operations.
+Shape plus dtype, with the result-spec algebra of common tensor operations.
 -/
 
 namespace Tyr

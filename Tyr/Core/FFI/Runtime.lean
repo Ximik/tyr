@@ -22,37 +22,37 @@ end Device
 
 /-- Check if CUDA is available -/
 @[extern "lean_torch_cuda_is_available"]
-opaque cuda_is_available : IO Bool
+opaque cudaIsAvailable : IO Bool
 
 /-- Get the current CUDA stream as an opaque `UInt64` handle (`cudaStream_t`). -/
 @[extern "lean_torch_cuda_current_stream"]
-opaque cuda_current_stream : IO UInt64
+opaque cudaCurrentStream : IO UInt64
 
 /-- Synchronize CUDA device; useful for deterministic validation around custom kernels. -/
 @[extern "lean_torch_cuda_synchronize"]
-opaque cuda_synchronize : IO Unit
+opaque cudaSynchronize : IO Unit
 
 /-- Opaque CUDA event handle for device-side benchmark timing. -/
 abbrev CudaEvent := UInt64
 
 @[extern "lean_torch_cuda_event_create"]
-opaque cuda_event_create : IO CudaEvent
+opaque cudaEventCreate : IO CudaEvent
 
 @[extern "lean_torch_cuda_event_record"]
-opaque cuda_event_record (event : CudaEvent) (stream : UInt64 := 0) : IO Unit
+opaque cudaEventRecord (event : CudaEvent) (stream : UInt64 := 0) : IO Unit
 
 @[extern "lean_torch_cuda_event_synchronize"]
-opaque cuda_event_synchronize (event : CudaEvent) : IO Unit
+opaque cudaEventSynchronize (event : CudaEvent) : IO Unit
 
 @[extern "lean_torch_cuda_event_elapsed_ms"]
-opaque cuda_event_elapsed_ms (start stop : CudaEvent) : IO Float
+opaque cudaEventElapsedMs (start stop : CudaEvent) : IO Float
 
 @[extern "lean_torch_cuda_event_destroy"]
-opaque cuda_event_destroy (event : CudaEvent) : IO Unit
+opaque cudaEventDestroy (event : CudaEvent) : IO Unit
 
 /-- Check if MPS (Metal Performance Shaders) is available -/
 @[extern "lean_torch_mps_is_available"]
-opaque mps_is_available : IO Bool
+opaque mpsIsAvailable : IO Bool
 
 namespace Data
 
@@ -66,7 +66,7 @@ opaque resampleSoxrHq (samples : @& Array Float) (origSr targetSr : @& PosNat) :
 end Data
 
 @[extern "lean_torch_get_live_tensors"]
-opaque get_live_tensors : IO UInt64
+opaque getLiveTensors : IO UInt64
 
 /-- Seed the default CPU generator. CUDA generators are currently unchanged. -/
 @[extern "lean_torch_manual_seed"]

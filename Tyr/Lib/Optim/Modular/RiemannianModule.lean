@@ -166,9 +166,11 @@ def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim o
   let stats : LayerStepDiagnostics := {
     gradientNorm := Tensor.l2Norm g
     factorRank := rank
-    innerConditionEstimate :=
-        if h : rank = 0 then none
-        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
+    innerConditionEstimate := ←
+        if h : rank = 0 then pure none
+        else do
+          haveI : NeZero rank := ⟨h⟩
+          return some ((← IO.ofExcept (Tensor.spectralNorm? inner)) * (← IO.ofExcept (Tensor.spectralNorm? innerInv)))
     residualNorm := Tensor.l2Norm residual
     updateNorm := Tensor.l2Norm update
   }

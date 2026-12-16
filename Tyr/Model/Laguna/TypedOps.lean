@@ -1,5 +1,4 @@
 import Tyr.Core.Typed.Neural
-import Tyr.Core.FFI.Laguna
 
 namespace Tyr.Laguna
 
@@ -13,8 +12,5 @@ def transposeAttention {b s h d : Nat} {dt : DType}
 
 def randnDynamic (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) := do
   pure ((← Tensor.randn (device := device) shape).castDType dtype)
-
-def hasGradFn {σ : StaticSpec} (x : Tensor σ) : Bool :=
-  RawTensor.hasGradFn x.raw
 
 end Tyr.Laguna

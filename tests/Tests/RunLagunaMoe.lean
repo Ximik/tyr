@@ -174,11 +174,11 @@ def main : IO Unit := do
   IO.println s!"Using fixture: {path}"
   IO.println "-- router + MoE block on CPU"
   runCase path Device.CPU
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     IO.println "-- router + MoE block on CUDA"
     runCase path device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA cases."
   IO.println "All Laguna MoE tests passed."

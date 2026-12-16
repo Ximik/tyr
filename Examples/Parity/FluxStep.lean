@@ -32,7 +32,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let dtype ← IO.ofExcept (RealFloatingDType.ofDType? dtype)
   let cfg ← FluxConfig.loadFromPretrainedDir args.weights.toString
   let ⟨_, model⟩ ← loadFluxModel s!"{args.weights}/flux-2-klein-4b.safetensors" cfg (device := device)
-  let model ← TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
+  let model := TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
   let src ← SafeTensors.Source.open request.inputs
   let some textSpec := src.spec? "text" | throw <| IO.userError s!"{request.inputs} has no 'text'"
   let some tokens := textSpec.shape[1]? | throw <| IO.userError s!"'text' has shape {textSpec.shape}"

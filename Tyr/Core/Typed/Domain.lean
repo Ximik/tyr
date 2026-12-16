@@ -1,8 +1,8 @@
 import Tyr.Core.Typed.Promotion
 
 /-! Operator domains are independent of dtype promotion. These witnesses rule
-out invalid categories; device-specific kernel availability is still checked
-by the native `Except` entry points. Dynamic dtypes use the checked APIs. -/
+out invalid categories; they do not say that a device has a kernel for the
+dtype. A runtime-selected dtype gets its witness from a `?` function. -/
 namespace Tyr.DType
 
 @[reducible] def reluDomain (dtype : DType) : _root_.Bool :=

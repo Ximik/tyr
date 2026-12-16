@@ -69,9 +69,9 @@ instance {P : StaticSpec → Prop} [TensorStructZip P α] [TensorStructZip P β]
 
 instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
     TensorTreeCast (Select α β b) (Select α' β' b) where
-  castAt path
-    | .ofFalse x => return .ofFalse (← TensorTreeCast.castAt path x)
-    | .ofTrue x => return .ofTrue (← TensorTreeCast.castAt path x)
+  cast
+    | .ofFalse x => .ofFalse (TensorTreeCast.cast x)
+    | .ofTrue x => .ofTrue (TensorTreeCast.cast x)
 
 instance [TensorStructBuild α] [TensorStructBuild β] : TensorStructBuild (Select α β b) where
   buildAt leaf path := build b (TensorStructBuild.buildAt leaf (path.push "ofFalse"))
@@ -213,7 +213,7 @@ instance {start : Nat} [∀ i, TensorStructBuild (α i)] : TensorStructBuild (Fr
 
 instance {start : Nat} [∀ i, TensorTreeCast (α i) (β i)] :
     TensorTreeCast (From α start) (From β start) where
-  castAt path xs := xs.mapM fun i x => TensorTreeCast.castAt (TensorTreeCast.indexPath path i.val) x
+  cast xs := xs.map fun _ x => TensorTreeCast.cast x
 
 end DVector.From
 

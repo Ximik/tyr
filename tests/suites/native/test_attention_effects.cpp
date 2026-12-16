@@ -107,7 +107,7 @@ Object ioCall(Family family, const Inputs& x, double p) {
     case Family::GQA: result = lean_torch_sdpa_gqa_io(g, q, v, p, 0); break;
     case Family::Padding: result = lean_torch_sdpa_gqa_mask_io(g, q, v, x.padding.get(), p, 0); break;
     case Family::Window: result = lean_torch_sdpa_gqa_window_io(g, q, v, p, Nat(8)); break;
-    case Family::MaskQKV: result = lean_torch_sdpa_gqa_mask_qkv_io(g, q, v, x.edges.get(), p); break;
+    case Family::MaskQKV: throw std::runtime_error("attentionGQAMaskQKV has no dropout variant");
   }
   return Object(result, lean_dec);
 }
@@ -119,6 +119,7 @@ void check(Family family) {
   auto inference = pureCall(family, x);
   auto expected = values(inference.get(), false);
   require(torch::equal(initial, state()), "Pure attention consumed RNG state");
+  if (family == Family::MaskQKV) { x.referencesUnchanged(); return; }
   auto zero = ioCall(family, x, 0);
   require(values(zero.get(), true) == expected, "Zero dropout differs from pure attention");
   require(torch::equal(initial, state()), "Zero dropout consumed RNG state");

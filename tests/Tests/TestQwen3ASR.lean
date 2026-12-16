@@ -121,7 +121,7 @@ private def mkDeterministicWavSamples (n : Nat) : Array Float := Id.run do
 private def writeDeterministicWavFixture
     (name : String)
     (sampleCount : Nat := 10240)
-    (sampleRate : Nat := 16000)
+    (sampleRate : PosNat := 16000)
     : IO String := do
   let path := s!"/tmp/tyr_qwen3asr_{name}.wav"
   let wave : Tensor { shape := #[sampleCount], dtype := .Float32, device := .CPU } :=
@@ -676,7 +676,8 @@ def testQwen3ASRForwardFromMel : IO Unit := do
   let outSeq : Nat := AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frames + textSeq
 
   let mel ← Tensor.randn #[batch, cfg.thinkerConfig.audioConfig.numMelBins, frames]
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq]
+  let textIds ← if h : (0 : Int64) < cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 then Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let logits := model.forwardFromMel mel (by simp +zetaDelta) (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let s := Tensor.item (Tensor.sumAll logits)
@@ -750,7 +751,8 @@ def testQwen3ASRForwardFromOutputWav : IO Unit := do
     AudioEncoderConfig.framesAfterConv3 cfg.thinkerConfig.audioConfig frontendCfg.expectedFrames + textSeq
   let frontendOut ← Audio.wavLogMelFeatures frontendCfg wavPath
   let mel := frontendOut.inputFeatures
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq]
+  let textIds ← if h : (0 : Int64) < cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 then Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, textSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let logits := model.forwardFromMel mel frontendOut.framesPos (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let s := Tensor.item (Tensor.sumAll logits)
@@ -836,7 +838,8 @@ def testQwen3ASRForwardForcedAlignerHead : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init cfg
   let batch : Nat := 2
   let seq : Nat := 5
-  let textIds ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq]
+  let textIds ← if h : (0 : Int64) < cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 then Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let logits := model.forwardText (← IO.ofExcept (Indices.ofTensor? textIds _))
   let s := Tensor.item (Tensor.sumAll logits)
   LeanTest.assertTrue (Float.isFinite s) "forced-aligner logits should be finite"
@@ -853,7 +856,8 @@ def testQwen3ASRForwardWithAuxRopeDeltas : IO Unit := do
   let model ← Qwen3ASRForConditionalGeneration.init cfg
   let batch : Nat := 1
   let seq : Nat := 6
-  let ids ← Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq]
+  let ids ← if h : (0 : Int64) < cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 then Tensor.randint 0 cfg.thinkerConfig.textConfig.vocabSize.val.toInt64 #[batch, seq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let attnVals : Array Int64 := #[0, 0, 1, 1, 1, 1]
   let attnMask : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array attnVals) #[batch, seq]
   let out ← model.forwardWithAux
@@ -1022,7 +1026,8 @@ def testQwen3ASRMaskedPositionsMatchTrimmedLeftPad : IO Unit := do
   let batch : Nat := 1
   let seq : Nat := 6
   let vocab := cfg.thinkerConfig.textConfig.vocabSize.val.toInt64
-  let ids ← Tensor.randint 0 vocab #[batch, seq]
+  let ids ← if h : (0 : Int64) < vocab then Tensor.randint 0 vocab #[batch, seq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let maskVals : Array Int64 := #[0, 0, 1, 1, 1, 1]
   let attnMask : Tensor { shape := #[batch, seq], dtype := .Int64, device := .CPU } := Tensor.reshape (Tensor.fromInt64Array maskVals) #[batch, seq]
 

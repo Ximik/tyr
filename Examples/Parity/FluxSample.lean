@@ -62,7 +62,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     throw <| IO.userError s!"the VAE decodes 128 packed latent channels, the transformer has {cfg.in_channels}"
   let text ← encodeText dir device request cfg.context_in_dim
   let ⟨_, model⟩ ← loadFluxModel s!"{dir}/flux-2-klein-4b.safetensors" cfg (device := device)
-  let model ← TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
+  let model := TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
   let src ← SafeTensors.Source.open request.noise
   let noise ← src.loadAs "noise" ⟨#[1, side * side, cfg.in_channels], .Float32⟩ device
   let imgIds ← computeImagePositionIds side side device
@@ -70,7 +70,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let latents := denoise cfg model (noise.castDType dtype.val) (text.castDType dtype.val) imgIds txtIds
     request.steps
   let ⟨_, vae⟩ ← loadAutoEncoder s!"{dir}/vae" (device := device)
-  let vae ← TensorStruct.castTo (AutoEncoder (device := device) float32AutoEncoderDTypes) vae
+  let vae := TensorStruct.castTo (AutoEncoder (device := device) float32AutoEncoderDTypes) vae
   let packed : Tensor { shape := #[1, 128, side, side], dtype := .Float32, device } :=
     (Tensor.permute ((latents.castDType .Float32).reshape #[1, side, side, cfg.in_channels]
       (by simp [Nat.mul_assoc])) #[0, 3, 1, 2]).reshape #[1, 128, side, side] (by simp [hChannels])

@@ -94,8 +94,7 @@ Object apply(Update update, lean_object* destination, lean_object* source) {
   lean_object* result;
   if (update == Update::Copy) result = lean_torch_copy_(destination, source);
   else result = lean_torch_slice_scatter_along_dim(destination, Nat(0), Nat(0), source);
-  if (update == Update::PureSlice) return Object(result, lean_dec);
-  return ioTensor(result);
+  return Object(result, lean_dec);
 }
 Object requiresGrad(lean_object* input, bool enabled) {
   auto* result = lean_torch_set_requires_grad(input, enabled);

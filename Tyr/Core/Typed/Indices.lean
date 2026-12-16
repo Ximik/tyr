@@ -27,13 +27,11 @@ def arange (n : Nat) : Indices #[n] n .CPU :=
 def ofFn {k n : Nat} (f : Fin k → Fin n) : Indices #[k] n .CPU :=
   ⟨Tensor.fromInt64ArrayShaped (Array.ofFn fun i => (f i).val.toInt64) #[k] (by simp)⟩
 
-/-- Uniform samples in `Fin n`; fails when `n` exceeds the storage range. -/
+/-- Uniform samples in `Fin n`. -/
 def randint (n : Nat) (shape : Shape) (device : Device := .CPU)
     (_pos : 0 < n := by first | exact Nat.pos_of_ne_zero (NeZero.ne _) | decide | omega) :
     IO (Indices shape n device) := do
-  if n > storageMax then
-    throw <| IO.userError s!"randint needs n ≤ {storageMax}, got {n}"
-  pure ⟨← Tensor.randint 0 n.toInt64 shape device⟩
+  pure ⟨← Tensor.randintBelow ⟨n, _pos⟩ shape device⟩
 
 /-- `i` at every position of `shape`. -/
 def full (shape : Shape) {n : Nat} (i : Fin n) (device : Device := .CPU) : Indices shape n device :=
@@ -111,7 +109,7 @@ def gather {s t : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (dim : 
     (indices : Indices t (s.getD dim 0) dev)
     (_h : Shape.GatherCompatible s t dim := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible gather shapes")) : Indices t n dev :=
-  ⟨Tensor.ofRaw! (RawTensor.gather ix.storage.raw dim indices.storage.raw)⟩
+  ⟨Tensor.ofRaw! (RawTensor.gather! ix.storage.raw dim indices.storage.raw)⟩
 
 /-- The entries of `data` at `indices`. -/
 def indexSelect {m n k : Nat} {dev : Device} (data : Indices #[m] n dev) (indices : Indices #[k] m dev) :
@@ -130,7 +128,7 @@ def eq {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) (i : Fin n) :
 
 private unsafe def toFinArrayUnsafe {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev) :
     Array (Fin n) :=
-  unsafeCast (RawTensor.toNatArrayBelow ix.storage.raw n)
+  unsafeCast (RawTensor.toNatArrayBelow! ix.storage.raw n)
 
 /-- The indices as host values. They lie below `n` by construction of `Indices`,
 so `Fin n` needs no check in Lean; `Fin n` has the runtime representation of
@@ -183,13 +181,13 @@ def topKLast2d {rows cols : Nat} {d : DType} {dev : Device} [DType.Ordered d] [D
 def embedding {batch seq vocab embed : Nat} {d : DType} {dev : Device}
     (indices : Indices #[batch, seq] vocab dev)
     (weight : Tensor ⟨#[vocab, embed], d, dev⟩) : Tensor ⟨#[batch, seq, embed], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.embedding indices.storage.raw weight.raw)
+  Tensor.ofRaw! (RawTensor.embedding! indices.storage.raw weight.raw)
 
 /-- The rows of `weight` at `indices`. -/
 def embedding1d {seq vocab embed : Nat} {d : DType} {dev : Device}
     (indices : Indices #[seq] vocab dev)
     (weight : Tensor ⟨#[vocab, embed], d, dev⟩) : Tensor ⟨#[seq, embed], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.embedding indices.storage.raw weight.raw)
+  Tensor.ofRaw! (RawTensor.embedding! indices.storage.raw weight.raw)
 
 /-- The entries of `data` at `indices`. -/
 def indexSelect {n k : Nat} {d : DType} {dev : Device}
@@ -201,9 +199,11 @@ def indexSelectRows {n c k : Nat} {d : DType} {dev : Device}
     (data : Tensor ⟨#[n, c], d, dev⟩) (indices : Indices #[k] n dev) : Tensor ⟨#[k, c], d, dev⟩ :=
   Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.storage.raw)
 
-/-- `numSamples` columns per row of a probability matrix, drawn from the row. -/
-def multinomial {n v : Nat} {d : DType} {dev : Device}
-    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) (replacement : Bool := false) :
+/-- `numSamples` columns per row of a matrix of nonnegative weights, drawn from
+the row in proportion to them. A row with a negative or non-finite weight, or
+with fewer positive weights than samples drawn without replacement, is an error. -/
+def multinomial {n v : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) [NeZero numSamples] (replacement : Bool := false) :
     IO (Indices #[n, numSamples] v dev) := do
   let raw ← RawTensor.multinomial probs.raw numSamples replacement
   pure ⟨Tensor.ofRaw! raw⟩
@@ -215,7 +215,7 @@ def gather {s indicesShape : Shape} {d : DType} {dev : Device}
     (_h : Shape.GatherCompatible s indicesShape dim := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible gather shapes")) :
     Tensor ⟨indicesShape, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.gather input.raw dim indices.storage.raw)
+  Tensor.ofRaw! (RawTensor.gather! input.raw dim indices.storage.raw)
 
 /-- `input` with `src` written at `indices` along `dim`. -/
 def scatter2d {batch seq k : Nat} {d : DType} {dev : Device}
@@ -224,7 +224,7 @@ def scatter2d {batch seq k : Nat} {d : DType} {dev : Device}
     (_axis : dim = 1 ∨ (dim = 0 ∧ k ≤ seq) := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "scatter axis out of range")) :
     Tensor ⟨#[batch, seq], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.scatter2d input.raw dim indices.storage.raw src.raw)
+  Tensor.ofRaw! (RawTensor.scatter2d! input.raw dim indices.storage.raw src.raw)
 
 /-- Cross entropy of each row of `logits` against its target class. -/
 def crossEntropyNone {n c : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -244,7 +244,7 @@ def scatterAdd {s t : Shape} {d : DType} {dev : Device}
     (_h : Shape.ScatterAddCompatible s t dim := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "incompatible scatter-add shapes")) :
     Tensor ⟨s, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.scatterAdd input.raw dim indices.storage.raw src.raw)
+  Tensor.ofRaw! (RawTensor.scatterAdd! input.raw dim indices.storage.raw src.raw)
 
 end Tensor
 

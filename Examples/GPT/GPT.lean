@@ -26,16 +26,16 @@ structure Config where
   n_embd : Nat      -- embedding dimension
   n_head : PosNat   -- number of attention heads
   n_layer : Nat     -- number of transformer blocks
-  dropout : Float := 0.0
+  dropout : Probability := 0
   deriving Repr
 
 /-- Tiny config for quick testing on Shakespeare (65 char vocab) -/
 def Config.tiny_shakespeare : Config :=
-  { vocab_size := 65, block_size := 64, n_embd := 64, n_head := 4, n_layer := 2, dropout := 0.0 }
+  { vocab_size := 65, block_size := 64, n_embd := 64, n_head := 4, n_layer := 2, dropout := 0 }
 
 /-- nanoGPT CPU config for Shakespeare: 4 layers, 4 heads, 128 embd, no dropout -/
 def Config.nanogpt_cpu_shakespeare : Config :=
-  { vocab_size := 65, block_size := 64, n_embd := 128, n_head := 4, n_layer := 4, dropout := 0.0 }
+  { vocab_size := 65, block_size := 64, n_embd := 128, n_head := 4, n_layer := 4, dropout := 0 }
 
 /-- Parameters for a single transformer block -/
 structure BlockParams (n_embd : Nat) where
@@ -118,7 +118,7 @@ def GPTParams.init (cfg : Config) (device : Device := Tyr.Device.CPU) : IO (GPTP
 def blockForward {n_embd n_head batch seq : Nat} [NeZero n_head]
     (params : BlockParams (device := device) n_embd)
     (x : Activation (device := device) #[batch, seq, n_embd])
-    (dropout_p : Float := 0.0)
+    (dropout : Probability := 0)
     (training : Bool := true) : IO (Activation (device := device) #[batch, seq, n_embd]) := do
   -- Pre-norm attention
   let h := Tyr.Tensor.layerNorm x params.ln1_weight params.ln1_bias
@@ -140,12 +140,12 @@ def blockForward {n_embd n_head batch seq : Nat} [NeZero n_head]
   let v := Tyr.Tensor.splitHeads (v.reshape #[batch, seq, n_head, head_dim] (by simpa using hHeads))
   -- Scaled dot-product attention with causal masking (with dropout built-in)
   -- Input: [batch, n_head, seq, head_dim], Output: [batch, n_head, seq, head_dim]
-  let attn ← Tyr.Tensor.attentionIO q k v dropout_p training true
+  let attn ← Tyr.Tensor.attentionIO q k v dropout training true
   -- Reshape back: [batch, n_head, seq, head_dim] -> [batch, seq, n_head, head_dim] -> [batch, seq, n_embd]
   let attn := (Tyr.Tensor.joinHeads attn).reshape #[batch, seq, n_embd] (by simpa using hHeads.symm)
   -- Output projection + dropout
   let attn := Tyr.Tensor.affine3d attn params.c_proj params.c_proj_bias
-  let attn ← Tyr.Tensor.dropout attn dropout_p training
+  let attn ← Tyr.Tensor.dropout attn dropout training
   -- Residual connection
   let x := x + attn
   -- Pre-norm MLP
@@ -154,7 +154,7 @@ def blockForward {n_embd n_head batch seq : Nat} [NeZero n_head]
   let h := Tyr.Tensor.gelu h (by rfl)
   let h := Tyr.Tensor.affine3d h params.mlp_proj params.mlp_proj_bias
   -- MLP dropout
-  let h ← Tyr.Tensor.dropout h dropout_p training
+  let h ← Tyr.Tensor.dropout h dropout training
   -- Residual connection
   return x + h
 

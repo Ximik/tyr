@@ -18,7 +18,7 @@ def forward : Tensor { shape := #[32, 512], dtype := .Float32, device := .CPU } 
   x.linear w
 
 -- Replacing w with Tensor.ones #[768, 512] is a type error.
--- Raw handles cross into this facade through Tensor.ofTensor, which checks
+-- Raw handles cross into this facade through Tensor.ofTensor?, which checks
 -- their actual shape and dtype. Native results enter through Tensor.ofRaw!.
 ```
 
@@ -281,13 +281,13 @@ The C++ bindings use careful reference counting. See `cc/src/tyr.cpp` header for
 - `giveTensor()`: Transfer ownership to Lean
 - `lean_dec()`: Required after extracting from `lean_obj_arg`, not for `b_lean_obj_arg`
 
-Monitor tensor leaks via `get_live_tensors` which tracks outstanding C++ tensors.
+Monitor tensor leaks via `getLiveTensors` which tracks outstanding C++ tensors.
 
 ## Development
 
 ### Adding New Tensor Operations
 
-1. Add Lean declaration in a module under `Tyr/Core/FFI/` with `@[extern "lean_torch_xxx"]`
+1. Add Lean declaration in a module under `Tyr/Core/FFI/` with `@[extern "lean_tyr_xxx"]`
 2. Implement in `cc/src/tyr.cpp` following reference counting conventions
 3. Rebuild: `lake build`
 

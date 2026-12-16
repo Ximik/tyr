@@ -19,11 +19,11 @@ instance : Tyr.TensorStruct MockLayer where
   foldAt _ _ _ init _ := init
 
 instance : NormedModule MockLayer where
-  norm m := Float.abs m.muVal
-  dualNorm m := Float.abs m.muVal
-  nu m := m.nuVal
-  mu m := m.muVal
-  normalize m := m
+  norm m := pure (Float.abs m.muVal)
+  dualNorm m := pure (Float.abs m.muVal)
+  nu m := pure m.nuVal
+  mu m := pure m.muVal
+  normalize m := pure m
   normalizeDual m := m
 
 @[test]
@@ -34,7 +34,7 @@ def testSequentialDownstreamScalesNonEmpty : IO Unit := do
     { nuVal := 1.1, muVal := 0.6 },
     { nuVal := 0.9, muVal := 0.7 }
   ]
-  let scales := sequentialDownstreamScales cfg layers
+  let scales ← IO.ofExcept (sequentialDownstreamScales cfg layers)
   LeanTest.assertTrue (scales.size == layers.size && decide (scales.size > 0))
     s!"Expected non-empty scales with matching size, got {scales.size}"
 
@@ -50,7 +50,7 @@ def testSequentialDownstreamScalesPositiveFinite : IO Unit := do
     { nuVal := 0.3, muVal := 5.0 },
     { nuVal := 2.5, muVal := 1.7 }
   ]
-  let scales := sequentialDownstreamScales cfg layers
+  let scales ← IO.ofExcept (sequentialDownstreamScales cfg layers)
   LeanTest.assertTrue (decide (scales.size > 0)) "Expected at least one compiled scale"
   for s in scales do
     LeanTest.assertTrue (decide (s > 0.0)) s!"Scale should be positive, got {s}"
@@ -61,7 +61,7 @@ def testBudgetMultiplierMonotonicWithSensitivity : IO Unit := do
   let cfg : BudgetConfig := {}
   let lowSens : Array MockLayer := #[{ nuVal := 1.0, muVal := 0.5 }]
   let highSens : Array MockLayer := #[{ nuVal := 1.0, muVal := 2.0 }]
-  let lowMul := (sequentialDownstreamScales cfg lowSens).foldl (fun _ s => s) 0.0
-  let highMul := (sequentialDownstreamScales cfg highSens).foldl (fun _ s => s) 0.0
+  let lowMul := (← IO.ofExcept (sequentialDownstreamScales cfg lowSens)).foldl (fun _ s => s) 0.0
+  let highMul := (← IO.ofExcept (sequentialDownstreamScales cfg highSens)).foldl (fun _ s => s) 0.0
   LeanTest.assertTrue (decide (lowMul > highMul))
     s!"Expected lower sensitivity to get higher multiplier, got {lowMul} vs {highMul}"
