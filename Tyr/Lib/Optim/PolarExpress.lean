@@ -10,7 +10,7 @@
   - Handles tall vs wide matrices differently
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.Core.FFI.Polar
+import Tyr.Core.Typed.Polar
 
 namespace Tyr.Optim.PolarExpress
 
@@ -43,7 +43,7 @@ structure Config where
 def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg : Config := {})
     (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
     Tensor σ :=
-  Tensor.ofRaw! (RawTensor.polarExpress! G.raw cfg.numIters)
+  Tensor.polarExpress G cfg.numIters _rank
 
 /-- Muon-style orthogonalization that handles tall vs wide matrices.
 
@@ -56,24 +56,7 @@ def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg :
 def muonOrthogonalize {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Nat := 5)
     (_rank : 2 ≤ σ.shape.size := by simp) :
     Tensor (σ.withDType .BFloat16) :=
-  Tensor.ofRaw! (RawTensor.muonOrthogonalize! G.raw numIters)
-
-/-- `A @ Aᵀ`. -/
-def xxt {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (A : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, m], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.xxt! A.raw)
-
-/-- `beta * A + alpha * (A @ Aᵀ)`. -/
-def baPlusCaa {n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (A : Tensor ⟨#[n, n], d, dev⟩) (alpha beta : Float) : Tensor ⟨#[n, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.baPlusCaa! A.raw alpha beta)
-
-/-- One Newton-Schulz step `a*X + b*X@X.T@X + c*X@X.T@X@X.T@X` for a matrix or a
-batch of matrices. -/
-def newtonSchulzStep {σ : StaticSpec} [DType.RealFloating σ.dtype] (X : Tensor σ) (a b c : Float)
-    (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
-    Tensor σ :=
-  Tensor.ofRaw! (RawTensor.newtonSchulzStep! X.raw a b c)
+  Tensor.muonOrthogonalize G numIters _rank
 
 /-! ## nanochat's orthogonalization -/
 

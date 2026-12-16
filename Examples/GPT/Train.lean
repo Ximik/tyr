@@ -55,7 +55,7 @@ def getBatch {vocab : Nat} (trainData : Tokens (device := .CPU) #[n] vocab) (bat
     throw <| IO.userError "GPT batch requires positive dimensions and enough tokens"
   let totalTokens := required
   let maxStart := n - totalTokens
-  let startTensor ← Tensor.randint 0 (maxStart + 1).toInt64 #[]
+  let startTensor ← Tensor.randintBelow ⟨maxStart + 1, Nat.succ_pos _⟩ #[]
   let start := startTensor.itemInt.toInt.toNat
   let ⟨hStart⟩ ← if h : start + totalTokens ≤ n then pure (PLift.up h) else
     throw <| IO.userError s!"GPT batch start {start} exceeds {maxStart}"
@@ -236,7 +236,7 @@ def trainLoop {modelCfg : Config}
     -- Logging
     if iterNum % trainCfg.logInterval == 0 then
       let avgLoss := totalLoss / trainCfg.logInterval.toFloat
-      let liveTensors ← get_live_tensors
+      let liveTensors ← getLiveTensors
       IO.println s!"iter {iterNum}: loss={lossVal}, avg_loss={avgLoss}, lr={lr}, live_tensors={liveTensors}"
       (← IO.getStdout).flush
       totalLoss := 0.0
@@ -288,7 +288,7 @@ def trainLoopWithVal {modelCfg : Config}
     -- Logging
     if iterNum % trainCfg.logInterval == 0 && iterNum > 0 then
       let avgLoss := totalLoss / trainCfg.logInterval.toFloat
-      let liveTensors ← get_live_tensors
+      let liveTensors ← getLiveTensors
       IO.println s!"iter {iterNum}: loss={lossVal}, avg_loss={avgLoss}, lr={lr}, live_tensors={liveTensors}"
       (← IO.getStdout).flush
       totalLoss := 0.0

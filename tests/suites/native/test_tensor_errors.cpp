@@ -257,7 +257,10 @@ void affine() {
 
 void singularValueNorm(bool nuclear) {
   auto input = full({2, 2}, 3);
-  const double norm = nuclear ? lean_torch_nuclear_norm(input.get()) : lean_torch_spectral_norm(input.get());
+  Object result(nuclear ? lean_torch_nuclear_norm_try(input.get()) : lean_torch_spectral_norm_try(input.get()),
+    lean_dec);
+  require(!lean_is_scalar(result.get()) && lean_obj_tag(result.get()) == 1, "Expected Except.ok");
+  const double norm = lean_unbox_float(lean_ctor_get(result.get(), 0));
   require(std::abs(norm - 6) < 1e-5, "Norm returned an incorrect value");
   require(input->m_rc == 1, "norm changed borrowed tensor ownership");
 }
@@ -399,7 +402,6 @@ int main() {
   run("maximum-success", [] { maximum(false, false); });
   run("maximum-left-nan", [] { maximum(true, false); });
   run("maximum-right-nan", [] { maximum(false, true); });
-  run("gt-success", [] { comparison(lean_torch_gt, 1); });
   run("lt-success", [] { comparison(lean_torch_lt, 0); });
   run("ge-success", [] { comparison(lean_torch_ge, 1); });
   run("rmsNormWeighted-success", rms);

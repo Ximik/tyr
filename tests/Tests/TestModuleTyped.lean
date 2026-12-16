@@ -42,7 +42,7 @@ private def checkUniformLike (dtype : DType) [DType.RealFloating dtype] : IO Uni
   let support ← dtype.acquireConstantSupport .CPU
   let _ := support.down
   let reference : Tensor ⟨#[2, 3], dtype, .CPU⟩ := Tensor.zerosFor _
-  let sample ← Tensor.uniformLike reference (-0.25) 0.5
+  let sample ← Tensor.uniformLike reference (← IO.ofExcept (Interval.ofBounds? (-0.25) 0.5))
   let values := sample.raw.getValues
   for i in [:values.size] do
     LeanTest.assertTrue (values[i]!.isFinite && values[i]! >= -0.25 && values[i]! <= 0.5)
@@ -53,16 +53,16 @@ example (_x : Tensor ⟨#[2, 3], .Int64, .CPU⟩) : True := by
   trivial
 
 @[test]
-def testUniformLikeDTypeAndErrors : IO Unit := do
+def testUniformLikeDTypeAndBounds : IO Unit := do
   checkUniformLike .Float16
   checkUniformLike .BFloat16
   checkUniformLike .Float32
   checkUniformLike .Float64
-  let reference := Tensor.zeros #[2, 3]
-  let badBounds ← try
-    let _ ← Tensor.uniformLike reference 1.0 (-1.0)
-    pure false
-  catch _ => pure true
-  LeanTest.assertTrue badBounds "Reversed uniform bounds must return an IO error"
+  LeanTest.assertTrue (!(Interval.ofBounds? 1.0 (-1.0)).toBool)
+    "Reversed bounds are not an interval"
+  LeanTest.assertTrue (!(Interval.ofBounds? 0.0 (1.0 / 0.0)).toBool)
+    "An infinite bound is not an interval"
+  LeanTest.assertTrue (!(Interval.ofBounds? (0.0 / 0.0) 1.0).toBool)
+    "A NaN bound is not an interval"
 
 end Tests.ModuleTyped

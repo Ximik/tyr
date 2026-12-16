@@ -138,14 +138,9 @@ def atDevice? {σ : StaticSpec} (tensor : Tensor σ) (device : Device) :
 def actualSpec {σ : StaticSpec} (t : Tensor σ) : TensorSpec :=
   { shape := t.raw.runtimeShape, dtype := t.raw.dtype }
 
+/-- Admit a native handle whose shape and dtype are `shape` and `dtype`, on the
+device it is on. -/
 def ofTensor? {shape : Shape} (dtype : DType) (raw : RawTensor) :
-    Option (Tensor { shape, dtype, device := raw.device }) :=
-  if raw.runtimeShape == shape && raw.dtype == dtype then
-    some (ofRaw! raw)
-  else
-    none
-
-def ofTensor {shape : Shape} (dtype : DType) (raw : RawTensor) :
     Except String (Tensor { shape, dtype, device := raw.device }) := do
   TensorSpec.checkShape shape raw.runtimeShape
   TensorSpec.checkDType dtype raw.dtype

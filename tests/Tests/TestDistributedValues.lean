@@ -143,7 +143,7 @@ def checkNanoChatOptimizer (rank : Nat) : IO Unit := do
     Tyr.manualSeed 7
     let model ← GPT.GPT.init cfg .Float32 .CPU
     let mut model ← FloatingTensorStruct.mapM (fun t => do
-      Tensor.parameter (Tensor.lerp (Tensor.detach t) (← Tensor.uniformLike t (-1.0) 1.0) 0.05)) model
+      Tensor.parameter (Tensor.lerp (Tensor.detach t) (← Tensor.uniformLike t (← IO.ofExcept (Interval.ofBounds? (-1.0) 1.0))) 0.05)) model
     let mut state := Optim.State.init sh model
     for _ in [:2] do
       let loss := GPT.loss (← model.forward rope (← ids sel b 0) (by decide)) (← ids sel b 1) hb

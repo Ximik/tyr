@@ -60,6 +60,12 @@ void attention(Object q, Object kv) {
   Object result(lean_torch_sdpa_gqa(q.get(), kv.get(), kv.get(), 0), lean_dec);
 }
 
+void resample(size_t count, uint64_t from, uint64_t to) {
+  Object input(lean_alloc_array(count, count), lean_dec);
+  for (size_t i = 0; i < count; ++i) lean_array_set_core(input.get(), i, lean_box_float(0.25));
+  Object result(lean_torch_resample_soxr_hq(input.get(), Nat(from), Nat(to)), lean_dec);
+}
+
 void affineDType(bool weight) {
   auto input = full({1, 2, 2}, 3);
   auto w = weight ? cast(full({2, 2}, 2).get(), tyr::lean::DType::Float64) : full({2, 2}, 2);
@@ -159,11 +165,11 @@ std::vector<AbortCase> cases() {
   add("affine-bias-dtype", "must have the same dtype", [] { affineDType(false); });
   add("spectralNorm-integral", "floating point or complex", [] {
     Object input(lean_torch_full_int(shape({2, 2}), 3), lean_dec);
-    lean_torch_spectral_norm(input.get());
+    Object r(lean_torch_spectral_norm_try(input.get()), lean_dec);
   });
   add("nuclearNorm-integral", "floating point or complex", [] {
     Object input(lean_torch_full_int(shape({2, 2}), 3), lean_dec);
-    lean_torch_nuclear_norm(input.get());
+    Object r(lean_torch_nuclear_norm_try(input.get()), lean_dec);
   });
   for (const auto& [name, operation] : unaryOps)
     add(std::string(name) + "-not-a-tensor", "borrowTensor", [operation = operation] {
@@ -179,7 +185,21 @@ std::vector<AbortCase> cases() {
     auto input = cast(full({2}, 1).get(), tyr::lean::DType::Float8E4M3FN);
     Object r(lean_torch_pow(input.get(), 2), lean_dec);
   });
-  add("gt-shape", "must match the size", [] { binaryShapes(lean_torch_gt); });
+  add("xxt-rank", "xxt requires a 2D or 3D tensor", [] { auto v = full({2}, 1); Object r(lean_torch_xxt(v.get()), lean_dec); });
+  add("baPlusCaa-rank", "baPlusCaa requires a 2D or 3D tensor", [] { auto v = full({2}, 1); Object r(lean_torch_ba_plus_cAA(v.get(), 1, 1), lean_dec); });
+  add("baPlusCaa-square", "requires square matrices", [] { auto m = full({2, 3}, 1); Object r(lean_torch_ba_plus_cAA(m.get(), 1, 1), lean_dec); });
+  add("newtonSchulzStep-rank", "newtonSchulzStep requires a 2D or 3D tensor", [] {
+    auto v = full({2}, 1); Object r(lean_torch_newton_schulz_step(v.get(), 1, 1, 1), lean_dec);
+  });
+  add("muonOrthogonalize-rank", "muonOrthogonalize requires tensor rank >= 2", [] {
+    auto v = full({2}, 1); Object r(lean_torch_muon_orthogonalize(v.get(), Nat(1)), lean_dec);
+  });
+  add("resample-zero-source-rate", "sample rates must be non-zero", [] { resample(1, 0, 24000); });
+  add("resample-zero-target-rate", "sample rates must be non-zero", [] { resample(1, 24000, 0); });
+  add("resample-wrapped-rate", "target_sr exceeds", [] { resample(1, 1, std::numeric_limits<uint64_t>::max()); });
+  add("resample-output-length", "output length exceeds the native array limit", [] {
+    resample(1, 1, (std::numeric_limits<size_t>::max() - sizeof(lean_array_object)) / sizeof(void*) + 1);
+  });
   add("lt-shape", "must match the size", [] { binaryShapes(lean_torch_lt); });
   add("ge-shape", "must match the size", [] { binaryShapes(lean_torch_ge); });
   add("rmsNormWeighted-shape", "must match the size", [] {
@@ -188,7 +208,7 @@ std::vector<AbortCase> cases() {
   });
   auto integral = [] { return Object(lean_torch_full_int(shape({2, 2}), 3), lean_dec); };
   add("rowNorms-integral", "floating point or complex", [=] { auto i = integral(); Object r(lean_torch_row_norms(i.get()), lean_dec); });
-  add("svdvals-integral", "floating point or complex", [=] { auto i = integral(); Object r(lean_torch_svdvals(i.get()), lean_dec); });
+  add("svdvals-integral", "floating point or complex", [=] { auto i = integral(); Object r(lean_torch_svdvals_try(i.get()), lean_dec); });
   add("l2Norm-integral", "floating point or complex", [=] { auto i = integral(); lean_torch_l2_norm(i.get()); });
   add("frobeniusNorm-integral", "floating point or complex", [=] { auto i = integral(); lean_torch_frobenius_norm(i.get()); });
   add("maxRowNorm-integral", "floating point or complex", [=] { auto i = integral(); lean_torch_max_row_norm(i.get()); });

@@ -75,7 +75,7 @@ def part (device : Device) (name : String) (act : IO α) (warm : Bool := true) :
   if warm && (← warmParts.get) then
     discard act
   let sync : IO Unit := match device.val with
-    | .CUDA _ => cuda_synchronize
+    | .CUDA _ => cudaSynchronize
     | _ => pure ()
   sync
   let copiesBefore ← Data.valueUpdateCopies

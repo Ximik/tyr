@@ -126,8 +126,8 @@ set_option synthInstance.maxSize 1024 in
 private def moveModel {cfg : Config} {source : Device}
     (m : LagunaForCausalLM (device := source) cfg dtype) (device : Device) (bf16 : Bool) :
     IO (LagunaForCausalLM (device := device) cfg (if bf16 then .BFloat16 else dtype)) :=
-  TensorStruct.castTo (LagunaForCausalLM (device := device) cfg
-    (if bf16 then .BFloat16 else dtype)) m
+  pure (TensorStruct.castTo (LagunaForCausalLM (device := device) cfg
+    (if bf16 then .BFloat16 else dtype)) m)
 
 /-- Validate before aggregating: NaN must not disappear in `if d > max`. -/
 private def maxAbsDiff {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor τ) : IO Float := do
@@ -293,7 +293,7 @@ path dequantizes them to Float32; the oracle exercises the same packed weights
 and routing, including the single-token expert dispatch path. -/
 private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) :
     IO (LagunaForCausalLM (device := device) cfg .Float32) :=
-  TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m
+  pure (TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m)
 
 private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
     (cfg : Config) (device : Device) (lbl : String)
@@ -613,48 +613,48 @@ def main : IO Unit := do
   runCacheParity denseTiny Device.CPU false 2e-4
   -- BF16 layer cache paths use identical incoming reference hidden states.
   runCacheParity lagunaTiny Device.CPU true 0.1
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     runCacheParity denseTiny device false 1e-2
     runCacheParity lagunaTiny device true 0.1
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA (a) cases."
 
   IO.println "-- (b) sliding-window invariance (single-layer fp32 dense models)"
   runSlidingWindowCheck Device.CPU
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     runSlidingWindowCheck device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA (b) cases."
 
   IO.println "-- (c) cached generation (bf16 MoE model)"
   runGenerateCheck Device.CPU
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     runGenerateCheck device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA (c) cases."
 
   IO.println "-- (d) earlier cache values after ring wrap"
   runEarlierCacheCheck Device.CPU
   runEarlierCacheCheck Device.CPU true
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     runEarlierCacheCheck device
     runEarlierCacheCheck device true
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA (d) cases."
 
   IO.println "-- (e) rows of different lengths, padded on the left"
   runPaddedBatchCheck Device.CPU
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     runPaddedBatchCheck (← Device.cuda 0)
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA (e) cases."
   IO.println "All Laguna model tests passed."

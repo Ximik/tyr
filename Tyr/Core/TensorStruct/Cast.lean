@@ -6,159 +6,102 @@ import Tyr.Core.TensorStruct
 `TensorStruct.castTo Target source` uses the destination Lean type as a tree of
 tensor specifications. Each leaf can request a different dtype and placement;
 no destination tensor template is allocated. Shapes and container structure are
-preserved. Tensor leaves are converted natively and IO.ofExcept against their complete
-destination index; static fields retain their values.
+preserved: a leaf converts only to a leaf of its own shape. Static fields
+retain their values.
 -/
 
 namespace Tyr
 
 /-- Convert a tensor tree to a possibly different type. Instances preserve its
-structural paths and roles, and tensor leaves validate the destination spec.
-There is deliberately no catch-all identity instance: tensor-containing records
-must traverse their fields even when their source and destination types agree. -/
+structure, and a tensor leaf has an instance only for a destination of its own
+shape. There is deliberately no catch-all identity instance: tensor-containing
+records must traverse their fields even when their source and destination types
+agree. -/
 class TensorTreeCast (α β : Type) where
-  castAt : String → α → IO β
+  cast : α → β
 
 namespace TensorTreeCast
 
-/-- Extend a structural path with a named record/product field. -/
-def fieldPath (path field : String) : String :=
-  if path.isEmpty then field else path ++ "." ++ field
+instance {s : Shape} {d d' : DType} {dev dev' : Device} :
+    TensorTreeCast (Tensor ⟨s, d, dev⟩) (Tensor ⟨s, d', dev'⟩) where
+  cast tensor := tensor.convert d' dev'
 
-/-- Extend a structural path with a container element index. -/
-def indexPath (path : String) (index : Nat) : String :=
-  path ++ s!"[{index}]"
+/-- Preserve the hidden dtype while converting placement. An existential
+destination does not request a dtype conversion. -/
+instance {shape : Shape} {device targetDevice : Device} :
+    TensorTreeCast (SomeDTypeTensor shape device) (SomeDTypeTensor shape targetDevice) where
+  cast source := ⟨source.1, source.2.convert source.1 targetDevice⟩
 
-private def renderPath (path : String) : String :=
-  if path.isEmpty then "<root>" else path
+instance {shape : Shape} {device targetDevice : Device} {dtype : DType} :
+    TensorTreeCast (SomeDTypeTensor shape device) (Tensor ⟨shape, dtype, targetDevice⟩) where
+  cast source := source.2.convert dtype targetDevice
 
-private def castTensorAt {σ τ : StaticSpec} (path : String)
-    (tensor : Tensor σ) : IO (Tensor τ) := do
-  try
-    -- A type-directed cast never reshapes data, even for equal element counts.
-    IO.ofExcept (TensorSpec.checkShape τ.shape σ.shape)
-    let sourceDType := tensor.raw.dtype
-    let targetDType := τ.dtype
-    let requestedDType := if targetDType == sourceDType then none else some targetDType
-    let targetDevice := τ.device
-    -- Request dtype and placement together: an intermediate dtype may be
-    -- unsupported on the source device (e.g. MPS Float32 -> CPU Float64).
-    let raw := if requestedDType.isNone && targetDevice == tensor.raw.device then
-        tensor.raw
-      else RawTensor.convert! σ.shape tensor.raw targetDevice requestedDType
-    pure (Tensor.ofRaw! raw)
-  catch error =>
-    throw <| IO.userError s!"TensorStruct.castTo at {renderPath path}: {error}"
+instance {shape : Shape} {dtype : DType} {device targetDevice : Device} :
+    TensorTreeCast (Tensor ⟨shape, dtype, device⟩) (SomeDTypeTensor shape targetDevice) where
+  cast source := ⟨dtype, source.convert dtype targetDevice⟩
 
-instance {σ τ : StaticSpec} : TensorTreeCast (Tensor σ) (Tensor τ) where
-  castAt := castTensorAt
+instance {s : Shape} {d d' : DType} {dev dev' : Device} :
+    TensorTreeCast (Frozen ⟨s, d, dev⟩) (Frozen ⟨s, d', dev'⟩) where
+  cast source := { tensor := source.tensor.convert d' dev' }
 
-/-- Preserve the hidden dtype while explicitly converting shape-compatible
-placement. An existential destination does not request a dtype conversion. -/
-instance {shape targetShape : Shape} {device targetDevice : Device} :
-    TensorTreeCast (SomeDTypeTensor shape device) (SomeDTypeTensor targetShape targetDevice) where
-  castAt path source := do
-    let tensor : Tensor ⟨targetShape, source.1, targetDevice⟩ ←
-      castTensorAt path source.2
-    pure ⟨source.1, tensor⟩
-
-instance {shape : Shape} {device : Device} {τ : StaticSpec} :
-    TensorTreeCast (SomeDTypeTensor shape device) (Tensor τ) where
-  castAt path source := castTensorAt path source.2
-
-instance {σ : StaticSpec} {shape : Shape} {device : Device} :
-    TensorTreeCast (Tensor σ) (SomeDTypeTensor shape device) where
-  castAt path source := do
-    let packed := source.packDType
-    let tensor : Tensor ⟨shape, packed.1, device⟩ ← castTensorAt path packed.2
-    pure ⟨packed.1, tensor⟩
-
-instance {σ τ : StaticSpec} : TensorTreeCast (Frozen σ) (Frozen τ) where
-  castAt path source := do
-    pure { tensor := ← castAt path source.tensor }
-
-instance {α : Type} : TensorTreeCast (Static α) (Static α) where
-  castAt _ source := pure source
+instance {α : Type} : TensorTreeCast (Static α) (Static α) where cast source := source
 
 instance {sourceDType targetDType : DType} {sourceDevice targetDevice : Device} :
     TensorTreeCast (ShapePackedTensor sourceDType sourceDevice)
       (ShapePackedTensor targetDType targetDevice) where
-  castAt path source := do
-    let tensor : Tensor { shape := source.1, dtype := targetDType, device := targetDevice } ←
-      castAt path source.2
-    pure ⟨source.1, tensor⟩
+  cast source := ⟨source.1, source.2.convert targetDType targetDevice⟩
 
 instance [TensorTreeCast α α'] [TensorTreeCast β β'] :
     TensorTreeCast (α × β) (α' × β') where
-  castAt path source := do
-    let first ← castAt (fieldPath path "fst") source.1
-    let second ← castAt (fieldPath path "snd") source.2
-    pure (first, second)
+  cast source := (cast source.1, cast source.2)
 
 instance [TensorTreeCast α β] : TensorTreeCast (Array α) (Array β) where
-  castAt path source := do
-    let mut result := #[]
-    for h : index in [:source.size] do
-      let converted ← castAt (indexPath path index) source[index]
-      result := result.push converted
-    pure result
-
-private def castListAt [TensorTreeCast α β] (path : String)
-    (source : List α) (index : Nat := 0) : IO (List β) := do
-  match source with
-  | [] => pure []
-  | value :: rest =>
-      let converted ← castAt (indexPath path index) value
-      pure (converted :: (← castListAt path rest (index + 1)))
+  cast source := source.map cast
 
 instance [TensorTreeCast α β] : TensorTreeCast (List α) (List β) where
-  castAt := castListAt
+  cast source := source.map cast
 
 instance [TensorTreeCast α β] : TensorTreeCast (Option α) (Option β) where
-  castAt path source := do
-    match source with
-    | none => pure none
-    | some value => pure (some (← castAt path value))
+  cast source := source.map cast
 
 instance {n : Nat} [TensorTreeCast α β] :
     TensorTreeCast (Vector α n) (Vector β n) where
-  castAt path source :=
-    source.mapIdxM fun index value => castAt (indexPath path index) value
+  cast source := source.map cast
 
 -- Explicit scalar identities keep metadata while avoiding an instance that
 -- could silently skip tensor fields in an arbitrary same-typed record.
-instance : TensorTreeCast Unit Unit where castAt _ source := pure source
-instance : TensorTreeCast Bool Bool where castAt _ source := pure source
-instance : TensorTreeCast Nat Nat where castAt _ source := pure source
-instance : TensorTreeCast Int Int where castAt _ source := pure source
-instance : TensorTreeCast Float Float where castAt _ source := pure source
-instance : TensorTreeCast String String where castAt _ source := pure source
-instance : TensorTreeCast Char Char where castAt _ source := pure source
-instance : TensorTreeCast UInt8 UInt8 where castAt _ source := pure source
-instance : TensorTreeCast UInt16 UInt16 where castAt _ source := pure source
-instance : TensorTreeCast UInt32 UInt32 where castAt _ source := pure source
-instance : TensorTreeCast UInt64 UInt64 where castAt _ source := pure source
-instance : TensorTreeCast USize USize where castAt _ source := pure source
-instance : TensorTreeCast Int8 Int8 where castAt _ source := pure source
-instance : TensorTreeCast Int16 Int16 where castAt _ source := pure source
-instance : TensorTreeCast Int32 Int32 where castAt _ source := pure source
-instance : TensorTreeCast Int64 Int64 where castAt _ source := pure source
-instance : TensorTreeCast ISize ISize where castAt _ source := pure source
-instance {n : Nat} : TensorTreeCast (Fin n) (Fin n) where castAt _ source := pure source
-instance : TensorTreeCast DType DType where castAt _ source := pure source
-instance : TensorTreeCast Device Device where castAt _ source := pure source
-instance : TensorTreeCast StaticSpec StaticSpec where castAt _ source := pure source
+instance : TensorTreeCast Unit Unit where cast source := source
+instance : TensorTreeCast Bool Bool where cast source := source
+instance : TensorTreeCast Nat Nat where cast source := source
+instance : TensorTreeCast Int Int where cast source := source
+instance : TensorTreeCast Float Float where cast source := source
+instance : TensorTreeCast String String where cast source := source
+instance : TensorTreeCast Char Char where cast source := source
+instance : TensorTreeCast UInt8 UInt8 where cast source := source
+instance : TensorTreeCast UInt16 UInt16 where cast source := source
+instance : TensorTreeCast UInt32 UInt32 where cast source := source
+instance : TensorTreeCast UInt64 UInt64 where cast source := source
+instance : TensorTreeCast USize USize where cast source := source
+instance : TensorTreeCast Int8 Int8 where cast source := source
+instance : TensorTreeCast Int16 Int16 where cast source := source
+instance : TensorTreeCast Int32 Int32 where cast source := source
+instance : TensorTreeCast Int64 Int64 where cast source := source
+instance : TensorTreeCast ISize ISize where cast source := source
+instance {n : Nat} : TensorTreeCast (Fin n) (Fin n) where cast source := source
+instance : TensorTreeCast DType DType where cast source := source
+instance : TensorTreeCast Device Device where cast source := source
+instance : TensorTreeCast StaticSpec StaticSpec where cast source := source
 
 end TensorTreeCast
 
 namespace TensorStruct
 
 /-- Convert to the destination tree of tensor types, with no allocated target
-template. Each target has an exact dtype and device; differing target
-dtypes/devices request real native conversions.
-Shape mismatches and unsupported dtype targets report their structural path. -/
-def castTo (β : Type) {α : Type} [TensorTreeCast α β] (source : α) : IO β :=
-  TensorTreeCast.castAt "" source
+template. Each target leaf has an exact dtype and device; a leaf whose target
+differs is converted natively, and a conversion the backend does not implement
+aborts. -/
+def castTo (β : Type) {α : Type} [TensorTreeCast α β] (source : α) : β :=
+  TensorTreeCast.cast source
 
 end TensorStruct
 

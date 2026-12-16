@@ -105,7 +105,8 @@ def SequentialLoader.sampleRandomBatch {n : Nat} (loader : SequentialLoader n)
   let choices := n - requiredLen + 1
   if choices > 9223372036854775807 then
     throw <| IO.userError "SequentialLoader: random range exceeds Int64 capacity"
-  let startIdx ← Tensor.randint 0 (Int64.ofNat choices) #[]
+  let startIdx ← if h : (0 : Int64) < (Int64.ofNat choices) then Tensor.randint 0 (Int64.ofNat choices) #[] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let startPos := startIdx.itemInt.toInt.toNat
   let ⟨hStart⟩ ← if h : startPos + requiredLen ≤ n then pure (PLift.up h) else
     throw <| IO.userError "SequentialLoader: random start exceeds available tokens"

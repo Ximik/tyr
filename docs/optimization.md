@@ -116,7 +116,7 @@ Concrete families (all in `Tyr.Lib.Optim.Manifolds`, one file each under `Tyr/Li
 | `PoincareBall n` | `‖x‖ < 1` | Euclidean add + ball projection (`sharp`/`flat` are `id` — not the Poincaré metric) |
 | `Hyperbolic n` | hyperboloid `⟨x,x⟩_L = -1`, `coords : Tensor { shape := #[n+1], dtype := .Float32, device := .CPU }` | Minkowski normalize; `sharp`/`flat` apply the Minkowski metric |
 
-Grassmann also ships geometry extras: `principalAngles`, `distance` (chordal, despite the
+Grassmann also ships geometry extras: `principalAngles?`, `distance` (chordal, despite the
 geodesic docstring), and a `log` map (`Grassmann.lean`).
 
 ### Steepest descent beyond the metric (`Tyr/Lib/Optim/Manifolds/Optimizer.lean`)
@@ -126,8 +126,8 @@ where the update direction is *not* the Riemannian `sharp`:
 
 ```lean
 class DualMapGeometry (M : Type) [DifferentiableManifold M] where
-  tangentNorm : {x : M} → Tangent x → Float
-  cotangentNorm : {x : M} → Cotangent x → Float
+  tangentNorm : {x : M} → Tangent x → Except String Float
+  cotangentNorm : {x : M} → Cotangent x → Except String Float
   dualMap : {x : M} → Cotangent x → Tangent x
 ```
 
@@ -146,8 +146,8 @@ Frobenius-normalized dual map), `Hyperbolic` (Minkowski metric + L2 normalizatio
 
 `PolarExpress` (`Tyr/Lib/Optim/PolarExpress.lean`) wraps native kernels:
 `apply G cfg` (Newton–Schulz matrix-sign approximation), `muonOrthogonalize G (numIters := 5)`,
-which orthogonalizes along the short dimension, and the building blocks `xxt`, `baPlusCaa`
-and `newtonSchulzStep`. All are pure. `PolarExpress.orthogonalize g steps` is nanochat's orthogonalization
+which orthogonalizes along the short dimension; the kernels themselves, with `xxt`, `baPlusCaa`,
+`newtonSchulzStep` and `cautiousUpdate`, are in `Tyr.Tensor`. All are pure. `PolarExpress.orthogonalize g steps` is nanochat's orthogonalization
 of a Float32 matrix, outside `IO`: row rescaling (MuonEq), normalization, then the
 first `steps` iterations of `coefficients`, computed in a chosen dtype.
 

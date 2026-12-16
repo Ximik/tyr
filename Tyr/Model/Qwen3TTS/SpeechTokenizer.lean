@@ -57,7 +57,7 @@ open ConfigJson
 
 def inputSampleRate (_cfg : SpeechTokenizer12HzConfig) : PosNat := 24000
 def encodeDownsampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 1920
-def outputSampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 24000
+def outputSampleRate (_cfg : SpeechTokenizer12HzConfig) : PosNat := 24000
 def decodeUpsampleRate (_cfg : SpeechTokenizer12HzConfig) : Nat := 1920
 
 private def requireNats (j : Json) (pins : List (String × Nat)) : Except String Unit :=
@@ -231,7 +231,7 @@ structure SpeechTokenizer12HzDecoder (dtypes : SpeechTokenizerDTypes := float32S
   finalConvWeight : Tensor { shape := #[1, 96, 7], dtype := dtypes.compute.val, device := device }
   finalConvBias : Tensor { shape := #[1], dtype := dtypes.compute.val, device := device }
 
-  outputSampleRate : Nat := 24000
+  outputSampleRate : Static PosNat := ⟨24000⟩
   decodeUpsampleRate : Nat := 1920
   deriving TensorStruct
 
@@ -351,7 +351,7 @@ private def decoderBlockPlan
     res3 := ← res3 }
 
 /-- The decoder, reporting `outputSampleRate` and `decodeUpsampleRate`. -/
-private def plan (outputSampleRate decodeUpsampleRate : Nat) :
+private def plan (outputSampleRate : PosNat) (decodeUpsampleRate : Nat) :
     PlanM device (Build (SpeechTokenizer12HzDecoder (device := device) (dtypes := dtypes))) := do
   let rvqFirst ← rVQPlan "decoder.quantizer.rvq_first" 1
   let rvqRest ← rVQPlan "decoder.quantizer.rvq_rest" 15
@@ -398,7 +398,7 @@ private def plan (outputSampleRate decodeUpsampleRate : Nat) :
     finalSnakeBeta := ← finalSnakeBeta
     finalConvWeight := ← finalConvWeight
     finalConvBias := ← finalConvBias
-    outputSampleRate
+    outputSampleRate := ⟨outputSampleRate⟩
     decodeUpsampleRate }
 
 /-- Load decoder weights from `speech_tokenizer` directory. -/
@@ -819,7 +819,7 @@ def decodeFrameMajorToWav {frames : Nat}
   let ⟨hf⟩ ← if hf : 0 < frames then pure (PLift.up hf) else
     throw <| IO.userError "speech decoder requires at least one codec frame"
   let wav : Tensor { shape := #[1, 1, frames * 1920], dtype := dtypes.compute.val, device := device } := decodeFrameMajor m codes hf
-  Tensor.saveWav wav wavPath m.outputSampleRate
+  Tensor.saveWav wav wavPath m.outputSampleRate.val
 
 /-- Chunked decode `[frames,16]` codec tensor and write mono WAV. -/
 def decodeFrameMajorChunkedToWav {frames : Nat}
@@ -830,7 +830,7 @@ def decodeFrameMajorChunkedToWav {frames : Nat}
     (leftContextSize : Nat := 25)
     : IO Unit := do
   let wav : Tensor { shape := #[1, 1, frames * 1920], dtype := dtypes.compute.val, device := device } := decodeFrameMajorChunked m codes chunkSize leftContextSize
-  Tensor.saveWav wav wavPath m.outputSampleRate
+  Tensor.saveWav wav wavPath m.outputSampleRate.val
 
 end SpeechTokenizer12HzDecoder
 

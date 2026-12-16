@@ -43,7 +43,7 @@ private theorem dilated_same_pad {k d : Nat} (hk : k % 2 = 1) : 2 * ((k * d - d)
   exact Nat.mul_div_cancel' (Nat.dvd_trans (by omega : 2 ∣ k - 1) (Nat.dvd_mul_left (k - 1) d))
 
 private def initUniform (shape : Shape) (scale : Float) : IO (Tensor { shape := shape, dtype := .Float32, device := device }) := do
-  let w ← uniformTensor shape (-scale) scale
+  let w ← uniformTensor shape (← IO.ofExcept (Interval.ofBounds? (-scale) scale))
   Tensor.parameter w
 
 private def xavierScale (dim : Nat) : Float :=
@@ -78,14 +78,14 @@ private def cfToSeq {batch channels seq : Nat}
 private def repeatNearest1d {batch channels frames scale : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
     : Tensor { shape := #[batch, channels, frames * scale], dtype := .Float32, device := device } :=
-  resizeTensor x (frames * scale) .nearest
+  Tensor.resize1d x (frames * scale) .nearest
     (by rcases Nat.eq_zero_or_pos frames with h | h <;> simp [h])
 
 private def resize1d {batch channels inFrames outFrames : Nat}
     (x : Tensor { shape := #[batch, channels, inFrames], dtype := .Float32, device := device })
-    (mode : ResizeMode := .linear) (nonempty : outFrames = 0 ∨ 0 < inFrames)
+    (mode : Tensor.ResizeMode := .linear) (nonempty : outFrames = 0 ∨ 0 < inFrames)
     : Tensor { shape := #[batch, channels, outFrames], dtype := .Float32, device := device } :=
-  resizeTensor x outFrames mode nonempty
+  Tensor.resize1d x outFrames mode nonempty
 
 private def layerNormCF {batch channels frames : Nat}
     (x : Tensor { shape := #[batch, channels, frames], dtype := .Float32, device := device })
@@ -652,7 +652,7 @@ def forward {seq : Nat}
     (m.conv.forward x).reshape #[1, cfg.hiddenDim, seq]
       (by rw [convLength_same hs (by have := cfg.textKernelOdd; omega)])
   let y := layerNormCF y m.lnWeight m.lnBias
-  leakyRelu y 0.2
+  Tensor.leakyRelu y 0.2
 
 end TextConvLayer
 
@@ -827,11 +827,11 @@ def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
     : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } :=
   let shortcut : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := m.shortcut.forward x hf
   let h0 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := m.norm1.forward x style
-  let h1 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := leakyRelu h0 0.2
+  let h1 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := Tensor.leakyRelu h0 0.2
   let h2 : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := (m.conv1.forward h1).reshape #[1, outC, frames]
     (by rw [convLength_same hf (by decide)])
   let h3 : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := m.norm2.forward h2 style
-  let h4 : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := leakyRelu h3 0.2
+  let h4 : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := Tensor.leakyRelu h3 0.2
   let h5 : Tensor { shape := #[1, outC, frames], dtype := .Float32, device := device } := (m.conv2.forward h4).reshape #[1, outC, frames]
     (by rw [convLength_same hf (by decide)])
   (h5 + shortcut) / Float.sqrt 2.0
@@ -868,13 +868,13 @@ def forward {frames inC outC styleDim : Nat} [NeZero inC] [NeZero outC]
   let shortcut0 : Tensor { shape := #[1, inC, 2 * frames], dtype := .Float32, device := device } := (repeatNearest1d (scale := 2) x).reshape #[1, inC, 2 * frames]
   let shortcut : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := m.shortcut.forward shortcut0 h2f
   let h0 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := m.norm1.forward x style
-  let h1 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := leakyRelu h0 0.2
+  let h1 : Tensor { shape := #[1, inC, frames], dtype := .Float32, device := device } := Tensor.leakyRelu h0 0.2
   let h2 : Tensor { shape := #[1, inC, 2 * frames], dtype := .Float32, device := device } := (m.pool.forward h1).reshape #[1, inC, 2 * frames]
     (by rw [convTransposeLength_double hf])
   let h3 : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := (m.conv1.forward h2).reshape #[1, outC, 2 * frames]
     (by rw [convLength_same h2f (by decide)])
   let h4 : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := m.norm2.forward h3 style
-  let h5 : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := leakyRelu h4 0.2
+  let h5 : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := Tensor.leakyRelu h4 0.2
   let h6 : Tensor { shape := #[1, outC, 2 * frames], dtype := .Float32, device := device } := (m.conv2.forward h5).reshape #[1, outC, 2 * frames]
     (by rw [convLength_same h2f (by decide)])
   (h6 + shortcut) / Float.sqrt 2.0
@@ -1208,7 +1208,7 @@ def forward {baseFrames : Nat}
   let f0E : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } :=
     Tensor.broadcastTo f0 #[1, waveFrames, harmonics] (by simp only [waveFrames]; broadcast_shape)
   let rad0 : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := (f0E * multE) / cfg.sampleRate.val.toFloat
-  let radBase : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := rad0 - floorTensor rad0
+  let radBase : Tensor { shape := #[1, waveFrames, harmonics], dtype := .Float32, device := device } := rad0 - Tensor.floor rad0
 
   let randIni : Tensor { shape := #[1, harmonics], dtype := .Float32, device := device } ← randTensor #[1, harmonics] false f0.device
   let randIni : Tensor { shape := #[1, harmonics], dtype := .Float32, device := device } :=
@@ -1221,7 +1221,7 @@ def forward {baseFrames : Nat}
   let radCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := seqToCF radInit
   let radDownCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } := resize1d (outFrames := baseFrames) radCF .linear (.inr _hWave)
   let radDown : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := cfToSeq radDownCF
-  let phaseBase : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := Tensor.mulScalar (cumsumTensor radDown 1) 6.283185307179586
+  let phaseBase : Tensor { shape := #[1, baseFrames, harmonics], dtype := .Float32, device := device } := Tensor.mulScalar (Tensor.cumsum radDown 1) 6.283185307179586
   let phaseScaledCF : Tensor { shape := #[1, harmonics, baseFrames], dtype := .Float32, device := device } :=
     seqToCF phaseBase * (GeneratorConfig.sourceUpsample cfg.generator).toFloat
   let phaseUpCF : Tensor { shape := #[1, harmonics, waveFrames], dtype := .Float32, device := device } := resize1d (outFrames := waveFrames) phaseScaledCF .linear (.inr hb)
@@ -1317,7 +1317,7 @@ def forward {i baseFrames : Nat} {hi : i < cfg.generator.stages.size}
   let outC := GeneratorConfig.stageOutChannels cfg.generator i
   let outFrames := GeneratorConfig.stageOutFrames cfg.generator baseFrames i
   have hOut : 0 < outFrames := cfg.generator.stageOutFrames_pos hb i
-  let xAct := leakyRelu x 0.1
+  let xAct := Tensor.leakyRelu x 0.1
   let xSource1 : Tensor { shape := #[1, outC, outFrames], dtype := .Float32, device := device } :=
     (st.noiseConv.forward har (cfg.generator.noise_valid hb i)).reshape #[1, outC, outFrames]
       (by rw [cfg.generator.noise_frames hb i])
@@ -1421,7 +1421,7 @@ private def buildHarFeatures {baseFrames : Nat}
   let mag : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
     Tensor.sqrt (re * re + im * im + (1e-12 : Float))
   let phase : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
-    atan2Tensor im re
+    Tensor.atan2 im re
   let mag3 : Tensor { shape := #[1, GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
     Tensor.reshape mag #[1, GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames]
   let phase3 : Tensor { shape := #[1, GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
@@ -1461,7 +1461,7 @@ def debugForward {baseFrames : Nat}
       simp only [KittenTTSConfig.decoderChannels, cfg.decoderMatchesGenerator, cfg.generator.stageInChannels_zero,
         GeneratorConfig.stageInFrames, cfg.generator.prefix_zero, Nat.mul_one])
   let (xFinal, stageOutputs) := GeneratorStages.run hb har style cfg.generator.stagesNonempty m.stages x0
-  let postIn : Tensor { shape := #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } := leakyRelu xFinal 0.01
+  let postIn : Tensor { shape := #[1, GeneratorConfig.finalChannels cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } := Tensor.leakyRelu xFinal 0.01
   let post : Tensor { shape := #[1, cfg.generator.genIstftNFft + 2, GeneratorConfig.harFrames cfg.generator baseFrames], dtype := .Float32, device := device } :=
     (m.convPost.forward postIn).reshape _
       (by rw [convLength_same (by simp [GeneratorConfig.harFrames]) (by decide)])
@@ -1484,7 +1484,7 @@ def debugForward {baseFrames : Nat}
   let window : Tensor { shape := #[cfg.generator.genIstftNFft], dtype := .Float32, device := device } := m.window.to post.device
   let audio1d : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
     Tensor.reshape
-      (istftTensor cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
+      (Tensor.istft cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
         packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
         ⟨cfg.generator.genIstftHopSize.property, Nat.le_of_lt cfg.generator.istftOverlap, Nat.le_refl _⟩)
       #[GeneratorConfig.waveSamples cfg.generator baseFrames]

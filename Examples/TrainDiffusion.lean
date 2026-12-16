@@ -263,8 +263,10 @@ def runTrainingRandom (modelCfg : Config) (trainCfg : TrainConfig) : IO (Diffusi
   let numTokens : Nat := 50000
   -- Generate random tokens (1-127, avoiding 0 which is mask)
   let vocab := modelCfg.vocab_size.val
-  let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens]) vocab)
-  let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens / 10]) vocab)
+  let ⟨hVocab⟩ ← if h : (1 : Int64) < vocab.toInt64 then pure (PLift.up h) else
+    throw <| IO.userError "the vocabulary has no token but the mask"
+  let trainData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens] (_range := hVocab)) vocab)
+  let valData ← IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 #[numTokens / 10] (_range := hVocab)) vocab)
 
   runTrainingWithVal modelCfg trainCfg trainData valData
 

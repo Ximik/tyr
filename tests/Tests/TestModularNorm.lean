@@ -16,29 +16,29 @@ open Tyr.Optim.Modular
 def testSpectralNormPositive : IO Unit := do
   -- Spectral norm should be non-negative
   let mat ← Tyr.Tensor.randn #[4, 3]
-  let σ := Tyr.Tensor.spectralNorm mat
+  let σ ← IO.ofExcept (Tyr.Tensor.spectralNorm? mat)
   LeanTest.assertTrue (σ ≥ 0.0) s!"Spectral norm should be non-negative, got {σ}"
 
 @[test]
 def testSpectralNormOfZero : IO Unit := do
   -- Spectral norm of zero matrix should be 0
   let mat := Tyr.Tensor.zeros #[3, 3]
-  let σ := Tyr.Tensor.spectralNorm mat
+  let σ ← IO.ofExcept (Tyr.Tensor.spectralNorm? mat)
   LeanTest.assertTrue (σ < 1e-6) s!"Spectral norm of zero should be ~0, got {σ}"
 
 @[test]
 def testNuclearNormPositive : IO Unit := do
   -- Nuclear norm should be non-negative
   let mat ← Tyr.Tensor.randn #[4, 3]
-  let n := Tyr.Tensor.nuclearNorm mat
+  let n ← IO.ofExcept (Tyr.Tensor.nuclearNorm? mat)
   LeanTest.assertTrue (n ≥ 0.0) s!"Nuclear norm should be non-negative, got {n}"
 
 @[test]
 def testSpectralLessThanNuclear : IO Unit := do
   -- Spectral norm ≤ nuclear norm (equality only for rank-1 matrices)
   let mat ← Tyr.Tensor.randn #[4, 3]
-  let σ := Tyr.Tensor.spectralNorm mat
-  let n := Tyr.Tensor.nuclearNorm mat
+  let σ ← IO.ofExcept (Tyr.Tensor.spectralNorm? mat)
+  let n ← IO.ofExcept (Tyr.Tensor.nuclearNorm? mat)
   LeanTest.assertTrue (σ ≤ n + 1e-5)
     s!"Spectral {σ} should be ≤ nuclear {n}"
 
@@ -62,22 +62,22 @@ def testMaxRowNormPositive : IO Unit := do
 def testLinearNormPositive : IO Unit := do
   -- Linear layer norm should be positive for non-zero weights
   let lin ← Tyr.Module.Linear.init 10 5
-  let n := NormedModule.norm lin
+  let n ← IO.ofExcept (NormedModule.norm lin)
   LeanTest.assertTrue (n > 0.0) s!"Linear norm should be positive, got {n}"
 
 @[test]
 def testLinearNuPositive : IO Unit := do
   -- Input sensitivity should be positive
   let lin ← Tyr.Module.Linear.init 10 5
-  let ν := NormedModule.nu lin
+  let ν ← IO.ofExcept (NormedModule.nu lin)
   LeanTest.assertTrue (ν > 0.0) s!"Linear nu should be positive, got {ν}"
 
 @[test]
 def testLinearNormalizationReducesNorm : IO Unit := do
   -- After normalization, norm should be close to 1
   let lin ← Tyr.Module.Linear.init 10 5
-  let normalizedLin := NormedModule.normalize lin
-  let n := NormedModule.norm normalizedLin
+  let normalizedLin ← IO.ofExcept (NormedModule.normalize lin)
+  let n ← IO.ofExcept (NormedModule.norm normalizedLin)
   -- Normalized spectral norm should be ~1 (we normalize weight to unit spectral norm)
   LeanTest.assertTrue (n < 2.0) s!"Normalized linear norm should be ~1, got {n}"
 
@@ -87,14 +87,14 @@ def testLinearNormalizationReducesNorm : IO Unit := do
 def testLayerNormNormPositive : IO Unit := do
   -- LayerNorm norm should be positive (initialized with ones/zeros)
   let ln ← Tyr.Module.LayerNorm.init 64
-  let n := NormedModule.norm ln
+  let n ← IO.ofExcept (NormedModule.norm ln)
   LeanTest.assertTrue (n > 0.0) s!"LayerNorm norm should be positive, got {n}"
 
 @[test]
 def testLayerNormNuIsOne : IO Unit := do
   -- LayerNorm should have nu = 1 (approximately preserves scale)
   let ln ← Tyr.Module.LayerNorm.init 64
-  let ν := NormedModule.nu ln
+  let ν ← IO.ofExcept (NormedModule.nu ln)
   LeanTest.assertTrue (ν == 1.0) s!"LayerNorm nu should be 1.0, got {ν}"
 
 /-! ## Embedding NormedModule Tests -/
@@ -103,14 +103,14 @@ def testLayerNormNuIsOne : IO Unit := do
 def testEmbeddingNormPositive : IO Unit := do
   -- Embedding norm should be positive
   let emb ← Embedding.init 1000 64
-  let n := NormedModule.norm emb
+  let n ← IO.ofExcept (NormedModule.norm emb)
   LeanTest.assertTrue (n > 0.0) s!"Embedding norm should be positive, got {n}"
 
 @[test]
 def testEmbeddingDualNormPositive : IO Unit := do
   -- Embedding dual norm (sum of row norms) should be positive
   let emb ← Embedding.init 1000 64
-  let d := NormedModule.dualNorm emb
+  let d ← IO.ofExcept (NormedModule.dualNorm emb)
   LeanTest.assertTrue (d > 0.0) s!"Embedding dual norm should be positive, got {d}"
 
 /-! ## Composition Tests -/
@@ -121,7 +121,7 @@ def testSequentialCompositionNorm : IO Unit := do
   let lin1 ← Tyr.Module.Linear.init 10 20
   let lin2 ← Tyr.Module.Linear.init 20 5
   let seq : Sequential _ _ := ⟨lin1, lin2⟩
-  let n := NormedModule.norm seq
+  let n ← IO.ofExcept (NormedModule.norm seq)
   LeanTest.assertTrue (n > 0.0) s!"Sequential norm should be positive, got {n}"
 
 @[test]
@@ -129,10 +129,10 @@ def testSequentialNuMultiplies : IO Unit := do
   -- For sequential composition, ν should multiply
   let lin1 ← Tyr.Module.Linear.init 10 20
   let lin2 ← Tyr.Module.Linear.init 20 5
-  let ν1 := NormedModule.nu lin1
-  let ν2 := NormedModule.nu lin2
+  let ν1 ← IO.ofExcept (NormedModule.nu lin1)
+  let ν2 ← IO.ofExcept (NormedModule.nu lin2)
   let seq : Sequential _ _ := ⟨lin1, lin2⟩
-  let νSeq := NormedModule.nu seq
+  let νSeq ← IO.ofExcept (NormedModule.nu seq)
   let expected := ν1 * ν2
   let relError := Float.abs (νSeq - expected) / expected
   LeanTest.assertTrue (relError < 0.01)
@@ -143,10 +143,10 @@ def testParallelCompositionNorm : IO Unit := do
   -- Test that parallel composition uses L2 combination
   let lin1 ← Tyr.Module.Linear.init 10 5
   let lin2 ← Tyr.Module.Linear.init 10 5
-  let n1 := NormedModule.norm lin1
-  let n2 := NormedModule.norm lin2
+  let n1 ← IO.ofExcept (NormedModule.norm lin1)
+  let n2 ← IO.ofExcept (NormedModule.norm lin2)
   let par : Tyr.Module.Linear 10 5 × Tyr.Module.Linear 10 5 := (lin1, lin2)
-  let nPar := NormedModule.norm par
+  let nPar ← IO.ofExcept (NormedModule.norm par)
   let expected := Float.sqrt (n1 * n1 + n2 * n2)
   let relError := Float.abs (nPar - expected) / expected
   LeanTest.assertTrue (relError < 0.01)
@@ -159,7 +159,7 @@ def testArrayNormPositive : IO Unit := do
   -- Array of modules should have positive norm
   let layers ← (List.range 3).mapM fun _ => Tyr.Module.Linear.init 10 10
   let arr := layers.toArray
-  let n := NormedModule.norm arr
+  let n ← IO.ofExcept (NormedModule.norm arr)
   LeanTest.assertTrue (n > 0.0) s!"Array norm should be positive, got {n}"
 
 @[test]
@@ -168,9 +168,9 @@ def testArrayNormIsL2 : IO Unit := do
   let lin1 ← Tyr.Module.Linear.init 10 10
   let lin2 ← Tyr.Module.Linear.init 10 10
   let arr := #[lin1, lin2]
-  let n1 := NormedModule.norm lin1
-  let n2 := NormedModule.norm lin2
-  let nArr := NormedModule.norm arr
+  let n1 ← IO.ofExcept (NormedModule.norm lin1)
+  let n2 ← IO.ofExcept (NormedModule.norm lin2)
+  let nArr ← IO.ofExcept (NormedModule.norm arr)
   let expected := Float.sqrt (n1 * n1 + n2 * n2)
   let relError := Float.abs (nArr - expected) / expected
   LeanTest.assertTrue (relError < 0.01)
@@ -182,9 +182,9 @@ def testArrayNormIsL2 : IO Unit := do
 def testNormalizeDualReducesDualNorm : IO Unit := do
   -- Dual normalization should reduce dual norm
   let lin ← Tyr.Module.Linear.init 10 5
-  let dBefore := NormedModule.dualNorm lin
+  let dBefore ← IO.ofExcept (NormedModule.dualNorm lin)
   let normalized := NormedModule.normalizeDual lin
-  let dAfter := NormedModule.dualNorm normalized
+  let dAfter ← IO.ofExcept (NormedModule.dualNorm normalized)
   LeanTest.assertTrue (dAfter < dBefore + 1e-5)
     s!"Dual norm should decrease after normalization: {dAfter} vs {dBefore}"
 
@@ -217,11 +217,11 @@ def testIndexedEmbeddingLookupGradientAndNorms : IO Unit := do
   let unselected := Tyr.Tensor.slice gradient 0 0 1
   LeanTest.assertEqual (Tyr.Tensor.frobeniusNorm unselected) 0.0
     "Unselected embedding rows should have zero gradient"
-  let normalized : Embedding 3 2 .Float64 (.CPU) := NormedModule.normalize emb
+  let normalized : Embedding 3 2 .Float64 (.CPU) ← IO.ofExcept (NormedModule.normalize emb)
   let dualNormalized : Embedding 3 2 .Float64 (.CPU) := NormedModule.normalizeDual emb
-  LeanTest.assertTrue (Float.abs (NormedModule.norm normalized - 1.0) < 1e-10)
+  LeanTest.assertTrue (Float.abs ((← IO.ofExcept (NormedModule.norm normalized)) - 1.0) < 1e-10)
     "Embedding normalization should produce unit max-row norm"
-  LeanTest.assertTrue (Float.abs (NormedModule.dualNorm dualNormalized - 1.0) < 1e-10)
+  LeanTest.assertTrue (Float.abs ((← IO.ofExcept (NormedModule.dualNorm dualNormalized)) - 1.0) < 1e-10)
     "Embedding dual normalization should produce unit sum of row norms"
   let vectorTokens := Tyr.Indices.full #[3] (0 : Fin 3)
   let vectorOutput : Tyr.Tensor ⟨#[3, 2], .Float64, .CPU⟩ :=

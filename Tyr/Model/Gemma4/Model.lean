@@ -72,7 +72,7 @@ end Gemma4RMSNorm
 /-- Final logits, softcapped as `cap * tanh (logits / cap)` when the config sets a cap. -/
 private def capLogits {σ : StaticSpec} [DType.RealFloating σ.dtype] (cfg : Config) (logits : Tensor σ) : Tensor σ :=
   match cfg.final_logit_softcapping with
-  | some cap => softcap logits cap
+  | some cap => Tensor.softcap logits cap
   | none => logits
 
 def rmsNormNoScale2d {n dim : Nat}

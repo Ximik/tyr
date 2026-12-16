@@ -91,12 +91,12 @@ def main : IO Unit := do
   runMatrixCase path Device.CPU
   runBankCase path Device.CPU
 
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     IO.println "-- NVFP4 bank dequantization on CUDA"
     let device ← Device.cuda 0
     runMatrixCase path device
     runBankCase path device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped CUDA cases."
 

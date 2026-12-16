@@ -48,30 +48,30 @@ This ensures that the "downstream" sensitivity ν₂ scales up the first layer's
 -/
 
 instance [NormedModule M₁] [NormedModule M₂] : NormedModule (Sequential M₁ M₂) where
-  norm s :=
-    let n₁ := NormedModule.norm s.first
-    let n₂ := NormedModule.norm s.second
-    let ν₂ := NormedModule.nu s.second
-    max (ν₂ * n₁) n₂
+  norm s := do
+    let n₁ ← NormedModule.norm s.first
+    let n₂ ← NormedModule.norm s.second
+    let ν₂ ← NormedModule.nu s.second
+    pure (max (ν₂ * n₁) n₂)
 
-  dualNorm s :=
-    let d₁ := NormedModule.dualNorm s.first
-    let d₂ := NormedModule.dualNorm s.second
-    let ν₂ := NormedModule.nu s.second
+  dualNorm s := do
+    let d₁ ← NormedModule.dualNorm s.first
+    let d₂ ← NormedModule.dualNorm s.second
+    let ν₂ ← NormedModule.nu s.second
     -- Dual of max is sum with scaling
-    ν₂ * d₁ + d₂
+    pure (ν₂ * d₁ + d₂)
 
-  nu s := NormedModule.nu s.first * NormedModule.nu s.second
+  nu s := do pure ((← NormedModule.nu s.first) * (← NormedModule.nu s.second))
 
-  mu s :=
-    let μ₁ := NormedModule.mu s.first
-    let μ₂ := NormedModule.mu s.second
-    let ν₂ := NormedModule.nu s.second
-    max (μ₁ * ν₂) μ₂
+  mu s := do
+    let μ₁ ← NormedModule.mu s.first
+    let μ₂ ← NormedModule.mu s.second
+    let ν₂ ← NormedModule.nu s.second
+    pure (max (μ₁ * ν₂) μ₂)
 
-  normalize s :=
+  normalize s := do
     -- Normalize both components to "saturate" the max
-    ⟨NormedModule.normalize s.first, NormedModule.normalize s.second⟩
+    pure ⟨← NormedModule.normalize s.first, ← NormedModule.normalize s.second⟩
 
   normalizeDual s :=
     ⟨NormedModule.normalizeDual s.first, NormedModule.normalizeDual s.second⟩
@@ -91,26 +91,26 @@ For outputs that are separately processed:
 /-- Parallel composition with ℓ₂ norm combination -/
 instance [NormedModule M₁] [NormedModule M₂] : NormedModule (M₁ × M₂) where
   -- ℓ₂ combination of norms
-  norm p :=
-    let n₁ := NormedModule.norm p.1
-    let n₂ := NormedModule.norm p.2
-    Float.sqrt (n₁ * n₁ + n₂ * n₂)
+  norm p := do
+    let n₁ ← NormedModule.norm p.1
+    let n₂ ← NormedModule.norm p.2
+    pure (Float.sqrt (n₁ * n₁ + n₂ * n₂))
 
-  dualNorm p :=
-    let d₁ := NormedModule.dualNorm p.1
-    let d₂ := NormedModule.dualNorm p.2
-    Float.sqrt (d₁ * d₁ + d₂ * d₂)
+  dualNorm p := do
+    let d₁ ← NormedModule.dualNorm p.1
+    let d₂ ← NormedModule.dualNorm p.2
+    pure (Float.sqrt (d₁ * d₁ + d₂ * d₂))
 
   -- For parallel, take max sensitivity
-  nu p := max (NormedModule.nu p.1) (NormedModule.nu p.2)
+  nu p := do pure (max (← NormedModule.nu p.1) (← NormedModule.nu p.2))
 
-  mu p :=
-    let μ₁ := NormedModule.mu p.1
-    let μ₂ := NormedModule.mu p.2
-    Float.sqrt (μ₁ * μ₁ + μ₂ * μ₂)
+  mu p := do
+    let μ₁ ← NormedModule.mu p.1
+    let μ₂ ← NormedModule.mu p.2
+    pure (Float.sqrt (μ₁ * μ₁ + μ₂ * μ₂))
 
-  normalize p :=
-    (NormedModule.normalize p.1, NormedModule.normalize p.2)
+  normalize p := do
+    pure (← NormedModule.normalize p.1, ← NormedModule.normalize p.2)
 
   normalizeDual p :=
     (NormedModule.normalizeDual p.1, NormedModule.normalizeDual p.2)
@@ -125,43 +125,43 @@ We use ℓ₂ combination as the default for arrays.
 -/
 
 instance [NormedModule M] : NormedModule (Array M) where
-  norm arr :=
-    let norms := arr.map NormedModule.norm
-    Float.sqrt (norms.foldl (fun acc n => acc + n * n) 0.0)
+  norm arr := do
+    let norms ← arr.mapM NormedModule.norm
+    pure (Float.sqrt (norms.foldl (fun acc n => acc + n * n) 0.0))
 
-  dualNorm arr :=
-    let duals := arr.map NormedModule.dualNorm
-    Float.sqrt (duals.foldl (fun acc d => acc + d * d) 0.0)
+  dualNorm arr := do
+    let duals ← arr.mapM NormedModule.dualNorm
+    pure (Float.sqrt (duals.foldl (fun acc d => acc + d * d) 0.0))
 
   nu arr :=
     -- For sequential array, multiply sensitivities
-    arr.foldl (fun acc m => acc * NormedModule.nu m) 1.0
+    arr.foldlM (fun acc m => do pure (acc * (← NormedModule.nu m))) 1.0
 
-  mu arr :=
-    let mus := arr.map NormedModule.mu
-    Float.sqrt (mus.foldl (fun acc μ => acc + μ * μ) 0.0)
+  mu arr := do
+    let mus ← arr.mapM NormedModule.mu
+    pure (Float.sqrt (mus.foldl (fun acc μ => acc + μ * μ) 0.0))
 
-  normalize arr := arr.map NormedModule.normalize
+  normalize arr := arr.mapM NormedModule.normalize
 
   normalizeDual arr := arr.map NormedModule.normalizeDual
 
 instance [NormedModule M] {n : Nat} : NormedModule (Vector M n) where
-  norm v :=
-    let norms := v.toArray.map NormedModule.norm
-    Float.sqrt (norms.foldl (fun acc n => acc + n * n) 0.0)
+  norm v := do
+    let norms ← v.toArray.mapM NormedModule.norm
+    pure (Float.sqrt (norms.foldl (fun acc n => acc + n * n) 0.0))
 
-  dualNorm v :=
-    let duals := v.toArray.map NormedModule.dualNorm
-    Float.sqrt (duals.foldl (fun acc d => acc + d * d) 0.0)
+  dualNorm v := do
+    let duals ← v.toArray.mapM NormedModule.dualNorm
+    pure (Float.sqrt (duals.foldl (fun acc d => acc + d * d) 0.0))
 
   nu v :=
-    v.toArray.foldl (fun acc m => acc * NormedModule.nu m) 1.0
+    v.toArray.foldlM (fun acc m => do pure (acc * (← NormedModule.nu m))) 1.0
 
-  mu v :=
-    let mus := v.toArray.map NormedModule.mu
-    Float.sqrt (mus.foldl (fun acc μ => acc + μ * μ) 0.0)
+  mu v := do
+    let mus ← v.toArray.mapM NormedModule.mu
+    pure (Float.sqrt (mus.foldl (fun acc μ => acc + μ * μ) 0.0))
 
-  normalize v := v.map NormedModule.normalize
+  normalize v := v.mapM NormedModule.normalize
 
   normalizeDual v := v.map NormedModule.normalizeDual
 

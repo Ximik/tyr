@@ -27,7 +27,7 @@ private structure LoadedCheckpointWeights where
 private def onDevice {s : Shape} {sourceDevice : Device}
     (tensor : Tensor { shape := s, dtype := .Float32, device := sourceDevice }) :
     Tensor { shape := s, dtype := .Float32, device := device } :=
-  Tensor.ofRaw! (RawTensor.convert! s tensor.raw device none)
+  tensor.to device
 
 /-- The configuration of the Kokoro v1 checkpoint (`Checkpoint.lean`). The
     decoder blocks are 1024 channels wide, independent of `max_conv_dim`. -/

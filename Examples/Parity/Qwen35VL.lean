@@ -37,7 +37,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let inputs ← LM.Inputs.parse json device cfg.text_config.vocab_size
   let model ← part device "load" do
     let ⟨_, _, model⟩ ← Qwen35ForConditionalGeneration.load weights cfg device
-    TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
+    pure (TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model)
   let src ← SafeTensors.Source.open media.tensors
   let pixels (name : String) := do
     let some spec := src.spec? name | throw <| IO.userError s!"{media.tensors} has no '{name}'"

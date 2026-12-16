@@ -16,9 +16,9 @@ structure Qwen35VisionConfig where
   /-- Half the per-head channel count (`hidden_size / num_heads / 2`). -/
   half_head_dim : Nat := 36
   in_channels : Nat := 3
-  patch_size : Nat := 16
+  patch_size : PosNat := 16
   spatial_merge_size : PosNat := 2
-  temporal_patch_size : Nat := 2
+  temporal_patch_size : PosNat := 2
   out_hidden_size : Nat := 3584
   num_position_embeddings : Nat := 2304
   position_grid_side : Nat := 48
@@ -63,7 +63,7 @@ def qwen36_35B_A3B : Qwen35VisionConfig := {
 }
 
 @[simp] def patchDim (cfg : Qwen35VisionConfig) : Nat :=
-  cfg.in_channels * cfg.temporal_patch_size * cfg.patch_size * cfg.patch_size
+  cfg.in_channels * cfg.temporal_patch_size.val * cfg.patch_size.val * cfg.patch_size.val
 
 @[simp] def mergeUnit (cfg : Qwen35VisionConfig) : Nat :=
   cfg.spatial_merge_size * cfg.spatial_merge_size

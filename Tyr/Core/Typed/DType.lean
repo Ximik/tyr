@@ -78,8 +78,8 @@ def realFloating? (dtype : DType) : Except String (PLift (RealFloating dtype)) :
   | .Complex32 | .Complex64 | .Complex128 => true
   | _ => false
 
-/-- Standard real or complex floating domain. Kernel availability remains
-backend-specific and checked native APIs report unsupported implementations. -/
+/-- Standard real or complex floating domain. It does not say that a backend
+has a kernel for the dtype. -/
 class FloatingOrComplex (dtype : DType) : Prop where
   valid : (dtype.isRealFloating || dtype.isComplex) = true
 

@@ -171,18 +171,6 @@ return tyr::ioCall("x", [&] {
 ''')
         self.assertEqual(self.errors(), [])
 
-    def test_fixed_error_stub_exception_is_location_and_body_specific(self):
-        symbol = "lean_torch_laguna_moe_fp4_forward"
-        self.declare(symbol=symbol)
-        stub = 'return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("unavailable")));'
-        self.native(stub, symbol=symbol)
-        self.assertTrue(self.errors())  # not a reviewed stub location
-        (self.root / "cc/src/example.cpp").unlink()
-        self.native(stub, "cc/src/tyr_laguna_moe.cu", symbol)
-        self.assertEqual(self.errors(), [])
-        self.native('std::string context; ' + stub, "cc/src/tyr_laguna_moe.cu", symbol)
-        self.assertTrue(self.errors())
-
     def test_unterminated_function_fails_closed(self):
         self.write("cc/src/example.cpp", 'lean_object* lean_torch_example() {')
         self.assertTrue(any("unclosed delimiter" in error for error in self.errors()))

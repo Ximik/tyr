@@ -3,8 +3,7 @@
 
 The exports and their results come from `.lake/build/ffi/tyr_ffi_results.tsv`,
 which `GenerateFfiHeader` writes from the compiled extern declarations during
-`lake build`. Every extern returning `IO` or `Except` is in scope, except those of
-`OUT_OF_SCOPE`. Every native definition of one, including inactive platform
+`lake build`. Every extern returning `IO` or `Except` is in scope. Every native definition of one, including inactive platform
 branches, must contain only a tryCall (Except) or ioCall (IO) return with a
 literal context and reference-capture lambda. tryCall converts only data
 failures and lets the rest abort. This forbids throwable work in argument
@@ -28,24 +27,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 NATIVE_SUFFIXES = {".cpp", ".cc", ".cxx", ".cu", ".mm", ".c", ".h", ".hpp"}
-# Modules whose IO externs are not yet held to this convention.
-OUT_OF_SCOPE = {"Tyr.Core.FFI.OwnedKV"}
 RESULTS = Path(".lake/build/ffi/tyr_ffi_results.tsv")
 FIXED_ABORT_BODY = [
     "std", "::", "fprintf", "(", "stderr", ",", "<string>", ",",
     "lean_string_cstr", "(", "message", ")", ")", ";",
     "std", "::", "fflush", "(", "stderr", ")", ";",
     "std", "::", "abort", "(", ")", ";",
-]
-
-# These build configurations only construct a fixed Lean IO.error; they run no
-# C++/LibTorch operation. The body still has to match FIXED_IO_ERROR exactly.
-FIXED_ERROR_STUBS = {
-    ("cc/src/tyr_laguna_moe.cu", "lean_torch_laguna_moe_fp4_forward"),
-}
-FIXED_IO_ERROR = [
-    "return", "lean_io_result_mk_error", "(", "lean_mk_io_user_error", "(",
-    "lean_mk_string", "(", "<string>", ")", ")", ")", ";",
 ]
 
 
@@ -139,7 +126,7 @@ def read_exports(root: Path) -> dict[str, Export]:
     exports = {}
     for line in path.read_text().splitlines():
         symbol, carrier, module = line.split("\t")
-        if carrier != "pure" and module not in OUT_OF_SCOPE:
+        if carrier != "pure":
             exports[symbol] = Export(symbol, carrier, module)
     return exports
 
@@ -227,10 +214,6 @@ def audit(root: Path) -> tuple[list[str], Counter]:
                 continue
             if guarded_body(definition.body, export.carrier):
                 counts["guarded definitions"] += 1
-                continue
-            if (export.carrier == "IO" and (definition.path, symbol) in FIXED_ERROR_STUBS
-                    and [t.text for t in definition.body] == FIXED_IO_ERROR):
-                counts["fixed-error stubs"] += 1
                 continue
             wrapper = "ioCall" if export.carrier == "IO" else "tryCall"
             errors.append(

@@ -95,7 +95,7 @@ def forward2d {tokens dim : Nat}
   let x3 : Tensor { device := device, shape := #[1, tokens, dim], dtype := dtype } := Tensor.reshape x #[1, tokens, dim]
   let weight := Tensor.castDType m.weight.2 dtype
   let bias := Tensor.castDType m.bias.2 dtype
-  let y3 : Tensor { device := device, shape := #[1, tokens, dim], dtype := dtype } := Tensor.ofRaw! (RawTensor.layerNorm x3.raw weight.raw bias.raw m.eps)
+  let y3 : Tensor { device := device, shape := #[1, tokens, dim], dtype := dtype } := Tensor.layerNorm x3 weight bias m.eps
   Tensor.reshape y3 #[tokens, dim]
 
 end Qwen35VisionLayerNorm

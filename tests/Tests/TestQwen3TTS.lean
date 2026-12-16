@@ -189,7 +189,8 @@ def testQwen3TTSGenerateFromText : IO Unit := do
   let textSeq : Nat := 6
   let maxFrames : Nat := 5
 
-  let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
+  let textIds ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let out ← model.generateFromText (← IO.ofExcept (Indices.ofTensor? textIds _)) maxFrames
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
@@ -214,8 +215,10 @@ def testQwen3TTSGenerateFromInstructText : IO Unit := do
   let textSeq : Nat := 4
   let maxFrames : Nat := 4
 
-  let instructIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, instructSeq]
-  let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
+  let instructIds ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, instructSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
+  let textIds ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let out ← model.generateFromInstructText (← IO.ofExcept (Indices.ofTensor? instructIds _)) (← IO.ofExcept (Indices.ofTensor? textIds _)) maxFrames
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
@@ -236,7 +239,8 @@ def testQwen3TTSGenerateFromTextZeroFrames : IO Unit := do
 
   let batch : Nat := 2
   let textSeq : Nat := 5
-  let textIds ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq]
+  let textIds ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[batch, textSeq] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let out ← model.generateFromText (← IO.ofExcept (Indices.ofTensor? textIds _)) 0
 
   LeanTest.assertEqual out.lengths.size batch "lengths should have one value per batch row"
@@ -250,7 +254,8 @@ def testQwen3TTSGenerateFromTextZeroFrames : IO Unit := do
 def testQwen3TTSRejectsNonPositiveTemperature : IO Unit := do
   let cfg := tinyCfg
   let model ← Qwen3TTSForConditionalGeneration.init cfg
-  let textIds : Tensor { shape := #[1, 4], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[1, 4]
+  let textIds : Tensor { shape := #[1, 4], dtype := .Int64, device := .CPU } ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[1, 4] (_range := h)
+      else throw (IO.userError "randint: empty range")
 
   Tests.assertThrows
     (do
@@ -326,7 +331,8 @@ def testQwen3TTSSpeakerEmbeddingUnavailableForNonBaseModel : IO Unit := do
 def testQwen3TTSStreamingApi : IO Unit := do
   let cfg := tinyCfg
   let model ← Qwen3TTSForConditionalGeneration.init cfg
-  let textIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[1, 5]
+  let textIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← if h : (0 : Int64) < cfg.talkerConfig.textVocabSize.toInt64 then Tensor.randint 0 cfg.talkerConfig.textVocabSize.toInt64 #[1, 5] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let talkerInputs : Tensor { shape := #[1, 6, cfg.talkerConfig.hiddenSize], dtype := .Float32, device := .CPU } := model.buildTalkerInputsFromText (← IO.ofExcept (Indices.ofTensor? textIds _))
 
   let callbacksSeenRef ← IO.mkRef (0 : Nat)

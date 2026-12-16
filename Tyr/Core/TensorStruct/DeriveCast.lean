@@ -56,12 +56,11 @@ private def elabCastInstance (castFn : Ident)
     (sourceType targetType : Term)
     (fields : Array (TSyntax ``Parser.Term.structInstField)) : CommandElabM Unit := do
   elabCommand (← `(command|
-    @[noinline] private def $castFn $[$binders]* (_path : String) (_source : $sourceType) :
-        IO $targetType := do
-      pure { $[$fields:structInstField],* }))
+    @[noinline] private def $castFn $[$binders]* (_source : $sourceType) : $targetType :=
+      { $[$fields:structInstField],* }))
   elabCommand (← `(command|
     instance $[$binders]* : TensorTreeCast $sourceType $targetType where
-      castAt path source := $castFn path source))
+      cast source := $castFn source))
 
 /-- A private declaration name under `typeName` not yet used in this module. -/
 private def freshCastName (typeName : Name) (base : String) : CommandElabM Ident := do
@@ -86,10 +85,8 @@ def deriveTensorTreeCastFor (typeName : Name) : CommandElabM Unit := do
     | throwError "{typeName} is not an inductive type"
   let fields ← info.fieldNames.mapM fun field => do
     let fieldId := mkIdent field
-    let label := field.getString!
     `(Lean.Parser.Term.structInstField|
-      $fieldId:ident := ← TensorTreeCast.castAt
-        (TensorTreeCast.fieldPath _path $(Lean.quote label)) _source.$fieldId)
+      $fieldId:ident := TensorTreeCast.cast _source.$fieldId)
   let (binders, sourceType, targetType) ← liftTermElabM do
     forallTelescopeReducing inductiveInfo.type fun parameters _ => do
       let parameters := parameters.extract 0 inductiveInfo.numParams
@@ -158,10 +155,8 @@ private def elabTensorTreeCast (binders : Array (TSyntax ``Parser.Term.bracketed
           "Tensor tree cast requires the same field names in the same order; source fields are {sourceLabels}, target fields are {targetLabels}."
       let fields ← targetFields.mapM fun field => do
         let fieldIdent := mkIdent field
-        let label := castFieldLabel field
         `(Lean.Parser.Term.structInstField|
-          $fieldIdent:ident := ← TensorTreeCast.castAt
-            (TensorTreeCast.fieldPath _path $(Lean.quote label)) _source.$fieldIdent)
+          $fieldIdent:ident := TensorTreeCast.cast _source.$fieldIdent)
       let castName := s!"tensorTreeCastTo{(privateToUserName targetInfo.structName).getString!}"
       elabCastInstance (← freshCastName sourceInfo.structName castName)
         binders sourceType targetType fields

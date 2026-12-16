@@ -35,7 +35,7 @@ def PrototypeConfig.tiny : PrototypeConfig := {
     n_embd := 32
     n_head := 2
     n_layer := 1
-    dropout := 0.0
+    dropout := 0
   }
   trainConfig := {
     maxIters := 8

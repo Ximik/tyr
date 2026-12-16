@@ -51,6 +51,7 @@ Factories live in `Tyr.Tensor`:
 - `fullInt` creates Int64 tensors.
 - `fromFloatArray` and `fromInt64Array` retain the host array length in the shape.
 - `randn` and `uniformLike` return fresh random tensors in `IO`.
+- `uniformLike` samples within an `Interval`: finite bounds `lo ≤ hi`, checked where it is built.
 - `zerosFor`, `onesFor`, and `eyeFor` require exact dtype/device constant support.
 - `toFloat32`, `toBFloat16`, and `castDType` change the dtype index.
 

@@ -217,20 +217,20 @@ private def synthBigBlock (path : String) (device : Device) :
 private def timeCuda (warmup iters : Nat) (f : IO Unit) : IO (Float × Float) := do
   for _ in [:warmup] do
     f
-  Tyr.cuda_synchronize
-  let stream ← Tyr.cuda_current_stream
-  let start ← Tyr.cuda_event_create
-  let stop ← Tyr.cuda_event_create
-  Tyr.cuda_event_record start stream
+  Tyr.cudaSynchronize
+  let stream ← Tyr.cudaCurrentStream
+  let start ← Tyr.cudaEventCreate
+  let stop ← Tyr.cudaEventCreate
+  Tyr.cudaEventRecord start stream
   let t0 ← IO.monoNanosNow
   for _ in [:iters] do
     f
-  Tyr.cuda_event_record stop stream
-  Tyr.cuda_event_synchronize stop
+  Tyr.cudaEventRecord stop stream
+  Tyr.cudaEventSynchronize stop
   let t1 ← IO.monoNanosNow
-  let evMs ← Tyr.cuda_event_elapsed_ms start stop
-  Tyr.cuda_event_destroy start
-  Tyr.cuda_event_destroy stop
+  let evMs ← Tyr.cudaEventElapsedMs start stop
+  Tyr.cudaEventDestroy start
+  Tyr.cudaEventDestroy stop
   let wallMs := (t1 - t0).toFloat / 1.0e6
   pure (evMs / iters.toFloat, wallMs / iters.toFloat)
 
@@ -378,14 +378,14 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
 def main : IO Unit := do
   let path ← findFixture
   IO.println s!"Using fixture: {path}"
-  if ← Tyr.cuda_is_available then
+  if ← Tyr.cudaIsAvailable then
     let device ← Device.cuda 0
     runCorrectness path device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
     runNativeCorrectness path device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
     runBenchmark path device
-    Tyr.cuda_synchronize
+    Tyr.cudaSynchronize
   else
     IO.println "CUDA not available; skipped fused-kernel tests (CUDA-only op)."
   IO.println "All Laguna fused-kernel tests passed."

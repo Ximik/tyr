@@ -10,7 +10,7 @@ open Tyr
 private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
 
 @[inline] private def draw (q v : AttentionTensor) : IO AttentionTensor :=
-  Tensor.attentionIO q q v 0.5 true false
+  Tensor.attentionIO q q v (.ofRatio 1 2) true false
 
 @[test] def testAttentionDrawsSequenceAndReplay : IO Unit := do
   let q : AttentionTensor := Tensor.zeros #[1, 1, 16, 4]
@@ -90,32 +90,12 @@ private abbrev AttentionTensor := Tensor ⟨#[1, 1, 16, 4], .Float32, .CPU⟩
   LeanTest.assertEqual (firstGradient.toFloatArray) firstValues
   Tests.assertThrows (Tensor.backwardLoss loss) "backward through the graph a second time"
 
-@[test] def testAttentionProbabilityErrorsAreRecoverable : IO Unit := do
+@[test] def testAttentionProbabilityBounds : IO Unit := do
   let q : AttentionTensor := Tensor.zeros #[1, 1, 16, 4]
   let v : AttentionTensor := Tensor.ones #[1, 1, 16, 4]
-  let mask := (Tensor.ones #[1, 16]).castDType .Bool
-  for training in #[false, true] do
-    for p in #[-0.5, 1.5, (0.0 / 0.0), (1.0 / 0.0), (-1.0 / 0.0)] do
-      LeanTest.assertTrue (match Tensor.attentionDropout? p training with
-        | .error _ => true
-        | .ok _ => false)
-        "Invalid configured probabilities must be rejected before selecting evaluation mode"
-      let actions : Array (IO AttentionTensor) := #[
-        Tensor.attentionIO q q v p training false,
-        Tensor.attentionGQAIO q q v p training false,
-        Tensor.attentionGQAMaskIO q q v mask p training false,
-        Tensor.attentionGQAQKVIO q q v p training false,
-        Tensor.attentionWindowIO q q v p training 8]
-      for action in actions do
-        let rejected ← try
-          let _ ← action
-          pure false
-        catch error =>
-          pure (error.toString.containsSubstr "dropout")
-        LeanTest.assertTrue rejected
-          "Every attention IO adapter must reject invalid dropout in both modes"
-  LeanTest.assertEqual (← IO.ofExcept (Tensor.attentionDropout? 0.5 false)) 0.0
-  LeanTest.assertEqual (← IO.ofExcept (Tensor.attentionDropout? 0.5 true)) 0.5
+  for p in #[-0.5, 1.5, (0.0 / 0.0), (1.0 / 0.0), (-1.0 / 0.0)] do
+    LeanTest.assertTrue (Probability.ofFloat? p).isNone "A value outside [0, 1] is not a probability"
+  LeanTest.assertEqual ((Probability.ofFloat? 0.5).map (·.val)) (some 0.5)
   let dropped ← Tensor.attentionIO q q v 1 true false
   LeanTest.assertEqual (dropped.toFloatArray) (Array.replicate 64 0)
   let valid ← Tensor.attentionIO q q v 0 true false

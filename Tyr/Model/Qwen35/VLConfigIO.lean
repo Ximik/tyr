@@ -70,7 +70,7 @@ private def parseImageProcessorConfig (j : Json) (vision : VisionConfig) (d : Im
   for (key, value) in [("do_resize", true), ("do_rescale", true), ("do_normalize", true), ("do_convert_rgb", true)] do
     unless (← fieldD? j key value) == value do
       throw s!"unsupported Qwen3.5 image processor: '{key}' must be {value}"
-  for (key, value) in [("patch_size", vision.patch_size), ("temporal_patch_size", vision.temporal_patch_size),
+  for (key, value) in [("patch_size", vision.patch_size.val), ("temporal_patch_size", vision.temporal_patch_size.val),
       ("merge_size", vision.spatial_merge_size.val)] do
     let given ← fieldD? j key value
     unless given == value do
@@ -96,7 +96,7 @@ private def parseVideoProcessorConfig (j : Json) (vision : VisionConfig) (d : Vi
       ("do_sample_frames", true)] do
     unless (← fieldD? j key value) == value do
       throw s!"unsupported Qwen3.5 video processor: '{key}' must be {value}"
-  for (key, value) in [("patch_size", vision.patch_size), ("temporal_patch_size", vision.temporal_patch_size),
+  for (key, value) in [("patch_size", vision.patch_size.val), ("temporal_patch_size", vision.temporal_patch_size.val),
       ("merge_size", vision.spatial_merge_size.val)] do
     let given ← fieldD? j key value
     unless given == value do

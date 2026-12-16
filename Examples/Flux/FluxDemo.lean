@@ -158,7 +158,7 @@ def runDemo (cfg : DemoConfig) (prompt : String) : IO Unit := do
   let ⟨hChannels⟩ ← if h : fluxCfg.in_channels = 128 then pure (PLift.up h) else
     throw <| IO.userError s!"the VAE decodes 128 packed latent channels, the transformer has {fluxCfg.in_channels}"
   let ⟨_, flux⟩ ← loadFluxModel s!"{cfg.modelDir}/flux-2-klein-4b.safetensors" fluxCfg
-  let flux ← TensorStruct.castTo (FluxModel (device := .CPU) fluxCfg .Float32) flux
+  let flux := TensorStruct.castTo (FluxModel (device := .CPU) fluxCfg .Float32) flux
   let ⟨hContext⟩ ← if h : qwen.outputLayers.size * qwenCfg.hidden_size = fluxCfg.context_in_dim then pure (PLift.up h) else
     throw <| IO.userError
       s!"text encoder emits {qwen.outputLayers.size * qwenCfg.hidden_size} features, Flux expects {fluxCfg.context_in_dim}"
@@ -166,7 +166,7 @@ def runDemo (cfg : DemoConfig) (prompt : String) : IO Unit := do
 
   -- Load VAE AutoEncoder (includes BN stats for proper normalization)
   let ⟨_, vae⟩ ← loadAutoEncoder s!"{cfg.modelDir}/vae"
-  let vae ← TensorStruct.castTo (AutoEncoder (device := .CPU) float32AutoEncoderDTypes) vae
+  let vae := TensorStruct.castTo (AutoEncoder (device := .CPU) float32AutoEncoderDTypes) vae
   IO.println "  ✓ VAE AutoEncoder loaded"
 
   IO.println ""

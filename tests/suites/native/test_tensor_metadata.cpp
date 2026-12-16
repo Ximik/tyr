@@ -179,10 +179,7 @@ LeanObject convertThroughRawABI(lean_object* source, lean_object* device,
   auto option = dtypeOption(dtype);
   LeanObject result(lean_torch_convert_tensor(lean_alloc_array(0, 0), source,
                                             device, option.get()), lean_dec);
-  requireIoSuccess(result.get(), context);
-  auto* raw = lean_io_result_get_value(result.get());
-  lean_inc(raw);
-  return LeanObject(raw, lean_dec);
+  return result;
 }
 
 void requireConverted(const std::filesystem::path& directory, lean_object* raw, c10::ScalarType dtype,
@@ -234,10 +231,14 @@ void testCombinedConversion(const std::filesystem::path& directory) {
     }
     require(thrown, "Unsupported cast must throw (aborting from Lean): " + std::to_string(tag));
     auto option = dtypeOption(tag);
-    LeanObject moved(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
-                                             cpuDevice(), option.get()), lean_dec);
-    require(lean_io_result_is_error(moved.get()),
-            "Unsupported combined cast must return IO.error: " + std::to_string(tag));
+    thrown = false;
+    try {
+      LeanObject moved(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
+                                               cpuDevice(), option.get()), lean_dec);
+    } catch (const std::exception&) {
+      thrown = true;
+    }
+    require(thrown, "Unsupported combined cast must throw (aborting from Lean): " + std::to_string(tag));
   }
 
   // None retains the actual native dtype, including both complex widths.
@@ -261,19 +262,27 @@ void testCombinedConversion(const std::filesystem::path& directory) {
 
   for (const unsigned tag : {tyr::lean::DTypeCount, 255u}) {
     auto option = dtypeOption(tag);
-    LeanObject result(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
-                                              cpuDevice(), option.get()), lean_dec);
-    require(lean_io_result_is_error(result.get()),
-            "Invalid dtype tag must return IO.error: " + std::to_string(tag));
+    bool thrown = false;
+    try {
+      LeanObject result(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
+                                                cpuDevice(), option.get()), lean_dec);
+    } catch (const std::exception&) {
+      thrown = true;
+    }
+    require(thrown, "Invalid dtype tag must throw (aborting from Lean): " + std::to_string(tag));
   }
   for (const uint64_t index : {uint64_t{128}, uint64_t{255}, uint64_t{256},
                                std::numeric_limits<uint64_t>::max()}) {
     LeanObject device(lean_alloc_ctor(static_cast<unsigned>(tyr::lean::DeviceKind::CUDA), 1, 0), lean_dec);
     lean_ctor_set(device.get(), 0, lean_uint64_to_nat(index));
-    LeanObject result(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
-                                              device.get(), lean_box(0)), lean_dec);
-    require(lean_io_result_is_error(result.get()),
-            "Invalid CUDA index must return IO.error before attempting allocation");
+    bool thrown = false;
+    try {
+      LeanObject result(lean_torch_convert_tensor(lean_alloc_array(0, 0), input.get(),
+                                                device.get(), lean_box(0)), lean_dec);
+    } catch (const std::exception&) {
+      thrown = true;
+    }
+    require(thrown, "Invalid CUDA index must throw before attempting allocation");
   }
 
   LeanObject availability(lean_torch_mps_is_available(), lean_dec);

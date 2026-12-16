@@ -10,9 +10,7 @@ between actual devices remains supported by the native transfer. -/
 def copyInto {s : Shape} {d : DType} {dstDevice srcDevice : Device}
     (dst : Tensor ⟨s, d, dstDevice⟩) (src : Tensor ⟨s, d, srcDevice⟩) :
     Tensor ⟨s, d, dstDevice⟩ :=
-  match TensorSpec.checkCompatible dst.actualSpec src.actualSpec with
-  | .error message => nativeInvariantFailure s!"{decl_name%}: {message}"
-  | .ok () => Tensor.ofRaw! (RawTensor.copyInto! dst.raw src.raw)
+  Tensor.ofRaw! (RawTensor.copyInto! dst.raw src.raw)
 
 /-- Cast to `dtype`. A conversion the backend does not implement aborts; no value
 can make a supported conversion fail. -/
@@ -70,7 +68,7 @@ def catMany? {d : DType} {dev : Device}
   pure (Tensor.ofRaw! raw)
 
 def arange (stop : Nat) : Tensor { shape := #[stop], dtype := .Int64, device := .CPU } :=
-  Tensor.ofRaw! (RawTensor.arange 0 stop 1)
+  Tensor.ofRaw! (RawTensor.arange! 0 stop 1)
 
 def sin {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
@@ -108,24 +106,11 @@ def conv2dBias {batch cin cout height width kh kw : Nat} {d : DType} {dev : Devi
 
 def splitHeads {batch seq heads dim : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[batch, seq, heads, dim], d, dev⟩) : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.transposeHeads t.raw)
+  Tensor.ofRaw! (RawTensor.transposeHeads! t.raw)
 
 def joinHeads {batch heads seq dim : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) : Tensor ⟨#[batch, seq, heads, dim], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.transposeHeads t.raw)
-
-private def attentionCheckIO {α : Type} (operation : String)
-    (result : Except String α) : IO α :=
-  match result with
-  | .ok value => pure value
-  | .error message => throw (IO.userError s!"Tensor.{operation}: {message}")
-
-/-- Validate the configured dropout probability before selecting training or
-evaluation behavior. Invalid configurations remain errors during evaluation. -/
-def attentionDropout? (dropout : Float) (training : Bool) : Except String Float := do
-  if dropout.isNaN || dropout.isInf || dropout < 0.0 || dropout > 1.0 then
-    throw "attention dropout must be finite and in [0, 1]"
-  pure (if training then dropout else 0.0)
+  Tensor.ofRaw! (RawTensor.transposeHeads! t.raw)
 
 /-- Discharges `kvHeads ∣ heads` for equal heads, literal heads, or a divisibility fact in scope. -/
 macro "attention_heads" : tactic => `(tactic| first
@@ -158,10 +143,10 @@ def attention {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.Real
   Tensor.ofRaw! (RawTensor.attention! q.raw k.raw v.raw causal)
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
+def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
-  let effective ← attentionCheckIO "attentionIO" (attentionDropout? dropout training)
+    (dropout : Probability) (training : Bool) (causal : Bool := true) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
+  let effective := if training then dropout.val else 0.0
   let raw ← RawTensor.attentionIO
     q.raw k.raw v.raw effective causal
   pure (Tensor.ofRaw! raw)
@@ -175,12 +160,12 @@ def attentionGQA {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} 
   ungroupHeads (RawTensor.attentionGQA! (groupHeads q hkv).raw k.raw v.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
+def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
+    (dropout : Probability) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
-  let effective ← attentionCheckIO "attentionGQAIO" (attentionDropout? dropout training)
+  let effective := if training then dropout.val else 0.0
   let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
   pure (ungroupHeads raw hkv)
 
@@ -194,13 +179,13 @@ def attentionGQAMask {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : D
   ungroupHeads (RawTensor.attentionGQAMask! (groupHeads q hkv).raw k.raw v.raw mask.raw causal) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [NeZero heads]
+def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
     (mask : Tensor ⟨#[batch, seq], dm, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
+    (dropout : Probability) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
-  let effective ← attentionCheckIO "attentionGQAMaskIO" (attentionDropout? dropout training)
+  let effective := if training then dropout.val else 0.0
   let raw ← RawTensor.attentionGQAMaskIO (groupHeads q hkv).raw k.raw v.raw mask.raw effective causal
   pure (ungroupHeads raw hkv)
 
@@ -208,7 +193,7 @@ def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev :
 def maskedSelect {s : Shape} {d : DType} {dev : Device}
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩) :
     Sigma (fun n => Tensor ⟨#[n], d, dev⟩) :=
-  let raw := RawTensor.maskedSelect input.raw mask.raw
+  let raw := RawTensor.maskedSelect! input.raw mask.raw
   let n : Nat := match raw.runtimeShape with
     | #[n] => n
     | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
@@ -241,12 +226,12 @@ def attentionGQAMaskQKV {batch heads kvHeads qSeq kvSeq dim : Nat} {d dm : DType
   ungroupHeads (RawTensor.attentionGQAMaskQKV! (groupHeads q hkv).raw k.raw v.raw mask.raw) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
+def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, kvSeq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
+    (dropout : Probability) (training : Bool) (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩) := do
-  let effective ← attentionCheckIO "attentionGQAQKVIO" (attentionDropout? dropout training)
+  let effective := if training then dropout.val else 0.0
   let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
   pure (ungroupHeads raw hkv)
 
@@ -258,13 +243,13 @@ def sliceScatter {s sourceShape : Shape} {d : DType} {dev : Device}
     (_bound : start + sourceShape.getD dim 0 ≤ s.getD dim 0 := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨s, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.sliceScatter input.raw dim start source.raw)
+  Tensor.ofRaw! (RawTensor.sliceScatter! input.raw dim start source.raw)
 
 /-- Rotate-half RoPE: the two halves of the last axis are rotated by `cos`/`sin`. -/
 def applyRotary {batch seq heads half : Nat} {d dc : DType} {dev : Device}
     (input : Tensor ⟨#[batch, seq, heads, 2 * half], d, dev⟩)
     (cos sin : Tensor ⟨#[seq, half], dc, dev⟩) : Tensor ⟨#[batch, seq, heads, 2 * half], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.applyRotary input.raw cos.raw sin.raw)
+  Tensor.ofRaw! (RawTensor.applyRotary! input.raw cos.raw sin.raw)
 
 /-- Rotary cos/sin tables `[seq, half]` for a rotated width of `2 * half`. -/
 def rotaryFreqs (seq half : Nat) (base : Float := 10000.0) (device : Device := .CPU) :
@@ -295,14 +280,16 @@ def stft {n winLength : Nat} {dev : Device} (input : Tensor { shape := #[n], dty
     (_valid : StftValid n nFft hopLength winLength center := by
       first | exact of_decide_eq_true rfl | (simp only [StftValid] <;> omega)) :
     Tensor { shape := #[nFft / 2 + 1, stftFrames n nFft hopLength center, 2], dtype := .Float32, device := dev } :=
-  Tensor.ofRaw! (RawTensor.stft input.raw nFft hopLength winLength window.raw center normalized)
+  Tensor.ofRaw! (RawTensor.stft! input.raw nFft hopLength winLength window.raw center normalized)
 
 def log10 {σ : StaticSpec} (input : Tensor σ)
     (_inexact : σ.dtype.isInexact = true := by first | rfl | exact DType.isInexact_of_realFloating | decide) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.log10! input.raw)
 
 
-def saveWav {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
+/-- The elements in row-major order, clamped to `[-1, 1]`, as a mono 16-bit PCM
+WAV file. -/
+def saveWav {σ : StaticSpec} (input : Tensor σ) (path : System.FilePath) (sampleRate : PosNat := 24000) : IO Unit :=
   RawTensor.saveWav input.raw path.toString sampleRate
 
 def lt {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (a b : Tensor ⟨s, d, dev⟩) :
@@ -316,7 +303,7 @@ def ltScalar {s : Shape} {d : DType} {dev : Device} [DType.Ordered d] (input : T
     Tensor ⟨s, .Bool, dev⟩ := Tensor.ofRaw! (RawTensor.ltScalar input.raw value)
 def maskedFill {s : Shape} {d : DType} {dev : Device} [DType.RealFloating d]
     (input : Tensor ⟨s, d, dev⟩) (mask : Tensor ⟨s, .Bool, dev⟩) (value : Float) : Tensor ⟨s, d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.maskedFill input.raw mask.raw value)
+  Tensor.ofRaw! (RawTensor.maskedFill! input.raw mask.raw value)
 
 /-- Input channels split into `groups` equal groups, and output channels divide among them. -/
 def ConvGroups (cin cinPerGroup cout groups : Nat) : Prop :=
@@ -375,12 +362,12 @@ def attentionWindow {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Devic
   ungroupHeads (RawTensor.attentionWindow! (groupHeads q hkv).raw k.raw v.raw window) hkv
 
 /-- Attention with explicit training-mode dropout, sequenced through native IO. -/
-def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [NeZero heads]
+def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d] [NeZero heads]
     (q : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (k v : Tensor ⟨#[batch, kvHeads, seq, dim], d, dev⟩)
-    (dropout : Float) (training : Bool) (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
+    (dropout : Probability) (training : Bool) (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
-  let effective ← attentionCheckIO "attentionWindowIO" (attentionDropout? dropout training)
+  let effective := if training then dropout.val else 0.0
   let raw ← RawTensor.attentionWindowIO (groupHeads q hkv).raw k.raw v.raw effective window
   pure (ungroupHeads raw hkv)
 
@@ -394,7 +381,7 @@ def clipGradNorm {σ : StaticSpec} (input : Tensor σ) (maxNorm : Float) : IO Fl
   RawTensor.clipGradNorm input.raw maxNorm
 
 /-- Start a mono streaming WAV file with a placeholder header. -/
-def wavBegin (path : System.FilePath) (sampleRate : Nat := 24000) : IO Unit :=
+def wavBegin (path : System.FilePath) (sampleRate : PosNat := 24000) : IO Unit :=
   RawTensor.wavBegin path.toString sampleRate
 
 /-- Append samples, converting to CPU Float32 PCM at the native file boundary. -/
@@ -420,19 +407,19 @@ def arangeFrom (start stop : Nat) (step : Nat := 1)
     (_step : 0 < step := by first | exact of_decide_eq_true rfl | omega)
     (_range : start ≤ stop := by first | exact of_decide_eq_true rfl | omega) :
     Tensor { shape := #[rangeLength start stop step], dtype := .Int64, device := .CPU } :=
-  (Tensor.ofRaw! (RawTensor.arange start stop step))
+  (Tensor.ofRaw! (RawTensor.arange! start stop step))
 
 /-- Select entry `idx` of the leading axis; a scalar has no leading axis. -/
 def getOp {σ : StaticSpec} (input : Tensor σ) (idx : Nat)
     (_bound : idx < σ.shape[0]?.getD 0 := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "index out of range")) :
     Tensor (σ.withShape (σ.shape.extract 1 σ.shape.size)) :=
-  (Tensor.ofRaw! (RawTensor.getOp input.raw idx))
+  (Tensor.ofRaw! (RawTensor.getOp! input.raw idx))
 
 def unbind {σ : StaticSpec} (input : Tensor σ) (dim : Nat := 0)
     (h : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range")) :
     Array (Tensor (σ.withShape (Shape.unbind σ.shape dim h))) :=
-  (RawTensor.unbind input.raw dim).map fun raw =>
+  (RawTensor.unbind! input.raw dim).map fun raw =>
     (Tensor.ofRaw! raw)
 
 def logspace (start stop : Float) (steps : Nat) (base : Float := 10.0) :
@@ -462,5 +449,101 @@ def findTokenPositions {n : Nat} {dev : Device}
 def softplus {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
   Tensor.ofRaw! (RawTensor.softplus t.raw)
+
+/-- `x` where it is positive, `slope * x` elsewhere. -/
+def leakyRelu {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (slope : Float := 0.01) : Tensor σ :=
+  Tensor.ofRaw! (RawTensor.leakyRelu x.raw slope)
+
+/-- The largest integer not above each element. -/
+def floor {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) : Tensor σ :=
+  Tensor.ofRaw! (RawTensor.floor x.raw)
+
+/-- The angle of `(x, y)` elementwise. -/
+def atan2 {s : Shape} {d : DType} {dev : Device} [DType.RealFloating d]
+    (y x : Tensor ⟨s, d, dev⟩) : Tensor ⟨s, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.atan2! y.raw x.raw)
+
+/-- Running sum along `dim`. -/
+def cumsum {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (dim : Nat)
+    (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | omega | (simp <;> fail "axis out of range")) :
+    Tensor σ :=
+  Tensor.ofRaw! (RawTensor.cumsum! x.raw dim)
+
+/-- `cap * tanh (x / cap)`. -/
+def softcap {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (cap : Float) : Tensor σ :=
+  Tensor.ofRaw! (RawTensor.softcap x.raw cap)
+
+/-- Average over non-overlapping `pool × pool` windows. -/
+def avgPool2d {b c h w : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (x : Tensor ⟨#[b, c, h, w], d, dev⟩) (pool : Nat)
+    (_pool : 0 < pool := by first | exact of_decide_eq_true rfl | omega) :
+    Tensor ⟨#[b, c, h / pool, w / pool], d, dev⟩ :=
+  if hEmpty : Shape.numel #[b, c, h / pool, w / pool] = 0 then Tensor.empty _ hEmpty
+  else Tensor.ofRaw! (RawTensor.avgPool2d! x.raw #[pool, pool] #[pool, pool] #[0, 0])
+
+/-- Group normalization over the channel axis. -/
+def groupNorm {b c h w : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (x : Tensor ⟨#[b, c, h, w], d, dev⟩) (groups : Nat) (weight bias : Tensor ⟨#[c], d, dev⟩) (eps : Float)
+    (_groups : 0 < groups ∧ groups ∣ c := by decide) : Tensor ⟨#[b, c, h, w], d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.groupNorm! x.raw groups (some weight.raw) (some bias.raw) eps)
+
+/-- How `resize1d` reads between input frames. -/
+inductive ResizeMode where
+  | nearest
+  | linear
+
+def ResizeMode.toInterpolateMode : ResizeMode → InterpolateMode
+  | .nearest => .nearest
+  | .linear => .linear
+
+/-- Resize the last axis to `outFrames`. -/
+def resize1d {batch channels frames : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
+    (x : Tensor ⟨#[batch, channels, frames], d, dev⟩) (outFrames : Nat) (mode : ResizeMode)
+    (_nonempty : outFrames = 0 ∨ 0 < frames := by omega) : Tensor ⟨#[batch, channels, outFrames], d, dev⟩ :=
+  if hEmpty : Shape.numel #[batch, channels, outFrames] = 0 then Tensor.empty _ hEmpty
+  else Tensor.ofRaw! (RawTensor.interpolate! x.raw #[outFrames] mode.toInterpolateMode false)
+
+/-- Resize the two last axes to `height × width`; `mode` is one of the modes
+libtorch defines for two resized axes. -/
+def resize2d {b c h w : Nat} {d : DType} {dev : Device}
+    (x : Tensor ⟨#[b, c, h, w], d, dev⟩) (height width : Nat) (mode : InterpolateMode)
+    (_mode : mode ≠ .linear ∧ mode ≠ .trilinear := by decide)
+    (_nonempty : (height = 0 ∨ width = 0) ∨ (0 < h ∧ 0 < w) := by omega) :
+    Tensor ⟨#[b, c, height, width], d, dev⟩ :=
+  if hEmpty : Shape.numel #[b, c, height, width] = 0 then Tensor.empty _ hEmpty
+  else Tensor.ofRaw! (RawTensor.interpolate! x.raw #[height, width] mode false)
+
+/-- Inverse of a one-sided STFT whose real and imaginary parts are packed in
+the last axis, cut or padded to `length` samples. Frames `hopLength` apart
+overlap-add under windows of `winLength`, so the hop is at most the window;
+native code rejects a window whose overlapped squares sum to zero at a sample,
+and a rejection aborts. -/
+def istft (nFft hopLength winLength : Nat) {frames : Nat} {dev : Device}
+    (input : Tensor ⟨#[nFft / 2 + 1, frames, 2], .Float32, dev⟩)
+    (window : Tensor ⟨#[winLength], .Float32, dev⟩) (center normalized : Bool) (length : Nat)
+    (_valid : 0 < hopLength ∧ hopLength ≤ winLength ∧ winLength ≤ nFft := by
+      first | exact of_decide_eq_true rfl | (refine ⟨?_, ?_, ?_⟩ <;> omega)) :
+    Tensor ⟨#[length], .Float32, dev⟩ :=
+  if hEmpty : Shape.numel #[length] = 0 then Tensor.empty _ hEmpty
+  else Tensor.ofRaw! (RawTensor.istft! input.raw nFft hopLength winLength window.raw center normalized length)
+
+/-- Sinusoidal embeddings `[batch, dim]` of timesteps scaled by `timeFactor`:
+cosines then sines of `dim / 2` frequencies from 1 down to `1 / maxPeriod`, and
+a zero column when `dim` is odd. -/
+def timestepEmbedding {batch : Nat} {dev : Device}
+    (t : Tensor ⟨#[batch], .Float32, dev⟩) (dim : Nat)
+    (maxPeriod : Float := 10000.0) (timeFactor : Float := 1000.0) :
+    Tensor ⟨#[batch, dim], .Float32, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.timestepEmbedding! t.raw dim maxPeriod timeFactor)
+
+/-- The first image of a batch with values in `[-1, 1]`, as a binary PPM file. -/
+def savePPM {b h w : Nat} {d : DType} {dev : Device} [NeZero b]
+    (image : Tensor ⟨#[b, 3, h, w], d, dev⟩) (path : System.FilePath) : IO Unit :=
+  RawTensor.savePPM image.raw path.toString
+
+/-- `n` tensors of one shape along a new first axis. -/
+def stack {s : Shape} {d : DType} {dev : Device} {n : Nat} [NeZero n]
+    (parts : Vector (Tensor ⟨s, d, dev⟩) n) : Tensor ⟨#[n] ++ s, d, dev⟩ :=
+  Tensor.ofRaw! (RawTensor.catMany! (parts.toArray.map (RawTensor.reshape! ·.raw (#[1] ++ s))) 0)
 
 end Tyr.Tensor

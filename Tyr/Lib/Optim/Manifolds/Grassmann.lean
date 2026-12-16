@@ -70,9 +70,9 @@ def projectionMatrix (X : Grassmann n p d dev) : Tensor ⟨#[n, n], d, dev⟩ :=
 /-- Principal angles between two subspaces.
     Returns the cosines of the principal angles (singular values of X₁ᵀX₂).
     The singular values σᵢ = cos(θᵢ) where θᵢ are the principal angles. -/
-def principalAngles (X₁ X₂ : Grassmann n p d dev) : Tensor ⟨#[p], d.realResult, dev⟩ :=
+def principalAngles? (X₁ X₂ : Grassmann n p d dev) : Except String (Tensor ⟨#[p], d.realResult, dev⟩) :=
   -- σ = svdvals(X₁ᵀ @ X₂)
-  Tensor.svdvals (Tensor.mm (Tensor.transpose2d X₁.matrix) X₂.matrix)
+  Tensor.svdvals? (Tensor.mm (Tensor.transpose2d X₁.matrix) X₂.matrix)
 
 /-- Chordal distance between two subspaces.
     d(X₁, X₂) = ||P₁ - P₂||_F / √2 = (Σᵢ sin²θᵢ)ᐟ², where P₁, P₂ are the

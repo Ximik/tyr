@@ -207,7 +207,8 @@ structure GPT (cfg : Config) (dtype : DType) where
 
 private def uniform (shape : Shape) (lo hi : Float) (device : Device) :
     IO (Tensor { shape, dtype := .Float32, device }) := do
-  Tensor.parameter (← Tensor.uniformLike (Tensor.zeros shape (device := device)) lo hi)
+  let bounds ← IO.ofExcept (Interval.ofBounds? lo hi)
+  Tensor.parameter (← Tensor.uniformLike (Tensor.zeros shape (device := device)) bounds)
 
 private def normal (shape : Shape) (std : Float) (device : Device) :
     IO (Tensor { shape, dtype := .Float32, device }) := do

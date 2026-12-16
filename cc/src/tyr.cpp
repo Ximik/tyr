@@ -56,7 +56,6 @@
  */
 
 #include <bit>
-#include <iostream>
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
@@ -572,11 +571,10 @@ lean_object* lean_torch_uniform_like(lean_obj_arg shape, b_lean_obj_arg referenc
   OwnedLeanObject shape_owner(shape, lean_dec);
   auto dims = getShape(shape);
   shape_owner.reset();
-  if (!std::isfinite(lo) || !std::isfinite(hi) || lo > hi) {
-    return tyr::ioErrorResult("uniformLike", "requires finite bounds with lo <= hi");
-  }
   auto ref = borrowTensor(reference);
   const auto dtype = ref.scalar_type();
+  TORCH_CHECK(std::isfinite(lo) && std::isfinite(hi) && lo <= hi,
+    "uniformLike requires finite bounds with lo <= hi");
   auto sample = torch::empty(dims, torch::TensorOptions().dtype(dtype)).uniform_(lo, hi);
   if (!ref.device().is_cpu()) sample = sample.to(ref.device());
   return lean_io_result_mk_ok(giveTensor(sample));
@@ -963,7 +961,7 @@ static void validateCrossEntropyTargets(b_lean_obj_arg logits, b_lean_obj_arg ta
   TORCH_CHECK(input.device() == labels.device(), "cross entropy requires matching devices");
   // Validate before dispatch so invalid labels do not cause an asynchronous
   // device-side assertion. Preserve PyTorch's default ignore_index = -100.
-  TYR_DATA_CHECK(((labels == -100) | ((labels >= 0) & (labels < input.size(1)))).all().item<bool>(),
+  TORCH_CHECK(((labels == -100) | ((labels >= 0) & (labels < input.size(1)))).all().item<bool>(),
               "cross entropy target is outside the class range (except ignore_index -100)");
 }
 
@@ -1196,8 +1194,6 @@ lean_object* lean_torch_embedding(
   return giveTensor(output_);
 }
 
-// Matrix multiplication functions (critical for transformers)
-// Lean passes both Shape implicits of `matmul_impl {s1 s2 : Shape}`.
 lean_object* lean_torch_matmul(b_lean_obj_arg input, b_lean_obj_arg other) {
   auto input_ = borrowTensor(input);
   auto other_ = borrowTensor(other);
@@ -1697,7 +1693,7 @@ lean_object* lean_torch_index_select(
   // Device-local comparisons copy only one validity bit back to the host.
   const auto limit = data.size(dim);
   if (index.numel() > 0) {
-    TYR_DATA_CHECK((index.ge(0) & index.lt(limit)).all().item<bool>(),
+    TORCH_CHECK((index.ge(0) & index.lt(limit)).all().item<bool>(),
       "indexSelect index is out of range for length ", limit);
   }
   return giveTensor(torch::index_select(data, dim, index));
@@ -1748,13 +1744,16 @@ lean_object* lean_torch_clone_inference_io(b_lean_obj_arg src) {
   });
 }
 
-// Effectful cache value update: consume the destination, reuse only when safe.
 lean_object* lean_torch_value_update_copies() {
-  return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copies.load(std::memory_order_relaxed)));
+  return tyr::ioCall("valueUpdateCopies", [&] {
+    return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copies.load(std::memory_order_relaxed)));
+  });
 }
 
 lean_object* lean_torch_value_update_copy_bytes() {
-  return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copy_bytes.load(std::memory_order_relaxed)));
+  return tyr::ioCall("valueUpdateCopyBytes", [&] {
+    return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copy_bytes.load(std::memory_order_relaxed)));
+  });
 }
 
 // Stack multiple 1D tensors into 2D
@@ -2042,9 +2041,6 @@ lean_object* lean_torch_save_wav(
   auto tensor = borrowTensor(tensor_obj);
   auto wav = tensor.detach().to(torch::kCPU).to(torch::kFloat32).contiguous().view({-1});
   int64_t n_samples = wav.numel();
-  if (n_samples <= 0) {
-    return tyr::ioErrorResult("saveWav", "Cannot save WAV: empty tensor");
-  }
 
   const uint64_t data_size64 = static_cast<uint64_t>(n_samples) * sizeof(int16_t);
   if (!wav_data_size_fits_riff(data_size64)) {
@@ -2404,7 +2400,7 @@ lean_object* lean_torch_safetensors_write(
 
 // Find positions of BOS tokens in a 1D tensor
 // Returns a 1D int64 tensor containing indices where tokens == bos_token
-lean_object* lean_torch_find_bos_positions(
+lean_object* lean_torch_find_token_positions(
     b_lean_obj_arg tokens,
     uint64_t bos_token
 ) {
@@ -2543,14 +2539,10 @@ lean_object* lean_torch_istft_1d(
       center != 0,
       normalized != 0,
       true,
-      length == 0 ? c10::optional<int64_t>() : c10::optional<int64_t>(static_cast<int64_t>(length)),
+      c10::optional<int64_t>(static_cast<int64_t>(length)),
       false);
   return giveTensor(out_);
 }
-
-// ============================================================================
-// NanoProof FFI bindings
-// ============================================================================
 
 // Logit softcap: cap * tanh(x / cap)
 lean_object* lean_torch_softcap(b_lean_obj_arg input, double cap) {
@@ -2615,12 +2607,8 @@ lean_object* lean_torch_apply_rotary_emb(
   auto x_ = borrowTensor(x);
   auto cos_ = borrowTensor(cos);
   auto sin_ = borrowTensor(sin);
-  if (cos_.device() != x_.device()) {
-    cos_ = cos_.to(x_.device());
-  }
-  if (sin_.device() != x_.device()) {
-    sin_ = sin_.to(x_.device());
-  }
+  TORCH_CHECK(cos_.device() == x_.device() && sin_.device() == x_.device(),
+              "applyRotary: cos and sin must be on the input's device");
 
   int64_t d = x_.size(3) / 2;
   auto x1 = x_.slice(3, 0, d);
@@ -2654,8 +2642,9 @@ lean_object* lean_torch_timestep_embedding(
 ) {
   const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
   auto t = borrowTensor(t_obj);
+  TORCH_CHECK(t.dim() == 1 && t.scalar_type() == torch::kFloat32,
+              "timestepEmbedding requires a Float32 vector of timesteps");
   auto device = t.device();
-  auto dtype = t.dtype();
 
   // Scale timesteps
   t = t * time_factor;
@@ -2679,11 +2668,6 @@ lean_object* lean_torch_timestep_embedding(
   if (dim % 2 == 1) {
     auto zeros = torch::zeros({t.size(0), 1}, torch::TensorOptions().dtype(torch::kFloat32).device(device));
     embedding = torch::cat({embedding, zeros}, -1);
-  }
-
-  // Cast back to input dtype if needed
-  if (torch::is_floating_point(t)) {
-    embedding = embedding.to(dtype);
   }
 
   return giveTensor(embedding);
@@ -2767,17 +2751,6 @@ lean_object* lean_torch_sdpa_gqa_mask_qkv(
   return giveTensor(groupedAttentionFromLean(query, key, value, mask, 0.0, false, tyr_ops::AttentionMaskKind::Edges));
 }
 
-lean_object* lean_torch_sdpa_gqa_mask_qkv_io(
-    b_lean_obj_arg query,
-    b_lean_obj_arg key,
-    b_lean_obj_arg value,
-    b_lean_obj_arg mask,
-    double dropout_p) {
-  return tyr::ioCall("attentionGQAMaskQKVIO", [&] {
-    return lean_io_result_mk_ok(giveTensor(groupedAttentionFromLean(query, key, value, mask, dropout_p, false, tyr_ops::AttentionMaskKind::Edges)));
-  });
-}
-
 // ============================================================================
 // Comparison and conditional operations for diffusion
 // ============================================================================
@@ -2794,14 +2767,6 @@ lean_object* lean_torch_lt(b_lean_obj_arg a, b_lean_obj_arg b) {
 lean_object* lean_torch_lt_scalar(b_lean_obj_arg input, double scalar) {
   auto input_ = borrowTensor(input);
   auto result_ = input_ < scalar;
-  return giveTensor(result_);
-}
-
-// Greater than comparison
-lean_object* lean_torch_gt(b_lean_obj_arg a, b_lean_obj_arg b) {
-  auto a_ = borrowTensor(a);
-  auto b_ = borrowTensor(b);
-  auto result_ = torch::gt(a_, b_);
   return giveTensor(result_);
 }
 
@@ -2830,8 +2795,7 @@ lean_object* lean_torch_full_int(lean_obj_arg s, uint64_t value_bits) {
   return giveTensor(result_);
 }
 
-// Maximum along dimension for 3D tensors with proper output shape
-// d0, d1, d2 are implicit type parameters
+// Maximum along a dimension, and its positions.
 lean_object* lean_torch_max_dim_3d(
     b_lean_obj_arg input, b_lean_obj_arg dim_obj) {
   const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
@@ -2878,8 +2842,7 @@ lean_object* lean_torch_clamp_float(b_lean_obj_arg input, double min_val, double
   return giveTensor(result_);
 }
 
-// Top-k for 2D tensors with proper output shape
-// d1, d2 are the implicit shape parameters
+// The k largest entries along a dimension, and their positions.
 lean_object* lean_torch_topk_2d(
     b_lean_obj_arg input, b_lean_obj_arg k_obj, b_lean_obj_arg dim_obj) {
   const uint64_t k = tyr::natTo<int64_t>(k_obj, "k");
@@ -2892,10 +2855,6 @@ lean_object* lean_torch_topk_2d(
   lean_ctor_set(result, 1, giveTensor(indices));
   return result;
 }
-
-// ============================================================================
-// New operations: Device availability, gather/scatter, einsum, interpolate
-// ============================================================================
 
 lean_object* lean_torch_acquire_constant_support(
     uint8_t dtype, b_lean_obj_arg device) {
@@ -2924,7 +2883,6 @@ lean_object* lean_torch_acquire_constant_support(
   });
 }
 
-// Check if CUDA is available
 lean_object* lean_torch_device_cuda(lean_obj_arg index_obj) {
   return tyr::ioCall("Device.cuda", [&] {
     tyr::OwnedArg index_owner(index_obj);
@@ -3076,21 +3034,8 @@ lean_object* lean_torch_cuda_event_destroy(uint64_t raw_event) {
 lean_object* lean_torch_mps_is_available() {
   return tyr::ioCall("mps_is_available", [&] {
 #ifdef __APPLE__
-  try {
-    const int debug_flag = std::getenv("TYR_DEBUG_MPS") != nullptr ? 1 : 0;
-    const bool available = tyr_apple_mps_is_available(debug_flag);
-    return lean_io_result_mk_ok(lean_box(available));
-  } catch (const c10::Error& e) {
-    if (std::getenv("TYR_DEBUG_MPS") != nullptr) {
-      std::cerr << "[tyr:mps] c10::Error: " << e.what() << std::endl;
-    }
-    return tyr::ioErrorResult("mps_is_available failed", e.what());
-  } catch (const std::exception& e) {
-    if (std::getenv("TYR_DEBUG_MPS") != nullptr) {
-      std::cerr << "[tyr:mps] std::exception: " << e.what() << std::endl;
-    }
-    return tyr::ioErrorResult("mps_is_available failed", e.what());
-  }
+  const int debug_flag = std::getenv("TYR_DEBUG_MPS") != nullptr ? 1 : 0;
+  return lean_io_result_mk_ok(lean_box(tyr_apple_mps_is_available(debug_flag)));
 #else
   return lean_io_result_mk_ok(lean_box(false));
 #endif
@@ -3140,9 +3085,7 @@ lean_object* lean_torch_scatter_add(
   return giveTensor(result_);
 }
 
-// Scatter with different shapes (for top-k style operations)
 // input: [batch, seq], indices: [batch, k], src: [batch, k] -> [batch, seq]
-// batch, seq, k are the implicit shape parameters
 lean_object* lean_torch_scatter_2d(
     b_lean_obj_arg input, b_lean_obj_arg dim_obj, b_lean_obj_arg indices, b_lean_obj_arg src) {
   const auto dim = static_cast<int64_t>(tyr::natTo<int64_t>(dim_obj, "dim"));
@@ -3198,20 +3141,13 @@ lean_object* lean_torch_topk_filter(
   const uint64_t k = tyr::natTo<int64_t>(k_obj, "k");
   auto logits_ = borrowTensor(logits);
 
-  if (k == 0) {
-    return giveTensor(logits_.clone());
-  }
-  if (logits_.dim() == 0) {
-    return giveTensor(logits_.clone());
-  }
+  TORCH_CHECK(k > 0, "topKFilter: k must be positive");
+  TORCH_CHECK(logits_.dim() > 0, "topKFilter: a scalar has no last axis");
   auto vocab_size = logits_.size(-1);
-  if (vocab_size <= 0) {
+  if (static_cast<int64_t>(k) >= vocab_size) {
     return giveTensor(logits_.clone());
   }
-  auto k_eff = std::min<int64_t>(static_cast<int64_t>(k), vocab_size);
-  if (k_eff <= 0 || k_eff >= vocab_size) {
-    return giveTensor(logits_.clone());
-  }
+  auto k_eff = static_cast<int64_t>(k);
 
   // Get top-k values along last dimension
   auto [topk_values, topk_indices] = logits_.topk(k_eff, -1, true, true);
@@ -3294,17 +3230,6 @@ lean_object* lean_torch_qr_reduced(
   auto Q = std::get<0>(result_tuple);
   auto R = std::get<1>(result_tuple);
 
-#ifndef NDEBUG
-  // Debug: verify Q is orthogonal
-  auto QtQ = torch::mm(Q.t(), Q);
-  auto I = torch::eye(Q.size(1), Q.options());
-  auto diff = (QtQ - I).abs().max().item<float>();
-  if (diff > 1e-4) {
-    std::cerr << "WARNING: QR produced non-orthogonal Q! Max diff from I: " << diff << std::endl;
-    std::cerr << "A shape: " << A.sizes() << ", Q shape: " << Q.sizes() << std::endl;
-  }
-#endif
-
   lean_object* result = lean_alloc_ctor(0, 2, 0);
   lean_ctor_set(result, 0, giveTensor(Q));
   lean_ctor_set(result, 1, giveTensor(R));
@@ -3323,7 +3248,7 @@ lean_object* lean_torch_matrix_exp(
 
 // Matrix logarithm for square matrices: log(A)
 // Implemented via eigendecomposition: log(A) = V @ diag(log(L)) @ V^{-1}
-lean_object* lean_torch_matrix_log(
+static lean_object* lean_torch_matrix_log(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
@@ -3366,7 +3291,7 @@ lean_object* lean_torch_matrix_log(
 }
 
 // Matrix inverse for square matrices: inv(A)
-lean_object* lean_torch_inv(
+static lean_object* lean_torch_inv(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
@@ -3398,7 +3323,7 @@ static torch::Tensor singularValues(const torch::Tensor& A) {
 
 // SVD decomposition: A = U @ diag(S) @ V^T
 // Returns (U, S, Vh) where Vh = V^T
-lean_object* lean_torch_svd(
+static lean_object* lean_torch_svd(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
@@ -3427,10 +3352,8 @@ lean_object* lean_torch_svd(
 }
 
 // SVD values only (singular values): returns just S from A = U @ diag(S) @ V^T
-lean_object* lean_torch_svdvals(
-    b_lean_obj_arg A_obj
-) {
-  return giveTensor(singularValues(borrowTensor(A_obj)));
+lean_object* lean_torch_svdvals_try(b_lean_obj_arg A_obj) {
+  return tyr::tryCall("svdvals", [&] { return giveTensor(singularValues(borrowTensor(A_obj))); });
 }
 
 // Extract diagonal of a matrix
@@ -3456,19 +3379,17 @@ lean_object* lean_torch_diagflat(
 // ============================================================================
 
 // Spectral norm: largest singular value σ_max(A)
-double lean_torch_spectral_norm(
-    b_lean_obj_arg A_obj
-) {
-  auto sv = singularValues(borrowTensor(A_obj));
-  return sv[0].item<double>();
+lean_object* lean_torch_spectral_norm_try(b_lean_obj_arg A_obj) {
+  return tyr::tryCall("spectralNorm", [&] {
+    return lean_box_float(singularValues(borrowTensor(A_obj))[0].item<double>());
+  });
 }
 
 // Nuclear norm: sum of singular values Σσᵢ(A)
-double lean_torch_nuclear_norm(
-    b_lean_obj_arg A_obj
-) {
-  auto sv = singularValues(borrowTensor(A_obj));
-  return sv.sum().item<double>();
+lean_object* lean_torch_nuclear_norm_try(b_lean_obj_arg A_obj) {
+  return tyr::tryCall("nuclearNorm", [&] {
+    return lean_box_float(singularValues(borrowTensor(A_obj)).sum().item<double>());
+  });
 }
 
 // Row-wise L2 norms: ||a_i||₂ for each row
@@ -3512,8 +3433,6 @@ double lean_torch_frobenius_norm(
   return A.norm().item<double>();
 }
 
-// Checked native entry points. Legacy pure implementations above are called
-// entirely inside the native firewall; they never unwind through Lean code.
 lean_object* lean_torch_svd_try(b_lean_obj_arg t) {
   return tyr::tryCall("svd", [&] { return lean_torch_svd(t); });
 }
@@ -3526,7 +3445,8 @@ lean_object* lean_torch_rms_norm_weighted(
     b_lean_obj_arg input, b_lean_obj_arg weight, double eps) {
   auto xf = borrowTensor(input).to(torch::kFloat32);
   auto w = borrowTensor(weight);
-  auto variance = torch::mean(xf * xf, {std::max<int64_t>(0, xf.dim() - 1)}, true);
+  TORCH_CHECK(xf.dim() > 0, "rmsNormWeighted: a scalar has no last axis");
+  auto variance = torch::mean(xf * xf, {xf.dim() - 1}, true);
   return giveTensor((xf * torch::rsqrt(variance + eps)) * w);
 }
 
