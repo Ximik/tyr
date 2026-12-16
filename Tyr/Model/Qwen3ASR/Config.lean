@@ -16,7 +16,7 @@ structure AudioEncoderConfig where
   encoderAttentionHeads : PosNat := 20
   encoderFfnDim : Nat := 5120
   dModel : Nat := 1280
-  attentionDropout : Float := 0.0
+  attentionDropout : Probability := .zero
   /-- `"gelu"`, `"relu"` or `"silu"`; checked when the config is built. -/
   activationFunction : String := "gelu"
   nWindow : PosNat := 100

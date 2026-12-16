@@ -40,8 +40,7 @@ def patchGrid (cfg : VLConfig) (image : Tyr.Media.Image) :
   let proc := cfg.image_processor
   let p := cfg.vision_config.patch_size.val
   let k := cfg.vision_config.pooling_kernel_size.val
-  let softTokens := cfg.imageSoftTokenCount
-  if softTokens = 0 then throw "the image soft token budget is 0"
+  let softTokens := cfg.imageSoftTokenCount.val
   unless proc.do_resize && proc.do_rescale do
     throw "unsupported Gemma 4 image processor: do_resize and do_rescale must be true"
   let (unitRows, unitCols) ← targetUnits image.height image.width (k * p) softTokens
@@ -49,10 +48,11 @@ def patchGrid (cfg : VLConfig) (image : Tyr.Media.Image) :
   let cols := unitCols * k
   let channelsFirst := (image.pixels.permute #[2, 0, 1]).reshape #[1, 3, image.height, image.width]
   let resized : Tensor ⟨#[1, 3, rows * p, cols * p], .UInt8, .CPU⟩ :=
-    if rows * p = image.height && cols * p = image.width then
-      Tensor.ofRaw! channelsFirst.raw
+    if h : rows * p = image.height ∧ cols * p = image.width then by
+      rw [h.1, h.2]; exact channelsFirst
     else
-      Tensor.ofRaw! (RawTensor.interpolate channelsFirst.raw #[rows * p, cols * p] .antialiasedBicubic false)
+      Tensor.resize2d channelsFirst (rows * p) (cols * p) .antialiasedBicubic (by decide)
+        (Or.inr ⟨image.height_pos, image.width_pos⟩)
   let pixels := (resized.castDType .Float32).reshape #[1, 3, rows * p * (cols * p)]
   let scaled ←
     if proc.do_normalize then

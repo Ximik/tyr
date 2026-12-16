@@ -46,10 +46,12 @@ A geometry interface for constrained steepest descent with an explicit dual map.
 non-Riemannian/norm-constrained optimizers.
 -/
 class DualMapGeometry (M : Type) [DifferentiableManifold M] where
-  /-- Tangent-space norm used to measure step size. -/
-  tangentNorm : {x : M} → Tangent x → Float
-  /-- Cotangent-space dual norm used to measure gradient size. -/
-  cotangentNorm : {x : M} → Cotangent x → Float
+  /-- Tangent-space norm used to measure step size; a norm computed from a
+  factorization that does not converge is an error. -/
+  tangentNorm : {x : M} → Tangent x → Except String Float
+  /-- Cotangent-space dual norm used to measure gradient size; a norm computed
+  from a factorization that does not converge is an error. -/
+  cotangentNorm : {x : M} → Cotangent x → Except String Float
   /-- Steepest-descent dual map from cotangent to tangent space. -/
   dualMap : {x : M} → Cotangent x → Tangent x
 
@@ -75,15 +77,15 @@ structure StepDiagnostics where
 
 /-- Apply a dual-map step and return basic norm diagnostics. -/
 def dualMapStepWithDiagnostics [DifferentiableManifold M] [DualMapGeometry M]
-    (x : M) (g : Cotangent x) (lr : Float) : M × StepDiagnostics :=
+    (x : M) (g : Cotangent x) (lr : Float) : Except String (M × StepDiagnostics) := do
   let dir := steepestDirection (x := x) g
   let step := scaleTangent (-lr) dir
   let x' := retract x step
   let stats : StepDiagnostics := {
-    tangentNorm := DualMapGeometry.tangentNorm (x := x) dir
-    cotangentNorm := DualMapGeometry.cotangentNorm (x := x) g
+    tangentNorm := ← DualMapGeometry.tangentNorm (x := x) dir
+    cotangentNorm := ← DualMapGeometry.cotangentNorm (x := x) g
   }
-  (x', stats)
+  pure (x', stats)
 
 end DualMapGeometry
 
@@ -97,11 +99,11 @@ instance floatSignDualMap : DualMapGeometry Float where
   tangentNorm := by
     intro x v
     let _ := x
-    simpa using (Float.abs v)
+    exact pure (by simpa using (Float.abs v))
   cotangentNorm := by
     intro x g
     let _ := x
-    simpa using (Float.abs g)
+    exact pure (by simpa using (Float.abs g))
   dualMap := by
     intro x g
     let _ := x
@@ -117,10 +119,10 @@ normalization as a practical approximation.
 instance stiefelDualMapGeometry (m n : Nat) [DType.RealFloating d] :
     DualMapGeometry (Stiefel m n d dev) where
   tangentNorm := fun {x} (v : StiefelTangent m n d dev) =>
-    Tensor.spectralNorm v.vec (by have := x.tall; have := x.nonempty; numel_pos)
+    Tensor.spectralNorm? v.vec (by have := x.tall; have := x.nonempty; numel_pos)
   cotangentNorm := fun {x} (g : StiefelTangent m n d dev) =>
     let _ := x
-    Tensor.nuclearNorm g.vec
+    Tensor.nuclearNorm? g.vec
   dualMap := fun {x} (g : StiefelTangent m n d dev) =>
     let projected := StiefelTangent.project x g.vec
     { vec := normalizeMatrixFrobenius projected.vec }
@@ -133,9 +135,9 @@ Uses ambient spectral/nuclear norms and normalizes the skew parameterization.
 instance orthogonalDualMapGeometry [DType.ConstantSupported d dev] (n : Nat) [DType.RealFloating d] :
     DualMapGeometry (Orthogonal n d dev) where
   tangentNorm := fun {x} (v : OrthogonalTangent n d dev) =>
-    Tensor.spectralNorm (OrthogonalTangent.toAmbient x v) (by have := x.nonempty; numel_pos)
+    Tensor.spectralNorm? (OrthogonalTangent.toAmbient x v) (by have := x.nonempty; numel_pos)
   cotangentNorm := fun {x} (g : OrthogonalTangent n d dev) =>
-    Tensor.nuclearNorm (OrthogonalTangent.toAmbient x g)
+    Tensor.nuclearNorm? (OrthogonalTangent.toAmbient x g)
   dualMap := fun {x} (g : OrthogonalTangent n d dev) =>
     let ambient := OrthogonalTangent.toAmbient x g
     let projected := OrthogonalTangent.fromAmbient x ambient
@@ -149,10 +151,10 @@ Projects gradients to the horizontal tangent space and normalizes step size.
 instance grassmannDualMapGeometry (n p : Nat) [DType.RealFloating d] :
     DualMapGeometry (Grassmann n p d dev) where
   tangentNorm := fun {x} (v : GrassmannTangent n p d dev) =>
-    Tensor.spectralNorm v.vec (by have := x.tall; have := x.nonempty; numel_pos)
+    Tensor.spectralNorm? v.vec (by have := x.tall; have := x.nonempty; numel_pos)
   cotangentNorm := fun {x} (g : GrassmannTangent n p d dev) =>
     let _ := x
-    Tensor.nuclearNorm g.vec
+    Tensor.nuclearNorm? g.vec
   dualMap := fun {x} (g : GrassmannTangent n p d dev) =>
     let projected := GrassmannTangent.project x g.vec
     { vec := normalizeMatrixFrobenius projected.vec }
@@ -167,10 +169,10 @@ normalization for a bounded update direction.
 instance hyperbolicDualMapGeometry [DType.ConstantSupported d dev] (n : Nat) : DualMapGeometry (Hyperbolic n d dev) where
   tangentNorm := fun {x} (v : HyperbolicTangent n d dev) =>
     let _ := x
-    minkowskiAbsNorm v.vec
+    pure (minkowskiAbsNorm v.vec)
   cotangentNorm := fun {x} (g : HyperbolicTangent n d dev) =>
     let _ := x
-    minkowskiAbsNorm g.vec
+    pure (minkowskiAbsNorm g.vec)
   dualMap := fun {x} (g : HyperbolicTangent n d dev) =>
     let metric := HyperbolicTangent.applyMetric g.vec
     let projected := HyperbolicTangent.project x metric

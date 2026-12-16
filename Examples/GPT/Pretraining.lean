@@ -114,7 +114,7 @@ def runPretraining (cfg : PretrainingConfig)
     if batchTokens > numTokens || cfg.deviceBatchSize == 0 || cfg.seqLen == 0 then
       throw <| IO.userError "GPT pretraining requires positive dimensions and enough tokens"
     let maxStart := numTokens - batchTokens
-    let startTensor ← Tensor.randint 0 (maxStart + 1).toInt64 #[]
+    let startTensor ← Tensor.randintBelow ⟨maxStart + 1, Nat.succ_pos _⟩ #[]
     let startIdx := startTensor.itemInt.toInt.toNat
 
     -- Get batch: x = tokens[start:start+seq], y = tokens[start+1:start+seq+1]

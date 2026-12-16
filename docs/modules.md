@@ -56,13 +56,15 @@ The core abstraction is `NormedModule` (`Tyr/Lib/Optim/Modular/Norm.lean`):
 
 ```lean
 class NormedModule (M : Type) extends TensorStruct M where
-  norm : M → Float          -- modular norm on weights, ‖w‖_M
-  dualNorm : M → Float      -- dual norm for gradients, ‖g‖_M*
-  nu : M → Float            -- input sensitivity bound ‖∂f/∂x‖
-  mu : M → Float            -- weight sensitivity bound ‖∂f/∂w‖
-  normalize : M → M         -- scale to unit modular norm
-  normalizeDual : M → M     -- normalize in the dual norm (for updates)
+  norm : M → Except String Float      -- modular norm on weights, ‖w‖_M
+  dualNorm : M → Except String Float  -- dual norm for gradients, ‖g‖_M*
+  nu : M → Except String Float        -- input sensitivity bound ‖∂f/∂x‖
+  mu : M → Except String Float        -- weight sensitivity bound ‖∂f/∂w‖
+  normalize : M → Except String M     -- scale to unit modular norm
+  normalizeDual : M → M               -- normalize in the dual norm (for updates)
 ```
+
+A norm computed from a singular value decomposition that does not converge is an error.
 
 Derived helpers in the same namespace: `isWellNormed`, `lipschitzConstant` (`ν · μ`), `scale`, and `normalizedUpdate lr grad` — the core modular update step `-lr · normalizeDual grad` (`Norm.lean`).
 
@@ -86,10 +88,10 @@ structure BudgetConfig where
 -- For layer i of a sequential stack: sensitivity = μᵢ · Π_{j>i} νⱼ,
 -- multiplier = clamp(globalScale / sensitivity)
 def sequentialDownstreamScales [NormedModule M]
-    (cfg : BudgetConfig) (modules : Array M) : Array Float
+    (cfg : BudgetConfig) (modules : Array M) : Except String (Array Float)
 
 def budgetedSequentialLRs [NormedModule M]
-    (cfg : BudgetConfig) (baseLR : Float) (modules : Array M) : Array Float
+    (cfg : BudgetConfig) (baseLR : Float) (modules : Array M) : Except String (Array Float)
 ```
 
 `GroupBudget` (`Budget.lean`) holds per-family multipliers (`matrix`, `embedding`, `lmHead`, `scalar`) with `ofSensitivities` and `applyToBaseLR`.
@@ -209,7 +211,7 @@ def ManifoldUpdatable.step [ManifoldUpdatable P]
 def applyMatrixBudgetFromModules [NormedModule M]
     (optCfg : Tyr.Optim.DualOptimizer.Config)
     (budgetCfg : BudgetConfig := {}) (modules : Array M)
-    : Tyr.Optim.DualOptimizer.Config
+    : Except String Tyr.Optim.DualOptimizer.Config
 ```
 
 ## Usage examples
@@ -258,11 +260,11 @@ open Tyr Tyr.Optim.Modular
 let l1 ← Linear.init 10 20
 let l2 ← Linear.init 20 5
 let net : Sequential (Linear 10 20) (Linear 20 5) := ⟨l1, l2⟩
-let n := NormedModule.norm net           -- max(ν₂·‖l1‖, ‖l2‖)
-let ν := NormedModule.nu net             -- ν₁ · ν₂
+let n ← IO.ofExcept (NormedModule.norm net)  -- max(ν₂·‖l1‖, ‖l2‖)
+let ν ← IO.ofExcept (NormedModule.nu net)    -- ν₁ · ν₂
 
 -- Compile per-layer LR multipliers from modular sensitivities
-let scales := sequentialDownstreamScales ({} : BudgetConfig) #[net]
+let scales ← IO.ofExcept (sequentialDownstreamScales ({} : BudgetConfig) #[net])
 
 -- Inject the budget into the dual-optimizer config
 let baseCfg : Tyr.Optim.DualOptimizer.Config := {}

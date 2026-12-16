@@ -52,8 +52,8 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨hText⟩ ← if h : textDType.val = dtype.val then pure (PLift.up h) else
     throw <| IO.userError s!"the text model loaded as {textDType.val}, not {dtype.val}"
   let model : Gemma4ForConditionalGeneration (device := device) cfg dtype.val dtype.val dtype.val := {
-    vision_tower := ← TensorStruct.castTo (Gemma4VisionModel (dtype := dtype.val) (device := device) cfg) model.vision_tower
-    embed_vision := ← TensorStruct.castTo (Gemma4MultimodalEmbedder (dtype := dtype.val) (device := device) cfg) model.embed_vision
+    vision_tower := TensorStruct.castTo (Gemma4VisionModel (dtype := dtype.val) (device := device) cfg) model.vision_tower
+    embed_vision := TensorStruct.castTo (Gemma4MultimodalEmbedder (dtype := dtype.val) (device := device) cfg) model.embed_vision
     language_model := hText ▸ model.language_model }
   let some positions := images.inputs.image_position_ids[0]?
     | throw <| IO.userError "no image_position_ids"

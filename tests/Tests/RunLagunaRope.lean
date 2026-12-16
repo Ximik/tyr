@@ -153,7 +153,7 @@ def main : IO Unit := do
   check (dQPos5 < 1e-4) s!"applyRotaryPartial (YaRN, decode pos 5) vs HF: max|Δ| = {dQPos5}"
 
   -- 5. CUDA tables and apply.
-  if ← cuda_is_available then
+  if ← cudaIsAvailable then
     let device ← Device.cuda 0
     let gpuTables := precomputeRotaryTables cfg maxLen device
     check (gpuTables.slidingCos.device == device) "slidingCos is on CUDA"

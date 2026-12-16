@@ -20,7 +20,7 @@ example (x : Tensor ⟨#[2, 2], .Complex32, .CPU⟩) :
     Tensor ⟨#[2], .Float16, .CPU⟩ := Tensor.rowNorms x
 
 example (x : Tensor ⟨#[2, 2], .Complex128, .CPU⟩) :
-    Tensor ⟨#[2], .Float64, .CPU⟩ := Tensor.svdvals x
+    Except String (Tensor ⟨#[2], .Float64, .CPU⟩) := Tensor.svdvals? x
 
 example (x : Tensor ⟨#[2, 2], .Complex64, .CPU⟩) :
     Except String (Tensor ⟨#[2, 2], .Complex64, .CPU⟩ × Tensor ⟨#[2], .Float32, .CPU⟩ ×
@@ -52,7 +52,7 @@ private def checkRowNorms (complex real : DType) [DType.FloatingOrComplex comple
 
 private def checkSingularValues (complex real : DType) [DType.FloatingOrComplex complex] : IO Unit := do
   let input := diagonal complex
-  let values := Tensor.svdvals input
+  let values ← IO.ofExcept (Tensor.svdvals? input)
   LeanTest.assertEqual values.raw.dtype real
   LeanTest.assertEqual (values.toFloatArray) #[4, 3]
   LeanTest.assertTrue (values.raw.device == input.raw.device)
@@ -123,7 +123,7 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
 @[test] def testDynamicComplexResultsRetainActualRealDtype : IO Unit := do
   let input := (diagonal .Complex128)
   let norms := Tensor.rowNorms input
-  let values := Tensor.svdvals input
+  let values ← IO.ofExcept (Tensor.svdvals? input)
   match Tensor.svdReduced? input with
   | .ok (u, singular, vh) =>
     for tensor in #[norms, values, singular] do
@@ -158,9 +158,9 @@ private def checkSVD (complex real : DType) [DType.FloatingOrComplex complex] : 
     | .ok logarithm => LeanTest.assertTrue (allNaN logarithm.toFloatArray) s!"matrixLog? of {v} is not NaN"
     | .error message => LeanTest.fail s!"matrixLog? of {v} failed: {message}"
   let input : Tensor ⟨#[3, 2], .Float32, .CPU⟩ := Tensor.full #[3, 2] nan
-  LeanTest.assertTrue (allNaN (Tensor.svdvals (Tensor.full #[2, 2] nan)).toFloatArray)
-  LeanTest.assertTrue (Tensor.spectralNorm (Tensor.full #[2, 2] nan)).isNaN
-  LeanTest.assertTrue (Tensor.nuclearNorm (Tensor.full #[2, 2] nan)).isNaN
+  LeanTest.assertTrue (allNaN (← IO.ofExcept (Tensor.svdvals? (Tensor.full #[2, 2] nan))).toFloatArray)
+  LeanTest.assertTrue (← IO.ofExcept (Tensor.spectralNorm? (Tensor.full #[2, 2] nan))).isNaN
+  LeanTest.assertTrue (← IO.ofExcept (Tensor.nuclearNorm? (Tensor.full #[2, 2] nan))).isNaN
   match Tensor.svdReduced? input with
   | .ok (u, singular, vh) =>
     for values in #[u.toFloatArray, singular.toFloatArray, vh.toFloatArray] do

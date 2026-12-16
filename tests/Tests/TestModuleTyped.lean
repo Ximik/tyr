@@ -53,16 +53,15 @@ example (_x : Tensor ⟨#[2, 3], .Int64, .CPU⟩) : True := by
   trivial
 
 @[test]
-def testUniformLikeDTypeAndErrors : IO Unit := do
+def testUniformLikeDTypeAndBounds : IO Unit := do
   checkUniformLike .Float16
   checkUniformLike .BFloat16
   checkUniformLike .Float32
   checkUniformLike .Float64
   let reference := Tensor.zeros #[2, 3]
-  let badBounds ← try
-    let _ ← Tensor.uniformLike reference 1.0 (-1.0)
-    pure false
-  catch _ => pure true
-  LeanTest.assertTrue badBounds "Reversed uniform bounds must return an IO error"
+  let reversed ← Tensor.uniformLike reference 1.0 (-1.0)
+  for value in reversed.toFloatArray do
+    LeanTest.assertTrue (value > -1.0 && value <= 1.0)
+      "Reversed bounds sample lo + (hi - lo) * u, which lies in (hi, lo]"
 
 end Tests.ModuleTyped

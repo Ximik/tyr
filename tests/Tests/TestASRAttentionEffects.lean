@@ -8,7 +8,7 @@ open Tyr Tyr.Qwen3ASR
 
 private def cfg : AudioEncoderConfig :=
   { numMelBins := 8, encoderLayers := 1, encoderAttentionHeads := 1,
-    encoderFfnDim := 4, dModel := 2, attentionDropout := 1.0,
+    encoderFfnDim := 4, dModel := 2, attentionDropout := 1,
     outputDim := 2, downsampleHiddenSize := 2, nWindow := 8, nWindowInfer := 16 }
 
 private def attention : AudioAttention (device := .CPU) cfg :=
@@ -82,44 +82,17 @@ private def baseParentCfg : Qwen3ASRConfig :=
       textConfig := { vocabSize := 8, hiddenSize := 2, intermediateSize := 4, numHiddenLayers := 0, numAttentionHeads := 1, numKeyValueHeads := 1, halfHeadDim := 1 }
       audioTokenId := 7 } }
 
-private def parentCfg (dropout : Float) : Qwen3ASRConfig :=
+private def parentCfg (dropout : Probability) : Qwen3ASRConfig :=
   { baseParentCfg with
     thinkerConfig := { baseParentCfg.thinkerConfig with
       audioConfig := { cfg with attentionDropout := dropout }
       audioMatchesText := baseParentCfg.thinkerConfig.audioMatchesText }
     timestampTokenInVocab := baseParentCfg.timestampTokenInVocab }
 
-private def expectDropoutError (action : IO α) : IO Unit := do
-  let message ← try
-    let _ ← action
-    pure none
-  catch e => pure (some e.toString)
-  match message with
-  | none => throw <| IO.userError "expected invalid training dropout to fail"
-  | some message => LeanTest.assertTrue (message.contains "dropout") message
-
-@[test] def testASRParentFeatureTrainingPropagatesDropout : IO Unit := do
-  -- Invalid configuration must reach an IO attention boundary instead of pure inference.
-  let model ← Qwen3ASRForConditionalGeneration.init (parentCfg 2.0)
-  let features := (Tensor.ones #[1, 8, 32])
-  let vocab := (parentCfg 2.0).thinkerConfig.textConfig.vocabSize
-  let textIds := (← IO.ofExcept (Indices.ofArray? #[1] vocab)).reshape #[1, 1]
-  let placeholders := (← IO.ofExcept (Indices.ofArray? #[7, 7, 7, 7] vocab)).reshape #[1, 4]
-  let featureMask := (Tensor.fullInt #[1, 32] 1)
-  expectDropoutError (model.thinker.encodeAudioIO features (by simp +zetaDelta) true)
-  expectDropoutError (model.thinker.encodeAudioVarLenIO features #v[32] true)
-  expectDropoutError (model.forwardFromMelIO features (by simp +zetaDelta) textIds true)
-  expectDropoutError (model.forward placeholders (some features) (training := true))
-  expectDropoutError (model.forwardWithAux placeholders (some features) (some featureMask)
-    (training := true))
-  -- Effectful evaluation still validates the configured probability before disabling dropout.
-  expectDropoutError (model.thinker.encodeAudioIO features (by simp +zetaDelta) false)
-  LeanTest.assertEqual ((model.thinker.encodeAudio features (by simp +zetaDelta)).toFloatArray).size 8
-
 @[test] def testASRParentTrainingFlagControlsRNG : IO Unit := do
-  let model ← Qwen3ASRForConditionalGeneration.init (parentCfg 0.5)
+  let model ← Qwen3ASRForConditionalGeneration.init (parentCfg (.ofRatio 1 2))
   let features := (Tensor.ones #[1, 8, 32])
-  let vocab := (parentCfg 0.5).thinkerConfig.textConfig.vocabSize
+  let vocab := (parentCfg (.ofRatio 1 2)).thinkerConfig.textConfig.vocabSize
   let textIds := (← IO.ofExcept (Indices.ofArray? #[1] vocab)).reshape #[1, 1]
   let placeholders := (← IO.ofExcept (Indices.ofArray? #[7, 7, 7, 7] vocab)).reshape #[1, 4]
   let featureMask := Tensor.fullInt #[1, 32] 1

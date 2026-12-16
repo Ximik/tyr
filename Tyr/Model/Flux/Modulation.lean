@@ -20,9 +20,9 @@ variable [DType.RealFloating dtype]
     Returns: [batch, dim] positional embedding -/
 def timestepEmbedding {batch : Nat}
     (t : Tensor { device := device, shape := #[batch], dtype := .Float32 }) (dim : Nat)
-    (max_period : Float := 10000.0) (time_factor : Float := 1000.0)
+    (maxPeriod : Float := 10000.0) (timeFactor : Float := 1000.0)
     : Tensor { device := device, shape := #[batch, dim], dtype := .Float32 } :=
-  (Tensor.ofRaw! (RawTensor.timestepEmbedding t.raw dim max_period time_factor))
+  Tensor.timestepEmbedding t dim maxPeriod timeFactor
 
 /-- Modulation layer: projects timestep embedding to shift/scale/gate.
     For double blocks: outputs 6 modulation vectors

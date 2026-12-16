@@ -595,7 +595,7 @@ def runEndToEnd (args : Args) : IO Unit := do
         IO.println s!"Loading Lean speech-tokenizer decoder from {speechTokenizerDir}..."
         let dec ← SpeechTokenizer12HzDecoder.loadFromDir speechTokenizerDir targetDevice
         ensureParentDir wavPath
-        Tensor.wavBegin wavPath dec.2.outputSampleRate
+        Tensor.wavBegin wavPath dec.2.outputSampleRate.val
         pure (some dec)
 
     let callbacks : Qwen3TTSForConditionalGeneration.StreamingCallbacks (device := targetDevice) := {

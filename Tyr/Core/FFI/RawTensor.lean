@@ -28,9 +28,7 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_l2_norm"] opaque l2Norm! (t : @& RawTensor) : Float
 
-@[extern "lean_torch_item"] opaque item (t : @& RawTensor) : Float
-
-@[extern "lean_torch_gt"] opaque gt (a b : @& RawTensor) : RawTensor
+@[extern "lean_torch_item"] opaque item! (t : @& RawTensor) : Float
 
 @[extern "lean_torch_where"] opaque whereSelect! (condition a b : @& RawTensor) : RawTensor
 
@@ -54,7 +52,7 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_tensor_silu"] opaque silu! (t : @& RawTensor) : RawTensor
 
-@[extern "lean_torch_transpose_2d"] opaque transpose2d (t : @& RawTensor) : RawTensor
+@[extern "lean_torch_transpose_2d"] opaque transpose2d! (t : @& RawTensor) : RawTensor
 
 @[extern "lean_torch_detach"] opaque detach (t : @& RawTensor) : RawTensor
 
@@ -100,14 +98,14 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_expand"] opaque expand! (t : @& RawTensor) (target : Array Nat) : RawTensor
 
-@[extern "lean_torch_permute"] opaque permute (t : @& RawTensor) (permutation : Array Nat) : RawTensor
+@[extern "lean_torch_permute"] opaque permute! (t : @& RawTensor) (permutation : Array Nat) : RawTensor
 
 @[extern "lean_torch_transpose"] opaque transpose! (t : @& RawTensor)
     (dim0 dim1 : @& Nat) : RawTensor
 
-@[extern "lean_torch_unsqueeze"] opaque unsqueeze (t : @& RawTensor) (dim : @& Nat) : RawTensor
+@[extern "lean_torch_unsqueeze"] opaque unsqueeze! (t : @& RawTensor) (dim : @& Nat) : RawTensor
 
-@[extern "lean_torch_squeeze"] opaque squeeze (t : @& RawTensor) (dim : @& Nat) : RawTensor
+@[extern "lean_torch_squeeze"] opaque squeeze! (t : @& RawTensor) (dim : @& Nat) : RawTensor
 
 @[extern "lean_torch_cat2"] opaque cat! (a b : @& RawTensor) (dim : @& Nat) : RawTensor
 
@@ -122,15 +120,15 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_dropout"] opaque dropout
     (t : @& RawTensor) (p : Float) (training : Bool) : IO RawTensor
-@[extern "lean_torch_layer_norm_3d"] opaque layerNorm
+@[extern "lean_torch_layer_norm_3d"] opaque layerNorm!
     (x weight bias : @& RawTensor) (eps : Float := 1e-5) : RawTensor
-@[extern "lean_torch_transpose_heads"] opaque transposeHeads
+@[extern "lean_torch_transpose_heads"] opaque transposeHeads!
     (x : @& RawTensor) : RawTensor
 @[extern "lean_torch_sdpa_4d"] opaque attention!
     (q k v : @& RawTensor) (causal : Bool := true) : RawTensor
 @[extern "lean_torch_sdpa_4d_io"] opaque attentionIO
     (q k v : @& RawTensor) (dropout : Float) (causal : Bool := true) : IO RawTensor
-@[extern "lean_torch_embedding"] opaque embedding
+@[extern "lean_torch_embedding"] opaque embedding!
     (idx weight : @& RawTensor) (paddingIdx : Option Nat := none)
     (scaleGradByFreq : Bool := false) (sparse : Bool := false) : RawTensor
 /-- Mean cross entropy. An invalid label or a native failure aborts through
@@ -143,21 +141,15 @@ end Tyr.RawTensor
 namespace Tyr.RawTensor
 
 @[extern "lean_torch_clamp_float"] opaque clampFloat (t : @& RawTensor) (lo hi : Float) : RawTensor
-@[extern "lean_torch_diag"] opaque diag (t : @& RawTensor) : RawTensor
-@[extern "lean_torch_matrix_exp"] opaque matrixExp (t : @& RawTensor) : RawTensor
-/-- Real matrix logarithm. A non-finite input gives NaN; native code rejects a
-matrix with no real logarithm and an unreliable reconstruction, and a rejection
-aborts. -/
-@[extern "lean_torch_matrix_log"] opaque matrixLog! (t : @& RawTensor) : RawTensor
-/-- Inverse of a square matrix; a singular matrix aborts. -/
-@[extern "lean_torch_inv"] opaque inv! (t : @& RawTensor) : RawTensor
-/-- `inv!` returning a singular matrix as an error. -/
+@[extern "lean_torch_diag"] opaque diag! (t : @& RawTensor) : RawTensor
+@[extern "lean_torch_matrix_exp"] opaque matrixExp! (t : @& RawTensor) : RawTensor
+/-- Inverse of a square matrix; a singular matrix is an error. -/
 @[extern "lean_torch_inv_try"] opaque inv? (t : @& RawTensor) : Except String RawTensor
 @[extern "lean_torch_frobenius_norm"] opaque frobeniusNorm! (t : @& RawTensor) : Float
 @[extern "lean_torch_row_norms"] opaque rowNorms! (t : @& RawTensor) : RawTensor
 @[extern "lean_torch_matrix_norm"] opaque matrixNorm! (t : @& RawTensor) : RawTensor
 
-@[extern "lean_torch_slice_along_dim"] opaque slice (t : @& RawTensor)
+@[extern "lean_torch_slice_along_dim"] opaque slice! (t : @& RawTensor)
     (dim start len : @& Nat) : RawTensor
 
 @[extern "lean_torch_max_row_norm"] opaque maxRowNorm! (t : @& RawTensor) : Float
@@ -168,26 +160,23 @@ aborts. -/
 @[extern "lean_torch_eye"] opaque eye (n : @& Nat) (requiresGrad : Bool := false) (noGrad : requiresGrad = false := by decide) : RawTensor
 
 /-- Complete QR: returns (Q, R) with Q m×m and R m×n. -/
-@[extern "lean_torch_qr"] opaque qr (t : @& RawTensor) : RawTensor × RawTensor
+@[extern "lean_torch_qr"] opaque qr! (t : @& RawTensor) : RawTensor × RawTensor
 
 /-- Reduced QR: returns (Q, R) with Q m×min(m,n) and R min(m,n)×n. -/
-@[extern "lean_torch_qr_reduced"] opaque qrReduced (t : @& RawTensor) : RawTensor × RawTensor
+@[extern "lean_torch_qr_reduced"] opaque qrReduced! (t : @& RawTensor) : RawTensor × RawTensor
 
-/-- Reduced SVD: returns (U, (S, Vh)) with U m×min(m,n), S of length min(m,n)
-    and Vh min(m,n)×n. -/
-@[extern "lean_torch_svd"] opaque svd! (t : @& RawTensor) : RawTensor × RawTensor × RawTensor
-
-/-- Singular values only, as a vector of length min(m,n). -/
-@[extern "lean_torch_svdvals"] opaque svdvals! (t : @& RawTensor) : RawTensor
+/-- Singular values only, as a vector of length min(m,n); a factorization that
+does not converge is an error. -/
+@[extern "lean_torch_svdvals_try"] opaque svdvals? (t : @& RawTensor) : Except String RawTensor
 
 /-- Diagonal matrix from a vector. -/
 @[extern "lean_torch_diagflat"] opaque diagflat (t : @& RawTensor) : RawTensor
 
-/-- Largest singular value. -/
-@[extern "lean_torch_spectral_norm"] opaque spectralNorm! (t : @& RawTensor) : Float
+/-- Largest singular value; a factorization that does not converge is an error. -/
+@[extern "lean_torch_spectral_norm_try"] opaque spectralNorm? (t : @& RawTensor) : Except String Float
 
-/-- Sum of the singular values. -/
-@[extern "lean_torch_nuclear_norm"] opaque nuclearNorm! (t : @& RawTensor) : Float
+/-- Sum of the singular values; a factorization that does not converge is an error. -/
+@[extern "lean_torch_nuclear_norm_try"] opaque nuclearNorm? (t : @& RawTensor) : Except String Float
 
 @[extern "lean_torch_tensor_atan"] opaque atan! (t : @& RawTensor) : RawTensor
 
@@ -197,7 +186,7 @@ aborts. -/
 
 /-- Stack a runtime list of equal vectors along a new leading axis.
     The native bridge consumes the array (but retains shared tensor handles). -/
-@[extern "lean_torch_stack_1d"] opaque stack1d (tensors : Array RawTensor)
+@[extern "lean_torch_stack_1d"] opaque stack1d! (tensors : Array RawTensor)
     (dim : @& Nat) : RawTensor
 
 /-- A vector-Jacobian product consumes saved graph intermediates unless retained.
@@ -219,11 +208,11 @@ The effective retention flag is resolved by the typed API from `createGraph`. -/
 
 /-- In-place-style scatter of `src` into `input` along `dim` at `indices`
     (returns a new tensor). -/
-@[extern "lean_torch_scatter_2d"] opaque scatter2d (input : @& RawTensor)
+@[extern "lean_torch_scatter_2d"] opaque scatter2d! (input : @& RawTensor)
     (dim : @& Nat) (indices src : @& RawTensor) : RawTensor
 
 /-- All-close predicate: no shape argument is read natively, so none is passed. -/
-@[extern "lean_torch_allclose"] opaque allclose (a b : @& RawTensor) (rtol : Float := 1e-05)
+@[extern "lean_torch_allclose"] opaque allclose! (a b : @& RawTensor) (rtol : Float := 1e-05)
     (atol : Float := 1e-08) : Bool
 
 /-- Whether the tensor is an autograd leaf. -/
@@ -242,10 +231,10 @@ Tyr's fatal libtorch error report. -/
 @[extern "lean_torch_argmax"] opaque argmax! (t : @& RawTensor) (dim : @& Nat) : RawTensor
 
 /-- Top-k logit filter (entries outside the top k become -inf), shape-preserving. -/
-@[extern "lean_torch_topk_filter"] opaque topKFilter (logits : @& RawTensor) (k : @& Nat) : RawTensor
+@[extern "lean_torch_topk_filter"] opaque topKFilter! (logits : @& RawTensor) (k : @& Nat) : RawTensor
 
 /-- Top-p (nucleus) logit filter, shape-preserving. -/
-@[extern "lean_torch_topp_filter"] opaque topPFilter (logits : @& RawTensor) (p : Float) : RawTensor
+@[extern "lean_torch_topp_filter"] opaque topPFilter! (logits : @& RawTensor) (p : Float) : RawTensor
 
 /-- Elementwise equality with a scalar; result is a Bool tensor of the same shape. -/
 @[extern "lean_torch_eq_scalar"] opaque eqScalar (input : @& RawTensor) (scalar : Int64) : RawTensor
@@ -265,7 +254,7 @@ An invalid label or a native failure aborts through Tyr's fatal libtorch error r
     (logits : @& RawTensor) (targets : @& RawTensor) : RawTensor
 
 /-- Extract an Int64 scalar. -/
-@[extern "lean_torch_item_int"] opaque itemInt (t : @& RawTensor) : Int64
+@[extern "lean_torch_item_int"] opaque itemInt! (t : @& RawTensor) : Int64
 
 /-- Elementwise logical negation of a Bool tensor. -/
 @[extern "lean_torch_logical_not"] opaque logicalNot (t : @& RawTensor) : RawTensor
@@ -283,7 +272,7 @@ An invalid label or a native failure aborts through Tyr's fatal libtorch error r
 @[extern "lean_torch_tensor_to_uint64_array_dynamic"] opaque toUInt64Array
     (t : @& RawTensor) : Array UInt64
 /-- The values of an integral tensor whose values lie in `[0, bound)`, as `Nat`s. -/
-@[extern "lean_torch_tensor_to_nat_array_below"] opaque toNatArrayBelow
+@[extern "lean_torch_tensor_to_nat_array_below"] opaque toNatArrayBelow!
     (t : @& RawTensor) (bound : @& Nat) : Array Nat
 @[extern "lean_torch_randint"] opaque randint (low high : Int64) (shape : Shape)
     (device : Device) : IO RawTensor
@@ -302,10 +291,14 @@ namespace Tyr.RawTensor
 fatal libtorch error report. -/
 @[extern "lean_torch_reshape_exact"] opaque reshape! (t : @& RawTensor) (target : @& Shape) : RawTensor
 
+/-- Reduced SVD: (U, (S, Vh)) with U m×min(m,n), S of length min(m,n) and Vh
+min(m,n)×n; a factorization that does not converge is an error. -/
 @[extern "lean_torch_svd_try"] opaque svd? (t : @& RawTensor) : Except String (RawTensor × RawTensor × RawTensor)
 
 @[extern "lean_torch_rms_norm_weighted"] opaque rmsNormWeighted!
     (x weight : @& RawTensor) (eps : Float := 1e-6) : RawTensor
 
+/-- Real matrix logarithm. A non-finite input gives NaN; a matrix with no real
+logarithm and one whose reconstruction is unreliable are errors. -/
 @[extern "lean_torch_matrix_log_try"] opaque matrixLog? (t : @& RawTensor) : Except String RawTensor
 end Tyr.RawTensor

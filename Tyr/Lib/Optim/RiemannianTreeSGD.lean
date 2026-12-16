@@ -160,9 +160,11 @@ private def finalizePreparedStepWithTreeFactor
     diagnostics := {
       gradientNorm := Float.sqrt (treeDot gradient gradient)
       factorRank := rank
-      innerConditionEstimate :=
-        if h : rank = 0 then none
-        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
+      innerConditionEstimate := ←
+        if h : rank = 0 then pure none
+        else do
+          haveI : NeZero rank := ⟨h⟩
+          return some ((← IO.ofExcept (Tensor.spectralNorm? inner)) * (← IO.ofExcept (Tensor.spectralNorm? innerInv)))
       residualNorm := Float.sqrt (treeDot residual residual)
       updateNorm := Float.sqrt (treeDot update update)
       }
@@ -301,9 +303,11 @@ def stepCrossEntropy
       diagnostics := {
         gradientNorm := Float.sqrt (treeDot paramGrad paramGrad)
         factorRank := outDim
-        innerConditionEstimate :=
-        if h : outDim = 0 then none
-        else some (Tensor.spectralNorm inner * Tensor.spectralNorm innerInv)
+        innerConditionEstimate := ←
+        if h : outDim = 0 then pure none
+        else do
+          haveI : NeZero outDim := ⟨h⟩
+          return some ((← IO.ofExcept (Tensor.spectralNorm? inner)) * (← IO.ofExcept (Tensor.spectralNorm? innerInv)))
         residualNorm := Float.sqrt (treeDot residual residual)
         updateNorm := Float.sqrt (treeDot update update)
       }

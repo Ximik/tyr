@@ -32,19 +32,19 @@ def multiplierFromSensitivity (cfg : BudgetConfig) (sensitivity : Float) : Float
 /-- Compile per-layer multipliers for a sequential stack.
     For layer `i`, sensitivity is `mu_i * (Π_{j>i} nu_j)`. -/
 def sequentialDownstreamScales [NormedModule M]
-    (cfg : BudgetConfig) (modules : Array M) : Array Float :=
-  let (_, scales) :=
-    modules.foldr
-      (fun m (state : Float × List Float) =>
+    (cfg : BudgetConfig) (modules : Array M) : Except String (Array Float) := do
+  let (_, scales) ←
+    modules.foldrM
+      (fun m (state : Float × List Float) => do
         let downstreamNu := state.1
-        let μ := sanitizeSensitivity cfg (NormedModule.mu m)
+        let μ := sanitizeSensitivity cfg (← NormedModule.mu m)
         let sensitivity := μ * downstreamNu
         let scale := multiplierFromSensitivity cfg sensitivity
-        let ν := sanitizeSensitivity cfg (NormedModule.nu m)
+        let ν := sanitizeSensitivity cfg (← NormedModule.nu m)
         let nextDownstreamNu := downstreamNu * ν
-        (nextDownstreamNu, scale :: state.2))
+        pure (nextDownstreamNu, scale :: state.2))
       (1.0, [])
-  scales.toArray
+  pure scales.toArray
 
 /-- Apply one multiplier to a base learning rate. -/
 def applyBudget (baseLR multiplier : Float) : Float :=
@@ -52,8 +52,8 @@ def applyBudget (baseLR multiplier : Float) : Float :=
 
 /-- Compile budgeted learning rates for a sequential stack. -/
 def budgetedSequentialLRs [NormedModule M]
-    (cfg : BudgetConfig) (baseLR : Float) (modules : Array M) : Array Float :=
-  (sequentialDownstreamScales cfg modules).map (applyBudget baseLR)
+    (cfg : BudgetConfig) (baseLR : Float) (modules : Array M) : Except String (Array Float) := do
+  pure ((← sequentialDownstreamScales cfg modules).map (applyBudget baseLR))
 
 /-- Grouped LR multipliers for common parameter families. -/
 structure GroupBudget where

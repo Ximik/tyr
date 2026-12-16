@@ -81,7 +81,7 @@ private def patchEmbedNames : Array String := visionNameCandidates "model.visual
 private def visionModelPlan (cfg : VisionConfig) (dtype : DType) :
     PlanM device (Build (Qwen35VisionModel (device := device) cfg dtype)) := do
   let convW ← tensorOf patchEmbedNames
-    ⟨#[cfg.hidden_size, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size], dtype⟩
+    ⟨#[cfg.hidden_size, cfg.in_channels, cfg.temporal_patch_size.val, cfg.patch_size.val, cfg.patch_size.val], dtype⟩
   let convB ← visionPlan "model.visual.patch_embed.proj.bias" #[cfg.hidden_size] dtype
   let posEmbed ← visionPlan "model.visual.pos_embed.weight" #[cfg.num_position_embeddings, cfg.hidden_size] dtype
   let blocks ← vector fun (i : Fin cfg.depth) => visionBlockPlan cfg i dtype

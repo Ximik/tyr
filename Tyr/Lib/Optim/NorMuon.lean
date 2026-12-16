@@ -350,12 +350,6 @@ def getMomentum (step totalSteps : Nat) (baseMomentum : Float := 0.95)
   else
     baseMomentum
 
-/-- Cautious weight decay update: `param - lr * (update + wd * mask * param)`,
-where `mask` is one where `update` and `param` have the same sign. -/
-def cautiousUpdate {σ : StaticSpec} [DType.RealFloating σ.dtype] (param update : Tensor σ)
-    (lr wd : Float) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.cautiousUpdate! param.raw update.raw lr wd)
-
 /-! ## nanochat's Muon
 
 The Muon step of nanochat's `MuonAdamW` for one Float32 matrix: Nesterov

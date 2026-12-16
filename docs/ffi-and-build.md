@@ -201,8 +201,7 @@ and typed `attentionIO`, `attentionGQAIO`, `attentionGQAMaskIO`,
 `attentionGQAQKVIO`, and `attentionWindowIO` adapters.
 These take required dropout and training arguments after the tensor operands.
 Evaluation uses zero dropout; training retains the configured probability.
-The IO adapters validate the original probability as finite and in `[0, 1]`
-before selecting either mode, so invalid configuration also fails in evaluation.
+The probability is a `Probability`, a value in `[0, 1]` by construction.
 An IO caller must bind that operation rather than wrap a pure stochastic call
 in `pure`. The sampled mask stays in the native autograd graph for backward.
 The GPU wrappers and GPT example follow this split; GPT evaluation disables
@@ -236,18 +235,16 @@ The Lean regressions cover returned-value use, metadata checks, and effect order
 
 Native result carriers must match the Lean declaration on every path.
 `tests/suites/ffi/check_ffi_recovery.py` checks every extern of `TyrFFI` whose
-result is `IO` or `Except`, except those of `OwnedKV` and the Apple audio
-bindings. It reads them from `.lake/build/ffi/tyr_ffi_results.tsv`, which
+result is `IO` or `Except`. It reads them from `.lake/build/ffi/tyr_ffi_results.tsv`, which
 `GenerateFfiHeader --results` writes from the compiled declarations during
 `lake build`, so it runs after a build. It requires every native implementation, including
 inactive platform branches, to enter the common exception guard before doing
-C++ work; reviewed fixed platform-unavailable stubs are checked separately.
+C++ work.
 Both Arrow-enabled and Arrow-disabled Parquet implementations use the guard,
 including error-message construction. Other native subsystems remain outside
 this source gate's reviewed scope.
-`RawTensor.transpose` returns `Except String RawTensor`; `Tensor.transpose`
-takes axis proofs instead.
-`Tensor.randint` reports invalid bounds and device failures through `IO.Error`.
+`Tensor.transpose` takes axis proofs.
+`Tensor.randint` takes a proof that its interval is not empty.
 The native `randn`/`rand` factories and dropout also catch failures at their IO boundary;
 those random factories enable requested gradients after device transfer so their
 results remain leaf parameters.
@@ -354,13 +351,13 @@ setup/result errors without leaks, and fatal callback errors in separate process
 
 | File | Exports | Bound from |
 |---|---|---|
-| `tyr.cpp` | `lean_torch_*` entry points: creation, elementwise, reductions, shape ops, linalg, norms, autograd, safetensors, sampling, soxr resampling | `Tyr.Core.FFI.RawTensor` and its adapter submodules |
-| `tyr_distributed.cpp` | `lean_torch_dist_*` c10d wrappers (TCPStore, NCCL/Gloo, async work handles) | `Tyr/Core/FFI/Distributed.lean` |
+| `tyr.cpp` | `lean_tyr_*` entry points: creation, elementwise, reductions, shape ops, linalg, norms, autograd, safetensors, sampling, soxr resampling | `Tyr.Core.FFI.RawTensor` and its adapter submodules |
+| `tyr_distributed.cpp` | `lean_tyr_dist_*` c10d wrappers (TCPStore, NCCL/Gloo, async work handles) | `Tyr/Core/FFI/Distributed.lean` |
 | `tyr_polar.cpp` | `lean_torch_xxt`, `ba_plus_cAA`, `newton_schulz_step`, `polar_express`, `muon_orthogonalize`, `cautious_update` | manifold/optimizer modules |
 | `tyr_parquet.cpp` | `lean_parquet_*` Arrow/Parquet readers | `Tyr/Core/FFI/Parquet.lean` |
 | `tyr_http.cpp` | `lean_tyr_http_download_once`, `lean_tyr_sha256_of_file`: HTTPS over cpp-httplib and Mbed TLS, root certificates compiled in | `Tyr/Core/FFI/Http.lean`, `Tyr/Core/FFI/Sha256.lean` |
 | `tyr_archive.cpp` | `lean_tyr_archive_extract_zip`, `lean_tyr_archive_extract_tar_gz` over zlib and its minizip | `Tyr/Core/FFI/Archive.lean` |
-| `tyr_gated_delta.cpp` | `lean_torch_{chunk,recurrent}_gated_delta_rule` linear attention | `Tyr/Core/FFI/GatedDelta.lean` |
+| `tyr_gated_delta.cpp` | `lean_tyr_{chunk,recurrent}_gated_delta_rule` linear attention | `Tyr/Core/FFI/GatedDelta.lean` |
 | `tyr_media.cpp` | `lean_tyr_media_*` image and video files to RGB24 pixels over FFmpeg | `Tyr/Core/FFI/Media.lean` |
 | `tyr_audio.cpp` | `lean_tyr_audio_*` microphone capture and tones over miniaudio | `Tyr/Core/FFI/AudioInput.lean`, `Tyr/Core/FFI/AudioOutput.lean` |
 | `apple_mps.mm` (Darwin only) | MPS probing | the device modules |
@@ -432,7 +429,7 @@ run paths relative to `cc/build`. It does not link the Lean runtime; its
 `lean_*` references resolve from the executable or the `lean` process that
 loads it (`-undefined dynamic_lookup` on macOS). Because the system glibc and
 libstdc++ stay behind `libTyrC`, the Lean toolchain's older glibc never has to
-resolve them. It exports only the functions Lean calls (`lean_torch_*` and a
+resolve them. It exports only the functions Lean calls (`lean_tyr_*` and a
 few other `lean_<prefix>_*` groups; a new FFI prefix must be added to both
 lists) (`cc/map/libTyrC.map`, `cc/map/libTyrC.exports` on macOS). Its copies of C++ template code and of soxr stay private, so they never
 stand in for libtorch's own.
@@ -539,13 +536,13 @@ C++ side, what you touch when adding a binding (`cc/src/tyr.cpp`):
 | `getShape(b_lean_obj_arg)` :204 | Lean `Shape` array → `std::vector<int64_t>` |
 | `getDevice(b_lean_obj_arg)` :212 | Lean `Device` → `torch::Device` |
 | `mkIoUserError` / `mkC10IoError` :234-244 | wrap errors as `IO.Error` results |
-| `lean_torch_get_live_tensors` :307 | leak gauge, bound as `Tyr.get_live_tensors` |
+| `lean_torch_get_live_tensors` :307 | leak gauge, bound as `Tyr.getLiveTensors` |
 
 Lean side (`Tyr.Core.Torch`):
 
 ```lean
 @[extern "lean_torch_get_live_tensors"]
-opaque get_live_tensors : IO UInt64
+opaque getLiveTensors : IO UInt64
 
 @[extern "lean_torch_manual_seed"]
 opaque manualSeed (seed : UInt64) : IO Unit
@@ -572,7 +569,7 @@ def nativeExample : IO Unit := do
   let y := Tensor.add x x
   let z ← Tensor.randn #[2, 2]
   IO.println s!"values: {← y.toFloatArray}, random shape: {z.runtimeShape}"
-  IO.println s!"live tensors: {← Tyr.get_live_tensors}"
+  IO.println s!"live tensors: {← Tyr.getLiveTensors}"
 
 def loadCheckedWeight (path : System.FilePath) : IO (Tensor { shape := #[768, 768], dtype := .Float32, device := .CPU }) := do
   let src ← safetensors.Source.open path

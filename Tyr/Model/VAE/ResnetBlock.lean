@@ -37,7 +37,7 @@ def forward {batch channels height width num_groups : Nat}
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] })
     (eps : Float := 1e-6) (groups : 0 < num_groups ∧ num_groups ∣ channels := by decide)
     : Tensor { dtype := dtype, device := device, shape := #[batch, channels, height, width] } :=
-  groupNorm x num_groups gn.weight gn.bias eps groups
+  Tensor.groupNorm x num_groups gn.weight gn.bias eps groups
 
 end GroupNormParams
 
@@ -109,9 +109,9 @@ instance {in_ch out_ch : Nat} {d₁ d₂ : DType} {device₁ device₂ : Device}
     [TensorTreeCast (Conv2dParams (device := device₁) (dtype := d₁) in_ch out_ch 1 0)
       (Conv2dParams (device := device₂) (dtype := d₂) in_ch out_ch 1 0)] :
     TensorTreeCast (Shortcut (device := device₁) in_ch out_ch d₁) (Shortcut (device := device₂) in_ch out_ch d₂) where
-  castAt path
-    | .identity h => pure (.identity h)
-    | .conv h c => do pure (.conv h (← TensorTreeCast.castAt path c))
+  cast
+    | .identity h => .identity h
+    | .conv h c => .conv h (TensorTreeCast.cast c)
 
 /-- Swish activation: x * sigmoid(x) -/
 def swish {s : Shape} (x : Tensor { dtype := dtype, device := device, shape := s }) : Tensor { dtype := dtype, device := device, shape := s } :=

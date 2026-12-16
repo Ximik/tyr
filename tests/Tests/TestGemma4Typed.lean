@@ -75,9 +75,9 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[test] def testGemma4AvgPoolWindowLargerThanImage : IO Unit := do
   let x : Tensor ⟨#[1, 2, 3, 5], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 3, 5]
-  LeanTest.assertEqual (avgPool2d x 4).runtimeShape #[1, 2, 0, 1]
+  LeanTest.assertEqual (Tensor.avgPool2d x 4).runtimeShape #[1, 2, 0, 1]
   let empty : Tensor ⟨#[0, 2, 4, 4], .Float32, .CPU⟩ := Tensor.ones #[0, 2, 4, 4]
-  LeanTest.assertEqual (avgPool2d empty 2).runtimeShape #[0, 2, 2, 2]
+  LeanTest.assertEqual (Tensor.avgPool2d empty 2).runtimeShape #[0, 2, 2, 2]
 
 @[test] def testGemma4SharedCacheAndPerLayerInputs : IO Unit := do
   let m := textModel cfg

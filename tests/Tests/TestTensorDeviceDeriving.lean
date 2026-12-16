@@ -53,7 +53,7 @@ example {size : Nat} : TensorStruct (FlattenRecord (device := device) size) :=
 -- Both source and destination placement remain in the generated instance type.
 example {source target : Device} {size : Nat}
     (input : DeviceModel (device := source) size .Float32) :
-    IO (DeviceModel (device := target) size .Float64) :=
+    DeviceModel (device := target) size .Float64 :=
   TensorStruct.castTo (DeviceModel (device := target) size .Float64) input
 
 example {otherDevice : Device} (_output : DeviceBlock (device := otherDevice) 3 .Float64) : True := by
@@ -89,7 +89,7 @@ private def cpuModel (value : Float) : DeviceModel (device := .CPU) 3 .Float32 :
 
 @[test] def testParameterizedDeviceTreeCast : IO Unit := do
   let original := cpuModel 2
-  let converted ← TensorStruct.castTo (DeviceModel (device := .CPU) 3 .Float64) original
+  let converted := TensorStruct.castTo (DeviceModel (device := .CPU) 3 .Float64) original
   LeanTest.assertEqual converted.blocks.size 1
   let some convertedBlock := converted.blocks[0]? | LeanTest.fail "Missing converted block"
   let some originalBlock := original.blocks[0]? | LeanTest.fail "Missing source block"

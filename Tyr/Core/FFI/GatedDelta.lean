@@ -2,9 +2,9 @@ import Tyr.Core.FFI.RawTensor
 
 namespace Tyr.RawTensor
 
-@[extern "lean_torch_chunk_gated_delta_rule"] opaque chunkGatedDeltaRule
+@[extern "lean_torch_chunk_gated_delta_rule"] opaque chunkGatedDeltaRule!
     (query key value g beta : @& RawTensor) : RawTensor × RawTensor
-@[extern "lean_torch_recurrent_gated_delta_rule"] opaque recurrentGatedDeltaRule
+@[extern "lean_torch_recurrent_gated_delta_rule"] opaque recurrentGatedDeltaRule!
     (query key value g beta state : @& RawTensor) : RawTensor × RawTensor
 
 end Tyr.RawTensor

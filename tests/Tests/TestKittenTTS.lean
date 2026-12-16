@@ -40,20 +40,21 @@ private def tinyCfg : KittenTTSConfig :=
 
 @[test] def testKittenTTSResizeToNoFrames : IO Unit := do
   let x : Tensor ⟨#[1, 2, 5], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 5]
-  LeanTest.assertEqual (resizeTensor x 0 .linear).runtimeShape #[1, 2, 0]
+  LeanTest.assertEqual (Tensor.resize1d x 0 .linear).runtimeShape #[1, 2, 0]
   let empty : Tensor ⟨#[1, 2, 0], .Float32, .CPU⟩ := Tensor.ones #[1, 2, 0]
-  LeanTest.assertEqual (resizeTensor empty 0 .nearest).runtimeShape #[1, 2, 0]
+  LeanTest.assertEqual (Tensor.resize1d empty 0 .nearest).runtimeShape #[1, 2, 0]
 
 example (_x : Tensor ⟨#[1, 2, 0], .Float32, .CPU⟩) : True := by
   fail_if_success
-    have _ := resizeTensor _x 3 .linear
+    have _ := Tensor.resize1d _x 3 .linear
   trivial
 
 @[test]
 def testKittenTTSInitAndForward : IO Unit := do
   let cfg := tinyCfg
   let model ← Model.init cfg
-  let inputIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← Tensor.randint 0 cfg.nToken.toInt64 #[1, 5]
+  let inputIds : Tensor { shape := #[1, 5], dtype := .Int64, device := .CPU } ← if h : (0 : Int64) < cfg.nToken.toInt64 then Tensor.randint 0 cfg.nToken.toInt64 #[1, 5] (_range := h)
+      else throw (IO.userError "randint: empty range")
   let refStyle : Tensor { shape := #[1, KittenTTSConfig.fullStyleDim cfg], dtype := .Float32, device := .CPU } ← Tensor.randn #[1, KittenTTSConfig.fullStyleDim cfg]
   Tyr.manualSeed 12345
   let out ← model.synthesizeIds (← IO.ofExcept (Indices.ofTensor? inputIds _)) refStyle

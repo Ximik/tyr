@@ -55,17 +55,16 @@ def smartResizeUnits (height width factor minPixels maxPixels : Nat) : Except St
     group; a patch lists channel, then frame, then row, then column. -/
 private def patchesOf (vision : VisionConfig) (mean std : Vector Float 3) (rescale : Float)
     (frames : Tyr.Media.Frames) (unitRows unitCols : Nat) : Except String (Patches vision) :=
-  let p := vision.patch_size
-  let tp := vision.temporal_patch_size
+  let p := vision.patch_size.val
+  let tp := vision.temporal_patch_size.val
   let m := vision.spatial_merge_size.val
-  let ⟨t, _, _, pixels, ht, _, _⟩ := frames
+  let ⟨t, inHeight, inWidth, pixels, ht, hHeight, hWidth⟩ := frames
   if hc : vision.in_channels = 3 then do
-    if tp = 0 then throw "temporal_patch_size must be positive"
     let height := unitRows * m * p
     let width := unitCols * m * p
-    let channelsFirst := pixels.permute #[0, 3, 1, 2]
+    let channelsFirst := (pixels.permute #[0, 3, 1, 2]).reshape #[t, 3, inHeight, inWidth]
     let resized : Tensor ⟨#[t, 3, height, width], .UInt8, .CPU⟩ :=
-      Tensor.ofRaw! (RawTensor.interpolate channelsFirst.raw #[height, width] .antialiasedBicubic false)
+      Tensor.resize2d channelsFirst height width .antialiasedBicubic (by decide) (Or.inr ⟨hHeight, hWidth⟩)
     -- transformers folds the rescale into Float32 mean and std and normalizes once.
     let channel (values : Vector Float 3) : Tensor ⟨#[3], .Float32, .CPU⟩ :=
       (Tensor.fromFloatArrayShaped values.toArray #[3] (by simp)).mulScalar (1.0 / rescale)
@@ -87,7 +86,7 @@ private def patchesOf (vision : VisionConfig) (mean std : Vector Float 3) (resca
 def patchify (cfg : VLConfig) (frames : Tyr.Media.Frames) : Except String (Patches cfg.vision_config) := do
   let vision := cfg.vision_config
   let proc := cfg.image_processor
-  let factor := vision.patch_size * vision.spatial_merge_size.val
+  let factor := vision.patch_size.val * vision.spatial_merge_size.val
   if factor = 0 then throw "patch_size must be positive"
   let (unitRows, unitCols) ← smartResizeUnits frames.height frames.width factor proc.min_pixels proc.max_pixels
   patchesOf vision proc.image_mean proc.image_std proc.rescale_factor frames unitRows unitCols
@@ -170,9 +169,8 @@ def loadVideoPatches (cfg : VLConfig) (path : System.FilePath) : IO (VideoPatche
   let indices := sampleFrameIndices proc info.frameCount videoFps
   let ⟨hIndices⟩ ← if h : 0 < indices.size then pure (PLift.up h) else throw (fail "the video has no frames")
   let frames ← Tyr.Media.readVideoFrames path indices hIndices
-  let factor := vision.patch_size * vision.spatial_merge_size.val
-  let tp := vision.temporal_patch_size
-  if factor = 0 ∨ tp = 0 then throw (fail "patch_size and temporal_patch_size must be positive")
+  let factor := vision.patch_size.val * vision.spatial_merge_size.val
+  let tp := vision.temporal_patch_size.val
   let perFrame :=
     max (min (proc.max_video_tokens.val * factor * factor) (proc.max_pixels / frames.count))
       (proc.min_pixels.toFloat * 1.05).floor.toUInt64.toNat

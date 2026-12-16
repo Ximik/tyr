@@ -18,7 +18,9 @@ private def ids (vocab : Nat) (values : Array Nat) : IO (Indices #[values.size] 
 
 /-- Uniform tokens in `[1, vocab)`. -/
 private def nonMaskTokens (vocab : Nat) (shape : Shape) : IO (Indices shape vocab .CPU) := do
-  IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 shape) vocab)
+  if h : (1 : Int64) < vocab.toInt64 then
+    IO.ofExcept (Indices.ofTensor? (← Tensor.randint 1 vocab.toInt64 shape (_range := h)) vocab)
+  else throw (IO.userError "nonMaskTokens: the vocabulary has no token but the mask")
 
 private def values {s : Shape} {n : Nat} (ix : Indices s n .CPU) : IO (Array Nat) := do
   return (ix.toFinArray).map (·.val)

@@ -34,7 +34,7 @@
  * checkpoint weight scales are losslessly repacked to the hardware 128x4
  * layout once, and routed rows are compacted to the exact maximum expert
  * occupancy. Decode, small prefills, non-SM12x devices, older CUDA toolkits,
- * and TYR_LAGUNA_DISABLE_NATIVE_FP4=1 retain the portable path. This keeps the
+ * and a false `nativePrefill` argument retain the portable path. This keeps the
  * public operation independent of the physical Blackwell target: a future
  * server-Blackwell GEMM backend can reuse the same routing and Lean API.
  *
@@ -67,7 +67,8 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     lean_object* /*gatePacked*/, lean_object* /*gateScale*/, lean_object* /*gateGlobal*/,
     lean_object* /*upPacked*/, lean_object* /*upScale*/, lean_object* /*upGlobal*/,
     lean_object* /*downPacked*/, lean_object* /*downScale*/, lean_object* /*downGlobal*/,
-    b_lean_obj_arg /*numExperts*/, b_lean_obj_arg /*moeInt*/, b_lean_obj_arg /*hidden*/) {
+    b_lean_obj_arg /*numExperts*/, b_lean_obj_arg /*moeInt*/, b_lean_obj_arg /*hidden*/,
+    uint8_t /*nativePrefill*/) {
   throw std::runtime_error("laguna_moe_fp4_forward: libTyrC was built without CUDA support");
 }
 
@@ -86,7 +87,6 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
 #include <cublasLt.h>
 #include <cuda_fp4.h>
 #endif
-#include <cstdlib>
 #include <cstdint>
 #include <memory>
 #include <sstream>
@@ -1227,7 +1227,8 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     b_lean_obj_arg gatePacked, b_lean_obj_arg gateScale, b_lean_obj_arg gateGlobal,
     b_lean_obj_arg upPacked, b_lean_obj_arg upScale, b_lean_obj_arg upGlobal,
     b_lean_obj_arg downPacked, b_lean_obj_arg downScale, b_lean_obj_arg downGlobal,
-    b_lean_obj_arg numExperts_obj, b_lean_obj_arg moeInt_obj, b_lean_obj_arg hidden_obj) {
+    b_lean_obj_arg numExperts_obj, b_lean_obj_arg moeInt_obj, b_lean_obj_arg hidden_obj,
+    uint8_t nativePrefill) {
   const uint64_t numExperts = tyr::natTo<int>(numExperts_obj, "numExperts");
   const uint64_t moeInt = tyr::natTo<int>(moeInt_obj, "moeInt");
   const uint64_t hidden = tyr::natTo<int>(hidden_obj, "hidden");
@@ -1296,11 +1297,8 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     cudaGetDevice(&nativeDevice);
     cudaDeviceGetAttribute(
         &ccMajor, cudaDevAttrComputeCapabilityMajor, nativeDevice);
-    const char* disableNative = std::getenv("TYR_LAGUNA_DISABLE_NATIVE_FP4");
-    const bool nativeDisabled =
-        disableNative != nullptr && std::string(disableNative) != "0";
     const bool nativeEligible =
-        !nativeDisabled && ccMajor == 12 && tokens > 1 &&
+        nativePrefill != 0 && ccMajor == 12 && tokens > 1 &&
         pairs >= 2 * E && (h % 128) == 0 && (mi % 128) == 0;
     if (nativeEligible) {
       at::Tensor nativeOut;

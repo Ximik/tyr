@@ -26,7 +26,7 @@ open Tyr
 
 @[test] def testKittenCumsumBoundary : IO Unit := do
   let input := (Tensor.fromFloatArray #[1, 2, 3, 4, 5, 6]).reshape #[2, 3]
-  let output := KittenTTS.cumsumTensor input 1
+  let output := Tensor.cumsum input 1
   LeanTest.assertEqual (output.toFloatArray) #[1, 3, 6, 4, 9, 15]
 
 @[test] def testShapePackedTensorADRebuild : IO Unit := do

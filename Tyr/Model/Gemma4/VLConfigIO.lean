@@ -56,11 +56,14 @@ def VisionConfig.parseJson (j : Json) (d : VisionConfig := {}) : Except String V
     floatsPos := hFloats
   }
 
-/-- Image processor config. A zero patch or pooling size defers to the vision tower,
-and zero token budgets to `softTokens`. -/
-def ImageProcessorConfig.parseJson (j : Json) (vision : VisionConfig) (softTokens : Nat)
+/-- Image processor config. A zero patch or pooling size defers to the vision
+tower; a zero token budget is no budget. -/
+def ImageProcessorConfig.parseJson (j : Json) (vision : VisionConfig)
     (d : ImageProcessorConfig := {}) : Except String ImageProcessorConfig := do
   let orElse (n fallback : Nat) := if n == 0 then fallback else n
+  let budget (key : String) (fallback : Option PosNat) : Except String (Option PosNat) := do
+    let n ← fieldD? j key ((fallback.map (·.val)).getD 0)
+    pure (if h : 0 < n then some ⟨n, h⟩ else none)
   -- 3 is PIL's BICUBIC, the resize the patch grid implements.
   let resample : Nat ← fieldD? j "resample" 3
   unless resample == 3 do
@@ -71,8 +74,8 @@ def ImageProcessorConfig.parseJson (j : Json) (vision : VisionConfig) (softToken
     do_normalize := ← fieldD? j "do_normalize" d.do_normalize
     image_mean := ← fieldD? j "image_mean" d.image_mean
     image_std := ← fieldD? j "image_std" d.image_std
-    image_seq_length := orElse (← fieldD? j "image_seq_length" d.image_seq_length) softTokens
-    max_soft_tokens := orElse (← fieldD? j "max_soft_tokens" d.max_soft_tokens) softTokens
+    image_seq_length := ← budget "image_seq_length" d.image_seq_length
+    max_soft_tokens := ← budget "max_soft_tokens" d.max_soft_tokens
     patch_size := orElse (← fieldD? j "patch_size" d.patch_size) vision.patch_size
     pooling_kernel_size := orElse (← fieldD? j "pooling_kernel_size" d.pooling_kernel_size) vision.pooling_kernel_size
     rescale_factor := ← fieldD? j "rescale_factor" d.rescale_factor
@@ -87,14 +90,17 @@ def VLConfig.parseJson
     | some j => VisionConfig.parseJson j d.vision_config
     | none => pure d.vision_config
   let text_config ← Config.parseJson root d.text_config
-  let softTokens0 ← fieldD? root "vision_soft_tokens_per_image" d.vision_soft_tokens_per_image
+  let modelSoftTokens : Nat ← fieldD? root "vision_soft_tokens_per_image" d.vision_soft_tokens_per_image.val
   let imageProcJson ← match processorRoot? with
     | some proc => objectField? proc "image_processor"
     | none => pure none
   let image_processor ← match imageProcJson with
-    | some j => ImageProcessorConfig.parseJson j vision_config softTokens0 d.image_processor
+    | some j => ImageProcessorConfig.parseJson j vision_config d.image_processor
     | none => pure d.image_processor
-  let vision_soft_tokens_per_image := if softTokens0 == 0 then image_processor.softTokenCount else softTokens0
+  let vision_soft_tokens_per_image ← if h : 0 < modelSoftTokens then pure ⟨modelSoftTokens, h⟩ else
+    match image_processor.softTokenCount with
+    | some budget => pure budget
+    | none => throw "Invalid Gemma4 config: no soft token budget per image"
   let ⟨hProc⟩ ← if h : image_processor.patch_size = vision_config.patch_size ∧
       image_processor.pooling_kernel_size = vision_config.pooling_kernel_size then pure (PLift.up h) else
     throw s!"Invalid Gemma4 processor config: patch_size={image_processor.patch_size} and pooling_kernel_size={image_processor.pooling_kernel_size} must match the vision config ({vision_config.patch_size}, {vision_config.pooling_kernel_size})"

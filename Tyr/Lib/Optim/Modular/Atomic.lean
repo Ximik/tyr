@@ -32,32 +32,32 @@ Input sensitivity ν = ||W||_σ since ||Wx||₂ ≤ ||W||_σ ||x||₂.
 
 instance (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim] {d : DType} {dev : Device}
     [DType.FloatingOrComplex d] : NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
-  norm m :=
-    let weightNorm := Tensor.spectralNorm m.weight
-    match m.bias with
-    | some b => max weightNorm (Tensor.l2Norm b)
-    | none => weightNorm
+  norm m := do
+    let weightNorm ← Tensor.spectralNorm? m.weight
+    pure <| match m.bias with
+      | some b => max weightNorm (Tensor.l2Norm b)
+      | none => weightNorm
 
-  dualNorm m :=
-    let weightDual := Tensor.nuclearNorm m.weight
-    match m.bias with
-    | some b => weightDual + Tensor.l2Norm b
-    | none => weightDual
+  dualNorm m := do
+    let weightDual ← Tensor.nuclearNorm? m.weight
+    pure <| match m.bias with
+      | some b => weightDual + Tensor.l2Norm b
+      | none => weightDual
 
-  nu m := Tensor.spectralNorm m.weight
+  nu m := Tensor.spectralNorm? m.weight
 
-  mu _ := 1.0  -- For well-normed modules
+  mu _ := pure 1.0  -- For well-normed modules
 
-  normalize m :=
-    let σ := Tensor.spectralNorm m.weight
-    if σ == 0.0 then m else
+  normalize m := do
+    let σ ← Tensor.spectralNorm? m.weight
+    if σ == 0.0 then return m
     let normalizedWeight := Tensor.mulScalar m.weight (1.0 / σ)
-    match m.bias with
-    | some b =>
-      let bNorm := Tensor.l2Norm b
-      let normalizedBias := if bNorm == 0.0 then b else Tensor.mulScalar b (1.0 / bNorm)
-      { m with weight := normalizedWeight, bias := some normalizedBias }
-    | none => { m with weight := normalizedWeight }
+    pure <| match m.bias with
+      | some b =>
+        let bNorm := Tensor.l2Norm b
+        let normalizedBias := if bNorm == 0.0 then b else Tensor.mulScalar b (1.0 / bNorm)
+        { m with weight := normalizedWeight, bias := some normalizedBias }
+      | none => { m with weight := normalizedWeight }
 
   normalizeDual m :=
     -- For spectral norm, the dual normalization involves SVD projection
@@ -86,24 +86,24 @@ instance (dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
   norm m :=
     let wNorm := Tensor.l2Norm m.weight
     let bNorm := Tensor.l2Norm m.bias
-    Float.sqrt (wNorm * wNorm + bNorm * bNorm)
+    pure (Float.sqrt (wNorm * wNorm + bNorm * bNorm))
 
   dualNorm m :=
     -- Dual of ℓ₂ is ℓ₂
     let wNorm := Tensor.l2Norm m.weight
     let bNorm := Tensor.l2Norm m.bias
-    Float.sqrt (wNorm * wNorm + bNorm * bNorm)
+    pure (Float.sqrt (wNorm * wNorm + bNorm * bNorm))
 
-  nu _ := 1.0  -- LayerNorm approximately preserves scale
+  nu _ := pure 1.0  -- LayerNorm approximately preserves scale
 
-  mu _ := 1.0
+  mu _ := pure 1.0
 
   normalize m :=
     -- Compute norm inline to avoid recursion
     let wNorm := Tensor.l2Norm m.weight
     let bNorm := Tensor.l2Norm m.bias
     let n := Float.sqrt (wNorm * wNorm + bNorm * bNorm)
-    if n == 0.0 then m else
+    pure <| if n == 0.0 then m else
     { m with
       weight := Tensor.mulScalar m.weight (1.0 / n)
       bias := Tensor.mulScalar m.bias (1.0 / n) }
@@ -155,20 +155,20 @@ end Embedding
 
 instance (vocabSize dim : Nat) [NeZero vocabSize] [DType.FloatingOrComplex dtype] :
     NormedModule (Embedding vocabSize dim dtype device) where
-  norm m := Tyr.Tensor.maxRowNorm m.weight
+  norm m := pure (Tyr.Tensor.maxRowNorm m.weight)
 
   dualNorm m :=
     -- Sum of row norms
     let norms := Tyr.Tensor.rowNorms m.weight
-    Tyr.Tensor.item (Tyr.Tensor.sumAll norms)
+    pure (Tyr.Tensor.item (Tyr.Tensor.sumAll norms))
 
-  nu m := Tyr.Tensor.maxRowNorm m.weight
+  nu m := pure (Tyr.Tensor.maxRowNorm m.weight)
 
-  mu _ := 1.0
+  mu _ := pure 1.0
 
   normalize m :=
     let n := Tyr.Tensor.maxRowNorm m.weight
-    if n == 0.0 then m else
+    pure <| if n == 0.0 then m else
     { weight := Tyr.Tensor.mulScalar m.weight (1.0 / n) }
 
   normalizeDual m :=

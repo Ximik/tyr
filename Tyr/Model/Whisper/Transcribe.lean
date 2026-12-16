@@ -564,7 +564,7 @@ private def filteredSamplingLogits {vocab : Nat}
   let filtered :=
     match topK with
     | none => scaled
-    | some k => Tensor.topKFilter scaled (Nat.min k.val vocab)
+    | some k => Tensor.topKFilter scaled k
   let topP' :=
     if topP <= 0.0 then
       (1e-6 : Float)

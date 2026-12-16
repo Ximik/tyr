@@ -28,7 +28,7 @@ def chunkGatedDeltaRule {batch seq heads kdim vdim : Nat}
     (beta : Tensor { device := device, shape := #[batch, seq, heads], dtype := dtype }) :
     Tensor { device := device, shape := #[batch, seq, heads, vdim], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, heads, kdim, vdim], dtype := .Float32 } :=
-  let (out, state) := RawTensor.chunkGatedDeltaRule query.raw key.raw value.raw g.raw beta.raw
+  let (out, state) := RawTensor.chunkGatedDeltaRule! query.raw key.raw value.raw g.raw beta.raw
   (Tensor.ofRaw! out, Tensor.ofRaw! state)
 
 /-- The gated delta rule from `initialState`, one position at a time.
@@ -41,7 +41,7 @@ def recurrentGatedDeltaRule {batch seq heads kdim vdim : Nat}
     (initialState : Tensor { device := device, shape := #[batch, heads, kdim, vdim], dtype := .Float32 }) :
     Tensor { device := device, shape := #[batch, seq, heads, vdim], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, heads, kdim, vdim], dtype := .Float32 } :=
-  let (out, state) := RawTensor.recurrentGatedDeltaRule
+  let (out, state) := RawTensor.recurrentGatedDeltaRule!
     query.raw key.raw value.raw g.raw beta.raw initialState.raw
   (Tensor.ofRaw! out, Tensor.ofRaw! state)
 

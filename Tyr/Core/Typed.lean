@@ -5,11 +5,10 @@ import Tyr.Core.Typed.Tensor
 import Tyr.Core.Typed.Ops
 import Tyr.Core.Typed.Indices
 import Tyr.Core.Typed.Experts
+import Tyr.Core.Typed.Polar
 
 /-!
 # Tyr.Core.Typed
-
-LeanMLX-inspired typed facade for Tyr.
 
 The public tensor type is `Tensor σ`, backed by a native `RawTensor` handle.
 Shape, dtype, and device specifications survive typechecking. Native operations

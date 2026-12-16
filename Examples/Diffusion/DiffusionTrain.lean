@@ -56,7 +56,7 @@ def getBatch {n vocab : Nat} (trainData : Tokens #[n] vocab) (batchSize seqLen :
   if batchSize == 0 || seqLen == 0 || required > n then
     throw <| IO.userError "Diffusion batch requires positive dimensions and enough tokens"
   let totalTokens := required
-  let startTensor ← Tensor.randint 0 (n - totalTokens + 1).toInt64 #[]
+  let startTensor ← Tensor.randintBelow ⟨n - totalTokens + 1, Nat.succ_pos _⟩ #[]
   let start := startTensor.itemInt.toInt.toNat
   let ⟨hStart⟩ ← if h : start + totalTokens ≤ n then pure (PLift.up h) else
     throw <| IO.userError s!"Diffusion batch start {start} exceeds {n - totalTokens}"
@@ -187,7 +187,7 @@ def trainLoop {modelCfg : Config}
     -- Logging
     if iterNum % trainCfg.logInterval == 0 && iterNum > 0 then
       let avgLoss := totalLoss / trainCfg.logInterval.toFloat
-      let liveTensors ← get_live_tensors
+      let liveTensors ← getLiveTensors
       IO.println s!"iter {iterNum}: loss={lossVal}, avg_loss={avgLoss}, lr={lr}, live_tensors={liveTensors}"
       (← IO.getStdout).flush
       totalLoss := 0.0

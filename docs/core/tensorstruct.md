@@ -138,7 +138,8 @@ allocation/copy APIs when independent mutable storage is required.
 destination Lean type to choose its dtype and device. The result has `TargetType`;
 each leaf keeps its shape, and container lengths and `Static`/`Frozen` roles are
 preserved. Dtype and device changes happen together in one native conversion.
-Validation and native conversion errors report the affected field or index.
+`castTo` is pure: a leaf has a cast only to a leaf of its own shape, so a shape
+mismatch does not compile, and a conversion the backend lacks aborts.
 
 Import `Tyr.Core.TensorStruct.Cast` for supported leaf and container conversions.
 `deriving TensorStruct` automatically provides casts between

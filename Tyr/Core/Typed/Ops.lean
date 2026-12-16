@@ -71,9 +71,8 @@ def randn (shape : Shape) (requiresGrad : Bool := false)
   let raw ← RawTensor.randn shape requiresGrad device
   pure (Tensor.ofRaw! raw)
 
-/-- Fresh uniform samples with the reference shape, floating dtype and actual
-placement. Supports f16, bf16, f32 and f64; invalid bounds/dtypes return IO errors.
-The result starts without gradient tracking, matching the random factories. -/
+/-- Fresh samples `lo + (hi - lo) * u`, `u` uniform in `[0, 1)`, with the
+reference's shape, dtype and placement, without gradient tracking. -/
 def uniformLike {σ : StaticSpec} [DType.RealFloating σ.dtype] (reference : Tensor σ) (lo : Float := 0.0)
     (hi : Float := 1.0) : IO (Tensor σ) := do
   let raw ← RawTensor.uniformLike reference.shape reference.raw lo hi
@@ -91,12 +90,19 @@ def to {σ : StaticSpec} (t : Tensor σ) (device : Device) :
     Tensor { σ with device } :=
   Tensor.ofRaw! (RawTensor.toDevice t.raw device)
 
+/-- The values in `dtype` on `device`, converted in one native step. A
+conversion the backend does not implement aborts. -/
+def convert {σ : StaticSpec} (t : Tensor σ) (dtype : DType) (device : Device) :
+    Tensor ⟨σ.shape, dtype, device⟩ :=
+  if σ.dtype = dtype ∧ σ.device = device then Tensor.ofRaw! t.raw
+  else Tensor.ofRaw! (RawTensor.convert! σ.shape t.raw device (if σ.dtype = dtype then none else some dtype))
+
 def requiresGrad {σ : StaticSpec} (t : Tensor σ) : Bool :=
   RawTensor.requiresGrad t.raw
 
 /-- Read a real or Boolean scalar as a host Float. -/
 def item {d : DType} {dev : Device} [DType.Ordered d] (t : Tensor ⟨#[], d, dev⟩) : Float :=
-  RawTensor.item t.raw
+  RawTensor.item! t.raw
 
 def l2Norm {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[n], d, dev⟩) : Float :=
@@ -110,7 +116,7 @@ def maximum {s : Shape} {l r result : DType} {dev : Device}
 /-- Diagonal of a square matrix, retaining dtype and device. -/
 def diag {n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.diag t.raw)
+  Tensor.ofRaw! (RawTensor.diag! t.raw)
 
 def frobeniusNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
@@ -132,15 +138,15 @@ def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d
   RawTensor.maxRowNorm! t.raw
 
 /-- Apply dropout while retaining shape, dtype and device. -/
-def dropout {σ : StaticSpec} [DType.RealFloating σ.dtype] (t : Tensor σ) (p : Float) (training : Bool := true) :
+def dropout {σ : StaticSpec} [DType.RealFloating σ.dtype] (t : Tensor σ) (p : Probability) (training : Bool := true) :
     IO (Tensor σ) := do
-  let raw ← RawTensor.dropout t.raw p training
+  let raw ← RawTensor.dropout t.raw p.val training
   pure (Tensor.ofRaw! raw)
 
 /-- Matrix exponential with a checked dtype/device-preserving result. -/
 def matrixExp {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.matrixExp t.raw)
+  Tensor.ofRaw! (RawTensor.matrixExp! t.raw)
 
 /-- Real matrix logarithm. Whether it exists depends on the values, so there is
 no plain variant: a matrix with no real logarithm and a defective or
@@ -172,7 +178,7 @@ def eyeFor {n : Nat} (d : DType) (dev : Device := .CPU)
     triangular, retaining dtype and device. -/
 def qrComplete {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[m, m], d, dev⟩ × Tensor ⟨#[m, n], d, dev⟩ :=
-  let (q, r) := RawTensor.qr t.raw
+  let (q, r) := RawTensor.qr! t.raw
   (Tensor.ofRaw! q, Tensor.ofRaw! r)
 
 /-- Reduced QR decomposition of a tall or square matrix (`n ≤ m`): `Q` is m×n
@@ -182,7 +188,7 @@ def qrComplete {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d
 def qrReduced {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d] [NeZero n]
     (t : Tensor ⟨#[m, n], d, dev⟩) (_tall : n ≤ m := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor ⟨#[m, n], d, dev⟩ × Tensor ⟨#[n, n], d, dev⟩ :=
-  let (q, r) := RawTensor.qrReduced t.raw
+  let (q, r) := RawTensor.qrReduced! t.raw
   (Tensor.ofRaw! q, Tensor.ofRaw! r)
 
 /-- Reduced SVD of a tall or square matrix (`n ≤ m`). Singular values have
@@ -196,10 +202,12 @@ def svdReduced? {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex 
   let (u, s, vh) ← RawTensor.svd? t.raw
   return (Tensor.ofRaw! u, Tensor.ofRaw! s, Tensor.ofRaw! vh)
 
-/-- Real singular values of a square matrix in descending order. -/
-def svdvals {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
-    (t : Tensor ⟨#[n, n], d, dev⟩) : Tensor ⟨#[n], d.realResult, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.svdvals! t.raw)
+/-- Real singular values of a square matrix in descending order. Convergence
+depends on the values, so there is no plain variant: a factorization that does
+not converge is returned as an error. A non-finite input gives NaN. -/
+def svdvals? {n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d]
+    (t : Tensor ⟨#[n, n], d, dev⟩) : Except String (Tensor ⟨#[n], d.realResult, dev⟩) := do
+  pure (Tensor.ofRaw! (← RawTensor.svdvals? t.raw))
 
 /-- Diagonal matrix built from a vector, retaining dtype and device. -/
 def diagflat {n : Nat} {d : DType} {dev : Device}
@@ -214,16 +222,20 @@ macro "numel_pos" : tactic => `(tactic| first
   | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> omega)
   | (simp [Nat.pos_iff_ne_zero, Nat.mul_eq_zero] <;> (try constructor) <;> exact NeZero.ne _))
 
-/-- Largest singular value of a nonempty floating or complex matrix. -/
-def spectralNorm {m n : Nat} {d : DType} {dev : Device}
+/-- Largest singular value of a nonempty floating or complex matrix. A
+factorization that does not converge is returned as an error; a non-finite
+input gives NaN. -/
+def spectralNorm? {m n : Nat} {d : DType} {dev : Device}
     [DType.FloatingOrComplex d] (t : Tensor ⟨#[m, n], d, dev⟩)
-    (_nonempty : 0 < Shape.numel #[m, n] := by numel_pos) : Float :=
-  RawTensor.spectralNorm! t.raw
+    (_nonempty : 0 < Shape.numel #[m, n] := by numel_pos) : Except String Float :=
+  RawTensor.spectralNorm? t.raw
 
-/-- Sum of the singular values of a floating or complex matrix. -/
-def nuclearNorm {m n : Nat} {d : DType} {dev : Device}
-    [DType.FloatingOrComplex d] (t : Tensor ⟨#[m, n], d, dev⟩) : Float :=
-  RawTensor.nuclearNorm! t.raw
+/-- Sum of the singular values of a floating or complex matrix. A
+factorization that does not converge is returned as an error; a non-finite
+input gives NaN. -/
+def nuclearNorm? {m n : Nat} {d : DType} {dev : Device}
+    [DType.FloatingOrComplex d] (t : Tensor ⟨#[m, n], d, dev⟩) : Except String Float :=
+  RawTensor.nuclearNorm? t.raw
 
 /-! ## Casts -/
 
@@ -406,13 +418,6 @@ def softmax {σ : StaticSpec} (t : Tensor σ) (dim : Nat := σ.shape.size - 1)
 
 /-! ## Matmul family (operands must share dtype and device) -/
 
-/-- Matrix kernels require actual dtype and device equality, even when either
-static component was erased. Elementwise promotion is not a matrix cast. -/
-private def checkMatrixOperands {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor τ) :
-    Except String Unit := do
-  DType.expectedEq a.raw.dtype b.raw.dtype
-  Tensor.checkSameDevice a b
-
 /-- Discharges `Shape.MatmulCompatible` for shapes with symbolic dimensions, including
     broadcast batch axes; fails hard on incompatible shapes. -/
 macro "matmul_shape" : tactic => `(tactic| first
@@ -558,13 +563,13 @@ def slice {σ : StaticSpec} (t : Tensor σ) (dim : Nat) (start len : Nat)
     (_axis : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
     (_bounds : start + len ≤ σ.shape[dim]'_axis := by first | exact of_decide_eq_true rfl | omega | (simp <;> omega)) :
     Tensor (σ.withShape (σ.shape.setIfInBounds dim len)) :=
-  Tensor.ofRaw! (RawTensor.slice t.raw dim start len)
+  Tensor.ofRaw! (RawTensor.slice! t.raw dim start len)
 
 def permute {σ : StaticSpec} (t : Tensor σ) (permutation : Array Nat)
     (_h : Shape.IsPermutation permutation σ.shape.size := by
       first | exact of_decide_eq_true rfl | (simp <;> fail "not a permutation of the axes")) :
     Tensor (σ.withShape (Shape.permute σ.shape permutation)) :=
-  Tensor.ofRaw! (RawTensor.permute t.raw permutation)
+  Tensor.ofRaw! (RawTensor.permute! t.raw permutation)
 
 def transpose {σ : StaticSpec} (t : Tensor σ) (dim0 dim1 : Nat)
     (_h0 : dim0 < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range"))
@@ -574,17 +579,17 @@ def transpose {σ : StaticSpec} (t : Tensor σ) (dim0 dim1 : Nat)
 
 def transpose2d {m n : Nat} {d : DType} {dev : Device}
     (t : Tensor ⟨#[m, n], d, dev⟩) : Tensor ⟨#[n, m], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.transpose2d t.raw)
+  Tensor.ofRaw! (RawTensor.transpose2d! t.raw)
 
 def unsqueeze {σ : StaticSpec} (t : Tensor σ) (dim : Nat)
     (h : dim ≤ σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range")) :
     Tensor (σ.withShape (Shape.unsqueeze σ.shape dim h)) :=
-  Tensor.ofRaw! (RawTensor.unsqueeze t.raw dim)
+  Tensor.ofRaw! (RawTensor.unsqueeze! t.raw dim)
 
 def squeeze {σ : StaticSpec} (t : Tensor σ) (dim : Nat)
     (_h : dim < σ.shape.size := by first | exact of_decide_eq_true rfl | (simp <;> fail "axis out of range")) :
     Tensor (σ.withShape (Shape.squeeze σ.shape dim)) :=
-  Tensor.ofRaw! (RawTensor.squeeze t.raw dim)
+  Tensor.ofRaw! (RawTensor.squeeze! t.raw dim)
 
 /-- Discharges `Shape.CatCompatible` for shapes with symbolic dimensions; fails hard on
     a rank mismatch, an out-of-range axis or disagreeing extents. -/
@@ -604,7 +609,7 @@ def stack1d {cols : Nat} {d : DType} {dev : Device}
     (tensors : Array (Tensor ⟨#[cols], d, dev⟩))
     (_nonempty : 0 < tensors.size := by first | exact of_decide_eq_true rfl | simp | omega) :
     Tensor ⟨#[tensors.size, cols], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.stack1d (tensors.map Tensor.toTensor) 0)
+  Tensor.ofRaw! (RawTensor.stack1d! (tensors.map Tensor.toTensor) 0)
 
 /-- Vector-Jacobian product, checked against `x`'s spec. Saved intermediates
 are released by default. As in PyTorch, omitted retention follows `createGraph`.
@@ -646,16 +651,16 @@ def fromInt64ArrayAs? (arr : Array Int64) (shape : Shape) : Except String (Tenso
   else .error s!"expected {Shape.numel shape} values for shape {shape}, got {arr.size}"
 
 /-- Top-k filter over logits (entries outside the top k become -inf), spec-preserving. -/
-def topKFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (k : Nat)
+def topKFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (k : PosNat)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.topKFilter logits.raw k)
+  Tensor.ofRaw! (RawTensor.topKFilter! logits.raw k.val)
 
 /-- Top-p (nucleus) filter over logits, spec-preserving. -/
 def topPFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (p : Float)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.topPFilter logits.raw p)
+  Tensor.ofRaw! (RawTensor.topPFilter! logits.raw p)
 
 /-- Elementwise equality with a scalar: Bool tensor of the same shape. -/
 def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩) (scalar : Int64) :
@@ -665,7 +670,7 @@ def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩)
 /-- The value of a scalar whose dtype holds only `Int64` values. -/
 def itemInt {d : DType} {dev : Device} (t : Tensor ⟨#[], d, dev⟩)
     (_fits : d.fitsInt64 = true := by first | rfl | decide) : Int64 :=
-  RawTensor.itemInt t.raw
+  RawTensor.itemInt! t.raw
 
 def whereSelect {s : Shape} {l r result : DType} {dev : Device}
     [DType.Promotes l r result]
@@ -691,7 +696,7 @@ def logicalOr {s : Shape} {dev : Device} (a b : Tensor ⟨s, .Bool, dev⟩) :
 /-- All-close predicate over two tensors of the same spec. -/
 def allclose {σ : StaticSpec} [DType.FloatingOrComplex σ.dtype] (a b : Tensor σ) (rtol : Float := 1e-05) (atol : Float := 1e-08) :
     Bool :=
-  RawTensor.allclose a.raw b.raw rtol atol
+  RawTensor.allclose! a.raw b.raw rtol atol
 
 /-- Whether the tensor is an autograd leaf. -/
 def isLeaf {σ : StaticSpec} (t : Tensor σ) : Bool :=
@@ -751,7 +756,7 @@ def layerNorm {batch seq n : Nat} {d : DType} {dev : Device} [DType.RealFloating
     (weight : Tensor ⟨#[n], d, dev⟩)
     (bias : Tensor ⟨#[n], d, dev⟩) (eps : Float := 1e-5) :
     Tensor ⟨#[batch, seq, n], d, dev⟩ :=
-  Tensor.ofRaw! (RawTensor.layerNorm x.raw weight.raw bias.raw eps)
+  Tensor.ofRaw! (RawTensor.layerNorm! x.raw weight.raw bias.raw eps)
 
 /-- Weighted RMS normalization over the last dimension.
 
@@ -763,6 +768,7 @@ def rmsNormWeighted {σ : StaticSpec} {w : Shape} {result : DType}
     [TensorSpec.Promotes ⟨σ.shape, .Float32⟩ ⟨w, σ.dtype⟩ result]
     (x : Tensor σ) (weight : Tensor (σ.withShape w)) (eps : Float := 1e-6)
     (_float : σ.dtype.isFloating = true := by first | rfl | decide)
+    (_rank : 0 < σ.shape.size := by simp)
     (_weight : Shape.BroadcastToCompatible w σ.shape := by broadcast_shape) :
     Tensor (σ.withDType (TensorSpec.pointwiseDType ⟨σ.shape, .Float32⟩ ⟨w, σ.dtype⟩)) :=
   Tensor.ofRaw! (RawTensor.rmsNormWeighted! x.raw weight.raw eps)
@@ -780,7 +786,7 @@ def filter {σ : StaticSpec} [DType.RealFloating σ.dtype] (topK : TopK) (logits
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
   match topK with
   | none => logits
-  | some k => logits.topKFilter k.val rank
+  | some k => logits.topKFilter k rank
 
 end TopK
 
@@ -861,10 +867,21 @@ def toFinArray? {s : Shape} {dev : Device} (bound : Nat)
     if h : v.toNat < bound then pure ⟨v.toNat, h⟩ else
       throw s!"index {v.toInt64} outside [0, {bound})"
 /-- Uniform integral samples in the half-open interval `[low, high)`. -/
-def randint (low high : Int64) (shape : Shape) (device : Device := .CPU) :
+def randint (low high : Int64) (shape : Shape) (device : Device := .CPU)
+    (_range : low < high := by decide) :
     IO (Tensor { shape := shape, dtype := .Int64, device }) := do
   let raw ← RawTensor.randint low high shape device
   pure (Tensor.ofRaw! raw)
+
+/-- Uniform integral samples in `[0, n)`. A bound above the largest `Int64`
+aborts with a report. -/
+def randintBelow (n : PosNat) (shape : Shape) (device : Device := .CPU) :
+    IO (Tensor { shape := shape, dtype := .Int64, device }) := do
+  if n.val > Int64.maxValue.toInt.toNat then
+    nativeInvariantFailure s!"{decl_name%}: the bound {n.val} exceeds the largest Int64"
+  else
+    let raw ← RawTensor.randint 0 n.val.toInt64 shape device
+    pure (Tensor.ofRaw! raw)
 
 /-- Uniform samples in `[0, 1)`. -/
 def rand (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] :

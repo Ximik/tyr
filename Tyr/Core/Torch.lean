@@ -28,9 +28,9 @@ On some macOS/libtorch combinations the first process-local probe can race MPS
 backend startup and transiently return `false`. Retrying here keeps device
 selection stable for downstream callers.
 -/
-def mps_is_available_stable (retries : Nat := 4) (delayMs : Nat := 250) : IO Bool := do
+def mpsIsAvailableStable (retries : Nat := 4) (delayMs : Nat := 250) : IO Bool := do
   let rec loop (remaining : Nat) : IO Bool := do
-    let available ← mps_is_available
+    let available ← mpsIsAvailable
     if available then
       return true
     match remaining with

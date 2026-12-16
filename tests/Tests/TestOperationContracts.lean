@@ -176,29 +176,29 @@ example (_left : Tensor ⟨#[2, 2], .BFloat16, .CPU⟩)
 
 example (_values : Tensor ⟨#[2, 2], .Float32, .CPU⟩) (_ints : Tensor ⟨#[2, 2], .Int64, .CPU⟩)
     (_empty : Tensor ⟨#[0, 2], .Float32, .CPU⟩) : True := by
-  have _ := Tensor.spectralNorm _values
-  fail_if_success have _ := Tensor.spectralNorm _ints
-  fail_if_success have _ := Tensor.spectralNorm _empty
-  have _ := Tensor.nuclearNorm _values
-  fail_if_success have _ := Tensor.nuclearNorm _ints
-  have _ := Tensor.nuclearNorm _empty
+  have _ := Tensor.spectralNorm? _values
+  fail_if_success have _ := Tensor.spectralNorm? _ints
+  fail_if_success have _ := Tensor.spectralNorm? _empty
+  have _ := Tensor.nuclearNorm? _values
+  fail_if_success have _ := Tensor.nuclearNorm? _ints
+  have _ := Tensor.nuclearNorm? _empty
   trivial
 
 example {d : DType} [DType.FloatingOrComplex d]
-    (input : Tensor ⟨#[2, 2], d, .CPU⟩) : Float :=
-  Tensor.spectralNorm input + Tensor.nuclearNorm input
+    (input : Tensor ⟨#[2, 2], d, .CPU⟩) : Except String Float := do
+  pure ((← Tensor.spectralNorm? input) + (← Tensor.nuclearNorm? input))
 
 private def checkSingularValueNorms (dtype : DType) [DType.FloatingOrComplex dtype] : IO Unit := do
   let input := ((Tensor.fromFloatArray #[3, 0, 0, 4]).reshape #[2, 2]).castDType dtype
-  LeanTest.assertEqual (Tensor.spectralNorm input) 4
-  LeanTest.assertEqual (Tensor.nuclearNorm input) 7
+  LeanTest.assertEqual (← IO.ofExcept (Tensor.spectralNorm? input)) 4
+  LeanTest.assertEqual (← IO.ofExcept (Tensor.nuclearNorm? input)) 7
 
 @[test] def testSingularValueNormDomains : IO Unit := do
   checkSingularValueNorms .Float32
   checkSingularValueNorms .Float64
   checkSingularValueNorms .Complex64
   checkSingularValueNorms .Complex128
-  LeanTest.assertEqual (Tensor.nuclearNorm (Tensor.zeros #[0, 2])) 0
+  LeanTest.assertEqual (← IO.ofExcept (Tensor.nuclearNorm? (Tensor.zeros #[0, 2]))) 0
 
 @[test] def testSingularInverseIsAnError : IO Unit := do
   LeanTest.assertTrue (Tensor.inv? (Tensor.zeros #[2, 2])).toOption.isNone

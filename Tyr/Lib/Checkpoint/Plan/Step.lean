@@ -1,5 +1,5 @@
 import Tyr.IO.SafeTensors.Source
-import Tyr.Core.FFI.Neural
+import Tyr.Core.Typed.Neural
 
 /-! Steps: what one result of a plan is made of. -/
 
@@ -67,13 +67,12 @@ def all : {count : Nat} → Vector (Step device α) count → Step device (Vecto
 stacked along a new first dimension. -/
 def stacked {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
     Step device (Tensor ⟨#[count] ++ elem, dtype, device⟩) :=
-  if count = 0 then
+  if h : count = 0 then
     -- The stack of no tensors has no elements.
     zeros ⟨#[count] ++ elem, dtype⟩
   else
-    (fun (parts : Vector (Tensor ⟨elem, dtype, device⟩) count) =>
-        Tensor.ofRaw! (RawTensor.catMany! (parts.toArray.map (RawTensor.reshape! ·.raw (#[1] ++ elem))) 0))
-      <$> all (names.map fun name => stored name ⟨elem, dtype⟩)
+    haveI : NeZero count := ⟨h⟩
+    Tensor.stack <$> all (names.map fun name => stored name ⟨elem, dtype⟩)
 
 /-- `step` with its value erased to the raw tensor. -/
 def eval {σ : StaticSpec} (step : Step device (Tensor σ)) (inputs : Array RawTensor) : Option RawTensor :=
