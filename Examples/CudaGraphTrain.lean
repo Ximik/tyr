@@ -148,7 +148,11 @@ def dropoutMasks (device : Device) : IO Unit := do
   cudaSynchronize
   let kept := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! first 0.5) none false)
   let differing := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! (RawTensor.abs! (RawTensor.sub! first second)) 0.5) none false)
+  let keptSecond := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! second 0.5) none false)
+  let keptBoth := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! (RawTensor.mul! first second) 0.25) none false)
   IO.println s!"dropout: kept fraction of the first mask {kept} (expected about 0.5)"
+  IO.println s!"dropout: kept fraction of the second mask {keptSecond} (expected about 0.5)"
+  IO.println s!"dropout: fraction kept in both {keptBoth} (about 0.25 if independent, 0.5 if equal, 0 if complementary)"
   IO.println s!"dropout: fraction of positions that differ between two replays {differing} (0 means the mask repeats)"
 
 def run (steps : Nat) (dropoutOnly : Bool) : IO Unit := do
