@@ -69,7 +69,7 @@ def forward4d {a b c dim : Nat}
 end Gemma4RMSNorm
 
 /-- Final logits, softcapped as `cap * tanh (logits / cap)` when the config sets a cap. -/
-private def capLogits {σ : StaticSpec} [DType.RealFloating σ.dtype] (cfg : Config) (logits : Tensor σ) : Tensor σ :=
+def capLogits {σ : StaticSpec} [DType.RealFloating σ.dtype] (cfg : Config) (logits : Tensor σ) : Tensor σ :=
   match cfg.final_logit_softcapping with
   | some cap => Tensor.softcap logits cap
   | none => logits
@@ -653,13 +653,13 @@ def computePerLayerInputs {batch seq : Nat}
   | _, _, _ =>
     none
 
-private def precomputeSlidingRotary {seq : Nat}
+def precomputeSlidingRotary {seq : Nat}
     (cfg : Config)
     (device : Device)
     : Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 } × Tensor { device := device, shape := #[seq, cfg.half_head_dim], dtype := .Float32 } :=
   Tensor.rotaryFreqs seq cfg.half_head_dim cfg.sliding_rope_theta device
 
-private def precomputeFullRotary {seq : Nat}
+def precomputeFullRotary {seq : Nat}
     (cfg : Config)
     (device : Device)
     : Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 } × Tensor { device := device, shape := #[seq, Config.fullHalfHeadDim cfg], dtype := .Float32 } :=
@@ -876,7 +876,7 @@ def forwardEmbedsWithPerLayerInputsBidirectionalVision {batch seq : Nat}
     slidingCos slidingSin fullCos fullSin slidingAttnMask fullAttnMask
   capLogits cfg (Tensor.linear3d hidden m.lmHead)
 
-private def precomputeDecodeRotary {maxLen : Nat}
+def precomputeDecodeRotary {maxLen : Nat}
     (cfg : Config)
     (device : Device)
     : Tensor { device := device, shape := #[maxLen, cfg.half_head_dim], dtype := .Float32 }
@@ -888,7 +888,7 @@ private def precomputeDecodeRotary {maxLen : Nat}
   (slCos, slSin, fullCos, fullSin)
 
 /-- The logits at the last of a block's `n` positions. -/
-private def lastLogits {batch n : Nat}
+def lastLogits {batch n : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (hidden : Tensor { device := device, shape := #[batch, n, cfg.hidden_size], dtype := dtype })
@@ -899,7 +899,7 @@ private def lastLogits {batch n : Nat}
 
 /-- The prompt as one block into fresh caches, with each kind's attention edges
 from `masks` when given: the logits after it and the filled caches. -/
-private def prefill {batch seq maxLen : Nat}
+def prefill {batch seq maxLen : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (inputsEmbeds : Tensor { device := device, shape := #[batch, seq, cfg.hidden_size], dtype := dtype })
@@ -923,7 +923,7 @@ private def prefill {batch seq maxLen : Nat}
   (lastLogits cfg m hidden hseq, Nat.zero_add seq ▸ caches)
 
 /-- The logits after one more token, whose keys and values extend `caches`. -/
-private def decodeStep {batch maxLen len : Nat}
+def decodeStep {batch maxLen len : Nat}
     (cfg : Config)
     (m : Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)
     (inputIds : Indices #[batch, 1] cfg.vocab_size device)

@@ -405,6 +405,9 @@ lean_exe CudaGraphDecode where
 lean_exe CudaGraphTrain where
   root := `Examples.CudaGraphTrain
 
+lean_exe CudaGraphDecodeGemma4 where
+  root := `Examples.CudaGraphDecodeGemma4
+
 lean_exe ParityQwen3 where
   root := `Examples.Parity.Qwen3
   supportInterpreter := true
