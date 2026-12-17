@@ -139,9 +139,9 @@ std::vector<AbortCase> cases() {
     auto other = cast(real.get(), tyr::lean::DType::Float64);
     Object r(lean_torch_mm(real.get(), other.get()), lean_dec);
   });
-  add("indexSelect-negative", "indexSelect index is out of range",
+  add("indexSelect-negative", "index out of range in self",
       [] { indexSelect(Object(lean_torch_full_int(shape({1}), std::numeric_limits<uint64_t>::max()), lean_dec)); });
-  add("indexSelect-bounds", "indexSelect index is out of range",
+  add("indexSelect-bounds", "index out of range in self",
       [] { indexSelect(Object(lean_torch_full_int(shape({1}), 2), lean_dec)); });
   add("indexSelect-float-indices", "requires Int64 or Int32 indices", [] { indexSelect(full({1}, 0)); });
   add("logicalAnd-shape", "must match the size", [] {

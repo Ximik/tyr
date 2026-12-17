@@ -28,6 +28,12 @@ struct OutsideFailure : std::runtime_error {
 // is broken. No wrapper catches its failure: it aborts in every export.
 #define TYR_CONTRACT(cond, ...) TORCH_CHECK(cond, __VA_ARGS__)
 
+// A contract on device values: `holds` is a Boolean tensor on the operands'
+// device, checked there without a host read. On the CPU a violation aborts at
+// once; on CUDA the device asserts and the next synchronization aborts with
+// `message`.
+#define TYR_CONTRACT_ON_DEVICE(holds, message) ::at::_assert_async(holds, message)
+
 #define TYR_VALUE(cond, ...) \
   do { if (!(cond)) throw ::tyr::ValueFailure(::c10::str(__VA_ARGS__)); } while (0)
 

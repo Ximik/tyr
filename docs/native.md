@@ -130,7 +130,7 @@ Most exports pass their arguments straight to libtorch, which rejects a bad shap
 
 **Narrowing.** Every `Nat` is checked against the type it becomes, as described above.
 
-**Values that fail asynchronously on the device.** An out-of-range index or class label on CUDA does not throw. It trips a device-side assertion some time later, and after that the CUDA context is unusable. Index selection and cross-entropy targets are therefore range-checked before the operation is dispatched. The comparison runs on the device and one Boolean is read back.
+**Values that fail asynchronously on the device.** An out-of-range index or class label on CUDA does not throw. It trips a device-side assertion in the kernel, and the next synchronization aborts; after that the CUDA context is unusable. On the CPU libtorch throws before indexing. Cross-entropy targets get one check of Tyr's own, on the device and without reading anything back: libtorch skips the target -100 instead of failing.
 
 **Results that are wrong without an error.** The matrix logarithm is computed through an eigendecomposition. For a defective matrix, such as a Jordan block, that method can return the zero matrix and report nothing. A finite result is therefore not accepted as a logarithm. For a finite input the export checks, in order, that the imaginary part of the result is at most `1e-6`; that the real result is finite; and that the exponential of the result reproduces the input, with the residual scaled by the input's largest magnitude and a tolerance of `64 · n · ε` for the dtype.
 
@@ -157,6 +157,8 @@ Three macros throw, one per kind of check.
 | `TYR_CONTRACT` | a fact the Lean types establish does not hold, or tyr or the machine is broken | abort | abort | abort |
 | `TYR_VALUE` | the values of a well-typed input cannot be handled: a singular matrix, a matrix with no real logarithm | abort | error value | `IO` error |
 | `TYR_OUTSIDE` | something reaches the export unchecked: a file, the network, a device, another process, state no Lean type carries | abort | abort | `IO` error |
+
+`TYR_CONTRACT_ON_DEVICE` is `TYR_CONTRACT` for a condition held in a device tensor. It is checked on the device without a host read; on CUDA the abort comes at the next synchronization.
 
 An exception that is none of these aborts in every export: a libtorch error, a missing kernel, exhausted memory, a failed narrowing.
 
