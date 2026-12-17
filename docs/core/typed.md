@@ -164,6 +164,11 @@ concrete valid dimensions are usually discharged automatically. Specialized
 operations such as `linear`, `linear3d`, and `bmm4d` encode their dimension
 relationships directly in their argument types.
 
+A dimension that is a multiple of another is written by what the multiple means:
+
+- A storage layout, such as quantization blocks or several values packed into one byte, divides by a literal (`in / 16`, `out / 128`) and takes the divisibility as a proof argument; `omega` settles such shapes.
+- A property of the model, such as heads that share a width, is a product (`#[b, heads * headDim]`) and never a division by a variable; a caller with a divisibility fact rewrites its value first.
+
 `DType.all` contains all 46 concrete scalar types in the pinned PyTorch 2.10
 runtime: ordinary numeric types, Complex32/64/128, quantized types, packed bits,
 low-bit integers, and Float8/Float4 formats. Complex widths count both real and

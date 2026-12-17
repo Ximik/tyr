@@ -190,7 +190,8 @@ def BOSFinder.init {n : Nat} (tokens : Tensor { shape := #[n], dtype := .Int64, 
              currentPos := 0, cursor := 0, cursorStart := 0, cursorAt := by simp [h],
              cursorBefore := Nat.zero_le _ }
   else
-    throw <| IO.userError "BOS positions are out of order"
+    -- `findTokenPositions` returns the positions in ascending order.
+    invariantFailure! s!"{decl_name%}: BOS positions are out of order"
 
 /-- The tokens at stream positions `[pos, pos + need)` after those at source
 positions `[runStart, runStart + runLen)`, walking the documents from `d`,
@@ -252,14 +253,14 @@ termination_by stream.size - d
     across batch boundaries, never padded or repeated inside a shard. -/
 def BOSFinder.take {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape := #[n], dtype := .Int64, device := device })
     (count : Nat)
-    : IO (Tensor { shape := #[min count (n - finder.currentPos.val)], dtype := .Int64, device := device } × BOSFinder n) := do
+    : Tensor { shape := #[min count (n - finder.currentPos.val)], dtype := .Int64, device := device } × BOSFinder n :=
   have hPos := finder.currentPos.isLt
   let need := min count (n - finder.currentPos.val)
   let (out, ⟨(cursor, cursorStart), cursorAt, cursorBefore⟩) := BOSFinder.gather tokens finder.stream
     finder.cursor finder.cursorStart finder.currentPos.val need 0 0 finder.cursorAt finder.cursorBefore
     (by omega) (Nat.zero_le _)
   have hshape : 0 + min count (n - finder.currentPos.val) = min count (n - finder.currentPos.val) := Nat.zero_add _
-  return (hshape ▸ out,
+  (hshape ▸ out,
     { finder with currentPos := ⟨finder.currentPos.val + need, by omega⟩, cursor, cursorStart,
                   cursorAt := cursorAt, cursorBefore := cursorBefore })
 
@@ -268,7 +269,7 @@ def BOSFinder.getBatch {n : Nat} (finder : BOSFinder n) (tokens : Tensor { shape
     : IO (Option (Tensor { shape := #[batchSize, seqLen], dtype := .Int64, device := device }) × BOSFinder n) := do
   let ⟨requiredLen, hRequired⟩ ← batchTokenCount batchSize seqLen
   if hFits : requiredLen ≤ n - finder.currentPos.val then
-    let (batch, finder) ← finder.take tokens requiredLen
+    let (batch, finder) := finder.take tokens requiredLen
     return (some (batch.reshape #[batchSize, seqLen] (by rw [Nat.min_eq_left hFits, hRequired]; simp)), finder)
   else
     return (none, finder)
@@ -536,7 +537,7 @@ def DistributedDataGenerator.nextTokens (gen : DistributedDataGenerator) (count 
     let available := iter.numTokens - iter.shard.bosFinder.currentPos
     let len := min remaining available
     if len > 0 then
-      let (chunk, finder) ← iter.shard.bosFinder.take iter.shard.tokens len
+      let (chunk, finder) := iter.shard.bosFinder.take iter.shard.tokens len
       chunks := chunks.push (Tensor.packShape chunk)
       gen := { gen with iterator := { iter with shard := { iter.shard with bosFinder := finder } } }
       remaining := remaining - len

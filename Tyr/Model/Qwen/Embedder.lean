@@ -43,14 +43,16 @@ def fromModel (cfg : QwenConfig) (max_seq : Nat) (model : Qwen3Model (device := 
   let ropeCache ← RoPE.RoPECache.init (device := device) max_seq cfg.half_head_dim cfg.rope_theta
   pure { model, ropeCache, outputLayers }
 
-/-- Concatenate equal-spec tensors along `dim`, validating the runtime
-    result against the claimed output shape. -/
-private def catAlong {s : Shape} {d : DType} {dev : Device}
-    (tensors : Array (Tensor ⟨s, d, dev⟩)) (dim : Nat) (out : Shape)
-    : Tensor ⟨out, d, dev⟩ :=
-  match Tensor.catMany? (tensors.map Tensor.packShape) dim out with
-  | .ok t => t
-  | .error message => invariantFailure! s!"{decl_name%}: {message}"
+/-- `parts` side by side along the last axis, in order. -/
+private def catFeatures {batch seq width k : Nat} {d : DType} {dev : Device}
+    (parts : Vector (Tensor ⟨#[batch, seq, width], d, dev⟩) k) :
+    Tensor ⟨#[batch, seq, k * width], d, dev⟩ :=
+  if h : k = 0 then
+    Tensor.empty _ (by simp [h, Shape.numel])
+  else
+    haveI : NeZero k := ⟨h⟩
+    ((Tensor.stack parts).permute #[1, 2, 0, 3]).reshape #[batch, seq, k * width]
+      (by simp [Shape.permute, Shape.numel, Nat.mul_assoc])
 
 /-- Encode text tokens to Flux-compatible embeddings: the outputs of
     `outputLayers`, concatenated along the feature axis.
@@ -70,8 +72,10 @@ def encodeMasked {batch seq : Nat} (cfg : QwenConfig) (max_seq : Nat)
     (Tensor.embedding input_ids embedder.model.embed_tokens) embedder.model.layers.toList
   have hStates : states.length = cfg.num_hidden_layers + 1 := by
     simp [states, List.length_scanl]
-  let selected := embedder.outputLayers.map fun i => states[i.val + 1]'(by omega)
-  catAlong selected 2 #[batch, seq, embedder.outputLayers.size * cfg.hidden_size]
+  let selected := (Vector.ofFn fun (j : Fin embedder.outputLayers.size) =>
+    let i := embedder.outputLayers[j]
+    states[i.val + 1]'(by omega))
+  catFeatures selected
 
 end QwenFluxEmbedder
 

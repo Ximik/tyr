@@ -44,8 +44,7 @@
  *   one launch takes at most 65535 (token, slot) pairs, the grid's y limit;
  *   the export splits longer inputs by tokens.
  *
- * Expert indices are clamped into [0, E) on the device: the router guarantees
- * the range, and a clamp keeps a bad index from corrupting memory.
+ * Expert indices are in [0, E) by the caller's type and asserted on the device.
  *
  * The translation unit contains no inline Hopper/Blackwell-specific
  * instructions; the SM12x acceleration is selected through cuBLASLt at
@@ -122,9 +121,11 @@ struct ExpertTask {
   int reserved;
 };
 
-/* An expert index clamped into [0, numExperts). */
-__device__ __forceinline__ int64_t clampExpert(int64_t e, int numExperts) {
-  return e < 0 ? 0 : (e >= (int64_t)numExperts ? (int64_t)numExperts - 1 : e);
+/* An expert index, which the caller's type keeps in [0, numExperts). A
+   violation trips a device assertion; the next synchronization aborts. */
+__device__ __forceinline__ int64_t checkedExpert(int64_t e, int numExperts) {
+  CUDA_KERNEL_ASSERT(e >= 0 && e < (int64_t)numExperts);
+  return e;
 }
 
 /* E2M1 magnitudes indexed by the low 3 bits; bit 3 is the sign. */
@@ -195,7 +196,7 @@ __global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_a(
 
   const int pair = blockIdx.y;
   const int t = pair / k;
-  const int64_t e = clampExpert(topIdx[pair], numExperts);
+  const int64_t e = checkedExpert(topIdx[pair], numExperts);
 
   const __nv_bfloat16* xRow = x + (size_t)t * hidden;
   for (int j = threadIdx.x; j < hidden; j += kThreads) {
@@ -278,7 +279,7 @@ __global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_b(
 
   const int pair = blockIdx.y;
   const int t = pair / k;
-  const int64_t e = clampExpert(topIdx[pair], numExperts);
+  const int64_t e = checkedExpert(topIdx[pair], numExperts);
   const float w = __bfloat162float(topW[pair]);
 
   const float* hidRow = hid + (size_t)pair * moeInt;
@@ -345,7 +346,7 @@ __global__ void nvfp4_experts_count_experts(
     int pairs, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
        pair < pairs; pair += blockDim.x * gridDim.x) {
-    const int64_t e = clampExpert(topIdx[pair], numExperts);
+    const int64_t e = checkedExpert(topIdx[pair], numExperts);
     atomicAdd(&counts[e], 1);
   }
 }
@@ -376,7 +377,7 @@ __global__ void nvfp4_experts_scatter_pairs(
     int pairs, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
        pair < pairs; pair += blockDim.x * gridDim.x) {
-    const int64_t e = clampExpert(topIdx[pair], numExperts);
+    const int64_t e = checkedExpert(topIdx[pair], numExperts);
     const int slot = atomicAdd(&cursors[e], 1);
     pairOrder[offsets[e] + slot] = pair;
   }
@@ -651,7 +652,7 @@ __global__ void nvfp4_experts_count_rows(
     int pairs, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
        pair < pairs; pair += blockDim.x * gridDim.x) {
-    const int64_t expert = clampExpert(topIdx[pair], numExperts);
+    const int64_t expert = checkedExpert(topIdx[pair], numExperts);
     const int row = atomicAdd(&counts[expert], 1);
     pairRow[pair] = row;
     atomicMax(maxRows, row + 1);
@@ -663,7 +664,7 @@ __global__ void nvfp4_experts_finalize_rows(
     int pairs, int rowsPerExpert, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
        pair < pairs; pair += blockDim.x * gridDim.x) {
-    const int64_t expert = clampExpert(topIdx[pair], numExperts);
+    const int64_t expert = checkedExpert(topIdx[pair], numExperts);
     pairSlot[pair] = (int)expert * rowsPerExpert + pairSlot[pair];
   }
 }
