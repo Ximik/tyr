@@ -134,9 +134,10 @@ other `.safetensors` files in it are never read. -/
     LeanTest.assertEqual (norm.weight.toFloatArray) #[1.5, -2.0]
 
 @[test] def testExactDTypeFP8DequantizationKeepsIndependentScaleDType : IO Unit := do
-  let weight := (Tensor.ones #[128, 128]).castDType .Float8E4M3FN
-  let scale := (Tensor.fromFloatArray #[2]).reshape #[1, 1]
-  let result : Tensor ⟨#[128, 128], .Float32, .CPU⟩ := Quantization.dequantizeFP8 weight scale (by decide)
+  let weight := (Tensor.ones #[1, 128, 128]).castDType .Float8E4M3FN
+  let scale := (Tensor.fromFloatArray #[2]).reshape #[1, 1, 1]
+  let blocks : Quantization.FP8.Blocks (device := .CPU) 1 128 128 (RealFloatingDType.ofDType .Float32) := { weight, scaleInv := scale }
+  let result : Tensor ⟨#[1, 128, 128], .Float32, .CPU⟩ := blocks.dequant (by decide) .Float32
   LeanTest.assertEqual (Tensor.sumAll result).item 32768
   LeanTest.assertEqual weight.raw.dtype .Float8E4M3FN
   LeanTest.assertEqual scale.raw.dtype .Float32

@@ -72,9 +72,11 @@ A loader is a plan: a description, made against the header, of the tensors a mod
 
 ## Quantized weights
 - FP8 in 128×128 blocks: a weight with a second tensor holding the inverse scale of every block.
+- An FP8 weight is stored as `Float8E4M3FN`; its scales are real floating; anything else is a plan error.
 - `linearOrFP8` and `expertsOrFP8` plan a weight that is either plain or FP8, as the header shows, at the requested dtype.
 - An FP8 weight whose shape is not whole blocks is a plan error.
 - NVFP4: two 4-bit values per byte, a scale per group of 16, a global scale per matrix.
+- `FP8.Blocks` and `NVFP4.Bank` dequantize to any real floating dtype, given the divisibility their blocks need.
 - `nvfp4Bank` plans NVFP4 matrices kept packed; `nvfp4Dense` dequantizes them as they are loaded.
 
 ## Writing
