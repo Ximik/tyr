@@ -1,5 +1,7 @@
-// Invalid calls into unguarded exports. Each must abort through Tyr's terminate
-// handler; `tests/suites/native/run.py --tests tensor_errors` runs every case in its own process.
+// Invalid calls into pure and checked exports, and contract violations in
+// effectful ones, which `ioCall` does not turn into errors. Each must abort
+// through Tyr's terminate handler;
+// `tests/suites/native/run.py --tests tensor_errors` runs every case in its own process.
 // Without arguments, prints `NAME<TAB>FRAGMENT` per case; with `--abort-case NAME`,
 // runs that case.
 #include "tensor_test_support.h"
@@ -71,6 +73,16 @@ void affineDType(bool weight) {
   auto w = weight ? cast(full({2, 2}, 2).get(), tyr::lean::DType::Float64) : full({2, 2}, 2);
   auto b = weight ? full({2}, 1) : cast(full({2}, 1).get(), tyr::lean::DType::Float64);
   Object result(lean_torch_affine3d(input.get(), w.get(), b.get()), lean_dec);
+}
+
+lean_object* cudaDevice(uint64_t index) {
+  auto* device = lean_alloc_ctor(static_cast<unsigned>(tyr::lean::DeviceKind::CUDA), 1, 0);
+  lean_ctor_set(device, 0, lean_uint64_to_nat(index));
+  return device;
+}
+
+void dropout(lean_object* input, double probability) {
+  Object result(lean_torch_dropout(input, probability, 1), lean_dec);
 }
 
 std::vector<AbortCase> cases() {
@@ -205,6 +217,58 @@ std::vector<AbortCase> cases() {
   add("rmsNormWeighted-shape", "must match the size", [] {
     auto input = full({2, 2}, 3), weight = full({3}, 2);
     Object r(lean_torch_rms_norm_weighted(input.get(), weight.get(), 0), lean_dec);
+  });
+  add("ioCall-contract", "contract test error", [] {
+    Object r(tyr::ioCall("test", []() -> lean_object* {
+      TYR_CONTRACT(false, "contract test error");
+    }), lean_dec);
+  });
+  add("ioCall-standard-exception", "standard test error", [] {
+    Object r(tyr::ioCall("test", []() -> lean_object* {
+      throw std::runtime_error("standard test error");
+    }), lean_dec);
+  });
+  add("randint-empty-range", "expects 'from' to be less than 'to'", [] {
+    Object r(lean_torch_randint(3, 3, shape({4}), cpuDevice()), lean_dec);
+  });
+  add("randint-device", "CUDA device index exceeds", [] {
+    Object r(lean_torch_randint(3, 4, shape({4}), cudaDevice(std::numeric_limits<uint64_t>::max())), lean_dec);
+  });
+  add("randn-device", "CUDA device index exceeds", [] {
+    Object r(lean_torch_randn(shape({4}), 0, cudaDevice(std::numeric_limits<uint64_t>::max())), lean_dec);
+  });
+  add("randn-size", "Storage size calculation overflowed", [] {
+    Object r(lean_torch_randn(shape({std::numeric_limits<uint64_t>::max()}), 0, cpuDevice()), lean_dec);
+  });
+  add("uniformLike-reversed-bounds", "finite bounds with lo <= hi", [] {
+    auto reference = full({2}, 0);
+    Object r(lean_torch_uniform_like(shape({2}), reference.get(), 1, -1), lean_dec);
+  });
+  add("dropout-negative-probability", "dropout probability has to be between 0 and 1", [] { dropout(full({4}, 7).get(), -0.5); });
+  add("dropout-excessive-probability", "dropout probability has to be between 0 and 1", [] { dropout(full({4}, 7).get(), 1.5); });
+  add("dropout-nan-probability", "dropout probability has to be between 0 and 1", [] {
+    dropout(full({4}, 7).get(), std::numeric_limits<double>::quiet_NaN());
+  });
+  add("dropout-not-a-tensor", "borrowTensor", [] { dropout(notATensor().get(), 0.5); });
+  add("attentionIO-probability", "dropout must be finite and in [0, 1]", [] {
+    auto q = full({1, 1, 2, 2}, 1);
+    Object r(lean_torch_sdpa_4d_io(q.get(), q.get(), q.get(), 1.5, 0), lean_dec);
+  });
+  add("backward-cotangent-shape", "the cotangent must have the output's shape", [] {
+    auto output = full({2}, 1), cotangent = full({3}, 1);
+    Object r(lean_torch_backward_unit(output.get(), cotangent.get(), 0, 0), lean_dec);
+  });
+  add("grad-cotangent-shape", "the cotangent must have the output's shape", [] {
+    auto output = full({2}, 1), input = full({2}, 1), cotangent = full({3}, 1);
+    Object r(lean_torch_tensor_grad(output.get(), input.get(), cotangent.get(), 0, 0), lean_dec);
+  });
+  add("savePPM-channels", "PPM requires 3 channels", [] {
+    auto image = full({1, 2, 2, 2}, 0);
+    Object path(lean_mk_string("/tyr-nonexistent-runtime-test-directory/image.ppm"), lean_dec);
+    Object r(lean_torch_save_ppm(image.get(), path.get()), lean_dec);
+  });
+  add("audioInput-zero-sample-rate", "sample_rate/channels must be > 0", [] {
+    Object r(lean_tyr_audio_input_start(lean_box(0), lean_box(1), lean_box(100)), lean_dec);
   });
   auto integral = [] { return Object(lean_torch_full_int(shape({2, 2}), 3), lean_dec); };
   add("rowNorms-integral", "floating point or complex", [=] { auto i = integral(); Object r(lean_torch_row_norms(i.get()), lean_dec); });

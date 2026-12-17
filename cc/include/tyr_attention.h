@@ -8,6 +8,8 @@
 #include <ATen/ops/_fused_sdp_choice.h>
 #include <torch/torch.h>
 
+#include "tyr_failure.h"
+
 namespace tyr_ops {
 
 enum class AttentionMaskKind { Padding, Edges };
@@ -40,19 +42,19 @@ inline torch::Tensor bounded_sdpa(
     const std::optional<torch::Tensor>& mask, AttentionMaskKind mask_kind,
     double dropout_p, bool is_causal, const std::optional<double>& scale,
     std::optional<int64_t> window = std::nullopt) {
-  TORCH_CHECK(q.dim() == 5 && k.dim() == 4 && v.dim() == 4,
+  TYR_CONTRACT(q.dim() == 5 && k.dim() == 4 && v.dim() == 4,
       "tyr::sdpa: Q must be rank-5 and K/V rank-4");
-  TORCH_CHECK(q.size(0) == k.size(0) && k.size(0) == v.size(0) &&
+  TYR_CONTRACT(q.size(0) == k.size(0) && k.size(0) == v.size(0) &&
       q.size(1) == k.size(1) && k.size(1) == v.size(1) && k.size(2) == v.size(2),
       "tyr::sdpa: Q/K/V batch or KV shape mismatch");
-  TORCH_CHECK(!window || *window >= 0, "tyr::sdpa: window must be nonnegative");
+  TYR_CONTRACT(!window || *window >= 0, "tyr::sdpa: window must be nonnegative");
   const auto batch = q.size(0), kv_heads = q.size(1), group = q.size(2);
   const auto q_len = q.size(3), kv_len = k.size(2), dim = q.size(4), value_dim = v.size(3);
   const bool causal = is_causal || window.has_value();
   std::optional<torch::Tensor> source_mask;
   if (mask && mask->defined()) {
     const bool padding = mask_kind == AttentionMaskKind::Padding;
-    TORCH_CHECK(mask->dim() == (padding ? 2 : 3) && mask->size(0) == batch &&
+    TYR_CONTRACT(mask->dim() == (padding ? 2 : 3) && mask->size(0) == batch &&
         mask->size(-1) == kv_len && (padding || mask->size(1) == q_len),
         "tyr::sdpa: mask must have shape [B,K] (padding) or [B,Q,K] (edges)");
     source_mask = mask->to(q.device());

@@ -174,21 +174,16 @@ void manyInputsShareOneTraversal() {
   Object repeated(lean_torch_tensor_grad_many(output.get(), inputs.get(), cotangent.get(), 0, 0), lean_dec);
   error(repeated);
 }
-void invalidCotangentIsRecoverable() {
+// A tensor without a graph is state no Lean type carries: the engine's refusal
+// is an IO error. A cotangent of another shape is excluded by the types and
+// aborts (`test_tensor_aborts.cpp`).
+void outputWithoutGraphReturnsError() {
   auto input = leaf();
   auto inputObject = wrap(input);
-  auto output = wrap(input.square());
-  auto wrong = wrap(torch::ones({3}));
-  error(grad(output.get(), inputObject.get(), wrong.get()));
-  error(backward(output.get(), wrong.get()));
-  auto right = wrap(torch::ones_like(input));
-  ok(grad(output.get(), inputObject.get(), right.get()));
-}
-void failedGradReturnsError() {
-  auto input = leaf();
-  auto inputObject = wrap(input), output = wrap(input.square()), wrong = wrap(torch::ones({3}));
-  Object result(lean_torch_tensor_grad(output.get(), inputObject.get(), wrong.get(), 0, 0), lean_dec);
-  error(result);
+  auto constant = wrap(torch::ones({2}));
+  auto cotangent = wrap(torch::ones({2}));
+  error(grad(constant.get(), inputObject.get(), cotangent.get()));
+  error(backward(constant.get(), cotangent.get()));
 }
 
 // The closure owns both arguments, matching Lean's compiled callback convention.
@@ -242,8 +237,7 @@ int main(int argc, char** argv) {
       higherOrderBackward(true);
       gradientCleanupModes();
       manyInputsShareOneTraversal();
-      invalidCotangentIsRecoverable();
-      failedGradReturnsError();
+      outputWithoutGraphReturnsError();
     }
     functionalGradPreservesCapturedGraph(false);
     functionalGradPreservesCapturedGraph(true);

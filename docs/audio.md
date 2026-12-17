@@ -71,10 +71,10 @@ opaque rms (xs : @& Array Float) : IO Float
 ### `Tyr.Audio.Output` (`Tyr/Core/FFI/AudioOutput.lean`)
 
 ```lean
-opaque beep (freqHz : Float) (durationMs : UInt64 := 120)
-    (sampleRate : UInt64 := 44100) : IO Unit
-opaque beepAsync (freqHz : Float) (durationMs : UInt64 := 120)
-    (sampleRate : UInt64 := 44100) : IO Unit
+opaque beep (freqHz : @& PosNat) (durationMs : PosNat := 120)
+    (sampleRate : PosNat := 44100) : IO Unit
+opaque beepAsync (freqHz : @& PosNat) (durationMs : PosNat := 120)
+    (sampleRate : PosNat := 44100) : IO Unit
 
 def beepStart : IO Unit    -- 880 Hz, 120 ms — recording started
 def beepDone : IO Unit     -- two 660 Hz, 80 ms beeps — transcription done

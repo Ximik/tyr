@@ -39,12 +39,26 @@ class RecoveryTests(unittest.TestCase):
         self.native('return tyr::tryCall("example", [&] { return run(); });')
         self.assertEqual(self.errors(), [])
 
-    def test_data_checked_guard_is_except_only(self):
+    def test_except_export_requires_its_guard(self):
         self.declare("Except")
         self.native('return tyr::tryCall("example", [&] { return run(); });')
         self.assertEqual(self.errors(), [])
-        self.declare("IO")
-        self.assertTrue(self.errors())
+        for body in ['return run();', 'return tyr::ioCall("example", [&] { return run(); });']:
+            with self.subTest(body=body):
+                self.native(body)
+                self.assertTrue(any("tryCall" in error for error in self.errors()))
+
+    def test_unguarded_io_export_may_not_raise_a_recoverable_failure(self):
+        self.native('return lean_io_result_mk_ok(run());')
+        self.assertEqual(self.errors(), [])
+        self.assertEqual(audit(self.root)[1]["unguarded IO definitions"], 1)
+        for raising in ['TYR_OUTSIDE(ok, "x");', 'TYR_VALUE(ok, "x");', 'throw tyr::OutsideFailure("x");',
+                        'tyr::refusalAs<tyr::ValueFailure>([&] { run(); });']:
+            with self.subTest(raising=raising):
+                self.native(raising + ' return lean_io_result_mk_ok(run());')
+                self.assertTrue(any("outside ioCall" in error for error in self.errors()))
+                self.native('return tyr::ioCall("x", [&] { ' + raising + ' return run(); });')
+                self.assertEqual(self.errors(), [])
 
     def test_new_declaration_is_not_silently_omitted(self):
         self.declare(symbol="new_export", module="Tyr.Core.FFI.New")
@@ -67,9 +81,9 @@ class RecoveryTests(unittest.TestCase):
         variants(guarded, unavailable)
         self.assertEqual(self.errors(), [])
         self.assertEqual(audit(self.root)[1]["guarded definitions"], 3)
-        variants('return read_metadata();', unavailable)
+        variants('TYR_OUTSIDE(open(), "x"); return read_metadata();', unavailable)
         self.assertTrue(any("cc/src/tyr_parquet.cpp:2" in error for error in self.errors()))
-        for disabled in ['return parquet_unavailable();', 'std::string message; ' + unavailable]:
+        for disabled in ['throw tyr::OutsideFailure("x");', 'std::string message; ' + unavailable]:
             with self.subTest(disabled=disabled):
                 variants(guarded, disabled)
                 self.assertTrue(any("cc/src/tyr_parquet.cpp:4" in error for error in self.errors()))
@@ -104,9 +118,7 @@ class RecoveryTests(unittest.TestCase):
                 self.native(body)
                 self.assertTrue(self.errors())
 
-    def test_wrong_carrier_and_trailing_work_are_rejected(self):
-        self.native('return tyr::tryCall("x", [&] { return run(); });')
-        self.assertTrue(any("ioCall" in error for error in self.errors()))
+    def test_trailing_work_is_rejected(self):
         self.native('return tyr::ioCall("x", [&] { return run(); }); other();')
         self.assertTrue(self.errors())
 
@@ -117,7 +129,7 @@ lean_object* lean_torch_example(b_lean_obj_arg x) {
   return tyr::ioCall("x", [&] { return run(); });
 }
 #else
-lean_object* lean_torch_example(b_lean_obj_arg x) { return unguarded(); }
+lean_object* lean_torch_example(b_lean_obj_arg x) { TYR_OUTSIDE(false, "x"); }
 #endif
 ''')
         errors = self.errors()
@@ -138,10 +150,10 @@ lean_object* lean_torch_example(b_lean_obj_arg x) { return unguarded(); }
                 # The recognized good branch must not mask a missed bad branch.
                 prefix = ('using NativeResult = lean_object*;\n#if GPU\n'
                           'lean_object* lean_torch_example() { ' + good + ' }\n#else\n')
-                self.write("cc/src/example.cpp", prefix + header + ' { return unguarded(); }\n#endif\n')
+                self.write("cc/src/example.cpp", prefix + header + ' { TYR_OUTSIDE(false, "x"); }\n#endif\n')
                 errors = self.errors()
                 self.assertEqual(len(errors), 1)
-                self.assertIn("must contain only", errors[0])
+                self.assertIn("outside ioCall", errors[0])
                 self.write("cc/src/example.cpp", prefix + header + ' { ' + good + ' }\n#endif\n')
                 self.assertEqual(self.errors(), [])
 

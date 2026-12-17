@@ -80,8 +80,6 @@ def testMediaNativeFailuresAreRecoverable : IO Unit := IO.FS.withTempDir fun dir
   Tests.assertThrows (RawTensor.readImage (dir / "missing.png").toString) (some "readImage")
   Tests.assertThrows (RawTensor.readVideo (dir / "text.mp4").toString 1 none) (some "readVideo")
   Tests.assertThrows (RawTensor.readVideoInfo (dir / "missing.mov").toString) (some "readVideoInfo")
-  -- A stride above the native range fails before decoding.
-  Tests.assertThrows (RawTensor.readVideo path.toString (2 ^ 64) none) (some "frameStride")
   let image ← RawTensor.readImage path.toString
   LeanTest.assertEqual image.runtimeShape #[1, 1, 3]
   LeanTest.assertTrue (image.dtype == .UInt8)

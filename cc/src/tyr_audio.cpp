@@ -87,8 +87,6 @@ void playback_callback(ma_device* device, void* output, const void* /*input*/, m
 // A sine tone at 0.3 volume with a 5 ms fade at each end against clicks.
 // Blocks until it has played.
 void play_tone(double freq_hz, uint64_t duration_ms, uint64_t sample_rate) {
-  if (freq_hz <= 0.0 || duration_ms == 0 || sample_rate == 0) return;
-
   std::lock_guard<std::mutex> lock(g_output_mu);
 
   const size_t total = std::max<size_t>(1, static_cast<size_t>(sample_rate * duration_ms / 1000));
@@ -114,17 +112,31 @@ void play_tone(double freq_hz, uint64_t duration_ms, uint64_t sample_rate) {
   config.pUserData = &tone;
 
   ma_device device;
-  if (ma_device_init(nullptr, &config, &device) != MA_SUCCESS) {
-    throw std::runtime_error("no playback device");
-  }
+  TYR_OUTSIDE(ma_device_init(nullptr, &config, &device) == MA_SUCCESS, "no playback device");
   if (ma_device_start(&device) != MA_SUCCESS) {
     ma_device_uninit(&device);
-    throw std::runtime_error("playback device failed to start");
+    TYR_OUTSIDE(false, "playback device failed to start");
   }
   while (!tone.done.load(std::memory_order_acquire)) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   ma_device_uninit(&device);
+}
+
+// A failure on the detached thread has no caller to report to.
+void playToneDetached(double freq_hz, uint64_t duration_ms, uint64_t sample_rate) {
+  std::thread([=] {
+    try {
+      play_tone(freq_hz, duration_ms, sample_rate);
+    } catch (const tyr::OutsideFailure&) {
+    }
+  }).detach();
+}
+
+void checkTone(uint64_t freq_hz, uint64_t duration_ms, uint64_t sample_rate) {
+  TYR_CONTRACT(freq_hz != 0 && duration_ms != 0 && sample_rate != 0,
+      "beep: frequency, duration and sample rate must be positive");
+  tyr::productTo<uint64_t>(sample_rate, duration_ms, "sample_rate * duration_ms");
 }
 
 }  // namespace
@@ -141,9 +153,7 @@ lean_object* lean_tyr_audio_input_start(
     const uint64_t sample_rate = tyr::natTo<uint32_t>(sample_rate_obj, "sample_rate");
     const uint64_t channels = tyr::natTo<uint32_t>(channels_obj, "channels");
     const uint64_t buffer_ms = tyr::natTo<uint32_t>(buffer_ms_obj, "buffer_ms");
-    if (sample_rate == 0 || channels == 0) {
-      return tyr::ioErrorResult("audio_input_start", "sample_rate/channels must be > 0");
-    }
+    TYR_CONTRACT(sample_rate != 0 && channels != 0, "sample_rate/channels must be > 0");
 
     std::lock_guard<std::mutex> lifecycle_lock(g_lifecycle_mu);
     stop_capture_locked();
@@ -165,15 +175,12 @@ lean_object* lean_tyr_audio_input_start(
     config.dataCallback = capture_callback;
 
     auto device = std::make_unique<ma_device>();
-    if (ma_device_init(nullptr, &config, device.get()) != MA_SUCCESS) {
-      return tyr::ioErrorResult("audio_input_start", "no capture device");
-    }
+    TYR_OUTSIDE(ma_device_init(nullptr, &config, device.get()) == MA_SUCCESS, "no capture device");
     g_capture = std::move(device);
     g_running.store(true, std::memory_order_release);
     if (ma_device_start(g_capture.get()) != MA_SUCCESS) {
       stop_capture_locked();
-      return tyr::ioErrorResult("audio_input_start",
-                                "capture device failed to start (check microphone permission)");
+      TYR_OUTSIDE(false, "capture device failed to start (check microphone permission)");
     }
     return lean_io_result_mk_ok(lean_box(0));
   });
@@ -182,7 +189,6 @@ lean_object* lean_tyr_audio_input_start(
 lean_object* lean_tyr_audio_input_read(
     b_lean_obj_arg max_samples_obj,
     lean_obj_arg block_ms_obj) {
-  return tyr::ioCall("audio_input_read", [&] {
     tyr::OwnedArg block_ms_owner(block_ms_obj);
     const uint64_t max_samples = tyr::natTo<uint64_t>(max_samples_obj, "max_samples");
     const uint64_t block_ms = tyr::natTo<int64_t>(block_ms_obj, "block_ms");
@@ -196,13 +202,11 @@ lean_object* lean_tyr_audio_input_read(
       g_audio_fifo.pop_front();
     }
     return lean_io_result_mk_ok(out);
-  });
 }
 
 lean_object* lean_tyr_audio_input_read_buffer(
     b_lean_obj_arg max_samples_obj,
     lean_obj_arg block_ms_obj) {
-  return tyr::ioCall("audio_input_read_buffer", [&] {
     tyr::OwnedArg block_ms_owner(block_ms_obj);
     const uint64_t max_samples = tyr::natTo<uint64_t>(max_samples_obj, "max_samples");
     const uint64_t block_ms = tyr::natTo<int64_t>(block_ms_obj, "block_ms");
@@ -217,11 +221,9 @@ lean_object* lean_tyr_audio_input_read_buffer(
       g_audio_fifo.pop_front();
     }
     return lean_io_result_mk_ok(out);
-  });
 }
 
 lean_object* lean_tyr_audio_input_stop() {
-  return tyr::ioCall("audio_input_stop", [&] {
     {
       std::lock_guard<std::mutex> lifecycle_lock(g_lifecycle_mu);
       stop_capture_locked();
@@ -229,41 +231,34 @@ lean_object* lean_tyr_audio_input_stop() {
     std::lock_guard<std::mutex> lock(g_audio_mu);
     g_audio_fifo.clear();
     return lean_io_result_mk_ok(lean_box(0));
-  });
 }
 
 lean_object* lean_tyr_audio_output_beep(
-    double freq_hz,
+    b_lean_obj_arg freq_hz_obj,
     lean_obj_arg duration_ms_obj,
     lean_obj_arg sample_rate_obj) {
   return tyr::ioCall("audio_output_beep", [&] {
     tyr::OwnedArg duration_ms_owner(duration_ms_obj), sample_rate_owner(sample_rate_obj);
+    const uint64_t freq_hz = tyr::natTo<uint32_t>(freq_hz_obj, "freq_hz");
     const uint64_t duration_ms = tyr::natTo<uint32_t>(duration_ms_obj, "duration_ms");
     const uint64_t sample_rate = tyr::natTo<uint32_t>(sample_rate_obj, "sample_rate");
-    tyr::productTo<uint64_t>(sample_rate, duration_ms, "sample_rate * duration_ms");
-    play_tone(freq_hz, duration_ms, sample_rate);
+    checkTone(freq_hz, duration_ms, sample_rate);
+    play_tone(static_cast<double>(freq_hz), duration_ms, sample_rate);
     return lean_io_result_mk_ok(lean_box(0));
   });
 }
 
 lean_object* lean_tyr_audio_output_beep_async(
-    double freq_hz,
+    b_lean_obj_arg freq_hz_obj,
     lean_obj_arg duration_ms_obj,
     lean_obj_arg sample_rate_obj) {
-  return tyr::ioCall("audio_output_beep_async", [&] {
     tyr::OwnedArg duration_ms_owner(duration_ms_obj), sample_rate_owner(sample_rate_obj);
+    const uint64_t freq_hz = tyr::natTo<uint32_t>(freq_hz_obj, "freq_hz");
     const uint64_t duration_ms = tyr::natTo<uint32_t>(duration_ms_obj, "duration_ms");
     const uint64_t sample_rate = tyr::natTo<uint32_t>(sample_rate_obj, "sample_rate");
-    tyr::productTo<uint64_t>(sample_rate, duration_ms, "sample_rate * duration_ms");
-    // A failure on the detached thread has no caller to report to.
-    std::thread([=] {
-      try {
-        play_tone(freq_hz, duration_ms, sample_rate);
-      } catch (const std::exception&) {
-      }
-    }).detach();
+    checkTone(freq_hz, duration_ms, sample_rate);
+    playToneDetached(static_cast<double>(freq_hz), duration_ms, sample_rate);
     return lean_io_result_mk_ok(lean_box(0));
-  });
 }
 
 }  // extern "C"

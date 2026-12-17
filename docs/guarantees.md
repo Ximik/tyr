@@ -19,6 +19,8 @@ Once, where it becomes known; after that the fact lives in the value's type.
 | from computed values: singular matrix, factorization that does not converge | `foo?` | error value |
 | never: no kernel, out of memory, a vector longer than the machine can address, a bug in tyr | — | abort with a report, never a bare signal |
 
+- An operation that is in `IO` for its effect reports a failure from computed values as its `IO` error, not as a second error value.
+
 ## Facts in types
 A fact the code knows about a value is stated in the value's type.
 - A producer states in its result type what it guarantees; a consumer requires in its parameter types what it needs. Neither checks again.

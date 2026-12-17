@@ -5,7 +5,7 @@
 #include <c10/core/ScalarType.h>
 #include <array>
 #include <optional>
-#include <c10/util/Exception.h>
+#include "tyr_failure.h"
 #include <cstdint>
 #include <limits>
 
@@ -98,7 +98,7 @@ inline unsigned leanDTypeTag(c10::ScalarType dtype) {
   for (unsigned tag = 0; tag < dtypeInfos.size(); ++tag) {
     if (dtypeInfos[tag].scalar_type == dtype) return tag;
   }
-  TORCH_CHECK(false, "Unsupported native ScalarType sentinel: ", static_cast<int>(dtype));
+  TYR_CONTRACT(false, "Unsupported native ScalarType sentinel: ", static_cast<int>(dtype));
 }
 
 // Validate the full-width CUDA index before narrowing to LibTorch's signed
@@ -106,7 +106,7 @@ inline unsigned leanDTypeTag(c10::ScalarType dtype) {
 inline c10::Device deviceFromLeanTag(unsigned tag, uint64_t cuda_index = 0) {
   switch (static_cast<lean::DeviceKind>(tag)) {
     case lean::DeviceKind::CUDA:
-      TORCH_CHECK(
+      TYR_CONTRACT(
           cuda_index <= static_cast<uint64_t>(std::numeric_limits<c10::DeviceIndex>::max()),
           "CUDA device index ", cuda_index, " exceeds the supported nonnegative range [0, ",
           static_cast<int>(std::numeric_limits<c10::DeviceIndex>::max()), "]");
@@ -117,10 +117,10 @@ inline c10::Device deviceFromLeanTag(unsigned tag, uint64_t cuda_index = 0) {
 #ifdef __APPLE__
       return c10::Device(c10::DeviceType::MPS);
 #else
-      TORCH_CHECK(false, "MPS devices are unsupported on non-Apple platforms");
+      TYR_CONTRACT(false, "MPS devices are unsupported on non-Apple platforms");
 #endif
     default:
-      TORCH_CHECK(false, "Invalid Lean Device constructor tag: ", tag);
+      TYR_CONTRACT(false, "Invalid Lean Device constructor tag: ", tag);
   }
 }
 
@@ -128,12 +128,12 @@ inline c10::Device deviceFromLeanTag(unsigned tag, uint64_t cuda_index = 0) {
 // as another placement when validating an exact device policy.
 inline unsigned leanDeviceTag(const c10::Device& device) {
   if (device.is_cuda()) {
-    TORCH_CHECK(device.index() >= 0, "Native CUDA device has no concrete index: ", device);
+    TYR_CONTRACT(device.index() >= 0, "Native CUDA device has no concrete index: ", device);
     return static_cast<unsigned>(lean::DeviceKind::CUDA);
   }
   if (device.is_cpu()) return static_cast<unsigned>(lean::DeviceKind::CPU);
   if (device.is_mps()) return static_cast<unsigned>(lean::DeviceKind::MPS);
-  TORCH_CHECK(false, "Unsupported native tensor device: ", device);
+  TYR_CONTRACT(false, "Unsupported native tensor device: ", device);
 }
 
 } // namespace tyr::metadata

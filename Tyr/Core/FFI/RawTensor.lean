@@ -118,7 +118,7 @@ The source shape is checked before conversion and never reshaped. -/
 
 @[extern "lean_torch_affine3d"] opaque affine3d! (x weight bias : @& RawTensor) : RawTensor
 
-@[extern "lean_torch_dropout"] opaque dropout
+@[extern "lean_torch_dropout"] opaque dropout!
     (t : @& RawTensor) (p : Float) (training : Bool) : IO RawTensor
 @[extern "lean_torch_layer_norm_3d"] opaque layerNorm!
     (x weight bias : @& RawTensor) (eps : Float := 1e-5) : RawTensor
@@ -126,7 +126,7 @@ The source shape is checked before conversion and never reshaped. -/
     (x : @& RawTensor) : RawTensor
 @[extern "lean_torch_sdpa_4d"] opaque attention!
     (q k v : @& RawTensor) (causal : Bool := true) : RawTensor
-@[extern "lean_torch_sdpa_4d_io"] opaque attentionIO
+@[extern "lean_torch_sdpa_4d_io"] opaque attentionIO!
     (q k v : @& RawTensor) (dropout : Float) (causal : Bool := true) : IO RawTensor
 @[extern "lean_torch_embedding"] opaque embedding!
     (idx weight : @& RawTensor) (paddingIdx : Option Nat := none)
@@ -154,7 +154,7 @@ namespace Tyr.RawTensor
 
 @[extern "lean_torch_max_row_norm"] opaque maxRowNorm! (t : @& RawTensor) : Float
 
-@[extern "lean_torch_uniform_like"] opaque uniformLike (shape : Shape) (reference : @& RawTensor)
+@[extern "lean_torch_uniform_like"] opaque uniformLike! (shape : Shape) (reference : @& RawTensor)
     (lo hi : Float) : IO RawTensor
 
 @[extern "lean_torch_eye"] opaque eye (n : @& Nat) (requiresGrad : Bool := false) (noGrad : requiresGrad = false := by decide) : RawTensor
@@ -191,11 +191,11 @@ does not converge is an error. -/
 
 /-- A vector-Jacobian product consumes saved graph intermediates unless retained.
 The effective retention flag is resolved by the typed API from `createGraph`. -/
-@[extern "lean_torch_tensor_grad"] opaque grad (y x dy : @& RawTensor)
+@[extern "lean_torch_tensor_grad"] opaque grad! (y x dy : @& RawTensor)
     (retainGraph createGraph : Bool) : IO RawTensor
 
 /-- Differentiate all supplied leaves in one engine invocation. -/
-@[extern "lean_torch_tensor_grad_many"] opaque gradMany
+@[extern "lean_torch_tensor_grad_many"] opaque gradMany!
     (output : @& RawTensor) (inputs : @& Array RawTensor) (cotangent : @& RawTensor)
     (retainGraph createGraph : Bool) : IO (Array RawTensor)
 
@@ -274,7 +274,7 @@ An invalid label or a native failure aborts through Tyr's fatal libtorch error r
 /-- The values of an integral tensor whose values lie in `[0, bound)`, as `Nat`s. -/
 @[extern "lean_torch_tensor_to_nat_array_below"] opaque toNatArrayBelow!
     (t : @& RawTensor) (bound : @& Nat) : Array Nat
-@[extern "lean_torch_randint"] opaque randint (low high : Int64) (shape : Shape)
+@[extern "lean_torch_randint"] opaque randint! (low high : Int64) (shape : Shape)
     (device : Device) : IO RawTensor
 
 end Tyr.RawTensor

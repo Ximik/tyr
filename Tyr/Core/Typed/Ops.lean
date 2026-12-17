@@ -74,7 +74,7 @@ def randn (shape : Shape) (requiresGrad : Bool := false)
 placement, without gradient tracking. -/
 def uniformLike {σ : StaticSpec} [DType.RealFloating σ.dtype] (reference : Tensor σ)
     (bounds : Interval := .unit) : IO (Tensor σ) := do
-  let raw ← RawTensor.uniformLike reference.shape reference.raw bounds.lo bounds.hi
+  let raw ← RawTensor.uniformLike! reference.shape reference.raw bounds.lo bounds.hi
   pure (Tensor.ofRaw! raw)
 
 /-- A valid one value for a complete specification, mirroring `zerosFor`. -/
@@ -139,7 +139,7 @@ def maxRowNorm {m n : Nat} {d : DType} {dev : Device} [DType.FloatingOrComplex d
 /-- Apply dropout while retaining shape, dtype and device. -/
 def dropout {σ : StaticSpec} [DType.RealFloating σ.dtype] (t : Tensor σ) (p : Probability) (training : Bool := true) :
     IO (Tensor σ) := do
-  let raw ← RawTensor.dropout t.raw p.val training
+  let raw ← RawTensor.dropout! t.raw p.val training
   pure (Tensor.ofRaw! raw)
 
 /-- Matrix exponential with a checked dtype/device-preserving result. -/
@@ -615,7 +615,7 @@ are released by default. As in PyTorch, omitted retention follows `createGraph`.
 Unused inputs produce zero gradients; parameter gradient buffers are unchanged. -/
 def grad {σ τ : StaticSpec} (y : Tensor τ) (x : Tensor σ) (dy : Tensor τ)
     (retainGraph : Option Bool := none) (createGraph : Bool := false) : IO (Tensor σ) := do
-  let raw ← RawTensor.grad y.raw x.raw dy.raw
+  let raw ← RawTensor.grad! y.raw x.raw dy.raw
     (retainGraph.getD createGraph) createGraph
   pure (Tensor.ofRaw! raw)
 
@@ -869,7 +869,7 @@ def toFinArray? {s : Shape} {dev : Device} (bound : Nat)
 def randint (low high : Int64) (shape : Shape) (device : Device := .CPU)
     (_range : low < high := by decide) :
     IO (Tensor { shape := shape, dtype := .Int64, device }) := do
-  let raw ← RawTensor.randint low high shape device
+  let raw ← RawTensor.randint! low high shape device
   pure (Tensor.ofRaw! raw)
 
 /-- Uniform integral samples in `[0, n)`. A bound above the largest `Int64`
@@ -879,7 +879,7 @@ def randintBelow (n : PosNat) (shape : Shape) (device : Device := .CPU) :
   if n.val > Int64.maxValue.toInt.toNat then
     nativeInvariantFailure s!"{decl_name%}: the bound {n.val} exceeds the largest Int64"
   else
-    let raw ← RawTensor.randint 0 n.val.toInt64 shape device
+    let raw ← RawTensor.randint! 0 n.val.toInt64 shape device
     pure (Tensor.ofRaw! raw)
 
 /-- Uniform samples in `[0, 1)`. -/

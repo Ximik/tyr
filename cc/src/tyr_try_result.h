@@ -2,9 +2,11 @@
 #include <lean/lean.h>
 #include <c10/util/Exception.h>
 #include <exception>
+#include <new>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include "tyr_failure.h"
 
 namespace tyr {
 
@@ -22,17 +24,7 @@ inline lean_object* errorResult(const char* context, const char* message) noexce
   return result;
 }
 
-// A failure that depends on the values of the inputs (no real logarithm, a
-// factorization that does not converge), as opposed to a contract violation or
-// a missing kernel. Only `tryCall` turns it into an error.
-struct DataError : std::runtime_error {
-  using std::runtime_error::runtime_error;
-};
-
-#define TYR_DATA_CHECK(cond, ...) \
-  do { if (!(cond)) throw ::tyr::DataError(::c10::str(__VA_ARGS__)); } while (0)
-
-// The export behind a `foo?`: data failures, including libtorch's own
+// The export behind a `foo?`: value failures, including libtorch's own
 // non-convergence (`c10::LinAlgError`), become `Except.error`. Every other
 // exception propagates to Tyr's terminate handler and aborts.
 template <typename F>
@@ -42,7 +34,7 @@ lean_object* tryCall(const char* context, F&& operation) {
     auto* result = lean_alloc_ctor(1, 1, 0);
     lean_ctor_set(result, 0, payload);
     return result;
-  } catch (const DataError& error) {
+  } catch (const ValueFailure& error) {
     return errorResult(context, error.what());
   } catch (const c10::LinAlgError& error) {
     return errorResult(context, error.what_without_backtrace());
@@ -59,18 +51,41 @@ inline lean_object* ioErrorResult(std::string_view context, std::string_view mes
   return lean_io_result_mk_error(lean_mk_io_user_error(text));
 }
 
-// The callable already returns IO.Result, including ordinary validation errors.
-// Keep every C++ allocation and native operation inside the recovery boundary.
+// The export behind an `IO` operation: an outside failure and a value failure
+// become `IO` errors. Every other exception leaves this `noexcept` function,
+// which ends in Tyr's terminate handler and aborts.
 template <typename F>
 lean_object* ioCall(const char* context, F&& operation) noexcept {
   try {
     return std::forward<F>(operation)();
-  } catch (const c10::Error& error) {
-    return ioErrorResult(context, error.what_without_backtrace());
-  } catch (const std::exception& error) {
+  } catch (const OutsideFailure& error) {
     return ioErrorResult(context, error.what());
-  } catch (...) {
-    return ioErrorResult(context, "unknown native exception");
+  } catch (const ValueFailure& error) {
+    return ioErrorResult(context, error.what());
+  }
+}
+
+// Runs a call into a library whose refusal is a failure of kind `Failure`: the
+// call is where a fact no Lean type carries first becomes known. A missing
+// kernel and exhausted memory are not such facts and still abort.
+template <typename Failure, typename F>
+auto refusalAs(F&& operation) -> decltype(std::forward<F>(operation)()) {
+  try {
+    return std::forward<F>(operation)();
+  } catch (const OutsideFailure&) {
+    throw;
+  } catch (const ValueFailure&) {
+    throw;
+  } catch (const c10::NotImplementedError&) {
+    throw;
+  } catch (const c10::OutOfMemoryError&) {
+    throw;
+  } catch (const std::bad_alloc&) {
+    throw;
+  } catch (const c10::Error& error) {
+    throw Failure(error.what_without_backtrace());
+  } catch (const std::exception& error) {
+    throw Failure(error.what());
   }
 }
 

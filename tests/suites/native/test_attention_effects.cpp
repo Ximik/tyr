@@ -141,13 +141,6 @@ void check(Family family) {
 
   auto allDropped = ioCall(family, x, 1);
   for (auto value : values(allDropped.get(), true)) require(value == 0, "p=1 did not drop all attention");
-  for (double invalid : {-0.5, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
-    const auto beforeError = state();
-    auto error = ioCall(family, x, invalid);
-    require(!lean_io_result_is_ok(error.get()), "Invalid probability did not return IO.error");
-    require(torch::equal(beforeError, state()), "Rejected probability consumed RNG");
-    x.referencesUnchanged();
-  }
   x.referencesUnchanged();
 }
 } // namespace
