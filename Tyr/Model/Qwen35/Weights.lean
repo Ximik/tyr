@@ -45,7 +45,7 @@ private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) :
 
 /-- A linear weight `[outDim, inDim]`: `<base>.weight`, FP8 when the checkpoint
 has `<base>.weight_scale_inv`. -/
-private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
+private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) := do
   let bases := nameCandidates baseName
   let some b := ← (bases.findM? fun b => present s!"{b}.weight")
@@ -54,7 +54,7 @@ private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) 
 
 /-- Routed expert weights `[experts, outDim, inDim]`: `<base>` or
 `<base>.weight`, FP8 when `<that>.weight_scale_inv` is present. -/
-private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
+private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) := do
   let names := (nameCandidates baseName).flatMap fun b => #[b, s!"{b}.weight"]
   let some w ← firstPresent? names | abort (.missing names)
@@ -71,7 +71,7 @@ private def rmsNormGatedPlan (baseName : String) (dim : Nat) :
   let w ← tensorOf (nameCandidates s!"{baseName}.weight") ⟨#[dim], .Float32⟩
   return return { weight := Tensor.detach (← w), eps := 1e-6 }
 
-private def attentionPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
+private def attentionPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35Attention (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.layers.{layerIdx}.self_attn"
   let q ← linearPlan s!"{p}.q_proj" (cfg.num_attention_heads * cfg.head_dim * 2) cfg.hidden_size dtype
@@ -114,7 +114,7 @@ private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DTy
     norm := ← norm
     out_proj := (← outProj).detach }
 
-private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
+private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35MLP (dtype := dtype) (device := device) cfg.hidden_size cfg.intermediate_size)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let gate ← linearPlan s!"{p}.gate_proj" cfg.intermediate_size cfg.hidden_size dtype
@@ -122,7 +122,7 @@ private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.
   let down ← linearPlan s!"{p}.down_proj" cfg.hidden_size cfg.intermediate_size dtype
   return return { gate_proj := (← gate).detach, up_proj := (← up).detach, down_proj := (← down).detach }
 
-private def sparseMoePlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
+private def sparseMoePlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35SparseMoeBlock (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let router ← admitPlan (nameCandidates s!"{p}.gate.weight") #[cfg.num_experts, cfg.hidden_size] dtype
