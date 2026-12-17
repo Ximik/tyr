@@ -1690,13 +1690,12 @@ lean_object* lean_torch_index_select(
   TORCH_CHECK(index.scalar_type() == torch::kInt64 || index.scalar_type() == torch::kInt32,
     "indexSelect requires Int64 or Int32 indices");
   TORCH_CHECK(data.device() == index.device(), "indexSelect requires matching devices");
-  // Validate before launching device indexing: CUDA out-of-bounds indexing
-  // may assert asynchronously and poison the context instead of throwing.
-  // Device-local comparisons copy only one validity bit back to the host.
+  // Experiment: the range check runs on the device, without a host read, so the
+  // operation records in a CUDA graph; a violation fails at the next sync.
   const auto limit = data.size(dim);
   if (index.numel() > 0) {
-    TORCH_CHECK((index.ge(0) & index.lt(limit)).all().item<bool>(),
-      "indexSelect index is out of range for length ", limit);
+    at::_assert_async((index.ge(0) & index.lt(limit)).all(),
+      "indexSelect index is out of range");
   }
   return giveTensor(torch::index_select(data, dim, index));
 }

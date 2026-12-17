@@ -182,10 +182,21 @@ def experts (device : Device) : IO Unit := do
   cudaSynchronize
   IO.println "experts: recorded and replayed"
 
+/-- An out-of-range `indexSelect!` index: how the device-side check fails. -/
+def badIndex (device : Device) : IO Unit := do
+  let data ← CudaGraph.pass (RawTensor.toDevice (RawTensor.ones #[4] false .CPU) device)
+  let index ← CudaGraph.pass (RawTensor.toDevice (RawTensor.fromInt64Array #[1, 7]) device)
+  CudaGraph.use (RawTensor.indexSelect! data 0 index)
+  IO.println "bad index: launched"
+  (← IO.getStdout).flush
+  cudaSynchronize
+  IO.println "bad index: synchronized without failure"
+
 def run (steps : Nat) (mode : Option String) : IO Unit := do
   let device ← Device.acquire (.CUDA 0)
   match mode with
   | some "experts" => experts device
+  | some "badIndex" => badIndex device
   | some "dropout" => dropoutMasks device
   | _ =>
     training device steps
