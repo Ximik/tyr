@@ -16,6 +16,7 @@ import Tyr.Core.FFI.CudaGraph
 import Tyr.Core.FFI.RawTensor
 import Tyr.Core.Torch
 import Tyr.Core.FFI.OwnedKV
+import Tyr.Core.FFI.Neural
 
 namespace Examples.CudaGraphTrain
 
@@ -155,14 +156,44 @@ def dropoutMasks (device : Device) : IO Unit := do
   IO.println s!"dropout: fraction kept in both {keptBoth} (about 0.25 if independent, 0.5 if equal, 0 if complementary)"
   IO.println s!"dropout: fraction of positions that differ between two replays {differing} (0 means the mask repeats)"
 
-def run (steps : Nat) (dropoutOnly : Bool) : IO Unit := do
+/-- One `gatedExperts` call of a Gemma 4 MoE layer's sizes, recorded: whether the
+grouped GEMM path records, or reads its group sizes on the host. -/
+def experts (device : Device) : IO Unit := do
+  let (e, hidden, inter, k) := (128, 2816, 704, 8)
+  let bf16 (shape : Shape) : IO RawTensor := do
+    let t ← RawTensor.randn shape false device
+    CudaGraph.pass (RawTensor.castDType (RawTensor.mulScalar! t 0.02) .BFloat16)
+  let x ← bf16 #[1, hidden]
+  let gate ← bf16 #[e, inter, hidden]
+  let up ← bf16 #[e, inter, hidden]
+  let down ← bf16 #[e, hidden, inter]
+  let ids ← CudaGraph.pass (RawTensor.toDevice (RawTensor.reshape! (RawTensor.fromInt64Array
+    ((Array.range k).map fun i => (i * 13 % e).toInt64)) #[1, k]) device)
+  let weights ← CudaGraph.pass (RawTensor.mulScalar! (RawTensor.toDevice (RawTensor.ones #[1, k] false .CPU) device) 0.125)
+  CudaGraph.sideStreamBegin
+  CudaGraph.use (RawTensor.gatedExperts! x gate up down ids weights .geluTanh)
+  CudaGraph.sideStreamEnd
+  IO.println "experts: op by op ran"
+  (← IO.getStdout).flush
+  CudaGraph.captureBegin
+  CudaGraph.use (RawTensor.gatedExperts! (← CudaGraph.pass x) gate up down ids weights .geluTanh)
+  CudaGraph.captureEnd
+  CudaGraph.replay
+  cudaSynchronize
+  IO.println "experts: recorded and replayed"
+
+def run (steps : Nat) (mode : Option String) : IO Unit := do
   let device ← Device.acquire (.CUDA 0)
-  unless dropoutOnly do training device steps
-  dropoutMasks device
+  match mode with
+  | some "experts" => experts device
+  | some "dropout" => dropoutMasks device
+  | _ =>
+    training device steps
+    dropoutMasks device
 
 end Examples.CudaGraphTrain
 
 def main (argv : List String) : IO UInt32 := do
   let steps := (argv[0]?.bind String.toNat?).getD 100
-  Examples.CudaGraphTrain.run steps (argv[1]? == some "dropout")
+  Examples.CudaGraphTrain.run steps argv[1]?
   return 0
