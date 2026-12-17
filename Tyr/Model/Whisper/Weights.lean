@@ -23,7 +23,7 @@ private def weightPlan (dtype : DType) (name : String) (shape : Shape) :
   tensor name ⟨shape, dtype⟩
 
 /-- The bias `name`, or zeros when the checkpoint has none. -/
-private def biasPlan (dtype : DType) (name : String) (dim : Nat) :
+private def biasPlan (dtype : DType) [DType.RealFloating dtype] (name : String) (dim : Nat) :
     PlanM device (Build (Tensor { shape := #[dim], dtype := dtype, device })) := do
   if ← present name then weightPlan dtype name #[dim] else zeros ⟨#[dim], dtype⟩
 
@@ -33,7 +33,7 @@ private def layerNormPlan (namePrefix : String) (dim : Nat) (eps : Float) (dtype
   let bias ← weightPlan dtype s!"{namePrefix}.bias" #[dim]
   return return { weight := Tensor.detach (← weight), bias := Tensor.detach (← bias), eps := ⟨eps⟩ }
 
-private def attentionPlan (namePrefix : String) (dModel nHeads : Nat) (dtype : DType) :
+private def attentionPlan (namePrefix : String) (dModel nHeads : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (WhisperAttention (device := device) (dtype := dtype) dModel nHeads)) := do
   let qProjWeight ← weightPlan dtype s!"{namePrefix}.q_proj.weight" #[dModel, dModel]
   let kProjWeight ← weightPlan dtype s!"{namePrefix}.k_proj.weight" #[dModel, dModel]
@@ -53,7 +53,7 @@ private def attentionPlan (namePrefix : String) (dModel nHeads : Nat) (dtype : D
     outProjWeight := Tensor.detach (← outProjWeight)
     outProjBias := Tensor.detach (← outProjBias) }
 
-private def encoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) :
+private def encoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (WhisperEncoderLayer (device := device) (dtype := dtype) cfg)) := do
   let p := s!"model.encoder.layers.{layerIdx}"
   let selfAttn ← attentionPlan s!"{p}.self_attn" cfg.dModel cfg.encoderAttentionHeads dtype
@@ -72,7 +72,7 @@ private def encoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DTy
     fc2Bias := Tensor.detach (← fc2Bias)
     finalLayerNorm := ← finalLayerNorm }
 
-private def decoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) :
+private def decoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (WhisperDecoderLayer (device := device) (dtype := dtype) cfg)) := do
   let p := s!"model.decoder.layers.{layerIdx}"
   let selfAttn ← attentionPlan s!"{p}.self_attn" cfg.dModel cfg.decoderAttentionHeads dtype
@@ -95,7 +95,7 @@ private def decoderLayerPlan (layerIdx : Nat) (cfg : WhisperConfig) (dtype : DTy
     fc2Bias := Tensor.detach (← fc2Bias)
     finalLayerNorm := ← finalLayerNorm }
 
-private def modelPlan (cfg : WhisperConfig) (dtype : DType) :
+private def modelPlan (cfg : WhisperConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (WhisperModel (device := device) (dtype := dtype) cfg)) := do
   let encoderConv1Weight ← weightPlan dtype "model.encoder.conv1.weight" #[cfg.dModel, cfg.numMelBins, 3]
   let encoderConv1Bias ← weightPlan dtype "model.encoder.conv1.bias" #[cfg.dModel]
@@ -127,7 +127,7 @@ namespace WhisperForConditionalGeneration
 
 /-- The model at `dtype`. Its output projection is the decoder's token
 embedding when the checkpoint has no `proj_out.weight`. -/
-def plan (cfg : WhisperConfig) (dtype : DType) :
+def plan (cfg : WhisperConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
   let model ← modelPlan cfg dtype
   let projOut? ← tensorOf? #["proj_out.weight"] ⟨#[cfg.vocabSize, cfg.dModel], dtype⟩

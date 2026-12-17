@@ -131,7 +131,7 @@ private def scale3d {batch seq dim : Nat}
 private def clampWave {s : Shape} (x : Tensor { shape := s, dtype := dtypes.compute.val, device := device }) : Tensor { shape := s, dtype := dtypes.compute.val, device := device } :=
   Tensor.clampFloat x (-1.0) 1.0
 
-private def clampMin1d {n : Nat} {dtype : DType}
+private def clampMin1d {n : Nat} {dtype : DType} [DType.Numeric dtype]
     [DType.Ordered dtype] [DType.Promotes dtype dtype dtype]
     (x : Tensor { shape := #[n], dtype, device := device }) (minVal : Float)
     : Tensor { shape := #[n], dtype, device := device } :=

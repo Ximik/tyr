@@ -69,7 +69,7 @@ open Tyr.Inference
 /-- FP32 RMSNorm over the last dim of a 2D tensor, then weight scale.
     Matches HF `LagunaRMSNorm`: `weight * (x / sqrt(mean x² + eps))`. -/
 private def rmsNormWeighted2d {n dim : Nat}
-    (weight : SomeDTypeTensor #[dim] device)
+    (weight : Tensor ⟨#[dim], .Float32, device⟩)
     (x : Tensor { dtype := dtype, device := device, shape := #[n, dim] })
     (eps : Float)
     : Tensor { dtype := dtype, device := device, shape := #[n, dim] } :=
@@ -77,12 +77,12 @@ private def rmsNormWeighted2d {n dim : Nat}
   let var : Tensor { dtype := .Float32, device := device, shape := #[n, 1] } := Tensor.meanDim (Tensor.mul xf xf) 1 true
   let inv : Tensor { dtype := .Float32, device := device, shape := #[n, 1] } := Tensor.rsqrt (Tensor.addScalar var eps)
   let inv : Tensor { dtype := .Float32, device := device, shape := #[n, dim] } := Tensor.broadcastTo inv #[n, dim]
-  let w : Tensor { dtype := .Float32, device := device, shape := #[n, dim] } := Tensor.broadcastTo (Tensor.reshape (Tensor.toFloat32 weight.2) #[1, dim]) #[n, dim]
+  let w : Tensor { dtype := .Float32, device := device, shape := #[n, dim] } := Tensor.broadcastTo (Tensor.reshape weight #[1, dim]) #[n, dim]
   Tensor.castLike x (Tensor.mul (Tensor.mul xf inv) w)
 
 /-- FP32 RMSNorm over the last dim of a 3D `[batch, seq, dim]` tensor. -/
 private def rmsNormWeighted3d {batch seq dim : Nat}
-    (weight : SomeDTypeTensor #[dim] device)
+    (weight : Tensor ⟨#[dim], .Float32, device⟩)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, dim] })
     (eps : Float)
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, dim] } :=
@@ -92,7 +92,7 @@ private def rmsNormWeighted3d {batch seq dim : Nat}
 /-- Per-head RMSNorm (q_norm/k_norm) over the head_dim of a 4D
     `[batch, seq, nHeads, headDim]` tensor. -/
 private def applyHeadNorm {batch seq nHeads headDim : Nat}
-    (weight : SomeDTypeTensor #[headDim] device)
+    (weight : Tensor ⟨#[headDim], .Float32, device⟩)
     (x : Tensor { dtype := dtype, device := device, shape := #[batch, seq, nHeads, headDim] })
     (eps : Float)
     : Tensor { dtype := dtype, device := device, shape := #[batch, seq, nHeads, headDim] } :=
@@ -111,7 +111,7 @@ structure LagunaMLP (cfg : Config) (dtype : DType := .Float32) where
 
 namespace LagunaMLP
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaMLP (device := device) (dtype := dtype) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LagunaMLP (device := device) (dtype := dtype) cfg) := do
   let gate ← Module.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
   let up ← Module.initWeight (device := device) (dtype := dtype) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
   let down ← Module.initWeight (device := device) (dtype := dtype) #[cfg.hidden_size, cfg.intermediate_size] cfg.intermediate_size
@@ -152,14 +152,14 @@ structure LagunaAttention (cfg : Config) (numHeads : Nat) (dtype : DType := .Flo
   o_proj : Tensor { dtype := dtype, device := device, shape := #[cfg.hidden_size, numHeads * cfg.head_dim] }
   /-- Per-head gate projection: one softplus gate per head, broadcast over head_dim. -/
   g_proj : Tensor { dtype := dtype, device := device, shape := #[numHeads, cfg.hidden_size] }
-  q_norm : SomeDTypeTensor #[cfg.head_dim] device
-  k_norm : SomeDTypeTensor #[cfg.head_dim] device
+  q_norm : Tensor ⟨#[cfg.head_dim], .Float32, device⟩
+  k_norm : Tensor ⟨#[cfg.head_dim], .Float32, device⟩
   deriving TensorStruct
 
 
 namespace LagunaAttention
 
-def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaAttention (device := device) (dtype := dtype) cfg numHeads) := do
+def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LagunaAttention (device := device) (dtype := dtype) cfg numHeads) := do
   let q ← Module.initWeight (device := device) (dtype := dtype) #[numHeads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
   let k ← Module.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
   let v ← Module.initWeight (device := device) (dtype := dtype) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
@@ -173,8 +173,8 @@ def init (cfg : Config) (numHeads : Nat) (device : Device := .CPU) (dtype : DTyp
     v_proj := v
     o_proj := o
     g_proj := g
-    q_norm := qn.packDType
-    k_norm := kn.packDType
+    q_norm := qn
+    k_norm := kn
   }
 
 /-- QKV projection + per-head Q/K RMSNorm + (partial) RoPE.
@@ -332,9 +332,9 @@ def LagunaFfn.forward {batch seq : Nat}
 /-- Laguna decoder layer `layerIdx`: RMSNorm → attention → residual → RMSNorm →
     FFN → residual. The configuration selects its attention and FFN variants. -/
 structure LagunaLayer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Fin cfg.num_hidden_layers) where
-  input_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
+  input_layernorm : Tensor ⟨#[cfg.hidden_size], .Float32, device⟩
   attn : LagunaMixer (device := device) cfg dtype (cfg.isFullAttentionLayer layerIdx)
-  post_attention_layernorm : SomeDTypeTensor #[cfg.hidden_size] device
+  post_attention_layernorm : Tensor ⟨#[cfg.hidden_size], .Float32, device⟩
   ffn : LagunaFfn (device := device) cfg dtype layerIdx (cfg.isMoELayer layerIdx)
   deriving TensorStruct
 
@@ -355,7 +355,7 @@ private def initPackedBank (experts outFeatures inFeatures : Nat) (device : Devi
 /-- Random-init sparse MoE block of layer `layer` (random router, routed experts
     stored as the configuration says, and a random shared expert). For fresh
     models and tests; checkpoint loading reads the stored tensors. -/
-def initSparseMoeBlock (cfg : Config) (layer : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) :
+def initSparseMoeBlock (cfg : Config) (layer : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] :
     IO (LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer) := do
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
@@ -372,7 +372,7 @@ def initSparseMoeBlock (cfg : Config) (layer : Fin cfg.num_hidden_layers) (devic
       up := ← initPackedBank e mi h device
       down := ← initPackedBank e h mi device })
   pure {
-    router := { weight := routerW.packDType, eScoreCorrectionBias := none }
+    router := { weight := routerW, eScoreCorrectionBias := none }
     experts := experts
     shared := {
       gateProj := ← Module.initWeight (device := device) (dtype := dtype) #[si, h] h
@@ -380,7 +380,7 @@ def initSparseMoeBlock (cfg : Config) (layer : Fin cfg.num_hidden_layers) (devic
       downProj := ← Module.initWeight (device := device) (dtype := dtype) #[h, si] si }
   }
 
-def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
+def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LagunaLayer (device := device) cfg dtype layerIdx) := do
   let inputNorm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   let postNorm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
   let attn ← Select.build (cfg.isFullAttentionLayer layerIdx)
@@ -390,9 +390,9 @@ def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device 
     (LagunaMLP.init (device := device) (dtype := dtype) cfg)
     (initSparseMoeBlock (device := device) (dtype := dtype) cfg layerIdx)
   pure {
-    input_layernorm := inputNorm.packDType
+    input_layernorm := inputNorm
     attn := attn
-    post_attention_layernorm := postNorm.packDType
+    post_attention_layernorm := postNorm
     ffn := ffn
   }
 
@@ -457,7 +457,7 @@ end LagunaLayer
 structure LagunaModel (cfg : Config) (dtype : DType := .Float32) where
   embed_tokens : Tensor { dtype := dtype, device := device, shape := #[cfg.vocab_size, cfg.hidden_size] }
   layers : DVector (LagunaLayer (device := device) cfg dtype)
-  norm : SomeDTypeTensor #[cfg.hidden_size] device
+  norm : Tensor ⟨#[cfg.hidden_size], .Float32, device⟩
   deriving TensorStruct
 
 
@@ -470,11 +470,11 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
   let embedTokens ← Tensor.parameter (Tensor.mulScalar embRaw 0.02)
   let layers ← DVector.ofFnM (fun i => LagunaLayer.init (device := device) (dtype := dtype) cfg i)
   let norm ← Tensor.parameter (Tensor.ones #[cfg.hidden_size] (device := device))
-  pure { embed_tokens := embedTokens, layers := layers, norm := norm.packDType }
+  pure { embed_tokens := embedTokens, layers := layers, norm := norm }
 
 /-- Empty caches of capacity `cap`, each layer's with its own storage. -/
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
-    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
+    (h : 0 < cap) :
     IO (LagunaCache (device := cacheDevice) (dtype := dtype) cfg batch cap 0) :=
   have hw := cfg.sliding_window.property
   DVector.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
@@ -523,7 +523,7 @@ structure LagunaForCausalLM (cfg : Config) (dtype : DType := .Float32) where
 
 namespace LagunaForCausalLM
 
-def init (cfg : Config) (tieWordEmbeddings : Bool := false) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LagunaForCausalLM (device := device) (dtype := dtype) cfg) := do
+def init (cfg : Config) (tieWordEmbeddings : Bool := false) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LagunaForCausalLM (device := device) (dtype := dtype) cfg) := do
   let model ← LagunaModel.init (device := device) (dtype := dtype) cfg
   let lmHead ←
     if tieWordEmbeddings then
@@ -644,8 +644,6 @@ private def generateCore {batch seq : Nat}
     (pad : Option (Vector (Fin seq) batch))
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let m := TensorStruct.detach m
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
@@ -673,8 +671,6 @@ def forcedLogits {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, cfg.vocab_size] }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let m := TensorStruct.detach m
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
@@ -703,8 +699,6 @@ def forcedLogitsByStep {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { dtype := dtype, device := device, shape := #[batch, steps, cfg.vocab_size] }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let m := TensorStruct.detach m
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"

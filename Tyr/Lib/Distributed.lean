@@ -1,6 +1,5 @@
 import Tyr.Core.TensorStruct
 import Tyr.Core.Typed.Inplace
-import Tyr.Core.FFI.ConstantSupport
 import Tyr.Core.FFI.Distributed
 
 /-!
@@ -66,10 +65,8 @@ def broadcast {σ : StaticSpec} (tensor : Tensor σ) (srcRank : Nat) : IO (Tenso
   result.setRequiresGrad requiresGrad
 
 /-- Allocate private collective storage with the input's exact dtype and device. -/
-private def collectiveOutput {σ : StaticSpec} (shape : Shape) (_input : Tensor σ) :
+private def collectiveOutput {σ : StaticSpec} [DType.Numeric σ.dtype] (shape : Shape) (_input : Tensor σ) :
     IO (Tensor (σ.withShape shape)) := do
-  let support ← σ.dtype.acquireConstantSupport σ.device
-  let _ := support.down
   let template := Tensor.zerosFor { shape, dtype := σ.dtype, device := σ.device }
   let output ← Data.cloneInferenceIO template
   pure (Tensor.ofRaw! output.raw)
@@ -77,7 +74,7 @@ private def collectiveOutput {σ : StaticSpec} (shape : Shape) (_input : Tensor 
 /-- Reduce-scatter (synchronous), return-allocated: the input's leading axis is
     chunked across `worldSize` ranks, so the result spec is computed from the
     input spec — no independent output shape can be claimed. -/
-def reduceScatter {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
+def reduceScatter {σ : StaticSpec} [DType.Numeric σ.dtype] (worldSize : Nat) (input : Tensor σ)
     (op : ReduceOp := .sum)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
@@ -98,7 +95,7 @@ def reduceScatterList {σ : StaticSpec} (output : Tensor σ) (inputs : Array (Te
 /-- All-gather (synchronous), return-allocated: the result concatenates the
     `worldSize` per-rank contributions along the leading axis, so its spec is
     computed from the input spec — no independent output shape can be claimed. -/
-def allGather {σ : StaticSpec} (worldSize : Nat) (input : Tensor σ)
+def allGather {σ : StaticSpec} [DType.Numeric σ.dtype] (worldSize : Nat) (input : Tensor σ)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no leading axis"))
     : IO (Tensor (σ.withShape (σ.shape.setIfInBounds 0 (σ.shape.getD 0 0 * worldSize)))) := do

@@ -85,7 +85,7 @@ private def writeAnchors (path : System.FilePath) (computeShape : Array Nat)
   LeanTest.assertEqual layout.usage .Float32
   LeanTest.assertEqual layout.sum .BFloat16
   let sums ← (← SafeTensors.Source.open path.toString).load "sum" #[2048, 256]
-  let checked ← IO.ofExcept (sums.atDType? layout.sum)
+  let checked ← IO.ofExcept (SomeDTypeTensor.atDType? ⟨sums.1.val, sums.2⟩ layout.sum)
   LeanTest.assertEqual checked.raw.dtype .BFloat16
   LeanTest.assertEqual checked.runtimeShape #[2048, 256]
 

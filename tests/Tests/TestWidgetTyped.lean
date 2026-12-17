@@ -18,7 +18,7 @@ private structure DisplayModel where
 @[test]
 def testIndexedTensorWidgetMetadataAndGradients : IO Unit := do
   let weight : Tensor ⟨#[2, 3], .Float64, .CPU⟩ ←
-    (Tensor.onesLike (Tensor.zerosFor _)).setRequiresGrad true
+    (Tensor.onesLike (Tensor.zerosFor ⟨#[2, 3], .Float64, .CPU⟩)).setRequiresGrad true
   let loss := Tensor.sumAll (Tensor.mulScalar weight 3.0)
   Tensor.backwardLoss loss
   let props ← tensorToPropsNamed weight "weight" #["out", "in"]

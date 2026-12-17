@@ -22,7 +22,7 @@ class TensorTreeCast (α β : Type) where
 
 namespace TensorTreeCast
 
-instance {s : Shape} {d d' : DType} {dev dev' : Device} :
+instance {s : Shape} {d d' : DType} {dev dev' : Device} [DType.Numeric d] [DType.Numeric d'] :
     TensorTreeCast (Tensor ⟨s, d, dev⟩) (Tensor ⟨s, d', dev'⟩) where
   cast tensor := tensor.convert d' dev'
 
@@ -30,23 +30,20 @@ instance {s : Shape} {d d' : DType} {dev dev' : Device} :
 destination does not request a dtype conversion. -/
 instance {shape : Shape} {device targetDevice : Device} :
     TensorTreeCast (SomeDTypeTensor shape device) (SomeDTypeTensor shape targetDevice) where
-  cast source := ⟨source.1, source.2.convert source.1 targetDevice⟩
-
-instance {shape : Shape} {device targetDevice : Device} {dtype : DType} :
-    TensorTreeCast (SomeDTypeTensor shape device) (Tensor ⟨shape, dtype, targetDevice⟩) where
-  cast source := source.2.convert dtype targetDevice
+  cast source := ⟨source.1, source.2.to targetDevice⟩
 
 instance {shape : Shape} {dtype : DType} {device targetDevice : Device} :
     TensorTreeCast (Tensor ⟨shape, dtype, device⟩) (SomeDTypeTensor shape targetDevice) where
-  cast source := ⟨dtype, source.convert dtype targetDevice⟩
+  cast source := ⟨dtype, source.to targetDevice⟩
 
-instance {s : Shape} {d d' : DType} {dev dev' : Device} :
+instance {s : Shape} {d d' : DType} {dev dev' : Device} [DType.Numeric d] [DType.Numeric d'] :
     TensorTreeCast (Frozen ⟨s, d, dev⟩) (Frozen ⟨s, d', dev'⟩) where
   cast source := { tensor := source.tensor.convert d' dev' }
 
 instance {α : Type} : TensorTreeCast (Static α) (Static α) where cast source := source
 
-instance {sourceDType targetDType : DType} {sourceDevice targetDevice : Device} :
+instance {sourceDType targetDType : DType} {sourceDevice targetDevice : Device}
+    [DType.Numeric sourceDType] [DType.Numeric targetDType] :
     TensorTreeCast (ShapePackedTensor sourceDType sourceDevice)
       (ShapePackedTensor targetDType targetDevice) where
   cast source := ⟨source.1, source.2.convert targetDType targetDevice⟩

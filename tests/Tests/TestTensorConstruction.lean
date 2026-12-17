@@ -51,7 +51,7 @@ elab "tensorPrivateImplementation% " name:ident : term =>
 /-- error: (kernel) invalid declaration, it uses unsafe declaration '_private.Tyr.Core.FFI.Basic.0.Tyr.Tensor.zerosForImpl' -/
 #guard_msgs in
 def privateImplementationBypass (σ : StaticSpec)
-    [DType.ConstantSupported σ.dtype σ.device] : Tensor σ :=
+    [DType.Numeric σ.dtype] : Tensor σ :=
   (tensorPrivateImplementation% Tyr.Tensor.zerosForImpl) σ
 
 @[test]

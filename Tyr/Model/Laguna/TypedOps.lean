@@ -10,7 +10,7 @@ def transposeMatrixBatch {b m n : Nat} {d : DType}
 def transposeAttention {b s h d : Nat} {dt : DType}
     (x : Tensor { device := device, shape := #[b, s, h, d], dtype := dt }) : Tensor { device := device, shape := #[b, h, s, d], dtype := dt } := x.transpose 1 2
 
-def randnDynamic (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) := do
+def randnDynamic (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { dtype := dtype, device := device, shape := shape }) := do
   pure ((← Tensor.randn (device := device) shape).castDType dtype)
 
 end Tyr.Laguna

@@ -73,7 +73,7 @@ private def toRows {n : Nat} {vocab : Nat} {device : Device} (column : Array UIn
 /-- `Engine.generate`: `onStep` receives each step's token of every row and
 whether it was sampled; generation stops after `maxTokens` steps or once
 every row has ended. -/
-def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (tok : BPETokenizer) (prompt : Array UInt32) (numSamples : PosNat) (maxTokens : Nat)
     (temperature : Float) (topK : TopK) (onStep : Array UInt32 → Array Bool → IO Unit) : IO Unit := do
@@ -110,7 +110,7 @@ def generate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [D
 
 /-- `Engine.generate_batch`: each row's tokens and masks (1 sampled, 0 forced
 or prompt), without the token that ended it. -/
-def generateBatch {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def generateBatch {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (tok : BPETokenizer) (prompt : Array UInt32) (numSamples : PosNat) (maxTokens : Nat)
     (temperature : Float) (topK : TopK) : IO (Array (Array UInt32) × Array (Array Bool)) := do

@@ -25,6 +25,7 @@ structure Request where
   inputs : String
   deriving FromJson
 
+set_option synthInstance.maxSize 1024 in
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let some dtype := DType.ofString? request.dtype
@@ -34,7 +35,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let ⟨_, model⟩ ← loadFluxModel s!"{args.weights}/flux-2-klein-4b.safetensors" cfg (device := device)
   let model := TensorStruct.castTo (FluxModel (device := device) cfg dtype.val) model
   let src ← SafeTensors.Source.open request.inputs
-  let some textSpec := src.spec? "text" | throw <| IO.userError s!"{request.inputs} has no 'text'"
+  let some textSpec := src.stored? "text" | throw <| IO.userError s!"{request.inputs} has no 'text'"
   let some tokens := textSpec.shape[1]? | throw <| IO.userError s!"'text' has shape {textSpec.shape}"
   let imgSeq := request.height * request.width
   let latents ← src.loadAs "latents" ⟨#[1, imgSeq, cfg.in_channels], .Float32⟩ device

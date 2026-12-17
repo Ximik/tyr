@@ -40,7 +40,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
     TensorStruct.castTo (Qwen35ForConditionalGeneration (device := device) cfg dtype.val dtype.val) model
   let src ← SafeTensors.Source.open media.tensors
   let pixels (name : String) := do
-    let some spec := src.spec? name | throw <| IO.userError s!"{media.tensors} has no '{name}'"
+    let some spec := src.stored? name | throw <| IO.userError s!"{media.tensors} has no '{name}'"
     let some patches := spec.shape[0]? | throw <| IO.userError s!"'{name}' has shape {spec.shape}"
     let loaded ← src.loadAs name ⟨#[patches, VisionConfig.patchDim cfg.vision_config], .Float32⟩ device
     pure (Sigma.mk patches (loaded.castDType dtype.val))

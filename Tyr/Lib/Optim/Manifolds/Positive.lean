@@ -34,7 +34,7 @@ structure PositiveTangent (m n : Nat) (dtype : DType := .Float32)
 
 namespace PositiveTangent
 
-def zero [DType.ConstantSupported d dev] (m n : Nat) : PositiveTangent m n d dev := ⟨Tensor.zerosFor ⟨#[m, n], d, dev⟩⟩
+def zero (m n : Nat) : PositiveTangent m n d dev := ⟨Tensor.zerosFor ⟨#[m, n], d, dev⟩⟩
 def add (a b : PositiveTangent m n d dev) : PositiveTangent m n d dev := ⟨Tensor.add a.vec b.vec⟩
 def smul (s : Float) (v : PositiveTangent m n d dev) : PositiveTangent m n d dev := ⟨Tensor.mulScalar v.vec s⟩
 

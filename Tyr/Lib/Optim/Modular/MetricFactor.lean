@@ -114,7 +114,6 @@ def applyRegularized {rank dim : Nat} {d : DType} {dev : Device} [DType.Floating
 
 /-- Woodbury inner matrix `I + K D^{-1} K^T`. -/
 def woodburyInner {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    [DType.ConstantSupported d dev]
     (D : DiagonalMass dim d dev)
     (K : MetricFactor rank dim d dev) : Tensor ⟨#[rank, rank], d, dev⟩ :=
   let kd := scaleColumns K.matrix D.invDiag
@@ -123,7 +122,6 @@ def woodburyInner {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloatin
 /-- Solve `(D + K^T K) x = g` using the Woodbury identity; fails where the inner
     matrix cannot be inverted. -/
 def solveWoodbury? {rank dim : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    [DType.ConstantSupported d dev]
     (D : DiagonalMass dim d dev)
     (K : MetricFactor rank dim d dev)
     (g : Tensor ⟨#[dim], d, dev⟩) : Except String (Tensor ⟨#[dim], d, dev⟩) := do

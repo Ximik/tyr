@@ -145,12 +145,10 @@ def train (o : Options)
   match o.dtype with
   | .Float32 => run (dtype := .Float32) (device := device) o cfg dir step launch.rank world tok trainData valData
   | .BFloat16 =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     run (dtype := .BFloat16) (device := device) o cfg dir step launch.rank world tok trainData valData
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
-  run {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device] (o : Options)
+  run {dtype : DType} {device : Device} [Compute dtype] (o : Options)
       (cfg : Config) (dir : System.FilePath) (modelStep rank : Nat) (world : PosNat) (tok : BPETokenizer)
       (trainData valData : Dataset Tasks.Example) : IO Unit := do
     let print0 (s : String) : IO Unit := if rank == 0 then IO.println s else pure ()

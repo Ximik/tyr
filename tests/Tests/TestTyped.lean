@@ -14,8 +14,8 @@ namespace Tests.TestTyped
 def testTypedDefaultsAndPlacement : IO Unit := do
   for dtype in #[DType.UInt8, .Int8, .Int16, .Int32, .Int64, .Float16, .BFloat16,
       .Float32, .Float64, .Bool, .Float8E4M3FN, .Float8E5M2] do
-    let support ← dtype.acquireConstantSupport .CPU
-    let _ := support.down
+    let numeric ← IO.ofExcept (DType.numeric? dtype)
+    let _ := numeric.down
     let spec : StaticSpec := { shape := #[2, 3], dtype, device := .CPU }
     let tensor : Tensor spec := Tensor.zerosFor spec
     let moved := tensor.to .CPU

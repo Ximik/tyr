@@ -16,8 +16,6 @@ inductive LoadError where
   /-- `name` is quantized in blocks of `block` along each axis, and its shape
   is not a whole number of blocks. -/
   | partialBlocks (name : String) (stored : Shape) (block : Nat)
-  /-- The plan needs a constant of `dtype`, which the device cannot make. -/
-  | constants (dtype : DType) (reason : String)
   deriving Repr, BEq
 
 def LoadError.toString : LoadError → String
@@ -26,16 +24,15 @@ def LoadError.toString : LoadError → String
   | .shape name expected stored => s!"'{name}': expected shape {expected}, stored {stored}"
   | .dtype name expected stored => s!"'{name}': expected dtype {expected}, stored {stored}"
   | .partialBlocks name stored block => s!"'{name}': shape {stored} is not whole blocks of {block}"
-  | .constants needed reason => s!"no constants of {needed} on the device: {reason}"
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
 
 /-- An input checked against the header. -/
 inductive Resolved where
   | stored (read : Read)
-  | zeros (spec : TensorSpec)
-  | ones (spec : TensorSpec)
-  | eye (n : Nat) (dtype : DType)
+  | zeros (spec : TensorSpec) (numeric : DType.Numeric spec.dtype)
+  | ones (spec : TensorSpec) (numeric : DType.Numeric spec.dtype)
+  | eye (n : Nat) (dtype : DType) (numeric : DType.Numeric dtype)
 
 /-- One result of a plan: its inputs and the step that makes one tensor from
 their tensors (`none` if they are too few). `names` are the stored tensors
@@ -88,14 +85,14 @@ def source : PlanM device Source := read
 def present (name : String) : PlanM device Bool :=
   return (← source).contains name
 
-/-- The stored shape and dtype of `name`, if the checkpoint has it. -/
-def stored? (name : String) : PlanM device (Option TensorSpec) :=
-  return (← source).spec? name
+/-- Where and how `name` is stored, if the checkpoint has it. -/
+def stored? (name : String) : PlanM device (Option Stored) :=
+  return (← source).stored? name
 
 /-- The first of `names` the checkpoint has, with its stored shape and dtype. -/
-def firstStored? (names : Array String) : PlanM device (Option (String × TensorSpec)) := do
+def firstStored? (names : Array String) : PlanM device (Option (String × Stored)) := do
   let src ← source
-  return names.findSome? fun name => (src.spec? name).map (name, ·)
+  return names.findSome? fun name => (src.stored? name).map (name, ·)
 
 /-- The first of `names` the checkpoint has. -/
 def firstPresent? (names : Array String) : PlanM device (Option String) :=
@@ -132,9 +129,9 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
   let mut names := #[]
   for input in step.inputs do
     match input with
-    | .zeros spec => resolved := resolved.push (.zeros spec)
-    | .ones spec => resolved := resolved.push (.ones spec)
-    | .eye n dtype => resolved := resolved.push (.eye n dtype)
+    | .zeros spec h => resolved := resolved.push (.zeros spec h)
+    | .ones spec h => resolved := resolved.push (.ones spec h)
+    | .eye n dtype h => resolved := resolved.push (.eye n dtype h)
     | .stored name spec =>
       names := names.push name
       if let some stored ← check name spec then resolved := resolved.push (.stored (Read.exact stored))

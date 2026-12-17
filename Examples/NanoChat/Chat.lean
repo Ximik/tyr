@@ -43,7 +43,7 @@ def Options.parse (argv : List String) : Except String Options := do
     topK := if h : 0 < topK.toNat then some ⟨topK.toNat, h⟩ else none, device }
 
 def chat {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute dtype]
-    [DType.ConstantSupported dtype device] (o : Options) (model : GPT.GPT (device := device) cfg dtype)
+    (o : Options) (model : GPT.GPT (device := device) cfg dtype)
     (tok : BPETokenizer) : IO Unit := do
   let rope ← cfg.rope device
   let special (name : String) : IO UInt32 := match tok.specialId? name with
@@ -104,8 +104,6 @@ def run (o : Options) : IO Unit := do
   match (← IO.getEnv "NANOCHAT_DTYPE").getD "float32" with
   | "float32" => chat o (← Checkpoint.loadModel dir step cfg .Float32 device) tok
   | "bfloat16" =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     chat o (← Checkpoint.loadModel dir step cfg .BFloat16 device) tok
   | other => throw <| IO.userError s!"NANOCHAT_DTYPE: '{other}' is neither float32 nor bfloat16"
 

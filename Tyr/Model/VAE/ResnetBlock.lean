@@ -24,9 +24,7 @@ structure GroupNormParams (num_groups channels : Nat) (dtype : DType := .Float32
 namespace GroupNormParams
 
 /-- Initialize GroupNorm parameters (weight=1, bias=0) -/
-def init (num_groups channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (GroupNormParams (device := device) (dtype := dtype) num_groups channels) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
+def init (num_groups channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (GroupNormParams (device := device) (dtype := dtype) num_groups channels) := do
   let weight ← Tensor.parameter (Tensor.onesFor { shape := #[channels], dtype, device })
   let bias ← Tensor.parameter (Tensor.zerosFor { shape := #[channels], dtype, device })
   pure { weight, bias }
@@ -55,8 +53,6 @@ namespace Conv2dParams
 def init (in_ch out_ch kernel_size : Nat) (padding : Nat := 0) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Conv2dParams (device := device) (dtype := dtype) in_ch out_ch kernel_size padding) := do
   let floating ← IO.ofExcept (DType.realFloating? dtype)
   let _ := floating.down
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let std := Float.sqrt (2.0 / (in_ch * kernel_size * kernel_size).toFloat)
   let w ← Tensor.randn (device := device) #[out_ch, in_ch, kernel_size, kernel_size]
   let w := w.castDType dtype
@@ -136,7 +132,7 @@ structure ResnetBlock (in_ch out_ch : Nat) (dtype : DType := .Float32) where
 namespace ResnetBlock
 
 /-- Initialize ResnetBlock -/
-def init (in_ch out_ch : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (ResnetBlock (device := device) (dtype := dtype) in_ch out_ch) := do
+def init (in_ch out_ch : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (ResnetBlock (device := device) (dtype := dtype) in_ch out_ch) := do
   let norm1 ← GroupNormParams.init (dtype := dtype) (device := device) 32 in_ch
   let conv1 ← Conv2dParams.init (dtype := dtype) (device := device) in_ch out_ch 3 1
   let norm2 ← GroupNormParams.init (dtype := dtype) (device := device) 32 out_ch

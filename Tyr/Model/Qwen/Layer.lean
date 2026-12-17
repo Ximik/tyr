@@ -41,7 +41,7 @@ variable [DType.RealFloating dtype]
 
 /-- Initialize a transformer layer -/
 def init (hidden_size num_heads num_kv_heads head_dim intermediate_size : Nat)
-    (eps : Float := 1e-6) (dtype : DType := .Float32)
+    (eps : Float := 1e-6) (dtype : DType := .Float32) [DType.RealFloating dtype]
     (device : Device := .CPU) : IO (QwenLayer (device := device) hidden_size num_heads num_kv_heads head_dim intermediate_size dtype) := do
   let input_layernorm ← Module.RMSNorm.init (device := device) hidden_size eps dtype
   let self_attn ← Attention.GroupedQueryAttention.init (device := device) hidden_size num_heads num_kv_heads head_dim dtype

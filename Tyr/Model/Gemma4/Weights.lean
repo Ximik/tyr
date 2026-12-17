@@ -58,24 +58,16 @@ private def parameterNameCandidates (name : String) : Array String :=
         out := out.pushUnique cand
     out
 
-private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
-    SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
 /-- The parameter `name` with shape `shape` at `dtype`. -/
 private def parameterPlan (name : String) (shape : Shape) (dtype : DType) :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf (parameterNameCandidates name) ⟨shape, dtype⟩
 
-/-- The parameter `name` with shape `shape`, in its stored dtype. -/
-private def parameterAnyPlan (name : String) (shape : Shape) :
-    PlanM device (Build (SomeDTypeTensor shape device)) :=
-  tensorAnyOf (parameterNameCandidates name) shape
-
-/-- The RMSNorm weight `name`, of `dim` entries, in its stored dtype. -/
+/-- The RMSNorm weight `name`, of `dim` entries, in Float32. -/
 private def rmsNormPlan (name : String) (dim : Nat) (eps : Float) :
     PlanM device (Build (Gemma4RMSNorm (device := device) dim)) := do
-  let w ← parameterAnyPlan name #[dim]
-  return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored (← w)) eps
+  let w ← tensorOf (parameterNameCandidates name) ⟨#[dim], .Float32⟩
+  return return Gemma4RMSNorm.fromCheckpointWeight (Tensor.detach (← w)) eps
 
 /-- The tensor `name` of shape `shape` at `dtype`, detached. -/
 private def weightPlan (name : String) (shape : Shape) (dtype : DType) :
@@ -120,9 +112,9 @@ private def perLayerInputPlan (cfg : Config) (layerIdx : Nat) :
 private def moeBranchPlan (cfg : Config) (layerIdx : Nat) :
     PlanM device (Build (Gemma4MoeBranch (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.language_model.layers.{layerIdx}"
-  let routerProj ← parameterAnyPlan s!"{p}.router.proj" #[cfg.num_experts, cfg.hidden_size]
-  let routerScale ← parameterAnyPlan s!"{p}.router.scale" #[cfg.hidden_size]
-  let perExpertScale ← parameterAnyPlan s!"{p}.router.per_expert_scale" #[cfg.num_experts]
+  let routerProj ← parameterPlan s!"{p}.router.proj" #[cfg.num_experts, cfg.hidden_size] .Float32
+  let routerScale ← parameterPlan s!"{p}.router.scale" #[cfg.hidden_size] .Float32
+  let perExpertScale ← parameterPlan s!"{p}.router.per_expert_scale" #[cfg.num_experts] .Float32
   let gateUp ← parameterPlan s!"{p}.experts.gate_up_proj"
     #[cfg.num_experts, 2 * cfg.moe_intermediate_size, cfg.hidden_size] dtype
   let down ← parameterPlan s!"{p}.experts.down_proj"
@@ -132,9 +124,9 @@ private def moeBranchPlan (cfg : Config) (layerIdx : Nat) :
   let pre2 ← rmsNormPlan s!"{p}.pre_feedforward_layernorm_2" cfg.hidden_size cfg.rms_norm_eps
   return return {
     router := {
-      proj := (← routerProj).2.toFloat32.detach
-      scale := (← routerScale).2.toFloat32.detach
-      per_expert_scale := (← perExpertScale).2.toFloat32.detach }
+      proj := (← routerProj).detach
+      scale := (← routerScale).detach
+      per_expert_scale := (← perExpertScale).detach }
     experts := { gate_up_proj := (← gateUp).detach, down_proj := (← down).detach }
     post_feedforward_layernorm_1 := ← post1
     post_feedforward_layernorm_2 := ← post2

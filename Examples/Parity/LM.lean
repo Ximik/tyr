@@ -85,7 +85,7 @@ def Inputs.parse (json : Json) (device : Device) (vocab : Nat) : IO (Inputs devi
 
 /-- The result for generated ids `[batch, outSeq]` that start with the `seq`
 prompt tokens, and the forced-run logits. -/
-def output {batch outSeq steps vocab : Nat} {dtype : DType} {device : Device} (seq : Nat)
+def output {batch outSeq steps vocab : Nat} {dtype : DType} [DType.Numeric dtype] {device : Device} (seq : Nat)
     {bound : Nat} (generated : Indices #[batch, outSeq] bound device)
     (logits : Tensor { device := device, shape := #[batch, steps, vocab], dtype := dtype }) :
     IO Output := do

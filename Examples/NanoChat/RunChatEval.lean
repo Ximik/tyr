@@ -55,7 +55,7 @@ def Options.parse (argv : List String) : Except String Options := do
       maxProblems := if maxProblems ≥ 0 then some maxProblems.toNat else none } }
 
 def evaluate {cfg : GPT.Config} {dtype : DType} {device : Device} [GPT.Compute dtype]
-    [DType.ConstantSupported dtype device] (o : Options) (model : GPT.GPT (device := device) cfg dtype)
+    (o : Options) (model : GPT.GPT (device := device) cfg dtype)
     (tok : BPETokenizer) (base : System.FilePath) (rank world : Nat) : IO Unit := do
   let print0 (s : String) : IO Unit := if rank == 0 then IO.println s else pure ()
   let rope ← cfg.rope device
@@ -77,8 +77,6 @@ def run (o : Options) : IO Unit := Train.Pipeline.withTorchrun fun launch => do
   match (← IO.getEnv "NANOCHAT_DTYPE").getD "float32" with
   | "float32" => evaluate o (← Checkpoint.loadModel dir step cfg .Float32 device) tok base launch.rank launch.worldSize
   | "bfloat16" =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     evaluate o (← Checkpoint.loadModel dir step cfg .BFloat16 device) tok base launch.rank launch.worldSize
   | other => throw <| IO.userError s!"NANOCHAT_DTYPE: '{other}' is neither float32 nor bfloat16"
 

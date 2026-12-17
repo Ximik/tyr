@@ -92,7 +92,7 @@ import Tests.TestDeviceIdentity
 import Tests.TestDeviceAcquisition
 import Tests.TestFactoryRecovery
 
-import Tests.TestConstantSupport
+import Tests.TestNumeric
 
 import Tests.TestNoPreserving
 import Tests.TestTensorStructConstraints

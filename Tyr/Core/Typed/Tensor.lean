@@ -65,6 +65,13 @@ def ofDType? (dtype : DType) : Except String RealFloatingDType :=
 
 end RealFloatingDType
 
+/-- A runtime-selected numeric dtype, such as the dtype a checkpoint stores a
+tensor in. -/
+abbrev NumericDType := { dtype : DType // dtype.isNumeric = true }
+
+instance (dtype : NumericDType) : DType.Numeric dtype.val :=
+  ⟨dtype.property⟩
+
 namespace SomeDTypeTensor
 
 /-- Compare exact existential indices before using an operation that requires

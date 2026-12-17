@@ -231,8 +231,6 @@ def stepSingleWithDiagnostics {m n : Nat}
     (Tensor.mulScalar newMomentum cfg.momentum)
 
   -- Optional dual-ascent solve in ambient space.
-  let support ← d.acquireConstantSupport dev
-  let _ := support.down
   let dual0 := state.dualVar.getD (Tensor.zerosFor ⟨#[n, n], d, dev⟩)
   let (signedDir, dualVar', solveDiag) ←
     if cfg.dualAscentSteps == 0 then

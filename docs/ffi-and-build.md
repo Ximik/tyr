@@ -46,8 +46,8 @@ definitionally interchangeable. `Tensor.raw` exposes the unindexed handle;
 `Tensor.ofRaw!` admits it only after checking native shape, dtype, and concrete
 device, and aborts on a mismatch. Every index is required and exact. Runtime-selected dtypes and devices remain in dependent
 packages rather than weakening the tensor contract. `zerosFor` accepts a
-specification with `DType.ConstantSupported` evidence and supplies the native
-zero factory.
+specification whose dtype has `DType.Numeric` and supplies the native zero
+factory.
 
 Runtime representation casts are private **unsafe** implementations behind
 opaque public declarations. Their safety does not depend on name privacy:
@@ -296,11 +296,8 @@ Apple image and video preprocessing catches C++ failures at each IO entry point;
 temporary native media resources are released during unwinding.
 Deterministic `zeros`, `ones`, and `eye` factories are pure values, including
 their specification-based variants. Accelerator placements are acquired in IO;
-dtype/device support for constant construction is carried by the erased
-`DType.ConstantSupported` class. Runtime acquisition validates the actual
-conversion paths and exact zero/one values before issuing evidence, with a
-static fast path for known supported pairs. Dtype recognition and an existing
-tensor do not establish constant factory support. Parameter creation and explicit inference
+the constant factories require a dtype with exact zero and one
+(`DType.Numeric`), and a device without a kernel for it aborts. Parameter creation and explicit inference
 cloning remain IO operations when a caller needs fresh trainable identity or
 independent mutable storage.
 

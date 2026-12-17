@@ -104,8 +104,6 @@ def testQwen3TTSBFloat16IncrementalCache : IO Unit := do
     let selected : RealFloatingDType :=
       if bf16 then ⟨.BFloat16, by decide⟩ else ⟨.Float32, by decide⟩
     let dtype := selected.val
-    let support ← dtype.acquireConstantSupport .CPU
-    let _ := support.down
     let raw ← Qwen.QwenLayer.init 8 2 1 4 16 (dtype := dtype)
     let raw := TensorStruct.detach raw
     let layer : Qwen.QwenLayer (device := .CPU) 8 2 1 4 16 dtype := { raw with
@@ -295,7 +293,8 @@ def testQwen3TTSSpeakerEmbeddingAlignsFeatureDType : IO Unit := do
     let some enc := model.speakerEncoder
       | throw <| IO.userError "Missing test speaker encoder"
     for bf16Features in #[false, true] do
-      let mel := features.castDType (if bf16Features then .BFloat16 else .Float32)
+      let featureDType : RealFloatingDType := if bf16Features then ⟨.BFloat16, by decide⟩ else float32DType
+      let mel := features.castDType featureDType.val
       let originalDType := mel.actualSpec.dtype
       let explicit := mel.castDType speaker.val
       let expected := enc.forward (by decide) explicit

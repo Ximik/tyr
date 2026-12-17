@@ -98,7 +98,7 @@ structure GrassmannTangent (n p : Nat) (dtype : DType := .Float32)
 namespace GrassmannTangent
 
 /-- Zero tangent vector -/
-def zero [DType.ConstantSupported d dev] (n p : Nat) : GrassmannTangent n p d dev :=
+def zero (n p : Nat) : GrassmannTangent n p d dev :=
   ⟨Tensor.zerosFor ⟨#[n, p], d, dev⟩⟩
 
 /-- Add two tangent vectors -/

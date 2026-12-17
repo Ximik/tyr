@@ -11,9 +11,9 @@ executor makes: zeros, ones, or the identity matrix of `n` rows. -/
 inductive Input where
   | stored (name : String) (spec : TensorSpec)
   | converted (name : String) (spec : TensorSpec)
-  | zeros (spec : TensorSpec)
-  | ones (spec : TensorSpec)
-  | eye (n : Nat) (dtype : DType)
+  | zeros (spec : TensorSpec) (numeric : DType.Numeric spec.dtype)
+  | ones (spec : TensorSpec) (numeric : DType.Numeric spec.dtype)
+  | eye (n : Nat) (dtype : DType) (numeric : DType.Numeric dtype)
 
 /-- What one result of a plan is made of: its inputs, and the value made of
 their tensors once they are on `device`. Steps combine as an applicative, so
@@ -40,16 +40,19 @@ def converted (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.
   { inputs := #[.converted name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 /-- Zeros of shape and dtype `spec`. -/
-def zeros (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.zeros spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+def zeros (spec : TensorSpec) [h : DType.Numeric spec.dtype] :
+    Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.zeros spec h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 /-- Ones of shape and dtype `spec`. -/
-def ones (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.ones spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+def ones (spec : TensorSpec) [h : DType.Numeric spec.dtype] :
+    Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+  { inputs := #[.ones spec h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 /-- The identity matrix of `n` rows in `dtype`. -/
-def eye (n : Nat) (dtype : DType) : Step device (Tensor ⟨#[n, n], dtype, device⟩) :=
-  { inputs := #[.eye n dtype], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+def eye (n : Nat) (dtype : DType) [h : DType.Numeric dtype] :
+    Step device (Tensor ⟨#[n, n], dtype, device⟩) :=
+  { inputs := #[.eye n dtype h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 instance : Applicative (Step device) where
   pure a := { inputs := #[], run := fun _ => some a }
@@ -65,7 +68,8 @@ def all : {count : Nat} → Vector (Step device α) count → Step device (Vecto
 
 /-- The stored tensors `names`, each of shape `elem` and dtype `dtype`,
 stacked along a new first dimension. -/
-def stacked {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType) :
+def stacked {count : Nat} (names : Vector String count) (elem : Shape) (dtype : DType)
+    [DType.Numeric dtype] :
     Step device (Tensor ⟨#[count] ++ elem, dtype, device⟩) :=
   if h : count = 0 then
     -- The stack of no tensors has no elements.

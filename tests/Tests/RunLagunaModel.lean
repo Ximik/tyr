@@ -123,14 +123,15 @@ private def deviceLabel (device : Device) : String :=
 
 set_option synthInstance.maxSize 1024 in
 /-- Move all tensors of a model to `device`, optionally casting to bf16. -/
-private def moveModel {cfg : Config} {source : Device}
+private def moveModel {cfg : Config} {source : Device} [DType.Numeric dtype]
     (m : LagunaForCausalLM (device := source) cfg dtype) (device : Device) (bf16 : Bool) :
     IO (LagunaForCausalLM (device := device) cfg (if bf16 then .BFloat16 else dtype)) :=
+  have : DType.Numeric (if bf16 then .BFloat16 else dtype) := by split <;> infer_instance
   pure (TensorStruct.castTo (LagunaForCausalLM (device := device) cfg
     (if bf16 then .BFloat16 else dtype)) m)
 
 /-- Validate before aggregating: NaN must not disappear in `if d > max`. -/
-private def maxAbsDiff {σ τ : StaticSpec} (a : Tensor σ) (b : Tensor τ) : IO Float := do
+private def maxAbsDiff {σ τ : StaticSpec} [DType.Numeric σ.dtype] [DType.Numeric τ.dtype] (a : Tensor σ) (b : Tensor τ) : IO Float := do
   if a.runtimeShape != b.runtimeShape then
     throw <| IO.userError "Tensor comparison runtime shape mismatch"
   let av := Tensor.toFloatArray a.toFloat32
@@ -174,7 +175,7 @@ private def MixedErrorStats.merge (a b : MixedErrorStats) : MixedErrorStats :=
 /-- A per-element bound, never a fraction of the largest logit in the tensor.
 The small test tensors are copied to CPU so validation and diagnostics use
 the same scalar calculation, including explicit input/arithmetic checks. -/
-private def mixedErrorStats {σ τ : StaticSpec} (got : Tensor σ) (expected : Tensor τ) (rtol := 0.02) (atol := 0.05) : IO MixedErrorStats := do
+private def mixedErrorStats {σ τ : StaticSpec} [DType.Numeric σ.dtype] [DType.Numeric τ.dtype] (got : Tensor σ) (expected : Tensor τ) (rtol := 0.02) (atol := 0.05) : IO MixedErrorStats := do
   if got.runtimeShape != expected.runtimeShape then
     throw <| IO.userError "Tensor comparison runtime shape mismatch"
   if !rtol.isFinite || !atol.isFinite || rtol < 0.0 || atol <= 0.0 then
@@ -283,23 +284,21 @@ private def withStableRoutes (cfg : Config) (m : LagunaForCausalLM (device := de
   { m with model := { m.model with layers := m.model.layers.map fun _ layer =>
       { layer with ffn := Id.run <| mapMoeM (m := Id) (fun moe =>
           let bias : Tensor { shape := #[cfg.num_experts], device := device, dtype := .Float32 } := Tensor.reshape
-            (Tensor.mulScalar (Tensor.toFloat32 ((Tensor.arange cfg.num_experts).to moe.router.weight.2.device)) 2.0)
+            (Tensor.mulScalar (Tensor.toFloat32 ((Tensor.arange cfg.num_experts).to moe.router.weight.device)) 2.0)
             #[cfg.num_experts]
-          { moe with router := { moe.router with eScoreCorrectionBias := some (bias.packDType) } }) layer.ffn } } }
+          { moe with router := { moe.router with eScoreCorrectionBias := some bias } }) layer.ffn } } }
 
 set_option synthInstance.maxSize 1024 in
 /-- The model in Float32. Its packed expert banks stay packed and the eager MoE
 path dequantizes them to Float32; the oracle exercises the same packed weights
 and routing, including the single-token expert dispatch path. -/
-private def floatReference (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) :
+private def floatReference [DType.Numeric dtype] (cfg : Config) (m : LagunaForCausalLM (device := device) cfg dtype) :
     IO (LagunaForCausalLM (device := device) cfg .Float32) :=
   pure (TensorStruct.castTo (LagunaForCausalLM (device := device) cfg .Float32) m)
 
 private def runCacheParityModel {dtype : DType} [DType.RealFloating dtype]
     (cfg : Config) (device : Device) (lbl : String)
     (model : LagunaForCausalLM (device := device) cfg dtype) (tol : Float) (bf16Diagnostic := false) : IO Unit := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let seq : Nat := 20
   let ids : Tensor { shape := #[1, seq], dtype := .Int64, device := device } := mkIds baseIds device
 
@@ -365,8 +364,6 @@ private def runBf16AttentionCacheParity {numHeads rotaryHalf cap : Nat} [NeZero 
     (inputs : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 })
     (cos sin : Tensor { shape := #[20, rotaryHalf], dtype := .Float32, device := device }) (window : Option Nat)
     (fresh : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap 0 .BFloat16) : IO (Nat × Nat) := do
-  let support ← DType.BFloat16.acquireConstantSupport device
-  let _ := support.down
   let run {len n : Nat} (cache : KVCache (device := device) 1 cfg.num_key_value_heads cfg.head_dim cap len .BFloat16)
       (input : Tensor { shape := #[1, n, cfg.hidden_size], device := device, dtype := .BFloat16 })
       (c s : Tensor { shape := #[n, rotaryHalf], dtype := .Float32, device := device }) :
@@ -414,8 +411,6 @@ cached layer's rounded outputs. The complete layer forward only supplies the
 next layer's reference inputs; its residual/FFN is outside this cache gate. -/
 private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : String)
     (model : LagunaForCausalLM (device := device) cfg .BFloat16) : IO Unit := do
-  let support ← DType.BFloat16.acquireConstantSupport device
-  let _ := support.down
   let ids ← IO.ofExcept (Indices.ofTensor? (mkIds baseIds device) _)
   let tables := precomputeRotaryTables cfg 20 device
   let inputs0 : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } := model.embedTokens ids
@@ -423,7 +418,7 @@ private def runBf16LayerCacheParity (cfg : Config) (device : Device) (lbl : Stri
   let (_, violations, undetected) ← model.model.layers.foldlM (fun (inputs, violations, undetected) layerIdx layer => do
     let normalized : Tensor { shape := #[1, 20, cfg.hidden_size], device := device, dtype := .BFloat16 } :=
       ((Tensor.rmsNorm inputs cfg.rms_norm_eps *
-        Tensor.broadcastTo layer.input_layernorm.2.toFloat32 #[1, 20, cfg.hidden_size]).toBFloat16)
+        Tensor.broadcastTo layer.input_layernorm #[1, 20, cfg.hidden_size]).toBFloat16)
     let (count, missed) ← match cfg.isFullAttentionLayer layerIdx, layer.attn with
       | true, .full attention =>
         let cos : Tensor { shape := #[20, cfg.half_rotary_dim_full], dtype := .Float32, device := device } := sliceRotaryRows tables.fullCos 0 20
@@ -534,8 +529,6 @@ own storage. -/
 private def runEarlierCacheCheck (device : Device) (bf16 : Bool := false) : IO Unit := do
   let _ : DType.RealFloating (if bf16 then .BFloat16 else .Float32) := by
     cases bf16 <;> exact ⟨rfl⟩
-  let support ← (if bf16 then DType.BFloat16 else DType.Float32).acquireConstantSupport device
-  let _ := support.down
   let cfg := if bf16 then lagunaTiny else denseTiny
   let lbl := s!"{deviceLabel device}/{if bf16 then "bf16-moe" else "fp32-dense"}"
   Tyr.manualSeed 987

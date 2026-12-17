@@ -30,6 +30,8 @@ example (input : Source) : Target := TensorStruct.castTo Target input
 
 -- Source and destination parameters can be runtime values.
 example {size : Nat} {source target : Precision} {sourceDevice targetDevice : Device}
+    [DType.Numeric source.compute] [DType.Numeric source.norm]
+    [DType.Numeric target.compute] [DType.Numeric target.norm]
     (input : Model size source sourceDevice) : Model size target targetDevice :=
   TensorStruct.castTo (Model size target targetDevice) input
 
@@ -85,7 +87,7 @@ structure DependentParameters (size : Nat) (selected : Fin size) (dtype : DType)
   weight : Tensor ⟨#[selected.val], dtype, .CPU⟩
   deriving TensorStruct
 
-example {n : Nat} {i : Fin n} {source target : DType}
+example {n : Nat} {i : Fin n} {source target : DType} [DType.Numeric source] [DType.Numeric target]
     (input : DependentParameters n i source) : DependentParameters n i target :=
   TensorStruct.castTo (DependentParameters n i target) input
 

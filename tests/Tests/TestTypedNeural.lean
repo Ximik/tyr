@@ -143,7 +143,7 @@ example (_matrix : Tensor ⟨#[2, 3], .Float32, .CPU⟩) : True := by
 @[test] def testScalarsConvertToNarrowDTypesByIEEE : IO Unit := do
   let half (v : Float) : Tensor ⟨#[2], .Float16, .CPU⟩ := Tensor.castDType (Tensor.full #[2] v) .Float16
   let mask := Tensor.eqScalar (Tensor.fullInt #[2] 0) 0
-  let read {σ : StaticSpec} (t : Tensor σ) := (Tensor.toFloat32 t).toFloatArray
+  let read {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) := (Tensor.toFloat32 t).toFloatArray
   let inf : Float := 1.0 / 0.0
   -- 65504 is the largest finite Float16; 65520 lies half an ulp above it.
   LeanTest.assertEqual (read (Tensor.maskedFill (half 1) mask (-1e30))) #[-inf, -inf]

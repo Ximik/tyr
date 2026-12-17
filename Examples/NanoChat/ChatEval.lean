@@ -68,7 +68,7 @@ def categorical {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
 
 /-- `run_generative_eval`: `numSamples` completions of each problem by the
 Engine; a problem passes when any completion does. -/
-def generative {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def generative {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (tok : BPETokenizer) (chat : ChatTokens) (data : Dataset Tasks.Example) (numSamples : PosNat) (maxNewTokens : Nat)
     (temperature : Float) (topK : TopK) (maxProblems : Option Nat) (rank world : Nat) : IO (Array Outcome) := do
@@ -117,7 +117,7 @@ structure Settings where
   maxProblems : Option Nat := none
 
 /-- `run_chat_eval`: the outcomes of a task's problems by its kind of evaluation. -/
-def evaluate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def evaluate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (tok : BPETokenizer) (data : Dataset Tasks.Example) (s : Settings) (rank world : Nat) : IO (Array Outcome) := do
   let chat ← IO.ofExcept (Tokenizer.chatTokens tok)

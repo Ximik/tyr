@@ -22,7 +22,6 @@ namespace Tyr.Gemma4
 variable {device : Device} {dtype visionDType projectorDType inputDType : DType}
 variable [DType.RealFloating dtype] [DType.RealFloating visionDType]
 variable [DType.RealFloating projectorDType] [DType.RealFloating inputDType]
-variable [DType.ConstantSupported dtype device]
 
 open Tyr
 open Tyr.Inference
@@ -487,8 +486,6 @@ def forwardWithImageFeatures {batch seq featTokens : Nat}
     (inputIds : Indices #[batch, seq] cfg.text_config.vocab_size device)
     (imageFeatures : Tensor { device := device, shape := #[featTokens, cfg.text_config.hidden_size], dtype := projectorDType })
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype }) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let (inputsEmbeds, perLayerInputs) ←
     buildInputEmbedsWithFeatures cfg m inputIds (some ⟨featTokens, imageFeatures⟩)
   match (← bidirectionalVisionPrefillMasks? cfg inputIds) with

@@ -36,7 +36,7 @@ private def normalizeVectorL2 {n : Nat}
   else
     Tensor.mulScalar v (1.0 / vnorm)
 
-private def minkowskiAbsNorm [DType.ConstantSupported d dev] {n : Nat} (v : Tensor ⟨#[n + 1], d, dev⟩) : Float :=
+private def minkowskiAbsNorm {n : Nat} (v : Tensor ⟨#[n + 1], d, dev⟩) : Float :=
   Float.sqrt (Float.abs (Hyperbolic.minkowskiInner v v))
 
 /--
@@ -132,7 +132,7 @@ Orthogonal-group adapter for dual-map optimization.
 
 Uses ambient spectral/nuclear norms and normalizes the skew parameterization.
 -/
-instance orthogonalDualMapGeometry [DType.ConstantSupported d dev] (n : Nat) [DType.RealFloating d] :
+instance orthogonalDualMapGeometry (n : Nat) [DType.RealFloating d] :
     DualMapGeometry (Orthogonal n d dev) where
   tangentNorm := fun {x} (v : OrthogonalTangent n d dev) =>
     Tensor.spectralNorm? (OrthogonalTangent.toAmbient x v) (by have := x.nonempty; numel_pos)
@@ -166,7 +166,7 @@ Applies the Minkowski metric to map cotangent to ambient tangent direction,
 projects to the tangent space at the current point, then applies L2
 normalization for a bounded update direction.
 -/
-instance hyperbolicDualMapGeometry [DType.ConstantSupported d dev] (n : Nat) : DualMapGeometry (Hyperbolic n d dev) where
+instance hyperbolicDualMapGeometry (n : Nat) : DualMapGeometry (Hyperbolic n d dev) where
   tangentNorm := fun {x} (v : HyperbolicTangent n d dev) =>
     let _ := x
     pure (minkowskiAbsNorm v.vec)

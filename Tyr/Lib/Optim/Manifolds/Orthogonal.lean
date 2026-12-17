@@ -37,7 +37,7 @@ structure Orthogonal (n : Nat) (dtype : DType := .Float32)
 namespace Orthogonal
 
 /-- Identity element -/
-def identity [DType.ConstantSupported d dev] (n : Nat) (hn : 0 < n := by decide) : Orthogonal n d dev :=
+def identity (n : Nat) (hn : 0 < n := by decide) : Orthogonal n d dev :=
   ⟨Tensor.eyeFor d dev, hn⟩
 
 /-- Create a random orthogonal matrix via QR decomposition. -/
@@ -72,7 +72,7 @@ structure SkewSymmetric (n : Nat) (dtype : DType := .Float32)
 namespace SkewSymmetric
 
 /-- Zero skew-symmetric matrix -/
-def zero [DType.ConstantSupported d dev] (n : Nat) : SkewSymmetric n d dev :=
+def zero (n : Nat) : SkewSymmetric n d dev :=
   ⟨Tensor.zerosFor ⟨#[n, n], d, dev⟩⟩
 
 /-- Create a skew-symmetric matrix from any matrix: (A - Aᵀ)/2 -/
@@ -104,7 +104,7 @@ structure OrthogonalTangent (n : Nat) (dtype : DType := .Float32)
 namespace OrthogonalTangent
 
 /-- Zero tangent -/
-def zero [DType.ConstantSupported d dev] (n : Nat) : OrthogonalTangent n d dev :=
+def zero (n : Nat) : OrthogonalTangent n d dev :=
   ⟨SkewSymmetric.zero n⟩
 
 /-- Create tangent from skew-symmetric matrix -/
@@ -130,7 +130,7 @@ end OrthogonalTangent
 
 /-- Orthogonal group as a DifferentiableManifold.
     Uses the matrix exponential for the proper exponential map: exp_Q(Q·S) = Q·exp(S). -/
-instance orthogonalManifold [DType.ConstantSupported d dev] (n : Nat) : DifferentiableManifold (Orthogonal n d dev) where
+instance orthogonalManifold (n : Nat) : DifferentiableManifold (Orthogonal n d dev) where
   Tangent _ := OrthogonalTangent n d dev
   Cotangent _ := OrthogonalTangent n d dev
   zeroTangent _ := OrthogonalTangent.zero n
