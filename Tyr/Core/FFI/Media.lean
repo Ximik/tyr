@@ -23,12 +23,12 @@ opaque readImage (path : @& String) : IO RawTensor
     of them, as RGB24 pixels `[frames, height, width, 3]`, `UInt8`, on the CPU;
     at least one frame. -/
 @[extern "lean_tyr_media_read_video"]
-opaque readVideo (path : @& String) (frameStride : @& Nat) (maxFrames : @& Option Nat) : IO RawTensor
+opaque readVideo (path : @& String) (frameStride : @& PosNat) (maxFrames : @& Option PosNat) : IO RawTensor
 
-/-- The frames numbered by `indices` (not decreasing; a number given twice gives
-    its frame twice), as `readVideo` returns frames. -/
+/-- The frames numbered by `indices`, in their order (a number given twice gives
+    its frame twice), as `readVideo` returns frames. Aborts on an empty `indices`. -/
 @[extern "lean_tyr_media_read_video_frames"]
-opaque readVideoFrames (path : @& String) (indices : @& Array Nat) : IO RawTensor
+opaque readVideoFrames! (path : @& String) (indices : @& Array Nat) : IO RawTensor
 
 @[extern "lean_tyr_media_read_video_info"]
 opaque readVideoInfo (path : @& String) : IO VideoInfo

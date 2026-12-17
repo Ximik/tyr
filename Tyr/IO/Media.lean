@@ -60,14 +60,14 @@ private def framesOfNative (raw : RawTensor) (operation : Lean.Name) : IO Frames
     HEVC, VP9. -/
 def readVideo (path : System.FilePath) (frameStride : PosNat := 1) (maxFrames : Option PosNat := none) :
     IO Frames := do
-  framesOfNative (← RawTensor.readVideo path.toString frameStride.val (maxFrames.map (·.val))) decl_name%
+  framesOfNative (← RawTensor.readVideo path.toString frameStride maxFrames) decl_name%
 
 /-- The frames of the video at `path` numbered by `indices`, counted from 0 in
-    decoding order; the numbers must not decrease, and one given twice gives its
+    decoding order, in the order of `indices`; a number given twice gives its
     frame twice. -/
 def readVideoFrames (path : System.FilePath) (indices : Array Nat) (_nonempty : 0 < indices.size) :
     IO Frames := do
-  framesOfNative (← RawTensor.readVideoFrames path.toString indices) decl_name%
+  framesOfNative (← RawTensor.readVideoFrames! path.toString indices) decl_name%
 
 /-- The size, frame rate and frame count of the video at `path`, without
     decoding it. -/

@@ -47,10 +47,10 @@ opaque safeTensorsLoad (reads : @& Array SafeTensors.Read) (device : @& Device) 
     IO (Array RawTensor)
 
 /-- Write a SafeTensors file: the header's byte size, the header, then each
-tensor's contiguous CPU bytes in order. Fails unless each tensor's byte size is
-its entry in `lengths`. -/
+tensor's contiguous CPU bytes in order. Aborts unless each tensor's byte size
+is its entry in `lengths`. -/
 @[extern "lean_torch_safetensors_write"]
-opaque safeTensorsWrite (path header : @& String) (tensors : @& Array RawTensor)
+opaque safeTensorsWrite! (path header : @& String) (tensors : @& Array RawTensor)
     (lengths : @& Array UInt64) : IO Unit
 
 end Tyr.RawTensor

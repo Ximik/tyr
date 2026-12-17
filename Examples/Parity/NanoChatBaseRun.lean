@@ -31,16 +31,19 @@ private def runFrom (o : BaseTrainRun.Options) (step : Nat) : IO (Array Float ×
   pure (es.filterMap (fun | .trainLoss _ l => some l | _ => none),
         es.filterMap (fun | .valBpb _ b => some b | _ => none))
 
-private def modelTensors (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : DType) (pre : String) :
+private def modelTensors (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : DType) [DType.Numeric dtype]
+    (pre : String) :
     IO (Array (String × RawTensor)) := do
   let m ← Checkpoint.loadModel dir step cfg dtype .CPU
-  pure (m.namedTensors.map fun (n, t) => (s!"{pre}{n}", RawTensor.castDType t .Float32))
+  pure (m.namedTensors.map fun (n, t) => (s!"{pre}{n}", RawTensor.castDType! t .Float32))
 
 def probe (_ : Examples.Parity.Args) (_ : Device) (json : Json) : IO Output := do
   let r : Request ← IO.ofExcept (fromJson? json)
   let o ← IO.ofExcept (BaseTrainRun.Options.parse r.args)
   let dir := (← Data.baseDir) / "base_checkpoints" / (o.modelTag.getD s!"d{o.args.depth}")
   let m0 ← Checkpoint.loadMeta dir 0
+  let ⟨numeric⟩ ← IO.ofExcept (DType.numeric? o.dtype)
+  have : DType.Numeric o.dtype := numeric
   let model ← Checkpoint.loadModel dir 0 m0.modelConfig o.dtype .CPU
   let plan ← IO.ofExcept (BaseTrain.plan o.args m0.modelConfig.vocabSize)
   Checkpoint.save dir model (Optim.State.init (Optim.Sharding.single m0.modelConfig) model)

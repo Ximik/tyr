@@ -39,7 +39,7 @@ private def nameCandidates (name : String) : Array String :=
   out
 
 /-- A weight converted to the model dtype `dtype` as it is loaded. -/
-private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) :
+private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf names ⟨shape, dtype⟩
 

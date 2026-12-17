@@ -72,7 +72,7 @@ structure Config where
   /-- Force generic dual-map manifold path even when specialized kernels exist. -/
   preferGenericManifoldPath : Bool := false
   /-- Newton-Schulz iterations for specialized manifold-Muon sign approximation. -/
-  manifoldNumIters : Nat := 5
+  manifoldNumIters : Fin 6 := 5
   /-- Dual-ascent steps for specialized manifold-Muon. -/
   manifoldDualAscentSteps : Nat := 2
   /-- Dual-ascent learning rate for specialized manifold-Muon. -/

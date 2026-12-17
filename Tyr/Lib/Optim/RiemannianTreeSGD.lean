@@ -235,7 +235,7 @@ private def prepareCrossEntropyStep
 private def sampledFisherCotangentRows
     {batch seq vocab : Nat}
     (predictionReq : Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device })
-    (probeCount : Nat)
+    (probeCount : Nat) (hVocab : 0 < vocab)
     : IO (Vector (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }) probeCount) := do
   if probeCount == 0 then
     throw <| IO.userError "RiemannianTreeSGD.stepCrossEntropySampledFisher requires probeCount > 0"
@@ -328,6 +328,7 @@ def stepCrossEntropySampledFisher
     (forward : Params → IO (Tensor { shape := #[batch, seq, vocab], dtype := .Float32, device := device }))
     (targets : Indices #[batch, seq] vocab device)
     (hTokens : 0 < batch * seq)
+    (hVocab : 0 < vocab)
     (probeCount : Nat)
     (lr : Float)
     (gradClip : Float := 0.0)
@@ -335,7 +336,7 @@ def stepCrossEntropySampledFisher
   let (paramsReq, predictionReq, lossT, outputCotangent) ←
     prepareCrossEntropyStep params forward targets hTokens
   let mass := TensorStruct.map Tensor.onesLike params
-  let rows ← sampledFisherCotangentRows predictionReq probeCount
+  let rows ← sampledFisherCotangentRows predictionReq probeCount hVocab
   let gradient0 ← paramVjpFromPrepared predictionReq paramsReq outputCotangent (probeCount != 0)
   let gradient := if gradClip > 0.0 then clipScale gradient0 gradClip else gradient0
   let factor ←

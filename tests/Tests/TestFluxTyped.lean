@@ -48,7 +48,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
 
 @[test] def testFluxTimestepEmbeddingOddDimension : IO Unit := do
   let t := Tensor.fromFloatArray #[0, 0.001]
-  let y := timestepEmbedding t 5
+  let y := Tensor.timestepEmbedding t 5
   let expected := Tensor.fromFloatArray #[1, 1, 0, 0, 0,
     Float.cos 1, Float.cos 0.01, Float.sin 1, Float.sin 0.01, 0]
   close y (expected.reshape #[2, 5])

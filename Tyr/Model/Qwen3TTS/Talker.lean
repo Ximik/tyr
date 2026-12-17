@@ -286,7 +286,8 @@ private def applySampling {batch vocab : Nat}
     (logits : Tensor { shape := #[batch, vocab], dtype := dtype.val, device := device })
     (temperature : Float)
     (topK : TopK)
-    (topP : Float)
+    (topP : Probability)
+    (hVocab : 0 < vocab)
     : IO (Indices #[batch] vocab device) := do
   if temperature <= 0.0 then
     throw <| IO.userError s!"sampling requires temperature > 0, got {temperature}"
@@ -295,7 +296,7 @@ private def applySampling {batch vocab : Nat}
     else Tensor.mulScalar logits (1.0 / temperature)
   let filtered := topK.filter scaled
   let filtered :=
-    if topP >= 1.0 then filtered
+    if topP.val >= 1.0 then filtered
     else Tensor.topPFilter filtered topP
   let probs := Tensor.softmax filtered
   pure ((← Tensor.multinomial probs 1 false).reshape #[batch])
@@ -361,15 +362,15 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     (allowEos : Bool := true)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     (repetitionPenalty : Float := 1.05)
     (suppressTail : Nat := 1024)
     (subtalkerTemperature : Float := 0.9)
     (subtalkerTopK : TopK := none)
-    (subtalkerTopP : Float := 1.0)
+    (subtalkerTopP : Probability := 1)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
-    (subtalkerTopPsByGroup : Option (Array Float) := none)
+    (subtalkerTopPsByGroup : Option (Array Probability) := none)
     (cpRoPECache : Option (CodePredictorRoPECache (device := device) cfg) := none)
     : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize cfg.vocabSize cfg.codeBound) := do
   let firstLogits3 := Tensor.linear3d lastHidden m.codecHead
@@ -382,6 +383,7 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
     | some ⟨_, hist⟩ => applyRepetitionPenalty firstLogits2 hist repetitionPenalty
     | none => firstLogits2
   let firstCode ← applySampling firstLogits temperature topK topP
+    (Nat.lt_of_le_of_lt (Nat.zero_le _) cfg.codecIdsInVocab.1)
   let firstCode2d : Indices #[batch, 1] cfg.vocabSize device := firstCode.reshape #[batch, 1]
 
 
@@ -441,8 +443,8 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
 
     let gTemp : Float := optAtOr subtalkerTemperaturesByGroup g subtalkerTemperature
     let gTopK : TopK := optAtOr subtalkerTopKsByGroup g subtalkerTopK
-    let gTopP : Float := optAtOr subtalkerTopPsByGroup g subtalkerTopP
-    let nextCode ← applySampling cpLogits gTemp gTopK gTopP
+    let gTopP : Probability := optAtOr subtalkerTopPsByGroup g subtalkerTopP
+    let nextCode ← applySampling cpLogits gTemp gTopK gTopP cpCfg.vocabSizePos
     let nextCode2d : Indices #[batch, 1] cpCfg.vocabSize device := nextCode.reshape #[batch, 1]
     let tokenCols := tokenCols.push (nextCode2d.widen (Nat.le_max_right _ _))
 
@@ -483,15 +485,15 @@ def generateFrame {batch seq : Nat} (cfg : TalkerConfig)
     (allowEos : Bool := true)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     (repetitionPenalty : Float := 1.05)
     (suppressTail : Nat := 1024)
     (subtalkerTemperature : Float := 0.9)
     (subtalkerTopK : TopK := none)
-    (subtalkerTopP : Float := 1.0)
+    (subtalkerTopP : Probability := 1)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
-    (subtalkerTopPsByGroup : Option (Array Float) := none)
+    (subtalkerTopPsByGroup : Option (Array Probability) := none)
     : IO (FrameGenerationOutput (dtype := dtype) (device := device) batch cfg.numCodeGroups cfg.hiddenSize cfg.vocabSize cfg.codeBound) := do
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generateFrame requires non-empty talker inputs"
@@ -513,17 +515,17 @@ def generateCodesWithLengths {batch seq : Nat} (cfg : TalkerConfig)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     (subtalkerTemperature : Float := 0.9)
     (subtalkerTopK : TopK := none)
-    (subtalkerTopP : Float := 1.0)
+    (subtalkerTopP : Probability := 1)
     (repetitionPenalty : Float := 1.05)
     (suppressTail : Nat := 1024)
     (trailingTextHidden : Option (Sigma fun trailingSeq => Tensor { shape := #[batch, trailingSeq, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (ttsPadEmbed : Option (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
-    (subtalkerTopPsByGroup : Option (Array Float) := none)
+    (subtalkerTopPsByGroup : Option (Array Probability) := none)
     : IO (CodeGenerationOutput (device := device) batch maxFrames cfg.numCodeGroups cfg.codeBound) := do
   let pad : Fin cfg.codeBound :=
     ⟨cfg.codecPadId.toNat, Nat.lt_of_lt_of_le cfg.codecIdsInVocab.2.2.2.2.2.1 (Nat.le_max_left _ _)⟩
@@ -570,17 +572,17 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     (subtalkerTemperature : Float := 0.9)
     (subtalkerTopK : TopK := none)
-    (subtalkerTopP : Float := 1.0)
+    (subtalkerTopP : Probability := 1)
     (repetitionPenalty : Float := 1.05)
     (suppressTail : Nat := 1024)
     (trailingTextHidden : Option (Sigma fun trailingSeq => Tensor { shape := #[batch, trailingSeq, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (ttsPadEmbed : Option (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
-    (subtalkerTopPsByGroup : Option (Array Float) := none)
+    (subtalkerTopPsByGroup : Option (Array Probability) := none)
     : IO (Array Nat) :=
   do
     let m := TensorStruct.detach m
@@ -698,17 +700,17 @@ def generateCodes {batch seq : Nat} (cfg : TalkerConfig)
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     (subtalkerTemperature : Float := 0.9)
     (subtalkerTopK : TopK := none)
-    (subtalkerTopP : Float := 1.0)
+    (subtalkerTopP : Probability := 1)
     (repetitionPenalty : Float := 1.05)
     (suppressTail : Nat := 1024)
     (trailingTextHidden : Option (Sigma fun trailingSeq => Tensor { shape := #[batch, trailingSeq, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (ttsPadEmbed : Option (Tensor { shape := #[batch, 1, cfg.hiddenSize], dtype := dtype.val, device := device }) := none)
     (subtalkerTemperaturesByGroup : Option (Array Float) := none)
     (subtalkerTopKsByGroup : Option (Array TopK) := none)
-    (subtalkerTopPsByGroup : Option (Array Float) := none)
+    (subtalkerTopPsByGroup : Option (Array Probability) := none)
     : IO (Indices #[batch, maxFrames, cfg.numCodeGroups] cfg.codeBound device) := do
   let out ← generateCodesWithLengths cfg m talkerInputs maxFrames minNewTokens
     temperature topK topP

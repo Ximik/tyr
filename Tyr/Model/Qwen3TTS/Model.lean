@@ -77,7 +77,7 @@ def generateFrame {batch seq : Nat}
     (attnMask : Option (Tensor { shape := #[batch, seq], dtype := .Int64, device := device }) := none)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     : IO (Indices #[batch, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device) :=
   return (← TalkerForConditionalGeneration.generateFrame
     cfg.talkerConfig m.talker talkerInputs attnMask
@@ -92,7 +92,7 @@ def generateCodes {batch seq : Nat}
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     : IO (Indices #[batch, maxFrames, cfg.talkerConfig.numCodeGroups] cfg.talkerConfig.codeBound device) :=
   TalkerForConditionalGeneration.generateCodes
     cfg.talkerConfig m.talker talkerInputs maxFrames minNewTokens temperature topK topP
@@ -107,7 +107,7 @@ def generateCodesWithLengths {batch seq : Nat}
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) :=
   TalkerForConditionalGeneration.generateCodesWithLengths
     cfg.talkerConfig m.talker talkerInputs maxFrames minNewTokens temperature topK topP
@@ -121,7 +121,7 @@ def generateFromText {batch textSeq : Nat}
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) := do
   let talkerInputs := buildTalkerInputsFromText m textIds
   generateCodesWithLengths m talkerInputs maxFrames minNewTokens temperature topK topP
@@ -136,7 +136,7 @@ def generateFromInstructText {batch instructSeq textSeq : Nat}
     (minNewTokens : Nat := 2)
     (temperature : Float := 0.9)
     (topK : TopK := none)
-    (topP : Float := 1.0)
+    (topP : Probability := 1)
     : IO (TalkerForConditionalGeneration.CodeGenerationOutput (device := device) batch maxFrames cfg.talkerConfig.numCodeGroups cfg.talkerConfig.codeBound) := do
   let talkerInputs := buildTalkerInputsFromInstructText m instructIds textIds
   generateCodesWithLengths m talkerInputs maxFrames minNewTokens temperature topK topP

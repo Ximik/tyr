@@ -27,6 +27,8 @@ structure Config where
   n_head : PosNat   -- number of attention heads
   n_layer : Nat     -- number of transformer blocks
   dropout : Probability := 0
+  /-- A token is sampled from the vocabulary. -/
+  vocab_pos : 0 < vocab_size := by decide
   deriving Repr
 
 /-- Tiny config for quick testing on Shakespeare (65 char vocab) -/
@@ -236,7 +238,7 @@ def generate {cfg : Config}
     let probs := Tyr.Tensor.softmax scaledLogits
 
     -- Sample from the distribution using multinomial
-    let sampled := (← Tyr.Tensor.multinomial probs 1 false).toTensor
+    let sampled := (← Tyr.Tensor.multinomial probs 1 false (Or.inr cfg.vocab_pos)).toTensor
     let nextTokenId := (sampled.reshape #[]).itemInt
 
     tokens := tokens.push nextTokenId

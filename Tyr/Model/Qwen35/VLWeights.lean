@@ -28,7 +28,7 @@ private def visionNameCandidates (name : String) : Array String :=
   out
 
 /-- The vision tensor `name` with shape `shape` at `dtype`. -/
-private def visionPlan (name : String) (shape : Shape) (dtype : DType) :
+private def visionPlan (name : String) (shape : Shape) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf (visionNameCandidates name) ⟨shape, dtype⟩
 
@@ -38,7 +38,7 @@ private def visionLayerNormPlan (base : String) (dim : Nat) :
   let b ← tensorOf (visionNameCandidates s!"{base}.bias") ⟨#[dim], .Float32⟩
   return return { weight := Tensor.detach (← w), bias := Tensor.detach (← b), eps := 1e-6 }
 
-private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35VisionMLP (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.visual.blocks.{layerIdx}.mlp"
   let w1 ← visionPlan s!"{p}.linear_fc1.weight" #[cfg.intermediate_size, cfg.hidden_size] dtype
@@ -51,7 +51,7 @@ private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) 
     linear_fc2_weight := Tensor.detach (← w2)
     linear_fc2_bias := Tensor.detach (← b2) }
 
-private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35VisionAttention (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.visual.blocks.{layerIdx}.attn"
   let qkvW ← visionPlan s!"{p}.qkv.weight" #[cfg.hidden_size * 3, cfg.hidden_size] dtype
@@ -64,7 +64,7 @@ private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : D
     proj_weight := Tensor.detach (← projW)
     proj_bias := Tensor.detach (← projB) }
 
-private def visionBlockPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
+private def visionBlockPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35VisionBlock (dtype := dtype) (device := device) cfg)) := do
   let norm1 ← visionLayerNormPlan s!"model.visual.blocks.{layerIdx}.norm1" cfg.hidden_size
   let norm2 ← visionLayerNormPlan s!"model.visual.blocks.{layerIdx}.norm2" cfg.hidden_size
@@ -75,7 +75,7 @@ private def visionBlockPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType
 private def patchEmbedNames : Array String := visionNameCandidates "model.visual.patch_embed.proj.weight"
 
 /-- The vision tower at `dtype`, the stored dtype of its patch embedding. -/
-private def visionModelPlan (cfg : VisionConfig) (dtype : DType) :
+private def visionModelPlan (cfg : VisionConfig) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35VisionModel (device := device) cfg dtype)) := do
   let convW ← tensorOf patchEmbedNames
     ⟨#[cfg.hidden_size, cfg.in_channels, cfg.temporal_patch_size.val, cfg.patch_size.val, cfg.patch_size.val], dtype⟩
@@ -106,7 +106,7 @@ namespace Qwen35ForConditionalGeneration
 
 /-- The multimodal model: the text model at `dtype` and the vision tower at
 `visionDType`; every weight is converted to its dtype as it is loaded. -/
-def plan (cfg : VLConfig) (dtype visionDType : DType) [DType.RealFloating dtype] :
+def plan (cfg : VLConfig) (dtype visionDType : DType) [DType.RealFloating dtype] [DType.Numeric visionDType] :
     PlanM device (Build (Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)) := do
   let visual ← visionModelPlan cfg.vision_config visionDType
   let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype

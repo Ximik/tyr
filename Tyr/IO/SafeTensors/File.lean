@@ -236,7 +236,7 @@ def saveSafeTensors (path : System.FilePath) (tensors : Array (String × RawTens
   let header := header.pushn ' ' ((64 - (8 + header.utf8ByteSize) % 64) % 64)
   let staging : System.FilePath := s!"{path}.{← IO.Process.getPID}.tmp"
   try
-    safeTensorsWrite staging.toString header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
+    safeTensorsWrite! staging.toString header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
     IO.FS.rename staging path
   catch err =>
     if ← staging.pathExists then IO.FS.removeFile staging

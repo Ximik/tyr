@@ -14,6 +14,7 @@ extern "C" {
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -209,29 +210,32 @@ torch::Tensor decode_strided(const char* path, uint64_t stride, std::optional<ui
 }
 
 // The frames numbered by `indices`, in their order; a number given twice gives
-// its frame twice.
+// its frame twice. The stream is decoded once, so the frames are taken in
+// increasing number and then put in the order asked for.
 torch::Tensor decode_indices(const char* path, const std::vector<uint64_t>& indices) {
   TYR_CONTRACT(!indices.empty(), "no frame numbers");
-  if (!std::is_sorted(indices.begin(), indices.end())) {
-    throw tyr::OutsideFailure("frame numbers must not decrease");
-  }
+  std::vector<int64_t> order(indices.size());
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(),
+                   [&](int64_t a, int64_t b) { return indices[a] < indices[b]; });
   size_t next = 0;
   auto [frames, decoded] = decode(
       path,
       [&](uint64_t index) -> uint64_t {
         uint64_t count = 0;
-        while (next < indices.size() && indices[next] == index) {
+        while (next < order.size() && indices[order[next]] == index) {
           ++count;
           ++next;
         }
         return count;
       },
-      [&] { return next == indices.size(); });
-  if (next < indices.size()) {
-    throw tyr::OutsideFailure("frame " + std::to_string(indices[next]) + " requested of a video with " +
-                             std::to_string(decoded) + " frames");
+      [&] { return next == order.size(); });
+  if (next < order.size()) {
+    throw tyr::OutsideFailure("frame " + std::to_string(indices[order[next]]) +
+                             " requested of a video with " + std::to_string(decoded) + " frames");
   }
-  return frames;
+  if (std::is_sorted(order.begin(), order.end())) return frames;
+  return torch::empty_like(frames).index_copy_(0, torch::tensor(order), frames);
 }
 
 // The number of frames of the video stream: the container's count, else its

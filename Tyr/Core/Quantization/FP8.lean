@@ -25,18 +25,27 @@ structure Blocks (experts outDim inDim : Nat) (scaleDType : RealFloatingDType) w
 
 namespace Blocks
 
-/-- Every matrix in `dtype`: each block times its inverse scale in Float32,
+/-- Each block times its inverse scale, computed in `work`. -/
+private def product {experts outDim inDim : Nat} {scaleDType : RealFloatingDType}
+    (blocks : Blocks (device := device) experts outDim inDim scaleDType)
+    (hBlocks : 128 ∣ outDim ∧ 128 ∣ inDim) (work : DType) [DType.RealFloating work] :
+    Tensor ⟨#[experts, outDim, inDim], work, device⟩ :=
+  let outBlocks := outDim / 128
+  let inBlocks := inDim / 128
+  let w := (blocks.weight.castDType work).reshape #[experts, outBlocks, 128, inBlocks, 128] (by fp8_blocks)
+  let s := (blocks.scaleInv.castDType work).reshape #[experts, outBlocks, 1, inBlocks, 1]
+  let s := s.broadcastTo #[experts, outBlocks, 128, inBlocks, 128]
+  (w * s).reshape #[experts, outDim, inDim] (by fp8_blocks)
+
+/-- Every matrix in `dtype`: each block times its inverse scale, computed in
+Float64 when the scales or `dtype` are Float64 and in Float32 otherwise, then
 converted once. -/
 def dequant {experts outDim inDim : Nat} {scaleDType : RealFloatingDType}
     (blocks : Blocks (device := device) experts outDim inDim scaleDType)
     (hBlocks : 128 ∣ outDim ∧ 128 ∣ inDim) (dtype : DType) [DType.RealFloating dtype] :
     Tensor ⟨#[experts, outDim, inDim], dtype, device⟩ :=
-  let outBlocks := outDim / 128
-  let inBlocks := inDim / 128
-  let w := blocks.weight.toFloat32.reshape #[experts, outBlocks, 128, inBlocks, 128] (by fp8_blocks)
-  let s := blocks.scaleInv.toFloat32.reshape #[experts, outBlocks, 1, inBlocks, 1]
-  let s := s.broadcastTo #[experts, outBlocks, 128, inBlocks, 128]
-  ((w * s).reshape #[experts, outDim, inDim] (by fp8_blocks)).castDType dtype
+  if scaleDType.val = .Float64 ∨ dtype = .Float64 then (blocks.product hBlocks .Float64).castDType dtype
+  else (blocks.product hBlocks .Float32).castDType dtype
 
 end Blocks
 

@@ -23,11 +23,12 @@ def newtonSchulzStep {σ : StaticSpec} [DType.RealFloating σ.dtype] (X : Tensor
   Tensor.ofRaw! (RawTensor.newtonSchulzStep! X.raw a b c)
 
 /-- `G` over its Frobenius norm, then `numIters` Newton-Schulz steps with
-modded-nanogpt's coefficients, at most five, for a matrix or a batch of matrices. -/
-def polarExpress {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Nat := 5)
+modded-nanogpt's coefficients, of which there are five, for a matrix or a batch
+of matrices. -/
+def polarExpress {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Fin 6 := 5)
     (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
     Tensor σ :=
-  Tensor.ofRaw! (RawTensor.polarExpress! G.raw numIters)
+  Tensor.ofRaw! (RawTensor.polarExpress! G.raw numIters.val)
 
 /-- nanochat's `zeropower_via_newtonschulz5`: computed and returned in BFloat16;
 a tall matrix is orthogonalized transposed and transposed back. -/

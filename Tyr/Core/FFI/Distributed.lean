@@ -56,12 +56,18 @@ opaque destroyProcessGroup : IO Unit
 @[extern "lean_torch_dist_barrier"]
 opaque barrier : IO Unit
 
+/-- An asynchronous collective operation that has been launched. Only the
+collectives make one. -/
+structure WorkHandle where
+  private mk ::
+  private id : UInt64
+
 namespace Native
 
 /-- Await an async operation, reporting failure or abortion and consuming its
     handle. A second wait on the same handle is an error. -/
 @[extern "lean_torch_dist_wait"]
-opaque waitImpl (workId : UInt64) : IO Unit
+opaque waitImpl (work : WorkHandle) : IO Unit
 
 /-- All-reduce: sum/avg/etc tensors across all processes (in-place).
 
@@ -70,10 +76,11 @@ opaque waitImpl (workId : UInt64) : IO Unit
     - op: Reduce operation (sum, avg, etc.)
     - asyncOp: If true, returns work handle for async wait
 
-    Returns work ID if async, 0 otherwise.
+    Returns the launched work if async; otherwise the operation has completed
+    and the result is not a work to wait for.
 -/
 @[extern "lean_torch_dist_all_reduce"]
-opaque allReduceImpl (tensor : @& RawTensor) (op : ReduceOp) (asyncOp : UInt8) : IO UInt64
+opaque allReduceImpl (tensor : @& RawTensor) (op : ReduceOp) (asyncOp : UInt8) : IO WorkHandle
 
 /-- Broadcast tensor from source rank to all processes (in-place).
 
@@ -90,11 +97,11 @@ opaque broadcastImpl (tensor : @& RawTensor) (srcRank : @& Nat) : IO Unit
     Input is split into worldSize chunks, reduced, and each rank gets one chunk.
     The output buffer is written in place.
 
-    Returns work ID if async, 0 otherwise.
+    Returns the launched work if async, as `allReduceImpl` does.
 -/
 @[extern "lean_torch_dist_reduce_scatter_tensor"]
 opaque reduceScatterImpl (output : @& RawTensor) (input : @& RawTensor)
-    (op : ReduceOp) (asyncOp : UInt8) : IO UInt64
+    (op : ReduceOp) (asyncOp : UInt8) : IO WorkHandle
 
 /-- Reduce-scatter from an explicit list of per-rank inputs.
 
@@ -109,11 +116,11 @@ opaque reduceScatterListImpl (output : @& RawTensor) (inputs : @& Array RawTenso
 /-- All-gather: gather tensors from all processes to all processes.
     The output buffer (leading axis = worldSize × input's) is written in place.
 
-    Returns work ID if async, 0 otherwise.
+    Returns the launched work if async, as `allReduceImpl` does.
 -/
 @[extern "lean_torch_dist_all_gather_into_tensor"]
 opaque allGatherImpl (output : @& RawTensor) (input : @& RawTensor)
-    (asyncOp : UInt8) : IO UInt64
+    (asyncOp : UInt8) : IO WorkHandle
 
 /-- All-gather into an explicit list of output tensors.
 
@@ -125,10 +132,10 @@ opaque allGatherImpl (output : @& RawTensor) (input : @& RawTensor)
 opaque allGatherListImpl (outputs : @& Array RawTensor) (input : @& RawTensor) : IO Unit
 
 /-- Poll for successful completion without consuming the work handle.
-    Pending work returns false; failed work or an unknown handle returns an error.
+    Pending work returns false; failed work or a handle already waited on returns an error.
     Call `wait` even after a true result to synchronize and release the work. -/
 @[extern "lean_torch_dist_is_completed"]
-opaque isCompletedImpl (workId : UInt64) : IO Bool
+opaque isCompletedImpl (work : WorkHandle) : IO Bool
 
 end Native
 

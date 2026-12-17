@@ -46,7 +46,7 @@ structure WhisperDecodeOptions where
   temperatureInc : Float := 0.2
   maxTemperature : Float := 1.0
   topK : TopK := none
-  topP : Float := 1.0
+  topP : Probability := 1
   logprobThreshold : Float := -1.0
   noSpeechThreshold : Float := 0.6
   compressionRatioThreshold : Float := 2.4
@@ -554,7 +554,7 @@ private def filteredSamplingLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
     (temperature : Float)
     (topK : TopK)
-    (topP : Float)
+    (topP : Probability)
     : Tensor { dtype := dtype, device := device, shape := #[1, vocab] } :=
   let scaled :=
     if temperature == 1.0 then
@@ -565,17 +565,10 @@ private def filteredSamplingLogits {vocab : Nat}
     match topK with
     | none => scaled
     | some k => Tensor.topKFilter scaled k
-  let topP' :=
-    if topP <= 0.0 then
-      (1e-6 : Float)
-    else if topP > 1.0 then
-      1.0
-    else
-      topP
-  if topP' >= 1.0 then
+  if topP.val >= 1.0 then
     filtered
   else
-    Tensor.topPFilter filtered topP'
+    Tensor.topPFilter filtered topP
 
 private def argmaxTokenFromLogits {vocab : Nat}
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] })
@@ -633,7 +626,7 @@ private partial def decodeLoopCached
     (eosTokenId : UInt32)
     (temperature : Float)
     (topK : TopK)
-    (topP : Float)
+    (topP : Probability)
     (sample : Bool)
     (remaining : Nat)
     (state : DecodeState)

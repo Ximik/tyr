@@ -65,14 +65,14 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
         | .eye n dtype _ => inputs := inputs.push (eyeOn n dtype device)
         | .stored _ =>
           let some raw := loaded[0]?
-            | throw <| IO.userError s!"{src.path}: {item.names}: the native load returned too few tensors"
+            | nativeInvariantFailure s!"{decl_name%}: {src.path}: {item.names}: the native load returned too few tensors"
           inputs := inputs.push raw
           loaded := loaded.drop 1
       let some value := item.finish inputs
-        | throw <| IO.userError s!"{src.path}: {item.names}: the step got too few tensors"
+        | nativeInvariantFailure s!"{decl_name%}: {src.path}: {item.names}: the step got too few tensors"
       values := values.push value
   let some value := build.run values
-    | throw <| IO.userError s!"{src.path}: the plan recorded no error, yet a part of it has no value"
+    | nativeInvariantFailure s!"{decl_name%}: {src.path}: the plan recorded no error, yet a part of it has no value"
   return value
 
 end Tyr.Checkpoint

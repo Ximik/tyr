@@ -57,10 +57,12 @@ def probe (_ : Args) (_ : Device) (json : Json) : IO Output := do
   let dir := base / "chatsft_checkpoints" / (o.modelTag.getD "d2")
   let step ← Checkpoint.lastStep dir
   let m ← Checkpoint.loadMeta dir step
+  let ⟨numeric⟩ ← IO.ofExcept (DType.numeric? o.dtype)
+  have : DType.Numeric o.dtype := numeric
   let model ← Checkpoint.loadModel dir step m.modelConfig o.dtype .CPU
   pure { json := Json.mkObj [("loss", bits (es.filterMap fun | .trainLoss _ l => some l | _ => none)),
            ("bpb", bits (es.filterMap fun | .valBpb _ b => some b | _ => none))]
-         tensors := model.namedTensors.map fun (n, t) => (s!"param.{n}", RawTensor.castDType t .Float32) }
+         tensors := model.namedTensors.map fun (n, t) => (s!"param.{n}", RawTensor.castDType! t .Float32) }
 
 end Examples.Parity.NanoChatSFT
 

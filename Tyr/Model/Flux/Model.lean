@@ -177,7 +177,7 @@ def forward {batch img_seq txt_seq : Nat} (cfg : FluxConfig)
     (txt_ids : Tensor { device := device, shape := #[batch, txt_seq, 4], dtype := .Int64 })
     : Tensor { dtype := dtype, device := device, shape := #[batch, img_seq, cfg.in_channels] } :=
   -- Compute timestep embedding
-  let t_emb := Flux.timestepEmbedding timesteps cfg.time_dim
+  let t_emb := Tensor.timestepEmbedding timesteps cfg.time_dim
   let vec := model.time_in.forward (Tensor.castLike model.time_in.in_layer t_emb)  -- [batch, hidden_size]
   let mod_img := model.double_stream_modulation_img.forward true vec
   let mod_txt := model.double_stream_modulation_txt.forward true vec

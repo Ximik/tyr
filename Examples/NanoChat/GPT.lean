@@ -599,7 +599,7 @@ open Tyr.Checkpoint (PlanM Build execute)
 open Tyr.Checkpoint.PlanM
 
 /-- The tensor `name`, converted to `spec` from the dtype it is stored in. -/
-private def weightPlan (name : String) (spec : TensorSpec) :
+private def weightPlan (name : String) (spec : TensorSpec) [DType.Numeric spec.dtype] :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) :=
   tensorOf #[name] spec
 
@@ -614,7 +614,7 @@ private def attentionPlan (cfg : Config) (i : Nat) :
     (weightPlan s!"{p}.ve_gate.weight" ⟨#[cfg.nKvHead, 12], .Float32⟩)
   return return { c_q := ← c_q, c_k := ← c_k, c_v := ← c_v, c_proj := ← c_proj, ve_gate := ← ve_gate }
 
-private def layerPlan (cfg : Config) (dtype : DType) (i : Fin cfg.nLayer) :
+private def layerPlan (cfg : Config) (dtype : DType) [DType.Numeric dtype] (i : Fin cfg.nLayer) :
     PlanM device (Build (Layer (device := device) cfg dtype i)) := do
   let attn ← attentionPlan cfg i
   let c_fc ← weightPlan s!"transformer.h.{i}.mlp.c_fc.weight" ⟨#[4 * cfg.modelDim, cfg.modelDim], .Float32⟩
@@ -627,7 +627,7 @@ private def layerPlan (cfg : Config) (dtype : DType) (i : Fin cfg.nLayer) :
 
 /-- The model under upstream's `state_dict` names, every tensor converted to
 its field's dtype. -/
-def GPT.plan (cfg : Config) (dtype : DType) : PlanM device (Build (GPT (device := device) cfg dtype)) := do
+def GPT.plan (cfg : Config) (dtype : DType) [DType.Numeric dtype] : PlanM device (Build (GPT (device := device) cfg dtype)) := do
   let wte ← weightPlan "transformer.wte.weight" ⟨#[cfg.paddedVocab, cfg.modelDim], dtype⟩
   let layers ← dvector fun i => layerPlan cfg dtype i
   let lm_head ← weightPlan "lm_head.weight" ⟨#[cfg.paddedVocab, cfg.modelDim], .Float32⟩
@@ -641,7 +641,7 @@ def GPT.plan (cfg : Config) (dtype : DType) : PlanM device (Build (GPT (device :
     resid_lambdas := ← resid_lambdas, x0_lambdas := ← x0_lambdas
     smear_gate := ← smear_gate, smear_lambda := ← smear_lambda, backout_lambda := ← backout_lambda }
 
-def GPT.load (src : Source) (cfg : Config) (dtype : DType) (device : Device) :
+def GPT.load (src : Source) (cfg : Config) (dtype : DType) [DType.Numeric dtype] (device : Device) :
     IO (GPT (device := device) cfg dtype) := do
   TensorStruct.makeLeafParams (← execute src device (GPT.plan cfg dtype))
 

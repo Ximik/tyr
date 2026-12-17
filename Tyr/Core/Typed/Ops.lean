@@ -46,7 +46,7 @@ def zeros (shape : Shape) (requiresGrad : Bool := false)
 
 /-- The tensor of a shape without elements. -/
 def empty (σ : StaticSpec) (_empty : Shape.numel σ.shape = 0) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.castDType (RawTensor.zeros σ.shape false σ.device) σ.dtype)
+  Tensor.ofRaw! (RawTensor.castDType! (RawTensor.zeros σ.shape false σ.device) σ.dtype)
 
 def ones (shape : Shape) (requiresGrad : Bool := false)
     (device : Device := Device.CPU) (noGrad : requiresGrad = false := by exact of_decide_eq_true rfl) : Tensor { shape, dtype := .Float32, device } :=
@@ -80,7 +80,7 @@ def uniformLike {σ : StaticSpec} [DType.RealFloating σ.dtype] (reference : Ten
 /-- A valid one value for a complete specification, mirroring `zerosFor`. -/
 def onesFor (σ : StaticSpec) [DType.Numeric σ.dtype] : Tensor σ :=
   let raw := RawTensor.ones σ.shape false σ.device
-  let raw := RawTensor.castDType raw σ.dtype
+  let raw := RawTensor.castDType! raw σ.dtype
   Tensor.ofRaw! raw
 
 /-- Transfer a tensor to the requested device, preserving its shape and dtype.
@@ -169,7 +169,7 @@ def eye (n : Nat) : Tensor ⟨#[n, n], .Float32, .CPU⟩ :=
 def eyeFor {n : Nat} (d : DType) (dev : Device := .CPU)
     [DType.Numeric d] : Tensor ⟨#[n, n], d, dev⟩ :=
   let raw := RawTensor.eye n
-  let raw := RawTensor.castDType raw d
+  let raw := RawTensor.castDType! raw d
   let raw := RawTensor.toDevice raw dev
   Tensor.ofRaw! raw
 
@@ -239,13 +239,13 @@ def nuclearNorm? {m n : Nat} {d : DType} {dev : Device}
 /-! ## Casts -/
 
 def toFloat32 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .Float32) :=
-  Tensor.ofRaw! (RawTensor.castDType t.raw .Float32)
+  Tensor.ofRaw! (RawTensor.castDType! t.raw .Float32)
 
 def toBFloat16 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .BFloat16) :=
-  Tensor.ofRaw! (RawTensor.castDType t.raw .BFloat16)
+  Tensor.ofRaw! (RawTensor.castDType! t.raw .BFloat16)
 
 def toInt64 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .Int64) :=
-  Tensor.ofRaw! (RawTensor.castDType t.raw .Int64)
+  Tensor.ofRaw! (RawTensor.castDType! t.raw .Int64)
 
 /-! ## Elementwise binary (same shape and device, witnessed promotion)
 
@@ -656,10 +656,10 @@ def topKFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor 
   Tensor.ofRaw! (RawTensor.topKFilter! logits.raw k.val)
 
 /-- Top-p (nucleus) filter over logits, spec-preserving. -/
-def topPFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (p : Float)
+def topPFilter {σ : StaticSpec} [DType.RealFloating σ.dtype] (logits : Tensor σ) (p : Probability)
     (_rank : 0 < σ.shape.size := by
       first | exact of_decide_eq_true rfl | omega | (simp <;> fail "a scalar has no last axis")) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.topPFilter! logits.raw p)
+  Tensor.ofRaw! (RawTensor.topPFilter! logits.raw p.val)
 
 /-- Elementwise equality with a scalar: Bool tensor of the same shape. -/
 def eqScalar {s : Shape} {d : DType} {dev : Device} (t : Tensor ⟨s, d, dev⟩) (scalar : Int64) :

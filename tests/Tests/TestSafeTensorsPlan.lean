@@ -45,7 +45,7 @@ element width and position in the file. -/
   let all ← RawTensor.safeTensorsLoad ((written.map (·.1)).filterMap (src.tensors[·]?) |>.map .exact) .CPU
   for ((_, expected), actual) in written.zip all do
     LeanTest.assertEqual actual.dtype expected.dtype
-    LeanTest.assertEqual (actual.castDType .Float32).toFloatArray (expected.castDType .Float32).toFloatArray
+    LeanTest.assertEqual (actual.castDType! .Float32).toFloatArray (expected.castDType! .Float32).toFloatArray
 
 /-- A tensor whose bytes do not start at a 64-byte boundary reads back with its
 values. -/
@@ -115,7 +115,7 @@ file: an update writes it in place. -/
     let some exact := loaded[0]? | LeanTest.fail "two tensors expected"
     let some converted := loaded[1]? | LeanTest.fail "two tensors expected"
     LeanTest.assertEqual converted.dtype .Float32
-    LeanTest.assertEqual converted.toFloatArray (exact.castDType .Float32).toFloatArray
+    LeanTest.assertEqual converted.toFloatArray (exact.castDType! .Float32).toFloatArray
     let before ← Tyr.Data.valueUpdateCopies
     let _ ← IO.lazyPure fun _ =>
       RawTensor.copyInto! converted (Tensor.fromFloatArray (Array.replicate converted.toFloatArray.size 0)).raw
@@ -134,7 +134,7 @@ file: an update writes it in place. -/
   let src ← Source.open gap.toString
   let some a := src.tensors["a"]? | LeanTest.fail "no a"
   let loaded ← RawTensor.safeTensorsLoad #[.exact a] .CPU
-  LeanTest.assertEqual (loaded.map fun t => (t.castDType .Float32).toFloatArray) #[#[7]]
+  LeanTest.assertEqual (loaded.map fun t => (t.castDType! .Float32).toFloatArray) #[#[7]]
 
 @[test] def testHeaderWithMalformedMetadataIsRejected : IO Unit := IO.FS.withTempDir fun dir => do
   let metadata := dir / "metadata.safetensors"

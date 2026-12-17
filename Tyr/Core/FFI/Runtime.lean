@@ -24,22 +24,30 @@ end Device
 @[extern "lean_torch_cuda_is_available"]
 opaque cudaIsAvailable : IO Bool
 
-/-- Get the current CUDA stream as an opaque `UInt64` handle (`cudaStream_t`). -/
+/-- A CUDA stream (`cudaStream_t`). Only `cudaCurrentStream` makes one. -/
+structure CudaStream where
+  private mk ::
+  private raw : UInt64
+
+/-- The current stream of the current CUDA device. -/
 @[extern "lean_torch_cuda_current_stream"]
-opaque cudaCurrentStream : IO UInt64
+opaque cudaCurrentStream : IO CudaStream
 
 /-- Synchronize CUDA device; useful for deterministic validation around custom kernels. -/
 @[extern "lean_torch_cuda_synchronize"]
 opaque cudaSynchronize : IO Unit
 
-/-- Opaque CUDA event handle for device-side benchmark timing. -/
-abbrev CudaEvent := UInt64
+/-- A CUDA event for device-side benchmark timing. Only `cudaEventCreate` makes
+one. -/
+structure CudaEvent where
+  private mk ::
+  private raw : UInt64
 
 @[extern "lean_torch_cuda_event_create"]
 opaque cudaEventCreate : IO CudaEvent
 
 @[extern "lean_torch_cuda_event_record"]
-opaque cudaEventRecord (event : CudaEvent) (stream : UInt64 := 0) : IO Unit
+opaque cudaEventRecord (event : CudaEvent) (stream : CudaStream) : IO Unit
 
 @[extern "lean_torch_cuda_event_synchronize"]
 opaque cudaEventSynchronize (event : CudaEvent) : IO Unit

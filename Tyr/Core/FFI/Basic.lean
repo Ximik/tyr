@@ -36,7 +36,7 @@ namespace RawTensor
 @[extern "lean_torch_zeros"] opaque zeros (shape : Shape) (requiresGrad : Bool := false)
     (device : Device := .CPU) (noGrad : requiresGrad = false := by decide) : RawTensor
 
-@[extern "lean_torch_cast_dtype"] opaque castDType (t : @& RawTensor)
+@[extern "lean_torch_cast_dtype"] opaque castDType! (t : @& RawTensor)
     (dtype : DType) : RawTensor
 
 -- Preserve the existing C ABI's shape argument without exposing a shape-indexed
@@ -141,7 +141,7 @@ aborts naming `operation`, by default the calling declaration. -/
 private unsafe def zerosForImpl (σ : StaticSpec)
     [DType.Numeric σ.dtype] : Tensor σ :=
   let raw := RawTensor.zeros σ.shape false σ.device
-  let raw := RawTensor.castDType raw σ.dtype
+  let raw := RawTensor.castDType! raw σ.dtype
   unsafeCast raw
 
 /-- Zeros of a complete specification. A device without a kernel for the

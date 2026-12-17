@@ -54,7 +54,7 @@ def lagunaMoeFp4Forward {tokens k experts moeInt hidden : Nat}
     (gate up : NVFP4.Bank (device := device) experts moeInt hidden)
     (down : NVFP4.Bank (device := device) experts hidden moeInt)
     (_cuda : onCuda device = true) (_dims : 32 ∣ hidden ∧ 32 ∣ moeInt) (_experts : 0 < experts)
-    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) (nativePrefill : Bool := true) :
+    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) (nativePrefill : Bool) :
     Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 } :=
   Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward! x.raw topIdx.toTensor.raw topW.raw
     gate.packed.raw gate.scale.raw gate.global.raw

@@ -232,7 +232,7 @@ private def routed {tokens : Nat}
       have dims := Config.packedDims_of_routed hPacked
       have hE : 0 < cfg.num_experts := of_decide_eq_true hMoE
       (lagunaMoeFp4Forward (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
-        hCuda ⟨dims.1, dims.2⟩ hE hPairs).castDType dtype
+        hCuda ⟨dims.1, dims.2⟩ hE hPairs cfg.nativePrefill).castDType dtype
     else
       have dims := Config.packedDims_of_routed hPacked
       routedPacked cfg pe (Nat.dvd_trans (by decide) dims.1) (Nat.dvd_trans (by decide) dims.2) x topIdx weights
@@ -248,7 +248,7 @@ def forward2d {tokens : Nat}
     (cfg : Config) {layer : Fin cfg.num_hidden_layers} (hMoE : cfg.isMoE)
     (m : LagunaSparseMoeBlock (device := device) (dtype := dtype) cfg layer)
     (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
-    (useFused : Bool := true)
+    (useFused : Bool := cfg.fusedMoe)
     : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] } :=
   let (topIdx, weights) := m.router.route cfg hMoE x
   let routedSum := routed cfg hMoE m.experts x topIdx weights useFused

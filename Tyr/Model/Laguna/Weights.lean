@@ -79,7 +79,7 @@ private def nameCandidates (name : String) : Array String :=
   out
 
 /-- One attention block (`numHeads` is the per-layer query head count). -/
-private def attentionPlan (cfg : Config) (layerIdx numHeads : Nat) (dtype : DType) :
+private def attentionPlan (cfg : Config) (layerIdx numHeads : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaAttention (device := device) cfg numHeads dtype)) := do
   let p := s!"model.layers.{layerIdx}.self_attn"
   let q ← tensorOf (nameCandidates s!"{p}.q_proj.weight") ⟨#[numHeads * cfg.head_dim, cfg.hidden_size], dtype⟩
@@ -102,7 +102,7 @@ private def attentionPlan (cfg : Config) (layerIdx numHeads : Nat) (dtype : DTyp
   }
 
 /-- The dense SwiGLU MLP of a `mlp_only_layers` layer. -/
-private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) :
+private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaMLP (device := device) cfg dtype)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let gate ← tensorOf (nameCandidates s!"{p}.gate_proj.weight") ⟨#[cfg.intermediate_size, cfg.hidden_size], dtype⟩

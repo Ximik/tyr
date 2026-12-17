@@ -91,8 +91,8 @@ def rmsNormNoScale4d {a b c dim : Nat}
   let flat : Tensor { device := device, shape := #[a * b * c, dim], dtype := dtype } := Tensor.reshape x #[a * b * c, dim]
   Tensor.reshape (rmsNormNoScale2d flat eps) #[a, b, c, dim]
 
-private def rmsNormWeighted4d {a b c dim : Nat} {weightDType : DType} [DType.Numeric weightDType]
-    (w : Tensor { device := device, shape := #[dim], dtype := weightDType })
+private def rmsNormWeighted4d {a b c dim : Nat}
+    (w : Tensor { device := device, shape := #[dim], dtype := .Float32 })
     (x : Tensor { device := device, shape := #[a, b, c, dim], dtype := dtype })
     (eps : Float := 1e-6)
     : Tensor { device := device, shape := #[a, b, c, dim], dtype := dtype } :=
@@ -100,7 +100,7 @@ private def rmsNormWeighted4d {a b c dim : Nat} {weightDType : DType} [DType.Num
   let var : Tensor { device := device, shape := #[a * b * c, 1], dtype := dtype } := Tensor.meanDim (Tensor.mul xf xf) 1 true
   let inv : Tensor { device := device, shape := #[a * b * c, 1], dtype := dtype } := Tensor.rsqrt (Tensor.addScalar var eps)
   let inv : Tensor { device := device, shape := #[a * b * c, dim], dtype := dtype } := Tensor.broadcastTo inv #[a * b * c, dim]
-  let scale : Tensor { device := device, shape := #[a * b * c, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape (Tensor.toFloat32 w) #[1, dim]) #[a * b * c, dim]
+  let scale : Tensor { device := device, shape := #[a * b * c, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape w #[1, dim]) #[a * b * c, dim]
   Tensor.castLike x (Tensor.reshape (Tensor.mul (Tensor.toFloat32 (Tensor.mul xf inv)) scale) #[a, b, c, dim])
 
 /-- Dense Gemma 4 MLP of `width` intermediate channels. -/
