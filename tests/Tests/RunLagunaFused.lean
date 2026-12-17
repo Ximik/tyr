@@ -1,8 +1,8 @@
 /-
   Tests/RunLagunaFused.lean
 
-  Validates the fused NVFP4 MoE expert kernel (`NVFP4.routedExpertSum`,
-  cc/src/tyr_laguna_moe.cu) against the eager packed-bank decode path
+  Validates the fused NVFP4 MoE expert kernel (`NVFP4.GatedExperts.sum`,
+  cc/src/tyr_nvfp4_experts.cu) against the eager packed-bank decode path
   (`NVFP4.Bank.select` + `dequant` + bmm) in Tyr/Model/Laguna/MoE.lean, and
   micro-benchmarks both on production-sized banks.
 
@@ -329,7 +329,7 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
 private def runBenchmark (path : String) (device : Device) : IO Unit := do
   IO.println "-- micro-benchmark: production-sized banks (hidden=3072, E=256, k=10, moeInt=1024)"
   let (experts, block) ← synthBigBlock path device
-  let ⟨hCuda⟩ ← if h : device.isCuda = true then pure (PLift.up h) else
+  let ⟨hCuda⟩ ← if h : device.IsCuda then pure (PLift.up h) else
     throw <| IO.userError "the fused kernel needs a CUDA device"
   let x1 : Tensor { shape := #[1, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[1, 3072] false device)
   let (topIdx, topW) := block.router.route bigCfg (by decide) x1
@@ -350,8 +350,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
     pure (if (← IO.monoNanosNow) == 0 then t.mulScalar 2.0 else t)
 
   -- a) fused op alone.
-  let (evOp, wallOp) ← timeCuda 20 200 (do force (NVFP4.routedExpertSum (← fresh x1) topIdx topW
-      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide) true))
+  let (evOp, wallOp) ← timeCuda 20 200 (do force (experts.sum (← fresh x1) topIdx topW hCuda ⟨by decide, by decide⟩ true))
   let gbs := bytesPerTok.toFloat / (evOp * 1.0e6)
   IO.println s!"  fused op:       {evOp} ms/event {wallOp} ms/wall  ->  {gbs} GB/s effective FP4 read"
   check (gbs >= 150.0) s!"fused op effective bandwidth {gbs} GB/s ≥ 150 GB/s roofline bar"
@@ -362,8 +361,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   -- tuning iteration.
   let x56 : Tensor { shape := #[56, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[56, 3072] false device)
   let (topIdx56, topW56) := block.router.route bigCfg (by decide) x56
-  let (evP, wallP) ← timeCuda 3 20 (do force (NVFP4.routedExpertSum (← fresh x56) topIdx56 topW56
-      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide) true))
+  let (evP, wallP) ← timeCuda 3 20 (do force (experts.sum (← fresh x56) topIdx56 topW56 hCuda ⟨by decide, by decide⟩ true))
   IO.println s!"  fused prefill56: {evP} ms/event {wallP} ms/wall per layer"
 
   -- b) full MoE block decode, fused vs eager.

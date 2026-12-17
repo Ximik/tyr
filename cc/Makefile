@@ -245,21 +245,21 @@ APPLE_FRAMEWORK_FLAGS := \
 else
 APPLE_FRAMEWORK_FLAGS :=
 endif
-# tyr_laguna_moe.cu (fused NVFP4 MoE expert forward) is arch-portable CUDA and
+# tyr_nvfp4_experts.cu (fused NVFP4 routed-expert sum) is arch-portable CUDA and
 # compiles for every selected GPU target.
 ifeq ($(HAS_NVCC),1)
-CU_SRCS := $(SRC_DIR)/tyr_laguna_moe.cu
+CU_SRCS := $(SRC_DIR)/tyr_nvfp4_experts.cu
 else
 CU_SRCS :=
 endif
-# Without NVCC, src/tyr_laguna_moe.cu is not compiled. Compile its non-CUDA
+# Without NVCC, src/tyr_nvfp4_experts.cu is not compiled. Compile its non-CUDA
 # stub branch (the #ifndef __CUDACC__ section of
-# the same file) as plain C++ so the `lean_torch_laguna_moe_fp4_forward`
+# the same file) as plain C++ so the `lean_torch_nvfp4_expert_sum`
 # extern symbol still resolves for Lean executables.
 ifneq ($(HAS_NVCC),1)
-LAGUNA_MOE_STUB_OBJ := $(OUT_DIR)/tyr_laguna_moe_stub.o
+NVFP4_EXPERTS_STUB_OBJ := $(OUT_DIR)/tyr_nvfp4_experts_stub.o
 else
-LAGUNA_MOE_STUB_OBJ :=
+NVFP4_EXPERTS_STUB_OBJ :=
 endif
 
 LIB_NAME := TyrC
@@ -274,7 +274,7 @@ endif
 CPP_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(SRCS:.cpp=.o))
 MM_OBJ_FILES := $(addprefix $(OUT_DIR)/,$(MM_SRCS:.mm=.o))
 CU_OBJ_FILES := $(patsubst $(SRC_DIR)/%.cu,$(OUT_DIR)/%.o,$(CU_SRCS))
-OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(LAGUNA_MOE_STUB_OBJ) $(OUT_DIR)/tyr_ca_bundle.o
+OBJ_FILES := $(CPP_OBJ_FILES) $(MM_OBJ_FILES) $(CU_OBJ_FILES) $(NVFP4_EXPERTS_STUB_OBJ) $(OUT_DIR)/tyr_ca_bundle.o
 DEP_FILES := $(OBJ_FILES:.o=.d) $(SOXR_OBJS:.o=.d) $(MBEDTLS_OBJS:.o=.d) $(MINIAUDIO_OBJS:.o=.d) \
 	$(ZLIB_OBJS:.o=.d) $(MINIZIP_OBJS:.o=.d)
 
@@ -511,8 +511,8 @@ $(OUT_DIR)/%.o : $(SRC_DIR)/%.cu $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(O
 	@mkdir -p $(dir $@)
 	$(NVCC) -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< -I$(HDR_DIR) -I$(LEAN_INCLUDE) $(TORCH_INC_FLAGS) $(CUDA_INC_FLAGS) $(NVCCFLAGS)
 
-# No-CUDA-toolkit builds: compile the stub branch of tyr_laguna_moe.cu as C++.
-$(OUT_DIR)/tyr_laguna_moe_stub.o : $(SRC_DIR)/tyr_laguna_moe.cu $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
+# No-CUDA-toolkit builds: compile the stub branch of tyr_nvfp4_experts.cu as C++.
+$(OUT_DIR)/tyr_nvfp4_experts_stub.o : $(SRC_DIR)/tyr_nvfp4_experts.cu $(BUILD_FLAGS) $(TYR_MAKEFILE) | check-deps $(OUT_DIR)
 	$(CXX) $(CXX_STD_FLAG) -x c++ -MMD -MP -MF $(@:.o=.d) -MT $@ -o $@ -c $< -I$(LEAN_INCLUDE) $(EXTRA_CXX_FLAGS) -fPIC
 
 clean:

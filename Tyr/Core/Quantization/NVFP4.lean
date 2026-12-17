@@ -30,7 +30,7 @@ import Tyr.Core.Typed.Indices
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
-import Tyr.Core.FFI.Laguna
+import Tyr.Core.FFI.NVFP4
 
 namespace Tyr.Quantization.NVFP4
 
@@ -117,23 +117,30 @@ def dequantAt {experts outFeatures inFeatures : Nat} (bank : Bank (device := dev
 
 end Bank
 
+/-- Gated experts as NVFP4-packed banks: gate and up `[experts, inter, hidden]`,
+down `[experts, hidden, inter]`. -/
+structure GatedExperts (experts hidden inter : Nat) where
+  gate : Bank (device := device) experts inter hidden
+  up : Bank (device := device) experts inter hidden
+  down : Bank (device := device) experts hidden inter
+  deriving TensorStruct
+
 /-- The routed-expert sum `Σ_p w[t,p] · expert_{idx[t,p]}(x[t])` in BF16, with
-`expert_e(x) = down(silu(gate x) * up x)` computed by one fused CUDA operation
-straight from the packed banks. `nativePrefill` lets eligible prefills on
-SM12x GPUs use block-scaled W4A4 GEMMs. -/
-def routedExpertSum {tokens k experts moeInt hidden : Nat}
+`expert_e(x) = down(silu(gate x) * up x)`, computed by one fused CUDA operation
+straight from the packed banks. With `nativePrefill`, a large prefill on an SM12x
+GPU quantizes the activations to NVFP4 per 16 values and uses block-scaled
+tensor-core GEMMs; otherwise the activations stay BF16. -/
+def GatedExperts.sum {experts hidden inter tokens k : Nat}
+    (m : GatedExperts (device := device) experts hidden inter)
     (x : Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 })
-    (topIdx : Indices #[tokens, k] experts device)
-    (topW : Tensor { device := device, shape := #[tokens, k], dtype := .BFloat16 })
-    (gate up : Bank (device := device) experts moeInt hidden)
-    (down : Bank (device := device) experts hidden moeInt)
-    (_cuda : device.isCuda = true) (_dims : 32 ∣ hidden ∧ 32 ∣ moeInt) (_experts : 0 < experts)
-    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) (nativePrefill : Bool) :
+    (ids : Indices #[tokens, k] experts device)
+    (weights : Tensor { device := device, shape := #[tokens, k], dtype := .BFloat16 })
+    (_cuda : device.IsCuda) (_tiles : 32 ∣ hidden ∧ 32 ∣ inter) (nativePrefill : Bool) :
     Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 } :=
-  Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward! x.raw topIdx.toTensor.raw topW.raw
-    gate.packed.raw gate.scale.raw gate.global.raw
-    up.packed.raw up.scale.raw up.global.raw
-    down.packed.raw down.scale.raw down.global.raw
-    experts moeInt hidden nativePrefill)
+  Tensor.ofRaw! (RawTensor.nvfp4ExpertSum! x.raw ids.toTensor.raw weights.raw
+    m.gate.packed.raw m.gate.scale.raw m.gate.global.raw
+    m.up.packed.raw m.up.scale.raw m.up.global.raw
+    m.down.packed.raw m.down.scale.raw m.down.global.raw
+    experts inter hidden nativePrefill)
 
 end Tyr.Quantization.NVFP4

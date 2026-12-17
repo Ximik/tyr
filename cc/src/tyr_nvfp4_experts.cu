@@ -1,5 +1,5 @@
 /*
- * tyr_laguna_moe.cu - Fused NVFP4 MoE expert forward for Laguna inference.
+ * tyr_nvfp4_experts.cu - Fused NVFP4 routed-expert sum.
  *
  * Computes the routed expert sum for a batch of (token, slot) pairs directly
  * from the NVFP4-packed expert banks, without materializing BF16 weights:
@@ -41,7 +41,8 @@
  * Constraints (validated by the Lean caller and re-checked here):
  *   hidden % 32 == 0 and moeInt % 32 == 0 (so packed rows are 16-byte aligned
  *   and every 16-byte strip spans exactly two 16-element scale groups),
- *   tokens*k <= 65535 (grid.y limit).
+ *   one launch takes at most 65535 (token, slot) pairs, the grid's y limit;
+ *   the export splits longer inputs by tokens.
  *
  * Expert indices are clamped into [0, E) on the device: the router guarantees
  * the range, and a clamp keeps a bad index from corrupting memory.
@@ -62,14 +63,14 @@
 #include <lean/lean.h>
 #include <stdexcept>
 
-extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
+extern "C" lean_object* lean_torch_nvfp4_expert_sum(
     lean_object* /*x*/, lean_object* /*topIdx*/, lean_object* /*topW*/,
     lean_object* /*gatePacked*/, lean_object* /*gateScale*/, lean_object* /*gateGlobal*/,
     lean_object* /*upPacked*/, lean_object* /*upScale*/, lean_object* /*upGlobal*/,
     lean_object* /*downPacked*/, lean_object* /*downScale*/, lean_object* /*downGlobal*/,
     b_lean_obj_arg /*numExperts*/, b_lean_obj_arg /*moeInt*/, b_lean_obj_arg /*hidden*/,
     uint8_t /*nativePrefill*/) {
-  throw std::runtime_error("laguna_moe_fp4_forward: libTyrC was built without CUDA support");
+  throw std::runtime_error("nvfp4ExpertSum: libTyrC was built without CUDA support");
 }
 
 #else
@@ -93,6 +94,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <algorithm>
 #include <vector>
 #include <lean/lean.h>
 
@@ -102,6 +104,8 @@ at::Tensor borrowTensor(b_lean_obj_arg o);
 lean_object* giveTensor(at::Tensor t);
 
 namespace {
+
+constexpr int64_t kMaxPairs = 65535;
 
 constexpr int kThreads = 256;            // 8 warps per block
 constexpr int kRowsPerBlock = 64;        // output rows per block (8 per warp)
@@ -177,7 +181,7 @@ __device__ __forceinline__ float dot16(
  * Grid: (ceil(moeInt / 64), pairs). Block: 256 threads.
  * Shared: [hidden] floats of x, [256] f8 lut, [256] float2 nibble-pair lut.
  */
-__global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_a(
+__global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_a(
     const uint8_t* __restrict__ gateP, const uint8_t* __restrict__ gateS,
     const uint8_t* __restrict__ upP, const uint8_t* __restrict__ upS,
     const float* __restrict__ gateG, const float* __restrict__ upG,
@@ -260,7 +264,7 @@ __global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_a(
  * Grid: (ceil(hidden / 64), pairs). Block: 256 threads.
  * Shared: [moeInt] floats of hid, [256] f8 lut, [256] float2 nibble-pair lut.
  */
-__global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_b(
+__global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_b(
     const uint8_t* __restrict__ downP, const uint8_t* __restrict__ downS,
     const float* __restrict__ downG,
     const float* __restrict__ hid,
@@ -336,7 +340,7 @@ __global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_b(
  * once and apply them to every routed token in the chunk. A four-pair group
  * captures almost all reuse for short prompts without forcing the 101 KiB
  * shared-memory footprint and single-block occupancy of a 16-pair group. */
-__global__ void laguna_moe_count_experts(
+__global__ void nvfp4_experts_count_experts(
     const int64_t* __restrict__ topIdx, int* __restrict__ counts,
     int pairs, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
@@ -346,7 +350,7 @@ __global__ void laguna_moe_count_experts(
   }
 }
 
-__global__ void laguna_moe_build_layout(
+__global__ void nvfp4_experts_build_layout(
     const int* __restrict__ counts, int* __restrict__ offsets,
     ExpertTask* __restrict__ tasks, int* __restrict__ taskCount,
     int numExperts) {
@@ -366,7 +370,7 @@ __global__ void laguna_moe_build_layout(
   *taskCount = nextTask;
 }
 
-__global__ void laguna_moe_scatter_pairs(
+__global__ void nvfp4_experts_scatter_pairs(
     const int64_t* __restrict__ topIdx, const int* __restrict__ offsets,
     int* __restrict__ cursors, int* __restrict__ pairOrder,
     int pairs, int numExperts) {
@@ -382,7 +386,7 @@ __global__ void laguna_moe_scatter_pairs(
  * over (task, output-row-tile), so the host need not read taskCount back from
  * the device. Each block caches up to four BF16 token rows, loads every packed
  * gate/up weight row once, and reuses it for all pairs in the expert task. */
-__global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_a_grouped(
+__global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_a_grouped(
     const uint8_t* __restrict__ gateP, const uint8_t* __restrict__ gateS,
     const uint8_t* __restrict__ upP, const uint8_t* __restrict__ upS,
     const float* __restrict__ gateG, const float* __restrict__ upG,
@@ -485,7 +489,7 @@ __global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_a_grouped(
 /* Expert-grouped prefill Stage B. The FP32 intermediate rows are cached for
  * the whole task; one packed down-projection row then feeds every routed pair
  * before the weighted outputs are accumulated into their source tokens. */
-__global__ __launch_bounds__(kThreads) void laguna_moe_fp4_stage_b_grouped(
+__global__ __launch_bounds__(kThreads) void nvfp4_experts_stage_b_grouped(
     const uint8_t* __restrict__ downP, const uint8_t* __restrict__ downS,
     const float* __restrict__ downG, const float* __restrict__ hid,
     const __nv_bfloat16* __restrict__ topW,
@@ -627,7 +631,7 @@ __host__ __device__ __forceinline__ size_t nativeScaleIndex(
   return (size_t)matrix * matrixStride + tileBase + tileOffset;
 }
 
-__global__ void laguna_nvfp4_prepack_scales(
+__global__ void nvfp4_experts_prepack_scales(
     const uint8_t* __restrict__ input, uint8_t* __restrict__ output,
     int matrices, int rows, int kBlocks) {
   const int64_t total = (int64_t)matrices * rows * kBlocks;
@@ -641,7 +645,7 @@ __global__ void laguna_nvfp4_prepack_scales(
   }
 }
 
-__global__ void laguna_nvfp4_count_rows(
+__global__ void nvfp4_experts_count_rows(
     const int64_t* __restrict__ topIdx, int* __restrict__ counts,
     int* __restrict__ pairRow, int* __restrict__ maxRows,
     int pairs, int numExperts) {
@@ -654,7 +658,7 @@ __global__ void laguna_nvfp4_count_rows(
   }
 }
 
-__global__ void laguna_nvfp4_finalize_rows(
+__global__ void nvfp4_experts_finalize_rows(
     const int64_t* __restrict__ topIdx, int* __restrict__ pairSlot,
     int pairs, int rowsPerExpert, int numExperts) {
   for (int pair = blockIdx.x * blockDim.x + threadIdx.x;
@@ -692,7 +696,7 @@ __device__ __forceinline__ void quantizeNvfp4Block(
   }
 }
 
-__global__ void laguna_nvfp4_quantize_routed(
+__global__ void nvfp4_experts_quantize_routed(
     const __nv_bfloat16* __restrict__ x,
     const int* __restrict__ pairSlot,
     uint8_t* __restrict__ packed, uint8_t* __restrict__ scales,
@@ -724,7 +728,7 @@ __global__ void laguna_nvfp4_quantize_routed(
   }
 }
 
-__global__ void laguna_nvfp4_swiglu_quantize(
+__global__ void nvfp4_experts_swiglu_quantize(
     const __nv_bfloat16* __restrict__ gateRaw,
     const __nv_bfloat16* __restrict__ upRaw,
     const float* __restrict__ gateGlobal,
@@ -762,7 +766,7 @@ __global__ void laguna_nvfp4_swiglu_quantize(
   }
 }
 
-__global__ void laguna_nvfp4_scatter_down(
+__global__ void nvfp4_experts_scatter_down(
     const __nv_bfloat16* __restrict__ downRaw,
     const float* __restrict__ downGlobal,
     const __nv_bfloat16* __restrict__ topW,
@@ -817,7 +821,7 @@ static bool prepackScale(
   const int64_t elements = matrices * rows * kBlocks;
   const int blocks = (int)std::min<int64_t>(
       (elements + kThreads - 1) / kThreads, 65535);
-  laguna_nvfp4_prepack_scales<<<blocks, kThreads, 0, stream>>>(
+  nvfp4_experts_prepack_scales<<<blocks, kThreads, 0, stream>>>(
       reinterpret_cast<const uint8_t*>(source.data_ptr()),
       reinterpret_cast<uint8_t*>(output.data_ptr()),
       (int)matrices, (int)rows, (int)kBlocks);
@@ -833,7 +837,7 @@ static bool prepackScale(
   return true;
 }
 
-struct LagunaNvfp4BatchedGemm {
+struct Nvfp4BatchedGemm {
   cublasLtHandle_t handle = nullptr;
   cublasLtMatmulDesc_t matmul = nullptr;
   cublasLtMatrixLayout_t layoutWeight = nullptr;
@@ -848,7 +852,7 @@ struct LagunaNvfp4BatchedGemm {
   int n = 0;
   int k = 0;
 
-  ~LagunaNvfp4BatchedGemm() {
+  ~Nvfp4BatchedGemm() {
     if (preference) cublasLtMatmulPreferenceDestroy(preference);
     if (layoutD) cublasLtMatrixLayoutDestroy(layoutD);
     if (layoutC) cublasLtMatrixLayoutDestroy(layoutC);
@@ -978,10 +982,10 @@ struct LagunaNvfp4BatchedGemm {
   }
 };
 
-thread_local std::vector<std::unique_ptr<LagunaNvfp4BatchedGemm>>
+thread_local std::vector<std::unique_ptr<Nvfp4BatchedGemm>>
     nativeGemmCache;
 
-static LagunaNvfp4BatchedGemm* nativeGemm(
+static Nvfp4BatchedGemm* nativeGemm(
     int device, int batch, int m, int n, int k,
     const void* actScale, const void* weightScale, std::string& err) {
   for (auto& gemm : nativeGemmCache) {
@@ -990,7 +994,7 @@ static LagunaNvfp4BatchedGemm* nativeGemm(
       return gemm.get();
     }
   }
-  auto gemm = std::make_unique<LagunaNvfp4BatchedGemm>();
+  auto gemm = std::make_unique<Nvfp4BatchedGemm>();
   if (!gemm->init(
           device, batch, m, n, k, actScale, weightScale, err)) {
     return nullptr;
@@ -1038,7 +1042,7 @@ static bool runNativeNvfp4Prefill(
   at::Tensor maxRows = at::zeros({1}, intOpts);
   const int routeBlocks = std::min(
       (pairs + kThreads - 1) / kThreads, 65535);
-  laguna_nvfp4_count_rows<<<routeBlocks, kThreads, 0, stream>>>(
+  nvfp4_experts_count_rows<<<routeBlocks, kThreads, 0, stream>>>(
       topIdx.data_ptr<int64_t>(), counts.data_ptr<int>(),
       pairSlot.data_ptr<int>(), maxRows.data_ptr<int>(),
       pairs, (int)numExperts);
@@ -1071,7 +1075,7 @@ static bool runNativeNvfp4Prefill(
   const int paddedRows =
       (rowsPerExpert + kNvfp4ScaleRows - 1) /
       kNvfp4ScaleRows * kNvfp4ScaleRows;
-  laguna_nvfp4_finalize_rows<<<routeBlocks, kThreads, 0, stream>>>(
+  nvfp4_experts_finalize_rows<<<routeBlocks, kThreads, 0, stream>>>(
       topIdx.data_ptr<int64_t>(), pairSlot.data_ptr<int>(),
       pairs, rowsPerExpert, (int)numExperts);
   cudaStatus = cudaGetLastError();
@@ -1091,7 +1095,7 @@ static bool runNativeNvfp4Prefill(
       (int64_t)pairs * (hidden / kNvfp4Block);
   const int quantXBlocks = (int)std::min<int64_t>(
       (quantXWork + kThreads - 1) / kThreads, 65535);
-  laguna_nvfp4_quantize_routed<<<
+  nvfp4_experts_quantize_routed<<<
       quantXBlocks, kThreads, 0, stream>>>(
       reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
       pairSlot.data_ptr<int>(),
@@ -1137,7 +1141,7 @@ static bool runNativeNvfp4Prefill(
       (int64_t)pairs * (moeInt / kNvfp4Block);
   const int quantDownBlocks = (int)std::min<int64_t>(
       (quantDownWork + kThreads - 1) / kThreads, 65535);
-  laguna_nvfp4_swiglu_quantize<<<
+  nvfp4_experts_swiglu_quantize<<<
       quantDownBlocks, kThreads, 0, stream>>>(
       reinterpret_cast<const __nv_bfloat16*>(gateRaw.data_ptr()),
       reinterpret_cast<const __nv_bfloat16*>(upRaw.data_ptr()),
@@ -1177,7 +1181,7 @@ static bool runNativeNvfp4Prefill(
   const int64_t scatterWork = (int64_t)pairs * hidden;
   const int scatterBlocks = (int)std::min<int64_t>(
       (scatterWork + kThreads - 1) / kThreads, 65535);
-  laguna_nvfp4_scatter_down<<<
+  nvfp4_experts_scatter_down<<<
       scatterBlocks, kThreads, 0, stream>>>(
       reinterpret_cast<const __nv_bfloat16*>(downRaw.data_ptr()),
       downGlobal.data_ptr<float>(),
@@ -1222,70 +1226,15 @@ static bool checkBank(
 
 }  // namespace
 
-extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
-    b_lean_obj_arg x, b_lean_obj_arg topIdx, b_lean_obj_arg topW,
-    b_lean_obj_arg gatePacked, b_lean_obj_arg gateScale, b_lean_obj_arg gateGlobal,
-    b_lean_obj_arg upPacked, b_lean_obj_arg upScale, b_lean_obj_arg upGlobal,
-    b_lean_obj_arg downPacked, b_lean_obj_arg downScale, b_lean_obj_arg downGlobal,
-    b_lean_obj_arg numExperts_obj, b_lean_obj_arg moeInt_obj, b_lean_obj_arg hidden_obj,
-    uint8_t nativePrefill) {
-  const uint64_t numExperts = tyr::natTo<int>(numExperts_obj, "numExperts");
-  const uint64_t moeInt = tyr::natTo<int>(moeInt_obj, "moeInt");
-  const uint64_t hidden = tyr::natTo<int>(hidden_obj, "hidden");
-    auto x_ = borrowTensor(x);
-    auto topIdx_ = borrowTensor(topIdx);
-    auto topW_ = borrowTensor(topW);
-    auto gp_ = borrowTensor(gatePacked);
-    auto gs_ = borrowTensor(gateScale);
-    auto gg_ = borrowTensor(gateGlobal);
-    auto up_ = borrowTensor(upPacked);
-    auto us_ = borrowTensor(upScale);
-    auto ug_ = borrowTensor(upGlobal);
-    auto dp_ = borrowTensor(downPacked);
-    auto ds_ = borrowTensor(downScale);
-    auto dg_ = borrowTensor(downGlobal);
-
-    const int64_t E = static_cast<int64_t>(numExperts);
-    const int64_t mi = static_cast<int64_t>(moeInt);
-    const int64_t h = static_cast<int64_t>(hidden);
-
-    /* The Lean types guarantee these; the checks are backstops and abort
-       through the terminate handler like any contract violation. */
-    if (E <= 0 || mi <= 0 || h <= 0 || (h % 32) != 0 || (mi % 32) != 0) {
-      TYR_CONTRACT(false, "require hidden%32==0 and moeInt%32==0");
-    }
-    if (!x_.is_cuda() || x_.scalar_type() != at::kBFloat16 ||
-        x_.dim() != 2 || x_.size(1) != h) {
-      TYR_CONTRACT(false, "x must be CUDA BFloat16 [tokens, hidden]");
-    }
-    const int64_t tokens = x_.size(0);
-    if (!topIdx_.is_cuda() || topIdx_.scalar_type() != at::kLong ||
-        topIdx_.dim() != 2 || topIdx_.size(0) != tokens) {
-      TYR_CONTRACT(false, "topIdx must be CUDA Int64 [tokens, k]");
-        }
-    const int64_t k = topIdx_.size(1);
-    if (!topW_.is_cuda() || topW_.scalar_type() != at::kBFloat16 ||
-        topW_.dim() != 2 || topW_.size(0) != tokens || topW_.size(1) != k) {
-      TYR_CONTRACT(false, "topW must be CUDA BFloat16 [tokens, k]");
-        }
-    if (tokens < 1 || k < 1 || tokens * k > 65535) {
-      TYR_CONTRACT(false, "require 1 <= tokens*k <= 65535");
-    }
-    std::string bankErr;
-    if (!checkBank(gp_, gs_, gg_, E, mi, h, "gate", bankErr) ||
-        !checkBank(up_, us_, ug_, E, mi, h, "up", bankErr) ||
-        !checkBank(dp_, ds_, dg_, E, h, mi, "down", bankErr)) {
-      TYR_CONTRACT(false, bankErr);
-    }
-
-    const c10::cuda::OptionalCUDAGuard guard(x_.device());
-    auto xc = x_.contiguous();
-    auto ic = topIdx_.contiguous();
-    auto wc = topW_.contiguous();
-    auto gpc = gp_.contiguous(); auto gsc = gs_.contiguous(); auto ggc = gg_.contiguous();
-    auto upc = up_.contiguous(); auto usc = us_.contiguous(); auto ugc = ug_.contiguous();
-    auto dpc = dp_.contiguous(); auto dsc = ds_.contiguous(); auto dgc = dg_.contiguous();
-
+/* The routed sum of the rows of `xc`, whose pairs fit the grid of one launch. */
+static at::Tensor expertSumLaunch(
+    const at::Tensor& xc, const at::Tensor& ic, const at::Tensor& wc,
+    const at::Tensor& gpc, const at::Tensor& gsc, const at::Tensor& ggc,
+    const at::Tensor& upc, const at::Tensor& usc, const at::Tensor& ugc,
+    const at::Tensor& dpc, const at::Tensor& dsc, const at::Tensor& dgc,
+    int64_t E, int64_t mi, int64_t h, uint8_t nativePrefill) {
+    const int64_t tokens = xc.size(0);
+    const int64_t k = ic.size(1);
     const int64_t pairs = tokens * k;
 
 #if defined(CUDART_VERSION) && CUDART_VERSION >= 12080
@@ -1310,7 +1259,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
         TYR_CONTRACT(false, "native NVFP4 prefill failed: " +
             nativeErr);
       }
-      return giveTensor(nativeOut);
+      return nativeOut;
     }
 #endif
 
@@ -1348,10 +1297,10 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
         groupedSmemB <= (size_t)maxOptinSmem;
     if (grouped) {
       cudaError_t attrA = cudaFuncSetAttribute(
-          laguna_moe_fp4_stage_a_grouped,
+          nvfp4_experts_stage_a_grouped,
           cudaFuncAttributeMaxDynamicSharedMemorySize, (int)groupedSmemA);
       cudaError_t attrB = cudaFuncSetAttribute(
-          laguna_moe_fp4_stage_b_grouped,
+          nvfp4_experts_stage_b_grouped,
           cudaFuncAttributeMaxDynamicSharedMemorySize, (int)groupedSmemB);
       grouped = attrA == cudaSuccess && attrB == cudaSuccess;
     }
@@ -1375,22 +1324,22 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
       cudaMemsetAsync(cursors, 0, (size_t)E * sizeof(int), stream);
       const int dispatchBlocks =
           min((int)((pairs + kThreads - 1) / kThreads), smCount * 4);
-      laguna_moe_count_experts<<<dispatchBlocks, kThreads, 0, stream>>>(
+      nvfp4_experts_count_experts<<<dispatchBlocks, kThreads, 0, stream>>>(
           ic.data_ptr<int64_t>(), counts, (int)pairs, (int)E);
-      laguna_moe_build_layout<<<1, 1, 0, stream>>>(
+      nvfp4_experts_build_layout<<<1, 1, 0, stream>>>(
           counts, offsets, tasks, taskCount, (int)E);
-      laguna_moe_scatter_pairs<<<dispatchBlocks, kThreads, 0, stream>>>(
+      nvfp4_experts_scatter_pairs<<<dispatchBlocks, kThreads, 0, stream>>>(
           ic.data_ptr<int64_t>(), offsets, cursors, pairOrder,
           (int)pairs, (int)E);
 
       int blocksPerSmA = 1;
       cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-          &blocksPerSmA, laguna_moe_fp4_stage_a_grouped,
+          &blocksPerSmA, nvfp4_experts_stage_a_grouped,
           kThreads, groupedSmemA);
       const int maxWorkA = (int)pairs *
           ((int)mi + kGroupedRowsPerBlock - 1) / kGroupedRowsPerBlock;
       const int groupedBlocksA = min(maxWorkA, smCount * max(1, blocksPerSmA));
-      laguna_moe_fp4_stage_a_grouped<<<
+      nvfp4_experts_stage_a_grouped<<<
           groupedBlocksA, block, groupedSmemA, stream>>>(
           reinterpret_cast<const uint8_t*>(gpc.data_ptr()),
           reinterpret_cast<const uint8_t*>(gsc.data_ptr()),
@@ -1401,7 +1350,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
           tasks, taskCount, pairOrder, hidBuf.data_ptr<float>(),
           (int)k, (int)mi, (int)h);
     } else {
-      laguna_moe_fp4_stage_a<<<gridA, block, smemA, stream>>>(
+      nvfp4_experts_stage_a<<<gridA, block, smemA, stream>>>(
           reinterpret_cast<const uint8_t*>(gpc.data_ptr()),
           reinterpret_cast<const uint8_t*>(gsc.data_ptr()),
           reinterpret_cast<const uint8_t*>(upc.data_ptr()),
@@ -1415,7 +1364,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     cudaError_t errA = cudaGetLastError();
     if (errA != cudaSuccess) {
       TYR_CONTRACT(false, std::string(
-          "laguna_moe_fp4_forward: stage A launch failed: ") +
+          "nvfp4ExpertSum: stage A launch failed: ") +
           cudaGetErrorString(errA));
     }
 
@@ -1429,12 +1378,12 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
       int* taskCount = pairOrder + pairs;
       int blocksPerSmB = 1;
       cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-          &blocksPerSmB, laguna_moe_fp4_stage_b_grouped,
+          &blocksPerSmB, nvfp4_experts_stage_b_grouped,
           kThreads, groupedSmemB);
       const int maxWorkB = (int)pairs *
           ((int)h + kGroupedRowsPerBlock - 1) / kGroupedRowsPerBlock;
       const int groupedBlocksB = min(maxWorkB, smCount * max(1, blocksPerSmB));
-      laguna_moe_fp4_stage_b_grouped<<<
+      nvfp4_experts_stage_b_grouped<<<
           groupedBlocksB, block, groupedSmemB, stream>>>(
           reinterpret_cast<const uint8_t*>(dpc.data_ptr()),
           reinterpret_cast<const uint8_t*>(dsc.data_ptr()),
@@ -1443,7 +1392,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
           tasks, taskCount, pairOrder, routed.data_ptr<float>(),
           (int)k, (int)mi, (int)h);
     } else {
-      laguna_moe_fp4_stage_b<<<gridB, block, smemB, stream>>>(
+      nvfp4_experts_stage_b<<<gridB, block, smemB, stream>>>(
           reinterpret_cast<const uint8_t*>(dpc.data_ptr()),
           reinterpret_cast<const uint8_t*>(dsc.data_ptr()),
           dgc.data_ptr<float>(),
@@ -1456,12 +1405,92 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     cudaError_t errB = cudaGetLastError();
     if (errB != cudaSuccess) {
       TYR_CONTRACT(false, std::string(
-          "laguna_moe_fp4_forward: stage B launch failed: ") +
+          "nvfp4ExpertSum: stage B launch failed: ") +
           cudaGetErrorString(errB));
     }
 
-    at::Tensor out = routed.to(at::kBFloat16);
-    return giveTensor(out);
+    return routed.to(at::kBFloat16);
+}
+
+extern "C" lean_object* lean_torch_nvfp4_expert_sum(
+    b_lean_obj_arg x, b_lean_obj_arg topIdx, b_lean_obj_arg topW,
+    b_lean_obj_arg gatePacked, b_lean_obj_arg gateScale, b_lean_obj_arg gateGlobal,
+    b_lean_obj_arg upPacked, b_lean_obj_arg upScale, b_lean_obj_arg upGlobal,
+    b_lean_obj_arg downPacked, b_lean_obj_arg downScale, b_lean_obj_arg downGlobal,
+    b_lean_obj_arg numExperts_obj, b_lean_obj_arg moeInt_obj, b_lean_obj_arg hidden_obj,
+    uint8_t nativePrefill) {
+  const uint64_t numExperts = tyr::natTo<int>(numExperts_obj, "numExperts");
+  const uint64_t moeInt = tyr::natTo<int>(moeInt_obj, "moeInt");
+  const uint64_t hidden = tyr::natTo<int>(hidden_obj, "hidden");
+    auto x_ = borrowTensor(x);
+    auto topIdx_ = borrowTensor(topIdx);
+    auto topW_ = borrowTensor(topW);
+    auto gp_ = borrowTensor(gatePacked);
+    auto gs_ = borrowTensor(gateScale);
+    auto gg_ = borrowTensor(gateGlobal);
+    auto up_ = borrowTensor(upPacked);
+    auto us_ = borrowTensor(upScale);
+    auto ug_ = borrowTensor(upGlobal);
+    auto dp_ = borrowTensor(downPacked);
+    auto ds_ = borrowTensor(downScale);
+    auto dg_ = borrowTensor(downGlobal);
+
+    const int64_t E = static_cast<int64_t>(numExperts);
+    const int64_t mi = static_cast<int64_t>(moeInt);
+    const int64_t h = static_cast<int64_t>(hidden);
+
+    /* The Lean types guarantee these; the checks are backstops and abort
+       through the terminate handler like any contract violation. */
+    if (E < 0 || mi <= 0 || h <= 0 || (h % 32) != 0 || (mi % 32) != 0) {
+      TYR_CONTRACT(false, "require hidden%32==0 and moeInt%32==0");
+    }
+    if (!x_.is_cuda() || x_.scalar_type() != at::kBFloat16 ||
+        x_.dim() != 2 || x_.size(1) != h) {
+      TYR_CONTRACT(false, "x must be CUDA BFloat16 [tokens, hidden]");
+    }
+    const int64_t tokens = x_.size(0);
+    if (!topIdx_.is_cuda() || topIdx_.scalar_type() != at::kLong ||
+        topIdx_.dim() != 2 || topIdx_.size(0) != tokens) {
+      TYR_CONTRACT(false, "topIdx must be CUDA Int64 [tokens, k]");
+        }
+    const int64_t k = topIdx_.size(1);
+    if (!topW_.is_cuda() || topW_.scalar_type() != at::kBFloat16 ||
+        topW_.dim() != 2 || topW_.size(0) != tokens || topW_.size(1) != k) {
+      TYR_CONTRACT(false, "topW must be CUDA BFloat16 [tokens, k]");
+        }
+    if (tokens == 0 || k == 0) {
+      return giveTensor(at::zeros({tokens, h}, x_.options()));
+    }
+    TYR_CONTRACT(k <= kMaxPairs, "require k <= ", kMaxPairs);
+    std::string bankErr;
+    if (!checkBank(gp_, gs_, gg_, E, mi, h, "gate", bankErr) ||
+        !checkBank(up_, us_, ug_, E, mi, h, "up", bankErr) ||
+        !checkBank(dp_, ds_, dg_, E, h, mi, "down", bankErr)) {
+      TYR_CONTRACT(false, bankErr);
+    }
+
+    const c10::cuda::OptionalCUDAGuard guard(x_.device());
+    auto xc = x_.contiguous();
+    auto ic = topIdx_.contiguous();
+    auto wc = topW_.contiguous();
+    auto gpc = gp_.contiguous(); auto gsc = gs_.contiguous(); auto ggc = gg_.contiguous();
+    auto upc = up_.contiguous(); auto usc = us_.contiguous(); auto ugc = ug_.contiguous();
+    auto dpc = dp_.contiguous(); auto dsc = ds_.contiguous(); auto dgc = dg_.contiguous();
+
+    /* Each launch covers at most kMaxPairs pairs, the grid's y limit. */
+    const int64_t chunk = kMaxPairs / k;
+    if (tokens <= chunk) {
+      return giveTensor(expertSumLaunch(xc, ic, wc, gpc, gsc, ggc, upc, usc, ugc,
+          dpc, dsc, dgc, E, mi, h, nativePrefill));
+    }
+    std::vector<at::Tensor> parts;
+    for (int64_t start = 0; start < tokens; start += chunk) {
+      const int64_t length = std::min(chunk, tokens - start);
+      parts.push_back(expertSumLaunch(xc.narrow(0, start, length).contiguous(),
+          ic.narrow(0, start, length).contiguous(), wc.narrow(0, start, length).contiguous(),
+          gpc, gsc, ggc, upc, usc, ugc, dpc, dsc, dgc, E, mi, h, nativePrefill));
+    }
+    return giveTensor(at::cat(parts, 0));
 }
 
 #endif  // __CUDACC__
