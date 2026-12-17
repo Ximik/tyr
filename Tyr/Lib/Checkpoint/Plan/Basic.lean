@@ -7,12 +7,24 @@ namespace Tyr.Checkpoint
 
 open Tyr.SafeTensors (Source Stored Read)
 
+/-- What a stored tensor's dtype must be. -/
+inductive ExpectedDType where
+  | exact (dtype : DType)
+  | realFloating
+  deriving Repr, BEq
+
+def ExpectedDType.toString : ExpectedDType → String
+  | .exact dtype => s!"dtype {dtype}"
+  | .realFloating => "a real floating dtype"
+
+instance : ToString ExpectedDType := ⟨ExpectedDType.toString⟩
+
 /-- A reason a plan cannot run, found against the checkpoint's header. -/
 inductive LoadError where
   /-- None of `names` is in the checkpoint. -/
   | missing (names : Array String)
   | shape (name : String) (expected stored : Shape)
-  | dtype (name : String) (expected stored : DType)
+  | dtype (name : String) (expected : ExpectedDType) (stored : DType)
   /-- `name` is quantized in blocks of `block` along each axis, and its shape
   is not a whole number of blocks. -/
   | partialBlocks (name : String) (stored : Shape) (block : Nat)
@@ -22,7 +34,7 @@ def LoadError.toString : LoadError → String
   | .missing #[name] => s!"missing '{name}'"
   | .missing names => s!"missing all of {names}"
   | .shape name expected stored => s!"'{name}': expected shape {expected}, stored {stored}"
-  | .dtype name expected stored => s!"'{name}': expected dtype {expected}, stored {stored}"
+  | .dtype name expected stored => s!"'{name}': expected {expected}, stored {stored}"
   | .partialBlocks name stored block => s!"'{name}': shape {stored} is not whole blocks of {block}"
 
 instance : ToString LoadError := ⟨LoadError.toString⟩
@@ -113,7 +125,7 @@ private def check (name : String) (spec : TensorSpec) (converted : Bool := false
   let src ← source
   let some stored := src.tensors[name]? | fail (.missing #[name]); return none
   if stored.shape != spec.shape then fail (.shape name spec.shape stored.shape); return none
-  if !converted && stored.dtype != spec.dtype then fail (.dtype name spec.dtype stored.dtype); return none
+  if !converted && stored.dtype != spec.dtype then fail (.dtype name (.exact spec.dtype) stored.dtype); return none
   return some stored
 
 /-- Check that the checkpoint has `name` with shape and dtype `spec`,

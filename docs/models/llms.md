@@ -162,7 +162,7 @@ Native kernels behind the layer forwards:
 
 ### Model utils (`Tyr.Model`)
 
-`Tyr/Lib/Module/Init.lean` holds `initWeight` (Kaiming-like `randn * sqrt(2 / fanIn)`, trainable) and `initBias`; `Tyr/Core/Quantization/FP8.lean` holds FP8 blockwise dequantization `dequantizeFP8` / `dequantizeFP8Experts` (128×128 blocks, HF `weight_scale_inv` convention).
+`Tyr/Lib/Module/Init.lean` holds `initWeight` (Kaiming-like `randn * sqrt(2 / fanIn)`, trainable) and `initBias`; `Tyr/Core/Quantization/FP8.lean` holds FP8 blockwise dequantization `FP8.Blocks.dequant` (128×128 blocks, HF `weight_scale_inv` convention).
 
 ## Key APIs
 
@@ -181,14 +181,13 @@ Native kernels behind the layer forwards:
 
 | Symbol | Signature |
 |---|---|
-| `initWeight` | `(shape : Shape) → (fanIn : UInt64) → (dtype : DType := .Float32) → (device : Device := .CPU) → IO (Tensor { shape := shape, dtype := dtype, device := device })` |
-| `initBias` | `(shape : Shape) → (dtype : DType := .Float32) → (device : Device := .CPU) → IO (Tensor { shape := shape, dtype := dtype, device := device })` |
-| `dequantizeFP8` | `Tensor ⟨#[out, in], weightDType, device⟩ → Tensor ⟨#[out/128, in/128], scaleDType, device⟩ → Tensor ⟨#[out, in], .Float32, device⟩` |
-| `dequantizeFP8Experts` | `Tensor ⟨#[e, out, in], weightDType, device⟩ → Tensor ⟨#[e, out/128, in/128], scaleDType, device⟩ → Tensor ⟨#[e, out, in], .Float32, device⟩` |
+| `initWeight` | `(shape : Shape) → (fanIn : Nat) → (dtype : DType := .Float32) → [DType.RealFloating dtype] → (device : Device := .CPU) → IO (Tensor { shape := shape, dtype := dtype, device := device })` |
+| `initBias` | `(shape : Shape) → (dtype : DType := .Float32) → [DType.RealFloating dtype] → (device : Device := .CPU) → IO (Tensor { shape := shape, dtype := dtype, device := device })` |
+| `FP8.Blocks.dequant` | `Blocks experts out in scaleDType → 128 ∣ out ∧ 128 ∣ in → (dtype : DType) → [DType.RealFloating dtype] → Tensor ⟨#[experts, out, in], dtype, device⟩` |
 
-The dequantization helpers retain independent input indices `weightDType` and
-`scaleDType`. Both inputs are explicitly converted to Float32 for blockwise
-dequantization; they need not share their stored dtype.
+`FP8.Blocks` holds a `Float8E4M3FN` weight and its inverse scales in a real
+floating `scaleDType`; both are converted to Float32 for the blockwise product,
+which is converted once to `dtype`.
 
 ### Qwen3 (`Tyr.Qwen3`)
 

@@ -14,49 +14,56 @@ tensors `<prefix>.weight_packed`, `<prefix>.weight_scale` and
 
 namespace Tyr.Checkpoint.PlanM
 
-open Tyr.Quantization (dequantizeFP8 dequantizeFP8Experts NVFP4.Bank)
+open Tyr.Quantization (FP8.Blocks NVFP4.Bank)
 
 variable {device : Device}
 
 /-- The weight `weight` of shape `lead ++ [outDim, inDim]`, made by `plain` if
 the checkpoint has no tensor `scale` and by `quantized` if it has: then both
-dimensions must be whole blocks. -/
+dimensions must be whole blocks and the scales real floating. -/
 private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outDim inDim : Nat)
     (plain : PlanM device (Build α))
-    (quantized : (weightDType scaleDType : NumericDType) → 128 ∣ outDim ∧ 128 ∣ inDim →
+    (quantized : (scaleDType : RealFloatingDType) → 128 ∣ outDim ∧ 128 ∣ inDim →
       PlanM device (Build α)) :
     PlanM device (Build α) := do
   let some (_, scaleSpec) ← firstStored? #[scale] | plain
   let some (_, weightSpec) ← firstStored? #[weight] | abort (.missing #[weight])
-  if h : 128 ∣ outDim ∧ 128 ∣ inDim then
-    quantized ⟨weightSpec.dtype, weightSpec.numeric.valid⟩ ⟨scaleSpec.dtype, scaleSpec.numeric.valid⟩ h
-  else
-    expect weight ⟨lead ++ #[outDim, inDim], weightSpec.dtype⟩
-    expect scale ⟨lead ++ #[outDim / 128, inDim / 128], scaleSpec.dtype⟩
-    abort (.partialBlocks weight (lead ++ #[outDim, inDim]) 128)
+  match RealFloatingDType.ofDType? scaleSpec.dtype with
+  | .error _ => abort (.dtype scale .realFloating scaleSpec.dtype)
+  | .ok scaleDType =>
+    if h : 128 ∣ outDim ∧ 128 ∣ inDim then
+      quantized scaleDType h
+    else
+      expect weight ⟨lead ++ #[outDim, inDim], weightSpec.dtype⟩
+      expect scale ⟨lead ++ #[outDim / 128, inDim / 128], scaleSpec.dtype⟩
+      abort (.partialBlocks weight (lead ++ #[outDim, inDim]) 128)
 
 /-- The linear weight `weight`, of shape `[outDim, inDim]`, at `dtype`.
 Without a tensor `scale` in the checkpoint it is the stored tensor converted
 to `dtype`. With one it is FP8 in blocks with inverse scales `scale`: it is
-dequantized and converted to `dtype`. -/
-def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
+dequantized to `dtype`. -/
+def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[] outDim inDim
     (tensorOf #[weight] ⟨#[outDim, inDim], dtype⟩)
-    fun weightDType scaleDType h =>
-      step ((fun w sc => (dequantizeFP8 w sc h).castDType dtype)
-        <$> Step.stored weight ⟨#[outDim, inDim], weightDType.val⟩
+    fun scaleDType h =>
+      step ((fun w sc =>
+          let blocks : FP8.Blocks (device := device) 1 outDim inDim scaleDType :=
+            { weight := w.reshape #[1, outDim, inDim], scaleInv := sc.reshape #[1, outDim / 128, inDim / 128] }
+          (blocks.dequant h dtype).reshape #[outDim, inDim])
+        <$> Step.stored weight ⟨#[outDim, inDim], .Float8E4M3FN⟩
         <*> Step.stored scale ⟨#[outDim / 128, inDim / 128], scaleDType.val⟩)
 
 /-- `linearOrFP8` for the weights of `experts` experts in one tensor of shape
 `[experts, outDim, inDim]`, with scales of shape
 `[experts, outDim / 128, inDim / 128]`. -/
-def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] : PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
+def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) [DType.RealFloating dtype] :
+    PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[experts] outDim inDim
     (tensorOf #[weight] ⟨#[experts, outDim, inDim], dtype⟩)
-    fun weightDType scaleDType h =>
-      step ((fun w sc => (dequantizeFP8Experts w sc h).castDType dtype)
-        <$> Step.stored weight ⟨#[experts, outDim, inDim], weightDType.val⟩
+    fun scaleDType h =>
+      step ((fun w sc => (({ weight := w, scaleInv := sc } : FP8.Blocks (device := device) experts outDim inDim scaleDType).dequant h dtype))
+        <$> Step.stored weight ⟨#[experts, outDim, inDim], .Float8E4M3FN⟩
         <*> Step.stored scale ⟨#[experts, outDim / 128, inDim / 128], scaleDType.val⟩)
 
 private def names {count : Nat} (prefixes : Vector String count) (suffix : String) : Vector String count :=
