@@ -27,4 +27,11 @@ opaque use (tensor : @& RawTensor) : IO Unit
 @[extern "lean_tyr_graph_assign"]
 opaque assign (dst src : @& RawTensor) : IO Unit
 
+/-- Run the following ops on the side stream capture uses, until `sideStreamEnd`. -/
+@[extern "lean_tyr_side_stream_begin"]
+opaque sideStreamBegin : IO Unit
+
+@[extern "lean_tyr_side_stream_end"]
+opaque sideStreamEnd : IO Unit
+
 end Tyr.CudaGraph

@@ -72,12 +72,15 @@ def training (device : Device) (steps : Nat) : IO Unit := do
     CudaGraph.assign p.w1 p0.w1
     CudaGraph.assign p.w2 p0.w2
 
-  -- Warm-up, then op by op from `p0`.
+  -- Warm-up on the stream capture uses, with and without dropout, then op by op from `p0`.
   reset
+  CudaGraph.sideStreamBegin
   for (x, t) in (xs.zip ts).extract 0 3 do
     CudaGraph.assign xBuf x
     CudaGraph.assign tBuf t
     discard <| step p xBuf tBuf one none
+    discard <| step p xBuf tBuf one (some 0.1)
+  CudaGraph.sideStreamEnd
   reset
   cudaSynchronize
   let mut eager : Array Float := #[]
