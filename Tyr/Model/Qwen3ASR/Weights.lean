@@ -159,7 +159,7 @@ private def textModelPlan (cfg : TextConfig) (dtype : DType) :
 /-- The thinker at `dtype`. With `tied`, the output head is the token
 embedding; otherwise it is `thinker.lm_head.weight`. The audio projection is
 the identity. -/
-private def thinkerPlan (cfg : ThinkerConfig) (dtype : DType)
+private def thinkerPlan (cfg : ThinkerConfig) (dtype : DType) [DType.RealFloating dtype]
     (tied : Option (PLift (ThinkerConfig.lmHeadOutDim cfg = cfg.textConfig.vocabSize))) :
     PlanM device (Build (Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg)) := do
   let audioTower ← audioEncoderPlan cfg.audioConfig dtype

@@ -237,8 +237,6 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
       let g := Tyr.Optim.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
       pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
   | .orthogonal =>
-    let support ← d.acquireConstantSupport dev
-    let _ := support.down
     -- Orthogonal requires square matrices.
     if h : m = n then
       let pSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using param

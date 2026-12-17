@@ -71,6 +71,9 @@ def realFloating? (dtype : DType) : Except String (PLift (RealFloating dtype)) :
   if valid : dtype.isRealFloating = true then .ok ⟨⟨valid⟩⟩
   else .error s!"Expected a standard real floating dtype, got {dtype}"
 
+instance {dtype : DType} [h : RealFloating dtype] : Numeric dtype :=
+  ⟨by revert h; intro ⟨h⟩; cases dtype <;> simp_all⟩
+
 @[simp] theorem isRealFloating_of_realFloating {dtype : DType} [h : RealFloating dtype] :
     dtype.isRealFloating = true := h.valid
 
@@ -88,6 +91,9 @@ instance {dtype : DType} [h : RealFloating dtype] : FloatingOrComplex dtype :=
 instance : FloatingOrComplex .Complex32 := ⟨rfl⟩
 instance : FloatingOrComplex .Complex64 := ⟨rfl⟩
 instance : FloatingOrComplex .Complex128 := ⟨rfl⟩
+
+instance {dtype : DType} [h : FloatingOrComplex dtype] : Numeric dtype :=
+  ⟨by have := h.valid; cases dtype <;> simp_all [isRealFloating, isComplex, isNumeric]⟩
 
 @[reducible] def isQuantized : DType → _root_.Bool
   | .QInt8 | .QUInt8 | .QInt32 | .QUInt4x2 | .QUInt2x4 => true
@@ -345,6 +351,9 @@ instance {dtype : DType} [h : RealFloating dtype] : RealFloating dtype.atLeastFl
 
 instance {dtype : DType} [h : RealFloating dtype] : RealFloating dtype.realResult := by
   simpa only [realResult_of_realFloating] using h
+
+instance {dtype : DType} [h : FloatingOrComplex dtype] : Numeric dtype.realResult :=
+  ⟨by have := h.valid; cases dtype <;> simp_all [isRealFloating, isComplex, isNumeric]⟩
 
 instance {dtype : DType} [h : RealFloating dtype] : RealFloating dtype.absResult := by
   simpa only [absResult_of_realFloating] using h

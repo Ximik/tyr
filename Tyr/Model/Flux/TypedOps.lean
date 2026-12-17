@@ -6,13 +6,12 @@ open Tyr.Module
 namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
-def randomWeight (s : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := s }) := do
+def randomWeight (s : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { dtype := dtype, device := device, shape := s }) := do
   pure ((← Tensor.randn (device := device) s).castDType dtype)
 
-def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (train : Bool := true) (device : Device := .CPU) (dtype : DType := .Float32) :
+def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (train : Bool := true) (device : Device := .CPU) (dtype : DType := .Float32)
+    [DType.RealFloating dtype] :
     IO (LayerNorm (device := device) dim dtype) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let weight := Tensor.onesFor { shape := #[dim], dtype, device }
   let bias := Tensor.zerosFor { shape := #[dim], dtype, device }
   if train then

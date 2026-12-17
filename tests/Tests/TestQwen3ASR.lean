@@ -1094,8 +1094,8 @@ def testQwen3ASRAudioEncoderFeatureDType : IO Unit := do
     let encoder ← AudioEncoder.init cfg (dtype := modelDType)
     let encoder := TensorStruct.detach encoder
     for bf16Features in #[false, true] do
-      let featureDType := if bf16Features then DType.BFloat16 else .Float32
-      let mel := features.castDType featureDType
+      let featureDType : RealFloatingDType := if bf16Features then ⟨.BFloat16, by decide⟩ else ⟨.Float32, by decide⟩
+      let mel := features.castDType featureDType.val
       let expectedInput := mel.castDType modelDType
       -- Full and partial convolution chunks, output padding, and an empty sample.
       let audio := encoder.forwardVarLen mel #v[25, 13, 0]

@@ -16,9 +16,6 @@ open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build execute)
 open Tyr.Checkpoint.PlanM
 
-private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
-    SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
 private def visionNameCandidates (name : String) : Array String :=
   let out : Array String := #[name]
   let out :=
@@ -37,9 +34,9 @@ private def visionPlan (name : String) (shape : Shape) (dtype : DType) :
 
 private def visionLayerNormPlan (base : String) (dim : Nat) :
     PlanM device (Build (Qwen35VisionLayerNorm (device := device) dim)) := do
-  let w ← tensorAnyOf (visionNameCandidates s!"{base}.weight") #[dim]
-  let b ← tensorAnyOf (visionNameCandidates s!"{base}.bias") #[dim]
-  return return { weight := freezeStored (← w), bias := freezeStored (← b), eps := 1e-6 }
+  let w ← tensorOf (visionNameCandidates s!"{base}.weight") ⟨#[dim], .Float32⟩
+  let b ← tensorOf (visionNameCandidates s!"{base}.bias") ⟨#[dim], .Float32⟩
+  return return { weight := Tensor.detach (← w), bias := Tensor.detach (← b), eps := 1e-6 }
 
 private def visionMLPPlan (cfg : VisionConfig) (layerIdx : Nat) (dtype : DType) :
     PlanM device (Build (Qwen35VisionMLP (dtype := dtype) (device := device) cfg)) := do
@@ -109,7 +106,7 @@ namespace Qwen35ForConditionalGeneration
 
 /-- The multimodal model: the text model at `dtype` and the vision tower at
 `visionDType`; every weight is converted to its dtype as it is loaded. -/
-def plan (cfg : VLConfig) (dtype visionDType : DType) :
+def plan (cfg : VLConfig) (dtype visionDType : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35ForConditionalGeneration (device := device) cfg dtype visionDType)) := do
   let visual ← visionModelPlan cfg.vision_config visionDType
   let languageModel ← Qwen35ForCausalLM.plan cfg.text_config dtype

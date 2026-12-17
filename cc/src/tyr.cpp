@@ -2856,33 +2856,6 @@ lean_object* lean_torch_topk_2d(
   return result;
 }
 
-lean_object* lean_torch_acquire_constant_support(
-    uint8_t dtype, b_lean_obj_arg device) {
-  return tyr::ioCall("DType.acquireConstantSupport", [&] {
-    const auto scalar_type = tyr::metadata::scalarTypeFromLeanDTypeTag(dtype);
-    TORCH_CHECK(scalar_type.has_value(), "Invalid Lean DType tag: ", static_cast<unsigned>(dtype));
-    const auto placement = getDevice(device);
-    const auto options = torch::TensorOptions().dtype(torch::kFloat32);
-    const auto check = [&](const torch::Tensor& expected, const torch::Tensor& actual) {
-      TORCH_CHECK(actual.scalar_type() == *scalar_type && actual.device() == placement,
-        "Constant conversion returned incorrect dtype or placement");
-      TORCH_CHECK(torch::equal(expected, actual.to(torch::kCPU).to(torch::kFloat32)),
-        "Dtype cannot represent exact zero and one constants: ",
-        c10::toString(*scalar_type));
-    };
-    // Match the factory paths, rather than treating dtype recognition or an
-    // existing tensor as proof that allocation/conversion kernels are present.
-    const auto zeros = torch::zeros({2, 2}, options);
-    const auto ones = torch::ones({2, 2}, options);
-    const auto identity = torch::eye(2, options);
-    check(zeros, torch::zeros({2, 2}, options.device(placement)).to(*scalar_type));
-    check(ones, torch::ones({2, 2}, options.device(placement)).to(*scalar_type));
-    check(identity, identity.to(*scalar_type).to(placement));
-    // PLift of the erased ConstantSupported proposition has Unit representation.
-    return lean_io_result_mk_ok(lean_box(0));
-  });
-}
-
 lean_object* lean_torch_device_cuda(lean_obj_arg index_obj) {
   return tyr::ioCall("Device.cuda", [&] {
     tyr::OwnedArg index_owner(index_obj);

@@ -78,9 +78,6 @@ private def nameCandidates (name : String) : Array String :=
       out
   out
 
-private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
-    SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
 /-- One attention block (`numHeads` is the per-layer query head count). -/
 private def attentionPlan (cfg : Config) (layerIdx numHeads : Nat) (dtype : DType) :
     PlanM device (Build (LagunaAttention (device := device) cfg numHeads dtype)) := do
@@ -92,16 +89,16 @@ private def attentionPlan (cfg : Config) (layerIdx numHeads : Nat) (dtype : DTyp
     ⟨#[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size], dtype⟩
   let o ← tensorOf (nameCandidates s!"{p}.o_proj.weight") ⟨#[cfg.hidden_size, numHeads * cfg.head_dim], dtype⟩
   let g ← tensorOf (nameCandidates s!"{p}.g_proj.weight") ⟨#[numHeads, cfg.hidden_size], dtype⟩
-  let qn ← tensorAnyOf (nameCandidates s!"{p}.q_norm.weight") #[cfg.head_dim]
-  let kn ← tensorAnyOf (nameCandidates s!"{p}.k_norm.weight") #[cfg.head_dim]
+  let qn ← tensorOf (nameCandidates s!"{p}.q_norm.weight") ⟨#[cfg.head_dim], .Float32⟩
+  let kn ← tensorOf (nameCandidates s!"{p}.k_norm.weight") ⟨#[cfg.head_dim], .Float32⟩
   return return {
     q_proj := (← q).detach
     k_proj := (← k).detach
     v_proj := (← v).detach
     o_proj := (← o).detach
     g_proj := (← g).detach
-    q_norm := freezeStored (← qn)
-    k_norm := freezeStored (← kn)
+    q_norm := Tensor.detach (← qn)
+    k_norm := Tensor.detach (← kn)
   }
 
 /-- The dense SwiGLU MLP of a `mlp_only_layers` layer. -/
@@ -115,7 +112,7 @@ private def denseMLPPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (
 
 /-- The routed experts in `dtype`: fused dense banks (layout A) when
     `mlp.experts.gate_up_proj` is present, per-expert weights (layout C) otherwise. -/
-private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) :
+private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaDenseExperts (device := device) cfg dtype)) := do
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
@@ -145,18 +142,18 @@ private def denseExpertsPlan (p : String) (cfg : Config) (dtype : DType) :
 
 /-- The sparse MoE block of layer `layerIdx`, its routed experts stored as the
     configuration says. -/
-private def sparseMoePlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) :
+private def sparseMoePlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaSparseMoeBlock (device := device) cfg dtype layerIdx)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let e := cfg.num_experts
   let mi := cfg.moe_intermediate_size
   let h := cfg.hidden_size
   let si := cfg.shared_expert_intermediate_size
-  let routerW ← tensorAnyOf (nameCandidates s!"{p}.gate.weight") #[e, h]
+  let routerW ← tensorOf (nameCandidates s!"{p}.gate.weight") ⟨#[e, h], .Float32⟩
   -- Optional selection bias; transformers and vLLM-trained checkpoints use
   -- different keys (see module doc).
-  let bias ← tensorAnyOf? (nameCandidates s!"{p}.gate.e_score_correction_bias"
-      ++ nameCandidates s!"{p}.experts.e_score_correction_bias") #[e]
+  let bias ← tensorOf? (nameCandidates s!"{p}.gate.e_score_correction_bias"
+      ++ nameCandidates s!"{p}.experts.e_score_correction_bias") ⟨#[e], .Float32⟩
   let experts ← select (cfg.routedPacked layerIdx)
     (denseExpertsPlan p cfg dtype)
     (do
@@ -170,16 +167,16 @@ private def sparseMoePlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) 
   return do
     let bias ← bias.mapM id
     return {
-      router := { weight := freezeStored (← routerW), eScoreCorrectionBias := bias.map freezeStored }
+      router := { weight := Tensor.detach (← routerW), eScoreCorrectionBias := bias.map Tensor.detach }
       experts := ← experts
       shared := { gateProj := (← sg).detach, upProj := (← su).detach, downProj := (← sd).detach } }
 
 /-- Decoder layer `layerIdx`, with the attention and FFN variants its type selects. -/
-private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) :
+private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaLayer (device := device) cfg dtype layerIdx)) := do
   let p := s!"model.layers.{layerIdx}"
-  let inputNorm ← tensorAnyOf (nameCandidates s!"{p}.input_layernorm.weight") #[cfg.hidden_size]
-  let postNorm ← tensorAnyOf (nameCandidates s!"{p}.post_attention_layernorm.weight") #[cfg.hidden_size]
+  let inputNorm ← tensorOf (nameCandidates s!"{p}.input_layernorm.weight") ⟨#[cfg.hidden_size], .Float32⟩
+  let postNorm ← tensorOf (nameCandidates s!"{p}.post_attention_layernorm.weight") ⟨#[cfg.hidden_size], .Float32⟩
   let attn ← select (cfg.isFullAttentionLayer layerIdx)
     (attentionPlan cfg layerIdx cfg.num_attention_heads_sliding dtype)
     (attentionPlan cfg layerIdx cfg.num_attention_heads dtype)
@@ -187,20 +184,20 @@ private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dty
     (denseMLPPlan cfg layerIdx dtype)
     (sparseMoePlan cfg layerIdx dtype)
   return return {
-    input_layernorm := freezeStored (← inputNorm)
+    input_layernorm := Tensor.detach (← inputNorm)
     attn := ← attn
-    post_attention_layernorm := freezeStored (← postNorm)
+    post_attention_layernorm := Tensor.detach (← postNorm)
     ffn := ← ffn
   }
 
 namespace LagunaForCausalLM
 
 /-- The plan of the whole model in `dtype`. -/
-def plan (cfg : Config) (dtype : DType) :
+def plan (cfg : Config) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LagunaForCausalLM (device := device) cfg dtype)) := do
   let embed ← tensorOf (nameCandidates "model.embed_tokens.weight") ⟨#[cfg.vocab_size, cfg.hidden_size], dtype⟩
   let layers ← dvector (α := LagunaLayer (device := device) cfg dtype) fun i => layerPlan cfg i dtype
-  let norm ← tensorAnyOf (nameCandidates "model.norm.weight") #[cfg.hidden_size]
+  let norm ← tensorOf (nameCandidates "model.norm.weight") ⟨#[cfg.hidden_size], .Float32⟩
   let lmHead ← tensorOf? (nameCandidates "lm_head.weight") ⟨#[cfg.vocab_size, cfg.hidden_size], dtype⟩
   return do
     let embed := (← embed).detach
@@ -208,7 +205,7 @@ def plan (cfg : Config) (dtype : DType) :
       | some w => pure ((← w).detach, false)
       | none => pure (embed, true)
     return {
-      model := { embed_tokens := embed, layers := ← layers, norm := freezeStored (← norm) }
+      model := { embed_tokens := embed, layers := ← layers, norm := Tensor.detach (← norm) }
       lmHead, tieWordEmbeddings }
 
 /-- Load a Laguna model from a SafeTensors file or a directory of shards. The

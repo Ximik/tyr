@@ -23,8 +23,6 @@ abbrev PinnedActivations (device : Device) := Tensor {
 
 def allocateCUDAActivations : IO (Σ device : Device, PinnedActivations device) := do
   let device ← Device.cuda 0
-  let support ← DType.BFloat16.acquireConstantSupport device
-  let _ := support.down
   pure ⟨device, Tensor.zerosFor ⟨#[32, 128], .BFloat16, device⟩⟩
 ```
 
@@ -52,8 +50,9 @@ Factories live in `Tyr.Tensor`:
 - `fromFloatArray` and `fromInt64Array` retain the host array length in the shape.
 - `randn` and `uniformLike` return fresh random tensors in `IO`.
 - `uniformLike` samples within an `Interval`: finite bounds `lo ≤ hi`, checked where it is built.
-- `zerosFor`, `onesFor`, and `eyeFor` require exact dtype/device constant support.
+- `zerosFor`, `onesFor`, and `eyeFor` require a dtype with exact zero and one (`DType.Numeric`).
 - `toFloat32`, `toBFloat16`, and `castDType` change the dtype index.
+- A conversion requires `DType.Numeric` of the source and the target dtype.
 
 Pure factories are suitable for values. When independent mutable storage is
 required, use an allocation/copy API with an explicit ownership discipline;
@@ -64,12 +63,10 @@ or `Device.mps` in IO before constructing tensors. The result carries the exact
 placement in tensor indices. A raw `DeviceKind` description cannot be passed in
 its place.
 
-The erased class `DType.ConstantSupported dtype device` establishes that the
-constant factory paths support this exact pair and represent zero and one.
-Common supported combinations have static instances. For a runtime-selected
-pair, acquire evidence once with `dtype.acquireConstantSupport device` and
-install `support.down` as a local instance.
-This capability does not imply support for arbitrary arithmetic kernels.
+`DType.Numeric dtype` excludes quantized dtypes, bits containers, sub-byte
+shells, packed Float4 and `Float8E8M0FNU`. Every real floating dtype has it. A
+runtime-selected dtype obtains it from `DType.numeric?`. A device without a
+kernel for the dtype aborts, as for any other operation.
 
 ## Arithmetic, transforms, and reductions
 

@@ -26,7 +26,6 @@ namespace Tyr.Qwen35
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-variable [DType.ConstantSupported dtype device]
 
 open Tyr
 open Tyr.Inference
@@ -57,23 +56,23 @@ private def applyMaskToPaddingStates {batch seq hidden : Nat}
 
 /-- Qwen3.5 RMSNorm with `(1 + weight)` scaling. -/
 structure Qwen35RMSNorm (dim : Nat) where
-  weight : SomeDTypeTensor #[dim] device
+  weight : Tensor ⟨#[dim], .Float32, device⟩
   eps : Float := 1e-6
   deriving TensorStruct
 
 namespace Qwen35RMSNorm
 
 def initZeroCentered (dim : Nat) (eps : Float := 1e-6) (device : Device := .CPU) : IO (Qwen35RMSNorm (device := device) dim) := do
-  pure { weight := ⟨.Float32, (← Tensor.parameter (Tensor.zeros #[dim] (device := device)))⟩, eps }
+  pure { weight := ← Tensor.parameter (Tensor.zeros #[dim] (device := device)), eps }
 
 def initOneCentered (dim : Nat) (eps : Float := 1e-6) (device : Device := .CPU) : IO (Qwen35RMSNorm (device := device) dim) := do
-  pure { weight := ⟨.Float32, (← Tensor.parameter (Tensor.ones #[dim] (device := device)))⟩, eps }
+  pure { weight := ← Tensor.parameter (Tensor.ones #[dim] (device := device)), eps }
 
 /-- HuggingFace Qwen3.5 checkpoints already store the zero-centered RMSNorm
     parameter used by the `(1 + weight)` formulation, so the raw tensor should
     be preserved as-is. -/
 def fromCheckpointWeight {dim : Nat}
-    (weight : SomeDTypeTensor #[dim] device)
+    (weight : Tensor ⟨#[dim], .Float32, device⟩)
     (eps : Float := 1e-6)
     : Qwen35RMSNorm (device := device) dim :=
   { weight := weight, eps }
@@ -87,7 +86,7 @@ def forward2d {n dim : Nat}
   let inv : Tensor { device := device, shape := #[n, 1], dtype := .Float32 } := Tensor.rsqrt (Tensor.addScalar var m.eps)
   let inv : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo inv #[n, dim]
   let normed : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.mul xf inv
-  let scale1 : Tensor { device := device, shape := #[dim], dtype := .Float32 } := Tensor.addScalar (Tensor.toFloat32 m.weight.2) 1.0
+  let scale1 : Tensor { device := device, shape := #[dim], dtype := .Float32 } := Tensor.addScalar m.weight 1.0
   let scale : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape scale1 #[1, dim]) #[n, dim]
   Tensor.castLike x (Tensor.mul normed scale)
 
@@ -102,14 +101,14 @@ end Qwen35RMSNorm
 
 /-- Gated RMSNorm used at linear-attention output. -/
 structure Qwen35RMSNormGated (dim : Nat) where
-  weight : SomeDTypeTensor #[dim] device
+  weight : Tensor ⟨#[dim], .Float32, device⟩
   eps : Float := 1e-6
   deriving TensorStruct
 
 namespace Qwen35RMSNormGated
 
 def init (dim : Nat) (eps : Float := 1e-6) (device : Device := .CPU) : IO (Qwen35RMSNormGated (device := device) dim) := do
-  pure { weight := ⟨.Float32, (← Tensor.parameter (Tensor.ones #[dim] (device := device)))⟩, eps }
+  pure { weight := ← Tensor.parameter (Tensor.ones #[dim] (device := device)), eps }
 
 def forward2d {n dim : Nat}
     (m : Qwen35RMSNormGated (device := device) dim)
@@ -121,7 +120,7 @@ def forward2d {n dim : Nat}
   let inv : Tensor { device := device, shape := #[n, 1], dtype := .Float32 } := Tensor.rsqrt (Tensor.addScalar var m.eps)
   let inv : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo inv #[n, dim]
   let normed : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.mul xf inv
-  let scale : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape (Tensor.toFloat32 m.weight.2) #[1, dim]) #[n, dim]
+  let scale : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape m.weight #[1, dim]) #[n, dim]
   let g : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.silu (Tensor.toFloat32 gate)
   Tensor.castLike x (Tensor.mul (Tensor.mul normed scale) g)
 
@@ -136,7 +135,7 @@ structure Qwen35MLP (hidden_size intermediate_size : Nat) (dtype : DType := .Flo
 
 namespace Qwen35MLP
 
-def init (hidden_size intermediate_size : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35MLP (dtype := dtype) (device := device) hidden_size intermediate_size) := do
+def init (hidden_size intermediate_size : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35MLP (dtype := dtype) (device := device) hidden_size intermediate_size) := do
   let gate ← Module.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
   let up ← Module.initWeight (dtype := dtype) (device := device) #[intermediate_size, hidden_size] hidden_size
   let down ← Module.initWeight (dtype := dtype) (device := device) #[hidden_size, intermediate_size] intermediate_size
@@ -165,7 +164,7 @@ structure Qwen35TopKRouter (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Qwen35TopKRouter
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35TopKRouter (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35TopKRouter (dtype := dtype) (device := device) cfg) := do
   let w ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size] cfg.hidden_size
   pure { weight := w }
 
@@ -192,7 +191,7 @@ structure Qwen35MoeExperts (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Qwen35MoeExperts
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35MoeExperts (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35MoeExperts (dtype := dtype) (device := device) cfg) := do
   let gu ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, 2 * cfg.moe_intermediate_size, cfg.hidden_size] cfg.hidden_size
   let down ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_experts, cfg.hidden_size, cfg.moe_intermediate_size] cfg.moe_intermediate_size
   pure { gate_up_proj := gu, down_proj := down }
@@ -218,7 +217,7 @@ structure Qwen35SparseMoeBlock (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Qwen35SparseMoeBlock
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35SparseMoeBlock (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35SparseMoeBlock (dtype := dtype) (device := device) cfg) := do
   let router ← Qwen35TopKRouter.init (dtype := dtype) (device := device) cfg
   let experts ← Qwen35MoeExperts.init (dtype := dtype) (device := device) cfg
   let sharedExpert ← Qwen35MLP.init (dtype := dtype) (device := device) cfg.hidden_size cfg.shared_expert_intermediate_size
@@ -293,7 +292,7 @@ namespace Qwen35Attention
 abbrev KVCache (cfg : Config) (batch cap len : Nat) (dtype : DType := .Float32) :=
   Tyr.KVCache (device := device) batch cfg.num_key_value_heads cfg.head_dim cap len dtype
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Attention (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35Attention (dtype := dtype) (device := device) cfg) := do
   let q ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_attention_heads * cfg.head_dim * 2, cfg.hidden_size] cfg.hidden_size
   let k ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
   let v ← Module.initWeight (dtype := dtype) (device := device) #[cfg.num_key_value_heads * cfg.head_dim, cfg.hidden_size] cfg.hidden_size
@@ -481,7 +480,7 @@ structure LinearState (cfg : Config) (batch : Nat) (dtype : DType := .Float32) w
 
 namespace Qwen35GatedDeltaNet
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35GatedDeltaNet (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35GatedDeltaNet (dtype := dtype) (device := device) cfg) := do
   let inQKV ← Module.initWeight (dtype := dtype) (device := device) #[Config.linearConvDim cfg, cfg.hidden_size] cfg.hidden_size
   let inZ ← Module.initWeight (dtype := dtype) (device := device) #[Config.linearValueDim cfg, cfg.hidden_size] cfg.hidden_size
   let inB ← Module.initWeight (dtype := dtype) (device := device) #[cfg.linear_num_value_heads, cfg.hidden_size] cfg.hidden_size
@@ -690,7 +689,7 @@ structure Qwen35Layer (cfg : Config) (dtype : DType := .Float32) (layerIdx : Fin
 
 namespace Qwen35Layer
 
-def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Layer (device := device) cfg dtype layerIdx) := do
+def init (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35Layer (device := device) cfg dtype layerIdx) := do
   let inputNorm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
   let postNorm ← Qwen35RMSNorm.initZeroCentered (device := device) cfg.hidden_size cfg.rms_norm_eps
 
@@ -769,7 +768,7 @@ structure Qwen35Model (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Qwen35Model
 
-def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35Model (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35Model (dtype := dtype) (device := device) cfg) := do
   let embRaw ← Tensor.randn (device := device) #[cfg.vocab_size, cfg.hidden_size]
   let embedTokens ← Tensor.parameter ((Tensor.mulScalar embRaw 0.02).castDType dtype)
 
@@ -781,7 +780,7 @@ def init (cfg : Config) (device : Device := .CPU) (dtype : DType := .Float32) : 
 /-- Empty layer states, the keys and values of capacity `cap`, each layer's with
 its own storage. -/
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
-    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
+    (h : 0 < cap) :
     IO (HybridCache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
   DVector.ofFnM (fun i => Select.build (cfg.isFullAttentionLayer i)
     (pure { conv := Tensor.zerosFor _, recurrent := Tensor.zerosFor _ })
@@ -831,7 +830,7 @@ structure Qwen35ForCausalLM (cfg : Config) (dtype : DType := .Float32) where
 
 namespace Qwen35ForCausalLM
 
-def init (cfg : Config) (tieWordEmbeddings : Bool := true) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35ForCausalLM (dtype := dtype) (device := device) cfg) := do
+def init (cfg : Config) (tieWordEmbeddings : Bool := true) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35ForCausalLM (dtype := dtype) (device := device) cfg) := do
   let model ← Qwen35Model.init (dtype := dtype) (device := device) cfg
   let lmHead ←
     if tieWordEmbeddings then
@@ -1016,8 +1015,6 @@ private def generateFromEmbedsCore {batch seq : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
@@ -1117,8 +1114,6 @@ def forcedLogitsFromEmbeds {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
@@ -1148,8 +1143,6 @@ def forcedLogitsByStepFromEmbeds {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else

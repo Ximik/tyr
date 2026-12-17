@@ -10,10 +10,13 @@ in that file. -/
 structure Stored where
   file : System.FilePath
   dtype : DType
+  numeric : DType.Numeric dtype
   shape : Shape
   offset : Nat
   length : Nat
   deriving Repr
+
+instance (stored : Stored) : DType.Numeric stored.dtype := stored.numeric
 
 /-- A read of a stored tensor: delivered in `dtype`, converted from the dtype
 it is stored in when the two differ. -/

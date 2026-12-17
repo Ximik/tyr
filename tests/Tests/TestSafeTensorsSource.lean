@@ -10,7 +10,7 @@ open Tyr.SafeTensors (Source)
 
 -- Stored dtype is a witnessed index, not a shape-only tensor or implicit cast.
 example (src : Source) (name : String) (shape : Shape) (device : Device) :
-    IO (SomeDTypeTensor shape device) :=
+    IO (Σ dtype : NumericDType, Tensor ⟨shape, dtype.val, device⟩) :=
   src.load name shape device
 
 example (_packed : SomeDTypeTensor #[2] .CPU) : True := by
@@ -29,11 +29,13 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
     IO.FS.withTempDir fun dir => do
   let source := Tensor.fromFloatArray #[1.5, -2.0]
   for dtype in #[DType.BFloat16, .Float32] do
+    let numeric ← IO.ofExcept (DType.numeric? dtype)
+    let _ := numeric.down
     let path := (dir / s!"{dtype.canonicalName}.safetensors").toString
     let stored := source.castDType dtype
     stored.saveSafeTensor path "weight"
     let packed ← (← Source.open path).load "weight" #[2]
-    LeanTest.assertEqual packed.1 dtype
+    LeanTest.assertEqual packed.1.val dtype
     LeanTest.assertEqual packed.2.dtype dtype
     LeanTest.assertEqual packed.2.raw.dtype dtype
     let converted : Tensor ⟨#[2], .Float32, .CPU⟩ ←
@@ -67,7 +69,7 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   let path := (dir / "scalar.safetensors").toString
   (Tensor.fromFloatArray #[0.5]).reshape #[] |>.saveSafeTensor path "global_scale"
   let src ← Source.open path
-  LeanTest.assertTrue (src.spec? "global_scale" == some ⟨#[], .Float32⟩)
+  LeanTest.assertTrue ((src.stored? "global_scale").map (fun s => (s.shape, s.dtype)) == some (#[], .Float32))
     "a scalar is stored with shape []"
   let scalar ← src.loadAs "global_scale" ⟨#[], .Float32⟩
   LeanTest.assertEqual ((scalar.reshape #[1]).toFloatArray) #[0.5]
@@ -80,9 +82,9 @@ private def writeIndex (dir : System.FilePath) (weightMap : List (String × Stri
   writeIndex dir [("weight", "weights.safetensors")]
   LeanTest.assertTrue (!(← Source.open path).contains "absent")
   let sharded ← Source.open dir.toString
-  LeanTest.assertTrue ((sharded.spec? "absent").isNone)
+  LeanTest.assertTrue ((sharded.stored? "absent").isNone)
   let packed ← sharded.load "weight" #[2]
-  LeanTest.assertEqual packed.1 .Float32
+  LeanTest.assertEqual packed.1.val .Float32
   LeanTest.assertEqual (packed.2.toFloatArray) #[2, 3]
   Tests.assertThrows (sharded.load "absent" #[2]) (some "missing")
   Tests.assertThrows (Source.open (dir / "absent.safetensors").toString)

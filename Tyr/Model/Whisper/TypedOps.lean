@@ -6,21 +6,19 @@ namespace Tyr.Whisper
 
 variable {device : Device} {dtype : DType}
 def initWeightFor (s : Shape) (fanIn : Nat) (device : Device := .CPU)
-    (dtype : DType := .Float32) : IO (Tensor { device := device, shape := s, dtype }) :=
+    (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { device := device, shape := s, dtype }) :=
   Module.initWeight s fanIn dtype device
 def initBiasFor (s : Shape) (device : Device := .CPU)
-    (dtype : DType := .Float32) : IO (Tensor { device := device, shape := s, dtype }) :=
+    (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { device := device, shape := s, dtype }) :=
   Module.initBias s dtype device
 def zerosFor (s : Shape) (grad : Bool := false) (device : Device := .CPU)
     (_noGrad : grad = false := by decide) (dtype : DType := .Float32)
-    [DType.ConstantSupported dtype device] :
+    [DType.Numeric dtype] :
     Tensor { device := device, shape := s, dtype } :=
   Tensor.zerosFor { shape := s, dtype, device }
 
 def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (device : Device := .CPU)
-    (dtype : DType := .Float32) : IO (LayerNorm (device := device) dim dtype) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
+    (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LayerNorm (device := device) dim dtype) := do
   pure {
     weight := (← (Tensor.onesFor { shape := #[dim], dtype, device }).parameter)
     bias := (← (Tensor.zerosFor { shape := #[dim], dtype, device }).parameter)

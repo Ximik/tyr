@@ -56,9 +56,9 @@ variable [DType.RealFloating dtype]
 
 /-- Top-k sigmoid router for Laguna MoE (aux-loss-free load balancing). -/
 structure LagunaTopKRouter (cfg : Config) where
-  weight : SomeDTypeTensor #[cfg.num_experts, cfg.hidden_size] device
+  weight : Tensor ⟨#[cfg.num_experts, cfg.hidden_size], .Float32, device⟩
   /-- Optional per-expert selection bias (added to selection scores only). -/
-  eScoreCorrectionBias : Option (SomeDTypeTensor #[cfg.num_experts] device) := none
+  eScoreCorrectionBias : Option (Tensor ⟨#[cfg.num_experts], .Float32, device⟩) := none
   deriving TensorStruct
 
 
@@ -71,7 +71,7 @@ def route {tokens : Nat}
     (cfg : Config) (hMoE : cfg.isMoE) (r : LagunaTopKRouter (device := device) cfg) (x : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] })
     : Indices #[tokens, cfg.num_experts_per_tok] cfg.num_experts device × Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.num_experts_per_tok] } :=
   let logits0 : Tensor { dtype := .Float32, device := device, shape := #[tokens, cfg.num_experts] } :=
-    Tensor.linear (Tensor.toFloat32 x) (Tensor.toFloat32 r.weight.2)
+    Tensor.linear (Tensor.toFloat32 x) r.weight
   let logits :=
     if cfg.moe_router_logit_softcapping > 0.0 then
       let c := cfg.moe_router_logit_softcapping
@@ -79,7 +79,7 @@ def route {tokens : Nat}
     else logits0
   let scores := Tensor.sigmoid logits
   let selectionScores := match r.eScoreCorrectionBias with
-    | some bias => Tensor.add scores (Tensor.broadcastTo (Tensor.toFloat32 bias.2) #[tokens, cfg.num_experts])
+    | some bias => Tensor.add scores (Tensor.broadcastTo bias #[tokens, cfg.num_experts])
     | none => scores
   let (_, topIdxIx) := Tensor.topKLast2d selectionScores cfg.num_experts_per_tok (cfg.expertsValid (of_decide_eq_true hMoE)).2
   let weights := Tensor.gather scores 1 topIdxIx

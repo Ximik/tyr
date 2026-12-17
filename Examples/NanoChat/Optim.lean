@@ -213,7 +213,7 @@ def muonGroup (opt : Setup) (s : Schedule) : NorMuon.Muon :=
 
 /-- One AdamW step on this rank's rows of a vocabulary table: the gradient is
 reduce-scattered (averaged) and the updated rows all-gathered. -/
-private def splitStep {cfg : GPT.Config} {c : Nat} {d : DType} (sh : Sharding cfg) (h : DistAdam.Config)
+private def splitStep {cfg : GPT.Config} {c : Nat} {d : DType} [DType.RealFloating d] (sh : Sharding cfg) (h : DistAdam.Config)
     (p g : Tensor ⟨#[cfg.paddedVocab, c], d, device⟩) (s : Adam (device := device) #[sh.vocabRows, c] d) :
     IO (Tensor ⟨#[cfg.paddedVocab, c], d, device⟩ × Adam (device := device) #[sh.vocabRows, c] d) := do
   have hW := sh.world.property
@@ -229,7 +229,7 @@ private def splitStep {cfg : GPT.Config} {c : Nat} {d : DType} (sh : Sharding cf
   pure (full.reshape #[cfg.paddedVocab, c] (by simp [← hSplit, Nat.mul_comm]), s')
 
 /-- One AdamW step of a parameter every rank updates whole, from the averaged gradient. -/
-private def wholeStep {cfg : GPT.Config} {s : Shape} {d : DType} (sh : Sharding cfg) (h : DistAdam.Config)
+private def wholeStep {cfg : GPT.Config} {s : Shape} {d : DType} [DType.RealFloating d] (sh : Sharding cfg) (h : DistAdam.Config)
     (p g : Tensor ⟨s, d, device⟩) (st : Adam (device := device) s d) :
     IO (Tensor ⟨s, d, device⟩ × Adam (device := device) s d) := do
   let g ← if sh.world.val == 1 then pure g else Distributed.allReduce (Tensor.detach g) .avg
@@ -276,7 +276,7 @@ def Block.step {cfg : GPT.Config} {i : Nat} (sh : Sharding cfg) (h : NorMuon.Muo
 
 /-- One `MuonAdamW.step` from this rank's gradients `g`; the result's tensors
 are fresh trainable leaves, equal on every rank. -/
-def step {cfg : GPT.Config} {dtype : DType} {sh : Sharding cfg} (opt : Setup) (sched : Schedule)
+def step {cfg : GPT.Config} {dtype : DType} [DType.RealFloating dtype] {sh : Sharding cfg} (opt : Setup) (sched : Schedule)
     (p g : GPT (device := device) cfg dtype) (s : State (device := device) cfg sh dtype) :
     IO (GPT (device := device) cfg dtype × State (device := device) cfg sh dtype) := do
   let a := adamGroups cfg opt sched.lrMultiplier

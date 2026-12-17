@@ -23,7 +23,7 @@ import Tyr.Core.Typed.Indices
 
 namespace Tyr.Qwen3ASR
 
-variable {device : Device} {dtype featureDType : DType}
+variable {device : Device} {dtype featureDType : DType} [DType.Numeric featureDType]
 variable [DType.RealFloating dtype]
 open Tyr.Module
 
@@ -104,9 +104,7 @@ structure Qwen3ASRThinkerForConditionalGeneration (cfg : ThinkerConfig) (dtype :
 
 namespace Qwen3ASRThinkerForConditionalGeneration
 
-def init (cfg : ThinkerConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
+def init (cfg : ThinkerConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen3ASRThinkerForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let audioTower ← AudioEncoder.init (device := device) (dtype := dtype) cfg.audioConfig
   let textModel ← Qwen.Qwen3Model.init (device := device) (TextQwenConfig cfg) dtype
   let audioProjectionWeight ← do
@@ -186,8 +184,6 @@ private def forwardEmbedsMaskedWithPositionRows {batch seq : Nat}
   let rows := (maskRows attnMask).map positionRow
 
   if hb0 : batch = 0 then
-    let support ← dtype.acquireConstantSupport device
-    let _ := support.down
     pure (Tensor.zerosFor { shape := #[batch, seq, ThinkerLmVocabSize cfg], dtype, device })
   else
     let perBatchHidden : Vector (Tensor { dtype := dtype, device := device, shape := #[1, seq, cfg.textConfig.hiddenSize] }) batch :=
@@ -447,8 +443,6 @@ private def buildStreamingPromptCacheFromEmbeds {seq : Nat}
   let maxLen : Nat := seq + promptCacheReserve maxNewTokens
   let cacheDevice := inputsEmbeds.device
   let (cosAll, sinAll) := Tensor.rotaryFreqs maxLen cfg.textConfig.halfHeadDim cfg.textConfig.ropeTheta cacheDevice
-  let support ← dtype.acquireConstantSupport cacheDevice
-  let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype 1 maxLen device (by omega)
   let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega)
   let cachesPrefill : LayerKVCaches (device := device) cfg dtype 1 maxLen seq := Nat.zero_add seq ▸ caches
@@ -674,8 +668,6 @@ def generateGreedy {batch seq frames : Nat}
   let cacheMaxLen : Nat := seq + maxNewTokens
   let eosVector := eosVectorOnDevice (batch := batch) eosTokenIds cacheDevice
   let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.textConfig.halfHeadDim cfg.textConfig.ropeTheta cacheDevice
-  let support ← dtype.acquireConstantSupport cacheDevice
-  let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
   let pad := pad.map (·.map (·.val))
   let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
@@ -703,8 +695,6 @@ def forcedLogits {batch seq frames steps : Nat}
   let cacheDevice := inputsEmbeds.device
   let cacheMaxLen : Nat := seq + steps
   let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.textConfig.halfHeadDim cfg.textConfig.ropeTheta cacheDevice
-  let support ← dtype.acquireConstantSupport cacheDevice
-  let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
   let pad := pad.map (·.map (·.val))
   let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
@@ -734,8 +724,6 @@ def forcedLogitsByStep {batch seq frames steps : Nat}
   let cacheDevice := inputsEmbeds.device
   let cacheMaxLen : Nat := seq + steps
   let (cosAll, sinAll) := Tensor.rotaryFreqs cacheMaxLen cfg.textConfig.halfHeadDim cfg.textConfig.ropeTheta cacheDevice
-  let support ← dtype.acquireConstantSupport cacheDevice
-  let _ := support.down
   let caches0 ← Qwen.allocKVCachesIO (TextQwenConfig cfg) dtype batch cacheMaxLen device (by omega)
   let pad := pad.map (·.map (·.val))
   let (hidden, caches) := m.textModel.forwardCached cosAll sinAll inputsEmbeds caches0 (by omega) pad
@@ -842,7 +830,7 @@ structure Qwen3ASRForConditionalGeneration (cfg : Qwen3ASRConfig) (dtype : DType
 
 namespace Qwen3ASRForConditionalGeneration
 
-def init (cfg : Qwen3ASRConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
+def init (cfg : Qwen3ASRConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen3ASRForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let thinker ← Qwen3ASRThinkerForConditionalGeneration.init (device := device) (dtype := dtype) cfg.thinkerConfig
   pure { thinker, supportLanguages := cfg.supportLanguages }
 

@@ -14,7 +14,8 @@ def copyInto {s : Shape} {d : DType} {dstDevice srcDevice : Device}
 
 /-- Cast to `dtype`. A conversion the backend does not implement aborts; no value
 can make a supported conversion fail. -/
-def castDType {σ : StaticSpec} (t : Tensor σ) (dtype : DType) : Tensor (σ.withDType dtype) :=
+def castDType {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) (dtype : DType) [DType.Numeric dtype] :
+    Tensor (σ.withDType dtype) :=
   Tensor.ofRaw! (RawTensor.castDType t.raw dtype)
 
 /-- `(x - mean[i]) / std[i]` at every position of channel `i` of the middle axis,
@@ -25,7 +26,7 @@ def normalizeChannels {n c k : Nat} {d : DType} {dev : Device} [DType.RealFloati
   Tensor.ofRaw! (RawTensor.div! (RawTensor.sub! x.raw (perChannel mean)) (perChannel std))
 
 /-- Cast `t` to the reference's dtype, preserving its shape and placement. -/
-def castLike {σ τ : StaticSpec} (_reference : Tensor τ) (t : Tensor σ) :
+def castLike {σ τ : StaticSpec} [DType.Numeric σ.dtype] [DType.Numeric τ.dtype] (_reference : Tensor τ) (t : Tensor σ) :
     Tensor (σ.withDType τ.dtype) :=
   castDType t τ.dtype
 
@@ -38,7 +39,7 @@ def rmsNorm {σ : StaticSpec} (x : Tensor σ) (eps : Float := 1e-6)
   (Tensor.ofRaw! (RawTensor.mul! xf (RawTensor.rsqrt! (RawTensor.addScalar! variance eps))))
 
 /-- RMS normalization with Float32 accumulation and explicit restoration of the input dtype. -/
-def rmsNormPreserving {σ : StaticSpec} {w : Shape}
+def rmsNormPreserving {σ : StaticSpec} [DType.RealFloating σ.dtype] {w : Shape}
     (x : Tensor σ) (weight : Tensor (σ.withShape w)) (eps : Float := 1e-6)
     (rank : 0 < σ.shape.size := by simp)
     (_weight : Shape.BroadcastToCompatible w σ.shape := by broadcast_shape) : Tensor σ :=

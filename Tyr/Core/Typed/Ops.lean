@@ -23,7 +23,6 @@
     mismatches fail to compile instead of throwing inside libtorch.
 -/
 import Tyr.Core.FFI.RawTensor
-import Tyr.Core.FFI.ConstantSupport
 import Tyr.Core.Typed.Tensor
 import Tyr.Core.Typed.Domain
 
@@ -79,7 +78,7 @@ def uniformLike {σ : StaticSpec} [DType.RealFloating σ.dtype] (reference : Ten
   pure (Tensor.ofRaw! raw)
 
 /-- A valid one value for a complete specification, mirroring `zerosFor`. -/
-def onesFor (σ : StaticSpec) [DType.ConstantSupported σ.dtype σ.device] : Tensor σ :=
+def onesFor (σ : StaticSpec) [DType.Numeric σ.dtype] : Tensor σ :=
   let raw := RawTensor.ones σ.shape false σ.device
   let raw := RawTensor.castDType raw σ.dtype
   Tensor.ofRaw! raw
@@ -92,7 +91,7 @@ def to {σ : StaticSpec} (t : Tensor σ) (device : Device) :
 
 /-- The values in `dtype` on `device`, converted in one native step. A
 conversion the backend does not implement aborts. -/
-def convert {σ : StaticSpec} (t : Tensor σ) (dtype : DType) (device : Device) :
+def convert {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) (dtype : DType) [DType.Numeric dtype] (device : Device) :
     Tensor ⟨σ.shape, dtype, device⟩ :=
   if σ.dtype = dtype ∧ σ.device = device then Tensor.ofRaw! t.raw
   else Tensor.ofRaw! (RawTensor.convert! σ.shape t.raw device (if σ.dtype = dtype then none else some dtype))
@@ -168,7 +167,7 @@ def eye (n : Nat) : Tensor ⟨#[n, n], .Float32, .CPU⟩ :=
 /-- Identity matrix for a complete specification. The native factory produces
     Float32 on CPU; the value is cast and moved to match the specification. -/
 def eyeFor {n : Nat} (d : DType) (dev : Device := .CPU)
-    [DType.ConstantSupported d dev] : Tensor ⟨#[n, n], d, dev⟩ :=
+    [DType.Numeric d] : Tensor ⟨#[n, n], d, dev⟩ :=
   let raw := RawTensor.eye n
   let raw := RawTensor.castDType raw d
   let raw := RawTensor.toDevice raw dev
@@ -239,13 +238,13 @@ def nuclearNorm? {m n : Nat} {d : DType} {dev : Device}
 
 /-! ## Casts -/
 
-def toFloat32 {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType .Float32) :=
+def toFloat32 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .Float32) :=
   Tensor.ofRaw! (RawTensor.castDType t.raw .Float32)
 
-def toBFloat16 {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType .BFloat16) :=
+def toBFloat16 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .BFloat16) :=
   Tensor.ofRaw! (RawTensor.castDType t.raw .BFloat16)
 
-def toInt64 {σ : StaticSpec} (t : Tensor σ) : Tensor (σ.withDType .Int64) :=
+def toInt64 {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor (σ.withDType .Int64) :=
   Tensor.ofRaw! (RawTensor.castDType t.raw .Int64)
 
 /-! ## Elementwise binary (same shape and device, witnessed promotion)
@@ -886,8 +885,6 @@ def randintBelow (n : PosNat) (shape : Shape) (device : Device := .CPU) :
 /-- Uniform samples in `[0, 1)`. -/
 def rand (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] :
     IO (Tensor { device, shape, dtype }) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   uniformLike (Tensor.zerosFor { shape, dtype, device })
 
 /-- A Bool vector of `false`. -/

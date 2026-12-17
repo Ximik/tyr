@@ -33,7 +33,7 @@ structure AttnBlock (channels : Nat) (dtype : DType := .Float32) where
 namespace AttnBlock
 
 /-- Initialize attention block -/
-def init (channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (AttnBlock (device := device) (dtype := dtype) channels) := do
+def init (channels : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (AttnBlock (device := device) (dtype := dtype) channels) := do
   let norm ← GroupNormParams.init (dtype := dtype) (device := device) 32 channels
   let q ← Conv2dParams.init (dtype := dtype) (device := device) channels channels 1 0
   let k ← Conv2dParams.init (dtype := dtype) (device := device) channels channels 1 0

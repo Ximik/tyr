@@ -37,7 +37,8 @@ structure StreamingOptions (cfg : Qwen3TTSConfig) (dtype : RealFloatingDType := 
 /-- Streaming callbacks for generated codec rows and decoded audio chunks. -/
 structure StreamingCallbacks where
   onCodeFrame : Nat → Array UInt64 → IO Unit := fun _ _ => pure ()
-  onAudioChunk : (Sigma fun samples => SomeDTypeTensor #[1, 1, samples] device) → IO Unit := fun _ => pure ()
+  onAudioChunk : (Σ samples, Σ dtype : RealFloatingDType, Tensor ⟨#[1, 1, samples], dtype.val, device⟩) → IO Unit :=
+    fun _ => pure ()
 
 /-- Final metadata for one streaming run. -/
 structure StreamingResult where
@@ -92,7 +93,7 @@ def streamFromTalkerInputs {seq : Nat}
           let (st', chunks) := dec.pushDecodeStream st frame16
           stRef.set st'
           for chunk in chunks do
-            callbacks.onAudioChunk ⟨chunk.1, ⟨codecDTypes.compute.val, chunk.2⟩⟩
+            callbacks.onAudioChunk ⟨chunk.1, ⟨codecDTypes.compute, chunk.2⟩⟩
       | _, _ =>
           pure ()
 
@@ -110,7 +111,7 @@ def streamFromTalkerInputs {seq : Nat}
       let st ← stRef.get
       let (_stFinal, chunks) := dec.flushDecodeStream st
       for chunk in chunks do
-        callbacks.onAudioChunk ⟨chunk.1, ⟨codecDTypes.compute.val, chunk.2⟩⟩
+        callbacks.onAudioChunk ⟨chunk.1, ⟨codecDTypes.compute, chunk.2⟩⟩
   | _, _ =>
       pure ()
 

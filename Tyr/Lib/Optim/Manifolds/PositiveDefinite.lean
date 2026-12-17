@@ -45,7 +45,7 @@ structure SPDTangent (n : Nat) (dtype : DType := .Float32)
 
 namespace SPDTangent
 
-def zero [DType.ConstantSupported d dev] (n : Nat) : SPDTangent n d dev := ⟨Tensor.zerosFor ⟨#[n, n], d, dev⟩⟩
+def zero (n : Nat) : SPDTangent n d dev := ⟨Tensor.zerosFor ⟨#[n, n], d, dev⟩⟩
 def add (a b : SPDTangent n d dev) : SPDTangent n d dev := ⟨Tensor.add a.vec b.vec⟩
 def smul (s : Float) (v : SPDTangent n d dev) : SPDTangent n d dev := ⟨Tensor.mulScalar v.vec s⟩
 

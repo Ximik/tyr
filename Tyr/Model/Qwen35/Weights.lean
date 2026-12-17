@@ -23,8 +23,6 @@ open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build Step)
 open Tyr.Checkpoint.PlanM
 
-private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
-    SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
 
 private def nameCandidates (name : String) : Array String :=
   let out : Array String := #[]
@@ -47,7 +45,7 @@ private def admitPlan (names : Array String) (shape : Shape) (dtype : DType) :
 
 /-- A linear weight `[outDim, inDim]`: `<base>.weight`, FP8 when the checkpoint
 has `<base>.weight_scale_inv`. -/
-private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) :
+private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) := do
   let bases := nameCandidates baseName
   let some b := ← (bases.findM? fun b => present s!"{b}.weight")
@@ -56,7 +54,7 @@ private def linearPlan (baseName : String) (outDim inDim : Nat) (dtype : DType) 
 
 /-- Routed expert weights `[experts, outDim, inDim]`: `<base>` or
 `<base>.weight`, FP8 when `<that>.weight_scale_inv` is present. -/
-private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype : DType) :
+private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) := do
   let names := (nameCandidates baseName).flatMap fun b => #[b, s!"{b}.weight"]
   let some w ← firstPresent? names | abort (.missing names)
@@ -65,15 +63,15 @@ private def expertsPlan (baseName : String) (experts outDim inDim : Nat) (dtype 
 
 private def rmsNormPlan (baseName : String) (dim : Nat) :
     PlanM device (Build (Qwen35RMSNorm (device := device) dim)) := do
-  let w ← tensorAnyOf (nameCandidates s!"{baseName}.weight") #[dim]
-  return return Qwen35RMSNorm.fromCheckpointWeight (freezeStored (← w)) 1e-6
+  let w ← tensorOf (nameCandidates s!"{baseName}.weight") ⟨#[dim], .Float32⟩
+  return return Qwen35RMSNorm.fromCheckpointWeight (Tensor.detach (← w)) 1e-6
 
 private def rmsNormGatedPlan (baseName : String) (dim : Nat) :
     PlanM device (Build (Qwen35RMSNormGated (device := device) dim)) := do
-  let w ← tensorAnyOf (nameCandidates s!"{baseName}.weight") #[dim]
-  return return { weight := freezeStored (← w), eps := 1e-6 }
+  let w ← tensorOf (nameCandidates s!"{baseName}.weight") ⟨#[dim], .Float32⟩
+  return return { weight := Tensor.detach (← w), eps := 1e-6 }
 
-private def attentionPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
+private def attentionPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35Attention (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.layers.{layerIdx}.self_attn"
   let q ← linearPlan s!"{p}.q_proj" (cfg.num_attention_heads * cfg.head_dim * 2) cfg.hidden_size dtype
@@ -86,7 +84,7 @@ private def attentionPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
     q_proj := (← q).detach, k_proj := (← k).detach, v_proj := (← v).detach, o_proj := (← o).detach
     q_norm := ← qNorm, k_norm := ← kNorm }
 
-private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
+private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35GatedDeltaNet (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.layers.{layerIdx}.linear_attn"
   let inQKV ← linearPlan s!"{p}.in_proj_qkv" (Config.linearConvDim cfg) cfg.hidden_size dtype
@@ -100,8 +98,8 @@ private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
       admitPlan biasNames #[Config.linearConvDim cfg] dtype
     else
       zeros ⟨#[Config.linearConvDim cfg], dtype⟩
-  let dtBias ← tensorAnyOf (nameCandidates s!"{p}.dt_bias") #[cfg.linear_num_value_heads]
-  let aLog ← tensorAnyOf (nameCandidates s!"{p}.A_log") #[cfg.linear_num_value_heads]
+  let dtBias ← tensorOf (nameCandidates s!"{p}.dt_bias") ⟨#[cfg.linear_num_value_heads], .Float32⟩
+  let aLog ← tensorOf (nameCandidates s!"{p}.A_log") ⟨#[cfg.linear_num_value_heads], .Float32⟩
   let norm ← rmsNormGatedPlan s!"{p}.norm" cfg.linear_value_head_dim
   let outProj ← linearPlan s!"{p}.out_proj" cfg.hidden_size (Config.linearValueDim cfg) dtype
   return return {
@@ -111,12 +109,12 @@ private def linearMixerPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
     in_proj_a := (← inA).detach
     conv1d_weight := (← convW).detach
     conv1d_bias := (← convB).detach
-    dt_bias := (← dtBias).2.toFloat32.detach
-    a_log := (← aLog).2.toFloat32.detach
+    dt_bias := (← dtBias).detach
+    a_log := (← aLog).detach
     norm := ← norm
     out_proj := (← outProj).detach }
 
-private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
+private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35MLP (dtype := dtype) (device := device) cfg.hidden_size cfg.intermediate_size)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let gate ← linearPlan s!"{p}.gate_proj" cfg.intermediate_size cfg.hidden_size dtype
@@ -124,7 +122,7 @@ private def denseMLPPlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
   let down ← linearPlan s!"{p}.down_proj" cfg.hidden_size cfg.intermediate_size dtype
   return return { gate_proj := (← gate).detach, up_proj := (← up).detach, down_proj := (← down).detach }
 
-private def sparseMoePlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
+private def sparseMoePlan (cfg : Config) (layerIdx : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Qwen35SparseMoeBlock (dtype := dtype) (device := device) cfg)) := do
   let p := s!"model.layers.{layerIdx}.mlp"
   let router ← admitPlan (nameCandidates s!"{p}.gate.weight") #[cfg.num_experts, cfg.hidden_size] dtype
@@ -142,7 +140,7 @@ private def sparseMoePlan (cfg : Config) (layerIdx : Nat) (dtype : DType) :
     shared_expert := { gate_proj := (← sGate).detach, up_proj := (← sUp).detach, down_proj := (← sDown).detach }
     shared_expert_gate := (← sharedGate).detach }
 
-private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) :
+private def layerPlan (cfg : Config) (layerIdx : Fin cfg.num_hidden_layers) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35Layer (device := device) cfg dtype layerIdx)) := do
   let p := s!"model.layers.{layerIdx}"
   let inputNorm ← rmsNormPlan s!"{p}.input_layernorm" cfg.hidden_size
@@ -158,7 +156,7 @@ namespace Qwen35ForCausalLM
 
 /-- The plan of the text model at `dtype`; every weight is converted to it as
 it is loaded. -/
-def plan (cfg : Config) (dtype : DType) :
+def plan (cfg : Config) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen35ForCausalLM (device := device) cfg dtype)) := do
   let embed ← admitPlan (nameCandidates "model.embed_tokens.weight") #[cfg.vocab_size, cfg.hidden_size] dtype
   let layers ← dvector (α := Qwen35Layer (device := device) cfg dtype) fun i => layerPlan cfg i dtype

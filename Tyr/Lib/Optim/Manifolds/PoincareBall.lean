@@ -43,7 +43,7 @@ structure PoincareBallTangent (n : Nat) (dtype : DType := .Float32)
 
 namespace PoincareBallTangent
 
-def zero [DType.ConstantSupported d dev] (n : Nat) : PoincareBallTangent n d dev := ⟨Tensor.zerosFor ⟨#[n], d, dev⟩⟩
+def zero (n : Nat) : PoincareBallTangent n d dev := ⟨Tensor.zerosFor ⟨#[n], d, dev⟩⟩
 def add (a b : PoincareBallTangent n d dev) : PoincareBallTangent n d dev := ⟨Tensor.add a.vec b.vec⟩
 def smul (s : Float) (v : PoincareBallTangent n d dev) : PoincareBallTangent n d dev := ⟨Tensor.mulScalar v.vec s⟩
 

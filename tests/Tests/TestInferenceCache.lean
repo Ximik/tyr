@@ -8,7 +8,7 @@ namespace Tests.InferenceCache
 open Tyr
 open Tyr.Attention.GroupedQueryAttention
 
-private def values {σ : StaticSpec} (t : Tensor σ) : Array UInt64 :=
+private def values {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Array UInt64 :=
   Tensor.toUInt64Array t.toInt64
 
 private def token (x : Float) : Tensor { shape := #[1, 1, 1, 2], dtype := .BFloat16, device := .CPU } :=

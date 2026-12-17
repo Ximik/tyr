@@ -26,7 +26,7 @@ local macro "fp8_blocks" : tactic => `(tactic| (
 
 /-- Dequantize FP8 weights with blockwise inverse scales (128x128 blocks).
     weight: [out, in], scale_inv: [out/128, in/128]. Returns float32 weights. -/
-def dequantizeFP8 {outDim inDim : Nat} {weightDType scaleDType : DType}
+def dequantizeFP8 {outDim inDim : Nat} {weightDType scaleDType : DType} [DType.Numeric weightDType] [DType.Numeric scaleDType]
     (weight : Tensor { device := device, shape := #[outDim, inDim], dtype := weightDType })
     (scaleInv : Tensor { device := device, shape := #[outDim / 128, inDim / 128], dtype := scaleDType })
     (hBlocks : 128 ∣ outDim ∧ 128 ∣ inDim)
@@ -43,7 +43,7 @@ def dequantizeFP8 {outDim inDim : Nat} {weightDType scaleDType : DType}
 
 /-- Dequantize FP8 expert weights with blockwise inverse scales per expert.
     weight: [experts, out, in], scale_inv: [experts, out/128, in/128]. -/
-def dequantizeFP8Experts {experts outDim inDim : Nat} {weightDType scaleDType : DType}
+def dequantizeFP8Experts {experts outDim inDim : Nat} {weightDType scaleDType : DType} [DType.Numeric weightDType] [DType.Numeric scaleDType]
     (weight : Tensor { device := device, shape := #[experts, outDim, inDim], dtype := weightDType })
     (scaleInv : Tensor { device := device, shape := #[experts, outDim / 128, inDim / 128], dtype := scaleDType })
     (hBlocks : 128 ∣ outDim ∧ 128 ∣ inDim)

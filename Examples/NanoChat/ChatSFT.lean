@@ -206,13 +206,11 @@ def train (o : Options) (data : System.FilePath → IO (Dataset Tasks.Example ×
   match o.dtype with
   | .Float32 => run (dtype := .Float32) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
   | .BFloat16 =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     run (dtype := .BFloat16) o ckpt dir modelStep launch.rank world device base tok trainData valData print0 report
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (ckpt : Checkpoint.Meta) (dir : System.FilePath)
-      (modelStep rank : Nat) (world : PosNat) (device : Device) [DType.ConstantSupported dtype device]
+      (modelStep rank : Nat) (world : PosNat) (device : Device)
       (base : System.FilePath) (tok : BPETokenizer) (trainData valData : Dataset Tasks.Example)
       (print0 : String → IO Unit) (report : Event → IO Unit) : IO Unit := do
     let cfg := ckpt.modelConfig

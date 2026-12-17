@@ -42,7 +42,7 @@ structure WhisperAttention (dModel nHeads : Nat) (dtype : DType := .Float32) whe
 
 namespace WhisperAttention
 
-def init (dModel nHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperAttention (device := device) (dtype := dtype) dModel nHeads) := do
+def init (dModel nHeads : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (WhisperAttention (device := device) (dtype := dtype) dModel nHeads) := do
   let qProjWeight ← initWeightFor (device := device) (dtype := dtype) #[dModel, dModel] dModel
   let qProjBias ← initBiasFor (device := device) (dtype := dtype) #[dModel]
   let kProjWeight ← initWeightFor (device := device) (dtype := dtype) #[dModel, dModel] dModel
@@ -136,7 +136,7 @@ structure WhisperEncoderLayer (cfg : WhisperConfig) (dtype : DType := .Float32) 
 
 namespace WhisperEncoderLayer
 
-def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperEncoderLayer (device := device) (dtype := dtype) cfg) := do
+def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (WhisperEncoderLayer (device := device) (dtype := dtype) cfg) := do
   let selfAttn ← WhisperAttention.init (device := device) (dtype := dtype) cfg.dModel cfg.encoderAttentionHeads
   let selfAttnLayerNorm ← initLayerNorm (device := device) (dtype := dtype) cfg.dModel cfg.layerNormEps
   let fc1Weight ← initWeightFor (device := device) (dtype := dtype) #[cfg.encoderFfnDim, cfg.dModel] cfg.dModel
@@ -175,7 +175,7 @@ structure WhisperDecoderLayer (cfg : WhisperConfig) (dtype : DType := .Float32) 
 
 namespace WhisperDecoderLayer
 
-def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperDecoderLayer (device := device) (dtype := dtype) cfg) := do
+def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (WhisperDecoderLayer (device := device) (dtype := dtype) cfg) := do
   let selfAttn ← WhisperAttention.init (device := device) (dtype := dtype) cfg.dModel cfg.decoderAttentionHeads
   let selfAttnLayerNorm ← initLayerNorm (device := device) (dtype := dtype) cfg.dModel cfg.layerNormEps
   let encoderAttn ← WhisperAttention.init (device := device) (dtype := dtype) cfg.dModel cfg.decoderAttentionHeads
@@ -257,7 +257,7 @@ structure WhisperModel (cfg : WhisperConfig) (dtype : DType := .Float32) where
 
 namespace WhisperModel
 
-def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperModel (device := device) (dtype := dtype) cfg) := do
+def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (WhisperModel (device := device) (dtype := dtype) cfg) := do
   let encoderConv1Weight ← initWeightFor (device := device) (dtype := dtype) #[cfg.dModel, cfg.numMelBins, 3] cfg.numMelBins
   let encoderConv1Bias ← initBiasFor (device := device) (dtype := dtype) #[cfg.dModel]
   let encoderConv2Weight ← initWeightFor (device := device) (dtype := dtype) #[cfg.dModel, cfg.dModel, 3] cfg.dModel
@@ -288,7 +288,7 @@ def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Floa
     decoderLayerNorm
   }
 
-def encode {batch frames : Nat} {featureDType : DType}
+def encode {batch frames : Nat} {featureDType : DType} [DType.Numeric featureDType]
     (m : WhisperModel (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
     (hFrames : 0 < frames)
@@ -365,12 +365,12 @@ abbrev SelfKVCaches (cfg : WhisperConfig) (batch cap len : Nat) (dtype : DType :
 abbrev CrossCaches (cfg : WhisperConfig) (batch encSeq : Nat) (dtype : DType := .Float32) :=
   DVector (fun (_ : Fin cfg.decoderLayers) => LayerCrossCache (device := device) cfg batch encSeq dtype)
 
-def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
+def init (cfg : WhisperConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg) := do
   let model ← WhisperModel.init (device := device) (dtype := dtype) cfg
   let projOut ← initWeightFor (device := device) (dtype := dtype) #[cfg.vocabSize, cfg.dModel] cfg.dModel
   pure { model, projOut }
 
-def encode {batch frames : Nat} {featureDType : DType}
+def encode {batch frames : Nat} {featureDType : DType} [DType.Numeric featureDType]
     (m : WhisperForConditionalGeneration (device := device) (dtype := dtype) cfg)
     (inputFeatures : Tensor { dtype := featureDType, device := device, shape := #[batch, cfg.numMelBins, frames] })
     (hFrames : 0 < frames)
@@ -387,7 +387,7 @@ def decode {batch seq encSeq : Nat}
 
 /-- Empty self-attention KV caches, each layer's with its own storage. -/
 def allocSelfKVCachesIO (batch maxLen : Nat) (device : Device)
-    [DType.ConstantSupported dtype device] (h : 0 < maxLen) :
+    (h : 0 < maxLen) :
     IO (SelfKVCaches (device := device) cfg batch maxLen 0 dtype) :=
   DVector.ofFnM (fun _ => KVCache.allocIO batch cfg.decoderAttentionHeads
     (cfg.dModel / cfg.decoderAttentionHeads) maxLen device dtype h)

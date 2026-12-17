@@ -10,6 +10,8 @@ structure SpeechTokenizerDTypes where
   compute : RealFloatingDType
   usage : DType
   sum : DType
+  usageNumeric : DType.Numeric usage
+  sumNumeric : DType.Numeric sum
   usageOrdered : DType.Ordered usage
   usagePromotion : DType.Promotes usage usage usage
   promoted : DType
@@ -18,16 +20,18 @@ structure SpeechTokenizerDTypes where
 
 def float32SpeechTokenizerDTypes : SpeechTokenizerDTypes :=
   { compute := float32DType, usage := float32DType.val, sum := float32DType.val,
-    usageOrdered := ⟨rfl⟩, usagePromotion := ⟨rfl⟩,
+    usageNumeric := ⟨rfl⟩, sumNumeric := ⟨rfl⟩, usageOrdered := ⟨rfl⟩, usagePromotion := ⟨rfl⟩,
     promoted := .Float32, promotion := ⟨rfl⟩, resultEq := rfl }
 
 namespace SpeechTokenizerDTypes
 
+instance (dtypes : SpeechTokenizerDTypes) : DType.Numeric dtypes.usage := dtypes.usageNumeric
+instance (dtypes : SpeechTokenizerDTypes) : DType.Numeric dtypes.sum := dtypes.sumNumeric
 instance (dtypes : SpeechTokenizerDTypes) : DType.Ordered dtypes.usage := dtypes.usageOrdered
 instance (dtypes : SpeechTokenizerDTypes) : DType.Promotes dtypes.usage dtypes.usage dtypes.usage := dtypes.usagePromotion
 
 /-- Validate the relationship without converting any checkpoint tensor. -/
-def ofDTypes? (compute usage sum : DType) : Except String SpeechTokenizerDTypes := do
+def ofDTypes? (compute usage sum : DType) [DType.Numeric usage] [DType.Numeric sum] : Except String SpeechTokenizerDTypes := do
   let floating ← DType.realFloating? compute
   let _ := floating.down
   let compute := RealFloatingDType.ofDType compute
@@ -41,18 +45,20 @@ def ofDTypes? (compute usage sum : DType) : Except String SpeechTokenizerDTypes 
   | none => throw s!"Unsupported codebook promotion: {sum} / {usage}"
   | some promoted =>
     if resultEq : promoted.divideResult = compute.val then
-      pure { compute, usage, sum, usageOrdered := usageOrdered.down, usagePromotion := usagePromotion.down, promoted, promotion := ⟨h⟩, resultEq }
+      pure { compute, usage, sum, usageNumeric := inferInstance, sumNumeric := inferInstance, usageOrdered := usageOrdered.down, usagePromotion := usagePromotion.down, promoted, promotion := ⟨h⟩, resultEq }
     else
       throw s!"Codebook division produces {promoted.divideResult}, but codec weights require {compute.val}"
 
 /-- The precision anchors, as the checkpoint's header stores them; every other
 tensor is checked against these roles by the model's plan. No tensor is read. -/
 def load (src : SafeTensors.Source) (computeName usageName sumName : String) : IO SpeechTokenizerDTypes := do
-  let stored (name : String) : IO DType :=
-    match src.spec? name with
-    | some spec => pure spec.dtype
+  let stored (name : String) : IO SafeTensors.Stored :=
+    match src.stored? name with
+    | some stored => pure stored
     | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
-  match ofDTypes? (← stored computeName) (← stored usageName) (← stored sumName) with
+  let usage ← stored usageName
+  let sum ← stored sumName
+  match ofDTypes? (← stored computeName).dtype usage.dtype sum.dtype with
   | .ok dtypes => pure dtypes
   | .error message => throw <| IO.userError s!"Speech tokenizer codebook '{sumName}': {message}"
 

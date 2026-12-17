@@ -29,7 +29,7 @@ def childName (parent name : String) : String :=
 namespace Source
 
 private def storedOf (header : FileHeader) (entry : Entry) : Stored :=
-  { file := header.path, dtype := entry.dtype, shape := entry.shape,
+  { file := header.path, dtype := entry.dtype, numeric := entry.numeric, shape := entry.shape,
     offset := header.dataOffset + entry.dataStart, length := entry.dataEnd - entry.dataStart }
 
 private def ofFile (path : System.FilePath) : IO Source := do
@@ -100,9 +100,9 @@ def floatingDType (src : Source) (names : Array String) : IO RealFloatingDType :
   | .ok dtype => pure dtype
   | .error err => throw <| IO.userError s!"{src.path}: '{name}': {err}"
 
-/-- Stored dtype and shape, without reading the tensor. -/
-def spec? (src : Source) (name : String) : Option TensorSpec :=
-  src.tensors[name]?.map fun stored => { shape := stored.shape, dtype := stored.dtype }
+/-- Where and how `name` is stored, without reading the tensor. -/
+def stored? (src : Source) (name : String) : Option Stored :=
+  src.tensors[name]?
 
 end Source
 

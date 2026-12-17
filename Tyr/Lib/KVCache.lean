@@ -36,7 +36,7 @@ variable {dtype : DType}
 /-- An empty cache of capacity `cap`; Lean may share these zeros with other
 equal values, so a cache written in place comes from `allocIO`. -/
 def init {batch heads headDim : Nat} (cap : Nat) (device : Device := Device.CPU)
-    (dtype : DType := .Float32) [DType.ConstantSupported dtype device] (h : 0 < cap := by omega) :
+    (dtype : DType := .Float32) [DType.Numeric dtype] (h : 0 < cap := by omega) :
     KVCache (device := device) batch heads headDim cap 0 dtype :=
   let zeros : Tensor { device := device, shape := #[batch, heads, cap, headDim], dtype := dtype } :=
     Tensor.zerosFor ⟨#[batch, heads, cap, headDim], dtype, device⟩
@@ -44,7 +44,7 @@ def init {batch heads headDim : Nat} (cap : Nat) (device : Device := Device.CPU)
 
 /-- An empty cache of capacity `cap` with its own storage. -/
 def allocIO (batch heads headDim cap : Nat) (device : Device) (dtype : DType)
-    [DType.ConstantSupported dtype device] (h : 0 < cap) :
+    [DType.Numeric dtype] (h : 0 < cap) :
     IO (KVCache (device := device) batch heads headDim cap 0 dtype) := do
   let template := init (batch := batch) (heads := heads) (headDim := headDim) cap device dtype h
   pure { template with kStore := ← Data.cloneInferenceIO template.kStore,

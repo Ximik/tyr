@@ -63,7 +63,7 @@ def prompts : Array String := #[
   "If 5*x + 3 = 13, then x is"]
 
 /-- Each prompt after BOS completed greedily with 16 tokens, decoded with it. -/
-def samples {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def samples {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (tok : BPETokenizer) : IO (Array String) := do
   let some bos := tok.specialId? "<|bos|>" | throw <| IO.userError "the tokenizer has no <|bos|>"
@@ -96,7 +96,7 @@ def Options.parse (argv : List String) : Except String Options := do
          maxPerTask := if maxPerTask > 0 then some maxPerTask.toNat else none, deviceBatchSize := ⟨b, hB⟩
          splitTokens := ← a.nat "split-tokens" (40 * 524288), device := ← a.deviceType }
 
-def evaluate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def evaluate {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (o : Options) (m : GPT (device := device) cfg dtype) (tok : BPETokenizer) (base : System.FilePath)
     (step rank : Nat) (world : PosNat) : IO Unit := do
   let print0 (s : String) : IO Unit := if rank == 0 then IO.println s else pure ()
@@ -146,8 +146,6 @@ def run (o : Options) : IO Unit := Train.Pipeline.withTorchrun fun launch => do
   match (← IO.getEnv "NANOCHAT_DTYPE").getD "float32" with
   | "float32" => evaluate o (← Checkpoint.loadModel dir step cfg .Float32 device) tok base step launch.rank world
   | "bfloat16" =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     evaluate o (← Checkpoint.loadModel dir step cfg .BFloat16 device) tok base step launch.rank world
   | other => throw <| IO.userError s!"NANOCHAT_DTYPE: '{other}' is neither float32 nor bfloat16"
 

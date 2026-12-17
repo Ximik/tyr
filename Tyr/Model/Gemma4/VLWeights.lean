@@ -16,9 +16,6 @@ open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build execute)
 open Tyr.Checkpoint.PlanM
 
-private def freezeStored {shape : Shape} (tensor : SomeDTypeTensor shape device) :
-    SomeDTypeTensor shape device := ⟨tensor.1, tensor.2.detach⟩
-
 private def visionTensorNameCandidates (name : String) : Array String :=
   Id.run do
     let mut out : Array String := #[]
@@ -40,8 +37,8 @@ private def visionParameterNameCandidates (name : String) : Array String :=
 
 /-- The scalar `name` as a `Float`, if the checkpoint has it. -/
 private def scalarPlan (name : String) : PlanM device (Build (Option Float)) := do
-  match ← tensorAnyOf? (device := device) (visionTensorNameCandidates name) #[] with
-  | some t => return return (Tensor.toFloatArray (← t).2)[0]?
+  match ← tensorOf? (device := device) (visionTensorNameCandidates name) ⟨#[], .Float32⟩ with
+  | some t => return return (Tensor.toFloatArray (← t))[0]?
   | none => return pure none
 
 private def visionLinearPlan (name : String) (outDim inDim : Nat) (dtype : DType) :
@@ -60,8 +57,8 @@ private def visionLinearPlan (name : String) (outDim inDim : Nat) (dtype : DType
 
 private def visionRMSNormPlan (name : String) (dim : Nat) (eps : Float) :
     PlanM device (Build (Gemma4RMSNorm (device := device) dim)) := do
-  let w ← tensorAnyOf (visionParameterNameCandidates name) #[dim]
-  return return Gemma4RMSNorm.fromCheckpointWeight (freezeStored (← w)) eps
+  let w ← tensorOf (visionParameterNameCandidates name) ⟨#[dim], .Float32⟩
+  return return Gemma4RMSNorm.fromCheckpointWeight (Tensor.detach (← w)) eps
 
 private def visionAttentionPlan (cfg : VisionConfig) (layerIdx : Nat) :
     PlanM device (Build (Gemma4VisionAttention (dtype := dtype) (device := device) cfg)) := do

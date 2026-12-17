@@ -21,8 +21,6 @@ open Tyr
 
 variable {device : Device}
 
-private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
-    (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
 open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
@@ -73,8 +71,8 @@ private def loadBlock (path : String) (device : Device) :
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
-    weight := moveStored routerW device
-    eScoreCorrectionBias := some (moveStored routerB device) }
+    weight := (routerW.2.toFloat32.to device)
+    eScoreCorrectionBias := some (routerB.2.toFloat32.to device) }
   let experts : LagunaPackedExperts (device := device) testCfg := {
     gate := ← loadBank src "gate" 8 32 64 device
     up := ← loadBank src "up" 8 32 64 device
@@ -88,7 +86,7 @@ private def loadBlock (path : String) (device : Device) :
       downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }
 
 /-- Max abs / max rel (denominator clamped by 1e-3) error in FP32. -/
-private def maxErrors {s : Shape} {d e : DType}
+private def maxErrors {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) : IO (Float × Float) := do
   let a := Tensor.toFloatArray got.toFloat32
   let b := Tensor.toFloatArray expected.toFloat32
@@ -102,7 +100,7 @@ private def maxErrors {s : Shape} {d e : DType}
     maxRel := max maxRel (diff / (b[i]!.abs + 1e-3))
   pure (maxAbs, maxRel)
 
-private def countViolations {s : Shape} {d e : DType}
+private def countViolations {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) (rtol atol : Float) : IO Float := do
   let a := Tensor.toFloatArray got.toFloat32
   let b := Tensor.toFloatArray expected.toFloat32

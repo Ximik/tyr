@@ -21,15 +21,15 @@ private def cfg : Config := {
   hidden_size_per_layer_input := 2, vocab_size_per_layer_input := 16
 }
 
-private def weight (s : Shape) (offset : Float := 0.0) (dtype : DType := .Float32) : Tensor { shape := s, dtype, device := .CPU } :=
+private def weight (s : Shape) (offset : Float := 0.0) (dtype : DType := .Float32) [DType.Numeric dtype] : Tensor { shape := s, dtype, device := .CPU } :=
   let n := Shape.numel s
   let vals := Array.ofFn (n := n) fun i => Float.sin (i.val.toFloat * 0.71 + offset) * 0.2
   ((Tensor.fromFloatArray vals).reshape s).castDType dtype
 
-private def norm (n : Nat) (dtype : DType := .Float32) : Gemma4RMSNorm (device := .CPU) n :=
-  { weight := ⟨dtype, (Tensor.ones #[n]).castDType dtype⟩ }
+private def norm (n : Nat) : Gemma4RMSNorm (device := .CPU) n :=
+  { weight := Tensor.ones #[n] }
 
-private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.isMoE c = false := by decide) :
+private def textModel (c : Config) (dtype : DType := .Float32) [DType.RealFloating dtype] (dense : Config.isMoE c = false := by decide) :
     Gemma4ForCausalLM (device := .CPU) c dtype := Id.run do
   let layer (i : Fin c.num_hidden_layers) : Gemma4Layer c dtype i :=
     let full := c.isFull i
@@ -39,27 +39,27 @@ private def textModel (c : Config) (dtype : DType := .Float32) (dense : Config.i
         v_proj := Id.run <| When.build (c.kindHasValueProj full)
           (pure (weight #[c.kindKVHeads full * c.kindHeadDim full, c.hidden_size] 0.5 dtype))
         o_proj := weight #[c.hidden_size, c.num_attention_heads * c.kindHeadDim full] 0.7 dtype
-        q_norm := norm (c.kindHeadDim full) dtype, k_norm := norm (c.kindHeadDim full) dtype }
+        q_norm := norm (c.kindHeadDim full), k_norm := norm (c.kindHeadDim full) }
       mlp := {
         gate_proj := weight #[c.layerIntermediateSize i, c.hidden_size] 0.2 dtype
         up_proj := weight #[c.layerIntermediateSize i, c.hidden_size] 0.4 dtype
         down_proj := weight #[c.hidden_size, c.layerIntermediateSize i] 0.6 dtype }
-      input_layernorm := norm c.hidden_size dtype, post_attention_layernorm := norm c.hidden_size dtype
-      pre_feedforward_layernorm := norm c.hidden_size dtype, post_feedforward_layernorm := norm c.hidden_size dtype
+      input_layernorm := norm c.hidden_size, post_attention_layernorm := norm c.hidden_size
+      pre_feedforward_layernorm := norm c.hidden_size, post_feedforward_layernorm := norm c.hidden_size
       layer_scalar := (Tensor.ones #[1]).castDType dtype
       moe := by rw [dense]; exact .ofFalse ()
       per_layer_input := some {
         per_layer_input_gate := weight #[c.hidden_size_per_layer_input, c.hidden_size] 0.8 dtype
         per_layer_projection := weight #[c.hidden_size, c.hidden_size_per_layer_input] 0.9 dtype
-        post_per_layer_input_norm := norm c.hidden_size dtype } }
+        post_per_layer_input_norm := norm c.hidden_size } }
   let layers : DVector (Gemma4Layer c dtype) := DVector.ofFn layer
   return {
     model := {
       embed_tokens := weight #[c.vocab_size.val, c.hidden_size] 1.0 dtype
       embed_tokens_per_layer := some (weight #[c.vocab_size_per_layer_input, c.num_hidden_layers * c.hidden_size_per_layer_input] 1.2 dtype)
       per_layer_model_projection := some (weight #[c.num_hidden_layers * c.hidden_size_per_layer_input, c.hidden_size] 1.4 dtype)
-      per_layer_projection_norm := some (norm c.hidden_size_per_layer_input dtype)
-      layers, norm := norm c.hidden_size dtype }
+      per_layer_projection_norm := some (norm c.hidden_size_per_layer_input)
+      layers, norm := norm c.hidden_size }
     lmHead := weight #[c.vocab_size.val, c.hidden_size] 1.6 dtype }
 
 private def ids : Indices #[1, 7] cfg.vocab_size .CPU :=
@@ -143,8 +143,6 @@ logits of forced tokens and the greedy continuation. -/
   for bf16 in #[false, true] do
     let selected : RealFloatingDType := if bf16 then ⟨.BFloat16, rfl⟩ else ⟨.Float32, rfl⟩
     let dtype := selected.val
-    let support ← dtype.acquireConstantSupport .CPU
-    let _ := support.down
     let m := textModel cfg dtype
     let prediction := m.forward cfg ids
     LeanTest.assertEqual prediction.actualSpec.dtype (if bf16 then .BFloat16 else .Float32)
@@ -237,11 +235,11 @@ private def vlCfg : VLConfig := {
   image_processor := { patch_size := 2, pooling_kernel_size := 2, max_soft_tokens := 4 }
   boi_token_id := 12, image_token_id := 15, eoi_token_id := 13, video_token_id := 14, audio_token_id := 11 }
 
-private def visionLinear (outDim inDim : Nat) (phase : Float) (dtype : DType := .Float32) :
+private def visionLinear (outDim inDim : Nat) (phase : Float) (dtype : DType := .Float32) [DType.Numeric dtype] :
     Gemma4VisionLinear (device := .CPU) outDim inDim dtype :=
   { weight := weight #[outDim, inDim] phase dtype }
 
-private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGeneration (device := .CPU) vlCfg dtype dtype dtype := {
+private def multimodalModel (dtype : DType := .Float32) [DType.RealFloating dtype] : Gemma4ForConditionalGeneration (device := .CPU) vlCfg dtype dtype dtype := {
   language_model := textModel vlCfg.text_config dtype
   embed_vision := { embedding_projection := weight #[8, 8] 0.4 dtype }
   vision_tower := {
@@ -249,12 +247,12 @@ private def multimodalModel (dtype : DType := .Float32) : Gemma4ForConditionalGe
       input_proj := visionLinear 8 12 0.2 dtype
       position_embedding_table := weight #[2, 8, 8] 0.3 }
     blocks := #v[{
-      input_layernorm := norm 8 dtype, post_attention_layernorm := norm 8 dtype
-      pre_feedforward_layernorm := norm 8 dtype, post_feedforward_layernorm := norm 8 dtype
+      input_layernorm := norm 8, post_attention_layernorm := norm 8
+      pre_feedforward_layernorm := norm 8, post_feedforward_layernorm := norm 8
       self_attn := {
         q_proj := visionLinear 8 8 0.5 dtype, k_proj := visionLinear 8 8 0.6 dtype
         v_proj := visionLinear 8 8 0.7 dtype, o_proj := visionLinear 8 8 0.8 dtype
-        q_norm := norm 4 dtype, k_norm := norm 4 dtype }
+        q_norm := norm 4, k_norm := norm 4 }
       mlp := {
         gate_proj := visionLinear 12 8 0.9 dtype, up_proj := visionLinear 12 8 1.0 dtype
         down_proj := visionLinear 8 12 1.1 dtype } }]
@@ -359,11 +357,8 @@ private def writeDTypeFixture (directory : System.FilePath) (c : Config)
     IO.FS.withTempDir fun directory => do
       writeDTypeFixture directory c false sharded
       let ⟨selected, model⟩ ← Gemma4ForCausalLM.load (if sharded then directory.toString else (directory / "model-00001-of-00001.safetensors").toString) c
-      let support ← selected.val.acquireConstantSupport .CPU
-      let _ := support.down
       LeanTest.assertEqual selected.val .BFloat16
-      LeanTest.assertEqual model.model.norm.weight.1 .Float32
-      LeanTest.assertEqual (model.model.norm.weight.2.toFloatArray)
+      LeanTest.assertEqual (model.model.norm.weight.toFloatArray)
         (Array.replicate c.hidden_size 0.125)
       let prediction := model.forward c ids
       LeanTest.assertEqual prediction.actualSpec.dtype .BFloat16

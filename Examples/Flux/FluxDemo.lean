@@ -133,7 +133,7 @@ private def promptTokens (cfg : DemoConfig) (prompt : String) : IO (Tensor { sha
     pure (tokens, attnMask, tokenCount)
 
 -- The derived cast for the nested VAE tree needs a 278-node instance dictionary.
-set_option synthInstance.maxSize 512 in
+set_option synthInstance.maxSize 2048 in
 /-- Main demo: generate an image from a text prompt -/
 def runDemo (cfg : DemoConfig) (prompt : String) : IO Unit := do
   IO.println "=== Flux Klein 4B Demo ==="

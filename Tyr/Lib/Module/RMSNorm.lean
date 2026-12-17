@@ -5,7 +5,6 @@
   Used in LLaMA, Qwen, and other modern transformer architectures.
 -/
 import Tyr.Core.Typed.Neural
-import Tyr.Core.FFI.ConstantSupport
 import Tyr.Core.TensorStruct
 import Tyr.Lib.Module.Core
 import Tyr.Core.TensorStruct.Derive
@@ -27,22 +26,20 @@ structure RMSNorm (dim : Nat) (dtype : DType := .Float32)
 namespace RMSNorm
 
 /-- Initialize RMSNorm with ones for weight -/
-def init (dim : Nat) (eps : Float := 1e-6) (dtype : DType := .Float32)
+def init (dim : Nat) (eps : Float := 1e-6) (dtype : DType := .Float32) [DType.RealFloating dtype]
     (device : Device := .CPU) : IO (RMSNorm dim dtype device) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let weight ← Tensor.parameter (Tensor.onesFor { shape := #[dim], dtype, device })
   pure { weight, eps := ⟨eps⟩ }
 
 /-- Forward pass for 2D input [seq, dim] -/
-def forward2d {dim seq : Nat} {d : DType} {dev : Device} (rn : RMSNorm dim d dev)
+def forward2d {dim seq : Nat} {d : DType} [DType.RealFloating d] {dev : Device} (rn : RMSNorm dim d dev)
     (x : Tensor ⟨#[seq, dim], d, dev⟩)
     :
     Tensor ⟨#[seq, dim], d, dev⟩ :=
   Tensor.rmsNormPreserving x rn.weight rn.eps.val
 
 /-- Forward pass for 3D input [batch, seq, dim] -/
-def forward3d {dim batch seq : Nat} {d : DType} {dev : Device} (rn : RMSNorm dim d dev)
+def forward3d {dim batch seq : Nat} {d : DType} [DType.RealFloating d] {dev : Device} (rn : RMSNorm dim d dev)
     (x : Tensor ⟨#[batch, seq, dim], d, dev⟩)
     :
     Tensor ⟨#[batch, seq, dim], d, dev⟩ :=
@@ -50,7 +47,7 @@ def forward3d {dim batch seq : Nat} {d : DType} {dev : Device} (rn : RMSNorm dim
 
 /-- Forward pass for 4D input [batch, seq, n_head, head_dim]
     Normalizes over the last dimension (head_dim). -/
-def forward4d {batch seq n_head head_dim : Nat} {d : DType} {dev : Device}
+def forward4d {batch seq n_head head_dim : Nat} {d : DType} [DType.RealFloating d] {dev : Device}
     (rn : RMSNorm head_dim d dev)
     (x : Tensor ⟨#[batch, seq, n_head, head_dim], d, dev⟩)
     :

@@ -14,8 +14,7 @@ data, and persistence operations. `import Tyr` aggregates the library.
 | --- | --- |
 | `Tyr.Core.FFI.Basic.Types` | Raw carrier, specifications, dtype/device types, pure shape helpers |
 | `Tyr.Core.FFI.Basic` | Indexed carrier, checked raw admission, native metadata, native zero factory |
-| `Tyr.Core.FFI.ConstantSupport.Types` | Erased constant-construction capability for an exact dtype and device |
-| `Tyr.Core.FFI.ConstantSupport` | Runtime acquisition of dtype/device constant support |
+| `Tyr.Core.FFI.Basic.Numeric` | Dtypes with exact zero and one, required by the constant factories |
 | `Tyr.Core.Typed.DType` | Partial dtype promotion and accumulation rules |
 | `Tyr.Core.Typed.Promotion` | Erased proof classes for successful dtype promotion |
 | `Tyr.Core.Typed.Spec` | Shape and result-spec algebra |
@@ -83,30 +82,25 @@ wildcard default, or promoting convenience that discards its result dtype.
 Checked promotion returns its result witness; statically witnessed promotion
 returns a tensor indexed by the computed dtype.
 
-Pure constant construction requires an acquired placement and supported dtype.
-`Device.CPU` is available directly; `Device.cuda index` and `Device.mps` acquire
-accelerator placements in IO. A placement description (`DeviceKind`) alone
-cannot authorize construction. `zerosFor`, `onesFor`, and `eyeFor` require
-`DType.ConstantSupported dtype device`. Static instances cover common supported
-pairs; a runtime-selected pair obtains the same erased evidence at setup:
+Pure constant construction requires an acquired placement and a dtype with
+exact zero and one. `Device.CPU` is available directly; `Device.cuda index` and
+`Device.mps` acquire accelerator placements in IO. A placement description
+(`DeviceKind`) alone cannot authorize construction. `zerosFor`, `onesFor`, and
+`eyeFor` require `DType.Numeric dtype`, which every real floating dtype has; a
+runtime-selected dtype obtains it from `DType.numeric?`:
 
 ```lean
 import Tyr.Core.Typed
 open Tyr
 
-def inspectConstants (dtype : DType) (device : Device) : IO Unit := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
-  let values := Tensor.onesFor ⟨#[2, 3], dtype, device⟩
-  IO.println values
+def inspectConstants (dtype : DType) (device : Device) : Except String Unit := do
+  let numeric ← DType.numeric? dtype
+  let _ := numeric.down
+  let _ := Tensor.onesFor ⟨#[2, 3], dtype, device⟩
+  pure ()
 ```
 
-Acquisition uses the conservative static table when possible, otherwise checks
-the actual conversion paths with small temporary tensors. It verifies exact
-zero and one values: recognizing a dtype is insufficient, and Float8E8M0FNU
-cannot represent zero. This witness covers constant creation, not arbitrary
-operators. Constant construction returns tensors directly; validation errors
-belong to capability acquisition.
+A device without a kernel for the dtype aborts, as for any other operation.
 
 Qwen3-TTS now loads the whole model under a `DTypeLayout` witness:
 `loadSharded` returns `Σ dtypes, Qwen3TTSForConditionalGeneration cfg dtypes`.

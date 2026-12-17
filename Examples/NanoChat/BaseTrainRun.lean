@@ -135,13 +135,11 @@ def train (o : Options) (report : Event → IO Unit := fun _ => pure ()) : IO Un
   match o.dtype with
   | .Float32 => run (dtype := .Float32) o plan launch.rank world device base tok print0 report
   | .BFloat16 =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     run (dtype := .BFloat16) o plan launch.rank world device base tok print0 report
   | d => throw <| IO.userError s!"unsupported compute dtype {d}"
 where
   run {dtype : DType} [Compute dtype] (o : Options) (plan : BaseTrain.Plan) (rank : Nat) (world : PosNat)
-      (device : Device) [DType.ConstantSupported dtype device] (base : System.FilePath) (tok : BPETokenizer)
+      (device : Device) (base : System.FilePath) (tok : BPETokenizer)
       (print0 : String → IO Unit) (report : Event → IO Unit) : IO Unit := do
     let cfg := plan.config
     let tokenBytes ← TokenBytes.load (base / "tokenizer" / "token_bytes.safetensors") cfg.vocabSize device

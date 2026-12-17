@@ -25,6 +25,8 @@ example {_otherDevice : Device} (_packed : SomeDTypeTensor #[2] .CPU) : True := 
 
 @[test] def testExactDTypeReificationRetainsValuesAndMetadata : IO Unit := do
   for dtype in #[DType.Float32, .BFloat16, .Int64, .Complex64] do
+    let numeric ← IO.ofExcept (DType.numeric? dtype)
+    let _ := numeric.down
     let source := ((Tensor.fromFloatArray #[2, -3]).castDType dtype)
     let packed := source.packDType
     LeanTest.assertEqual packed.1 dtype

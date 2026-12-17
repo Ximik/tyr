@@ -10,7 +10,7 @@ namespace Tyr.Optim.Manifolds
 open Tyr
 open DifferentiableManifold
 
-variable {d : DType} {dev : Device} [DType.RealFloating d] [DType.ConstantSupported d dev]
+variable {d : DType} {dev : Device} [DType.RealFloating d]
 
 /-! ## Hyperbolic Manifold H^n (hyperboloid model)
 

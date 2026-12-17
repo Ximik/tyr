@@ -66,7 +66,7 @@ private def dequantCore (lead outFeatures inFeatures : Nat) (h16 : 16 ∣ inFeat
     (packed : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 2], dtype := .UInt8 })
     (scales : Tensor { device := device, shape := #[lead, outFeatures, inFeatures / 16], dtype := .Float8E4M3FN })
     (globalB : Tensor { device := device, shape := #[lead, 1, 1, 1], dtype := .Float32 })
-    (dtype : DType) : Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := dtype } :=
+    (dtype : DType) [DType.RealFloating dtype] : Tensor { device := device, shape := #[lead, outFeatures, inFeatures], dtype := dtype } :=
   have h2 : 2 ∣ inFeatures := Nat.dvd_trans (by decide) h16
   let numGroups := inFeatures / 16
   let numPacked := lead * outFeatures * (inFeatures / 2)
@@ -90,7 +90,7 @@ namespace Bank
 
 /-- Every matrix of the bank in `dtype`. -/
 def dequant {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
-    (h16 : 16 ∣ inFeatures) (dtype : DType) :
+    (h16 : 16 ∣ inFeatures) (dtype : DType) [DType.RealFloating dtype] :
     Tensor { device := device, shape := #[experts, outFeatures, inFeatures], dtype := dtype } :=
   dequantCore experts outFeatures inFeatures h16 bank.packed bank.scale (bank.global.reshape #[experts, 1, 1, 1])
     dtype
@@ -106,7 +106,7 @@ def select {experts outFeatures inFeatures k : Nat} (bank : Bank (device := devi
 
 /-- Matrix `e` of the bank in `dtype`. -/
 def dequantAt {experts outFeatures inFeatures : Nat} (bank : Bank (device := device) experts outFeatures inFeatures)
-    (h16 : 16 ∣ inFeatures) (e : Fin experts) (dtype : DType) :
+    (h16 : 16 ∣ inFeatures) (e : Fin experts) (dtype : DType) [DType.RealFloating dtype] :
     Tensor { device := device, shape := #[outFeatures, inFeatures], dtype := dtype } :=
   let one : Bank (device := device) 1 outFeatures inFeatures := {
     packed := bank.packed.slice 0 e 1

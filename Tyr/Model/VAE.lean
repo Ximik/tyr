@@ -77,12 +77,13 @@ def loadAutoEncoder (dir : System.FilePath) (device : Device := .CPU) :
   let configPath := (dir / "config.json")
   let eps ← IO.ofExcept ((batchNormEps (← ConfigJson.parseFile configPath)).mapError (s!"{configPath}: " ++ ·))
   let src ← SafeTensors.Source.open (dir / "diffusion_pytorch_model.safetensors")
-  let stored (name : String) : IO DType :=
-    match src.spec? name with
-    | some spec => pure spec.dtype
+  let stored (name : String) : IO SafeTensors.Stored :=
+    match src.stored? name with
+    | some stored => pure stored
     | none => throw <| IO.userError s!"{src.path}: no tensor '{name}'"
-  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? (← stored "post_quant_conv.weight")
-    (← stored "bn.running_mean") (← stored "bn.running_var"))
+  let mean ← stored "bn.running_mean"
+  let dtypes ← IO.ofExcept (AutoEncoderDTypes.ofDTypes? (← stored "post_quant_conv.weight").dtype
+    mean.dtype (← stored "bn.running_var").dtype)
   let plan : Checkpoint.PlanM device (Checkpoint.Build (AutoEncoder (device := device) dtypes)) := do
     let decoder ← decoderPlan (dtype := dtypes.compute.val)
     let mean ← Checkpoint.PlanM.tensor "bn.running_mean" ⟨#[128], dtypes.mean⟩

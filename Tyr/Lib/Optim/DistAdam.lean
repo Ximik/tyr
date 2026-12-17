@@ -47,7 +47,7 @@ def initParamState {σ : StaticSpec} (param : Tensor σ) : ParamState σ := {
 `p ← p * (1 - lr * wd)`, then the moments move toward `g` and `g²` by
 `1 - beta1` and `1 - beta2`, and `p ← p - lr / (1 - beta1^t) * m / (sqrt (v / (1 - beta2^t)) + eps)`.
 The parameter and the moments keep their dtype. -/
-def update {s : Shape} {d : DType} {dev : Device} (cfg : Config) (lrMul wdMul : Float)
+def update {s : Shape} {d : DType} [DType.RealFloating d] {dev : Device} (cfg : Config) (lrMul wdMul : Float)
     (param grad : Tensor ⟨s, d, dev⟩) (state : ParamState ⟨s, d, dev⟩) :
     Tensor ⟨s, d, dev⟩ × ParamState ⟨s, d, dev⟩ :=
   let step := state.step + 1

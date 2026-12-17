@@ -2,7 +2,7 @@ import Tyr.Core.FFI.Basic.Types
 import Tyr.Core.FFI.Basic.PosNat
 import Tyr.Core.FFI.Basic.Probability
 import Tyr.Core.FFI.Basic.Interval
-import Tyr.Core.FFI.ConstantSupport.Types
+import Tyr.Core.FFI.Basic.Numeric
 
 /-!
 # Tyr.Core.FFI.Basic
@@ -139,17 +139,16 @@ aborts naming `operation`, by default the calling declaration. -/
   ofRawCore raw operation
 
 private unsafe def zerosForImpl (σ : StaticSpec)
-    [DType.ConstantSupported σ.dtype σ.device] : Tensor σ :=
+    [DType.Numeric σ.dtype] : Tensor σ :=
   let raw := RawTensor.zeros σ.shape false σ.device
   let raw := RawTensor.castDType raw σ.dtype
   unsafeCast raw
 
-/-- Trusted native allocation boundary for a supported constant specification.
-The placement has already been acquired, and the capability establishes support
-for the requested dtype. Allocation failures follow the runtime failure policy.
-This boundary accepts a specification, never an unchecked foreign handle. -/
+/-- Zeros of a complete specification. A device without a kernel for the
+dtype, and a failed allocation, abort. This boundary accepts a specification,
+never an unchecked foreign handle. -/
 @[implemented_by zerosForImpl]
-opaque zerosFor (σ : StaticSpec) [DType.ConstantSupported σ.dtype σ.device] :
+opaque zerosFor (σ : StaticSpec) [DType.Numeric σ.dtype] :
     Tensor σ := Classical.choice inferInstance
 
 /-- Package placement as an existential index without weakening its identity. -/

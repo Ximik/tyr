@@ -54,7 +54,6 @@ def testPureConstantFactoriesPreserveSpecification : IO Unit := do
   LeanTest.assertTrue (!zeros.requiresGrad && !ones.requiresGrad)
   let single := Tensor.ones #[2]
   LeanTest.assertEqual single.raw.dtype .Float32
-  Tests.assertThrows (DType.QInt8.acquireConstantSupport .CPU)
   let norm ← Module.RMSNorm.init 2 (dtype := .Float64)
   LeanTest.assertEqual norm.weight.raw.dtype .Float64
   LeanTest.assertTrue norm.weight.requiresGrad

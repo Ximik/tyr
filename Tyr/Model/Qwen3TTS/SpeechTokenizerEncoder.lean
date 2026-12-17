@@ -130,7 +130,7 @@ private def scale3d {batch seq dim : Nat}
   let s : Tensor { shape := #[1, 1, dim], dtype := dtypes.compute.val, device := device } := Tensor.reshape scale #[1, 1, dim]
   Tensor.mul x (Tensor.broadcastTo s #[batch, seq, dim])
 
-private def clampMin1d {n : Nat} {dtype : DType}
+private def clampMin1d {n : Nat} {dtype : DType} [DType.Numeric dtype]
     [DType.Ordered dtype] [DType.Promotes dtype dtype dtype]
     (x : Tensor { shape := #[n], dtype, device := device }) (minVal : Float)
     : Tensor { shape := #[n], dtype, device := device } :=

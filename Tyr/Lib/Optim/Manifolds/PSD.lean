@@ -31,7 +31,7 @@ structure PSDFixedRankTangent (n k : Nat) (dtype : DType := .Float32)
 
 namespace PSDFixedRankTangent
 
-def zero [DType.ConstantSupported d dev] (n k : Nat) : PSDFixedRankTangent n k d dev := ⟨Tensor.zerosFor ⟨#[n, k], d, dev⟩⟩
+def zero (n k : Nat) : PSDFixedRankTangent n k d dev := ⟨Tensor.zerosFor ⟨#[n, k], d, dev⟩⟩
 def add (a b : PSDFixedRankTangent n k d dev) : PSDFixedRankTangent n k d dev := ⟨Tensor.add a.vec b.vec⟩
 def smul (s : Float) (v : PSDFixedRankTangent n k d dev) : PSDFixedRankTangent n k d dev := ⟨Tensor.mulScalar v.vec s⟩
 
@@ -87,7 +87,7 @@ structure ElliptopeTangent (n k : Nat) (dtype : DType := .Float32)
 
 namespace ElliptopeTangent
 
-def zero [DType.ConstantSupported d dev] (n k : Nat) : ElliptopeTangent n k d dev := ⟨Tensor.zerosFor ⟨#[n, k], d, dev⟩⟩
+def zero (n k : Nat) : ElliptopeTangent n k d dev := ⟨Tensor.zerosFor ⟨#[n, k], d, dev⟩⟩
 def add (a b : ElliptopeTangent n k d dev) : ElliptopeTangent n k d dev := ⟨Tensor.add a.vec b.vec⟩
 def smul (s : Float) (v : ElliptopeTangent n k d dev) : ElliptopeTangent n k d dev := ⟨Tensor.mulScalar v.vec s⟩
 

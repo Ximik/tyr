@@ -40,8 +40,6 @@ open Tyr
 
 variable {device : Device}
 
-private def moveStored {shape : Shape} {source : Device} (x : SomeDTypeTensor shape source)
-    (target : Device) : SomeDTypeTensor shape target := ⟨x.1, x.2.to target⟩
 open Tyr.Laguna
 
 private def check (cond : Bool) (msg : String) : IO Unit := do
@@ -111,8 +109,8 @@ private def loadBlock (path : String) (device : Device) :
   let routerW ← src.load "router_weight" #[8, 64]
   let routerB ← src.load "router_bias" #[8]
   let router : LagunaTopKRouter (device := device) testCfg := {
-    weight := moveStored routerW device
-    eScoreCorrectionBias := some (moveStored routerB device) }
+    weight := (routerW.2.toFloat32.to device)
+    eScoreCorrectionBias := some (routerB.2.toFloat32.to device) }
   let experts : LagunaPackedExperts (device := device) testCfg := {
     gate := ← loadBank src "gate" 8 32 64 device
     up := ← loadBank src "up" 8 32 64 device
@@ -126,7 +124,7 @@ private def loadBlock (path : String) (device : Device) :
       downProj := (← src.loadAs "shared_down" ⟨#[64, 32], .BFloat16⟩).to device } }
 
 /-- Max abs / max rel (denominator clamped by 1e-3) error in FP32. -/
-private def maxErrors {s : Shape} {d e : DType}
+private def maxErrors {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device })
     (nonempty : 0 < Shape.numel s := by numel_pos) : IO (Float × Float) := do
   let ad := Tensor.abs (got.toFloat32 - expected.toFloat32)
@@ -162,7 +160,7 @@ private def tileBank {e o i : Nat} (bank : NVFP4.Bank (device := .CPU) e o i) (e
     scale := ← tileToShape bank.scale #[experts, outFeatures, inFeatures / 16] device
     global := ← tileToShape bank.global #[experts] device }
 
-private def bfloatDynamic {σ : StaticSpec} (t : Tensor σ) : Tensor {σ with dtype := .BFloat16} :=
+private def bfloatDynamic {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) : Tensor {σ with dtype := .BFloat16} :=
   t.toBFloat16
 
 /-- The fixture's packed experts tiled out to `cfg`'s sizes on `device`. -/
@@ -186,7 +184,7 @@ private def synthNativeBlock
   let zeros : Tensor { shape := #[128, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (Tensor.zeros #[128, 128] false device)
   pure {
-    router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
+    router := { weight := (bfloatDynamic routerW).toFloat32, eScoreCorrectionBias := none }
     experts := .ofTrue (← tiledExperts path nativeCfg device)
     shared := { gateProj := zeros, upProj := zeros, downProj := zeros } }
 
@@ -205,7 +203,7 @@ private def synthBigBlock (path : String) (device : Device) :
   let sharedUp ← Tensor.randn #[si, h] false device
   let sharedDown ← Tensor.randn #[h, si] false device
   pure (experts, {
-    router := { weight := (bfloatDynamic routerW).packDType, eScoreCorrectionBias := none }
+    router := { weight := (bfloatDynamic routerW).toFloat32, eScoreCorrectionBias := none }
     experts := .ofTrue experts
     shared := {
       gateProj := bfloatDynamic sharedGate
@@ -235,7 +233,7 @@ private def timeCuda (warmup iters : Nat) (f : IO Unit) : IO (Float × Float) :=
   pure (evMs / iters.toFloat, wallMs / iters.toFloat)
 
 /-- Count elements violating `|got - exp| > atol + rtol * |exp|` (FP32). -/
-private def countViolations {s : Shape} {d e : DType}
+private def countViolations {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) (rtol atol : Float) : IO Float := do
   let a := Tensor.toFloatArray got.toFloat32
   let b := Tensor.toFloatArray expected.toFloat32
@@ -246,7 +244,7 @@ private def countViolations {s : Shape} {d e : DType}
   pure count
 
 /-- Preserve the F32 reduction used by the native-prefill reference gate. -/
-private def normalizedRmse {s : Shape} {d e : DType}
+private def normalizedRmse {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) : IO (Float × Float × Float) := do
   let delta := got.toFloat32 - expected.toFloat32
   let ref := expected.toFloat32
@@ -315,7 +313,7 @@ private def runNativeCorrectness (path : String) (device : Device) : IO Unit := 
     bfloatDynamic (Tensor.zeros #[8, 128] false device)
   let skewed : LagunaSparseMoeBlock (device := device) nativeCfg .BFloat16 ⟨moeLayer, by decide⟩ := {
     block with router := {
-      weight := zeroRouterW.packDType
+      weight := zeroRouterW.toFloat32
       eScoreCorrectionBias := none } }
   let xSkew : Tensor { shape := #[17, 128], device := device, dtype := .BFloat16 } :=
     bfloatDynamic (← Tensor.randn #[17, 128] false device)
