@@ -416,7 +416,7 @@ in `cc/Makefile`: `GPU` (from `-Kgpu`) selects SASS —
 | `B300` | `compute_103a` / `sm_103a` |
 | `GB10` | `compute_121` / `sm_121` |
 
-A CUDA build compiles `cc/src/tyr_laguna_moe.cu` for the selected target.
+A CUDA build compiles `cc/src/tyr_nvfp4_experts.cu` for the selected target.
 
 Lean code is compiled and linked with Lake's bundled clang, and `cc/` is
 built with the system compiler. The two meet at a shared library:

@@ -90,13 +90,9 @@ def route {tokens : Nat}
 
 end LagunaTopKRouter
 
-/-- Routed experts as NVFP4-packed banks: gate and up `[E, moe_intermediate, hidden]`,
-    down `[E, hidden, moe_intermediate]`. -/
-structure LagunaPackedExperts (cfg : Config) where
-  gate : NVFP4.Bank (device := device) cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-  up : NVFP4.Bank (device := device) cfg.num_experts cfg.moe_intermediate_size cfg.hidden_size
-  down : NVFP4.Bank (device := device) cfg.num_experts cfg.hidden_size cfg.moe_intermediate_size
-  deriving TensorStruct
+/-- Routed experts as NVFP4-packed banks. -/
+abbrev LagunaPackedExperts (cfg : Config) :=
+  NVFP4.GatedExperts (device := device) cfg.num_experts cfg.hidden_size cfg.moe_intermediate_size
 
 /-- Routed experts as dense banks in the model dtype: gate and up
     `[E, moe_intermediate, hidden]`, down `[E, hidden, moe_intermediate]`. -/
@@ -211,10 +207,6 @@ private def routedPacked {tokens : Nat}
         (tokE.reshape #[nE, 1]).broadcastTo #[nE, cfg.hidden_size]
       Tensor.scatterAdd acc 0 idxRows outEW
 
-/-- Whether the fused kernel takes `pairs` (token, expert) pairs of BF16 activations. -/
-private def fusedFits (useFused : Bool) (pairs : Nat) : Bool :=
-  useFused && device.isCuda && dtype == .BFloat16 && 0 < pairs && pairs ≤ 65535
-
 /-- The routed sum `Σ_k w_k · expert_{idx_k}(x)`. -/
 private def routed {tokens : Nat}
     (cfg : Config) {layer : Fin cfg.num_hidden_layers} (hMoE : cfg.isMoE) (experts : LagunaRoutedExperts (device := device) cfg dtype (cfg.routedPacked layer))
@@ -225,14 +217,10 @@ private def routed {tokens : Nat}
     : Tensor { dtype := dtype, device := device, shape := #[tokens, cfg.hidden_size] } :=
   match hPacked : cfg.routedPacked layer, experts with
   | true, .ofTrue pe =>
-    if hFits : fusedFits (device := device) (dtype := dtype) useFused (tokens * cfg.num_experts_per_tok) = true then
-      have hCuda : device.isCuda = true := by simp [fusedFits] at hFits; simp [hFits]
-      have hPairs : 0 < tokens * cfg.num_experts_per_tok ∧ tokens * cfg.num_experts_per_tok ≤ 65535 := by
-        simp [fusedFits] at hFits; omega
+    if hFused : useFused = true ∧ device.IsCuda ∧ dtype = .BFloat16 then
       have dims := Config.packedDims_of_routed hPacked
-      have hE : 0 < cfg.num_experts := of_decide_eq_true hMoE
-      (NVFP4.routedExpertSum (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
-        hCuda ⟨dims.1, dims.2⟩ hE hPairs cfg.nativePrefill).castDType dtype
+      (pe.sum (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16)
+        hFused.2.1 ⟨dims.1, dims.2⟩ cfg.nativePrefill).castDType dtype
     else
       have dims := Config.packedDims_of_routed hPacked
       routedPacked cfg pe (Nat.dvd_trans (by decide) dims.1) (Nat.dvd_trans (by decide) dims.2) x topIdx weights

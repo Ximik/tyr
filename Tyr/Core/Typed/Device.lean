@@ -41,11 +41,13 @@ class SameDeviceCompatible (left right : Device) : Prop where
 
 instance sameDevice (device : Device) : SameDeviceCompatible device device := ⟨rfl⟩
 
-/-- Whether `device` is a CUDA device. -/
-def isCuda (device : Device) : Bool :=
-  match device.kind with
-  | .CUDA _ => true
-  | _ => false
+/-- `device` is a CUDA device. -/
+def IsCuda (device : Device) : Prop := ∃ index, device.kind = .CUDA index
+
+instance (device : Device) : Decidable device.IsCuda :=
+  match h : device.kind with
+  | .CUDA index => isTrue ⟨index, h⟩
+  | .CPU | .MPS => isFalse fun ⟨_, h'⟩ => by rw [h] at h'; cases h'
 
 /-- Check placement at a native admission or conversion boundary. -/
 def check (expected actual : Device) : Except String Unit :=
