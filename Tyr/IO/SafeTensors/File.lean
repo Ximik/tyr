@@ -1,4 +1,5 @@
 import Tyr.Core.FFI.SafeTensors
+import Tyr.Core.Typed.Tensor
 import Lean.Data.Json
 
 /-!
@@ -181,6 +182,27 @@ def readWeightMap (indexPath : System.FilePath) : IO (Array (String × String)) 
     out := out.push (name, file)
   pure out
 
+/-- The tensors `reads` name, in order, on `device`, each with its read's shape
+and dtype. -/
+def read (reads : Array Read) (device : Device) : IO (Array (Sigma Tensor)) := do
+  let tensors ← RawTensor.safeTensorsLoad reads device
+  pure <| (reads.zip tensors).map fun (read, tensor) =>
+    (Tensor.ofRaw! tensor : Tensor ⟨read.stored.shape, read.dtype, device⟩).toSome
+
+/-- A tensor whose dtype SafeTensors stores. -/
+abbrev Storable := { tensor : RawTensor // tensor.dtype.safeTensorFormat?.isSome }
+
+/-- The byte size of `tensor`: its element count times its dtype's width. -/
+def Storable.length (tensor : Storable) : Nat :=
+  match h : tensor.1.dtype.safeTensorFormat? with
+  | some (_, width) => tensor.1.runtimeShape.foldl (· * ·) 1 * width
+  | none => absurd tensor.2 (by simp [h])
+
+/-- Write a SafeTensors file at `path`: the header's byte size, `header`, then
+each tensor's bytes in order. -/
+def write (path header : String) (tensors : Array Storable) : IO Unit :=
+  RawTensor.safeTensorsWrite! path header (tensors.map (·.1)) (tensors.map (·.length.toUInt64))
+
 end Tyr.SafeTensors
 
 namespace Tyr.RawTensor
@@ -190,7 +212,7 @@ open Lean Tyr.SafeTensors
 /-- A tensor to write: its header fields, and its position among the tensors given. -/
 private structure Output where
   name : String
-  tensor : RawTensor
+  tensor : SafeTensors.Storable
   tag : String
   width : Nat
   shape : Shape
@@ -219,12 +241,14 @@ def saveSafeTensors (path : System.FilePath) (tensors : Array (String × RawTens
       throw <| IO.userError "SafeTensors save error: tensor name cannot be empty."
     if names.contains name then
       throw <| IO.userError s!"SafeTensors save error: tensor name '{name}' appears twice."
-    let some (tag, width) := tensor.dtype.safeTensorFormat?
-      | throw <| IO.userError s!"SafeTensors save error: unsupported dtype for tensor '{name}'."
-    names := names.insert name
-    let shape := tensor.runtimeShape
-    outputs := outputs.push
-      { name, tensor, tag, width, shape, length := shape.foldl (· * ·) 1 * width, index := outputs.size }
+    match h : tensor.dtype.safeTensorFormat? with
+    | none => throw <| IO.userError s!"SafeTensors save error: unsupported dtype for tensor '{name}'."
+    | some (tag, width) =>
+      names := names.insert name
+      let storable : SafeTensors.Storable := ⟨tensor, by simp [h]⟩
+      outputs := outputs.push
+        { name, tensor := storable, tag, width, shape := tensor.runtimeShape, length := storable.length,
+          index := outputs.size }
   let ordered := outputs.qsort Output.before
   let mut entries : List (String × Json) := []
   let mut offset := 0
@@ -236,7 +260,7 @@ def saveSafeTensors (path : System.FilePath) (tensors : Array (String × RawTens
   let header := header.pushn ' ' ((64 - (8 + header.utf8ByteSize) % 64) % 64)
   let staging : System.FilePath := s!"{path}.{← IO.Process.getPID}.tmp"
   try
-    safeTensorsWrite! staging.toString header (ordered.map (·.tensor)) (ordered.map (·.length.toUInt64))
+    SafeTensors.write staging.toString header (ordered.map (·.tensor))
     IO.FS.rename staging path
   catch err =>
     if ← staging.pathExists then IO.FS.removeFile staging

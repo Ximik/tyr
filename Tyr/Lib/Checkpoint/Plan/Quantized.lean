@@ -27,7 +27,7 @@ private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outD
       PlanM device (Build α)) :
     PlanM device (Build α) := do
   let some (_, scaleSpec) ← firstStored? #[scale] | plain
-  let some (_, weightSpec) ← firstStored? #[weight] | abort (.missing #[weight])
+  let some _ ← firstStored? #[weight] | abort (.missing #[weight])
   match RealFloatingDType.ofDType? scaleSpec.dtype with
   | .error _ => abort (.dtype scale .realFloating scaleSpec.dtype)
   | .ok scaleDType =>

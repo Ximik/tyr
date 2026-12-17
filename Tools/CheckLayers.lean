@@ -15,9 +15,10 @@ being in the namespace of a type former declared in another module (a name
 Lean reserves for a lemma it generates on demand, such as `f.congr_simp`, is
 not checked); or if a
 module under `Tyr/` outside `Tyr.Core.FFI` declares a constant whose name ends
-in `!`; or if a constant of a module under `Tyr/` uses a function that panics
-(`xs[i]!`, `Array.set!`, `String.toNat!`, `List.head!`, `Option.get!`, `panic!`
-and the like). Code that runs only while elaborating (deriving handlers,
+in `!`; or if a constant of a module under `Tyr/` uses a panic primitive or a
+function whose name ends in `!` (`xs[i]!`, `Option.get!`, `panic!` and the like),
+except a module under `Tyr.Core` or `Tyr.IO` using an aborting raw operation
+of `Tyr.Core.FFI`, and `Tyr.invariantFailure!`, which any module may use. Code that runs only while elaborating (deriving handlers,
 `deriving FromJson` output) is exempt. -/
 
 open Lean
@@ -125,13 +126,17 @@ def bangOutsideFFI (env : Environment) (modules : Array Name) : Array (Name × N
 private def panicPrimitives : NameSet := NameSet.empty.insertMany #[
   ``panic, ``panicCore, ``panicWithPos, ``panicWithPosWithDecl]
 
-/-- Whether `name` is a panic primitive or a function outside `modules` named
-`…!`, Lean's suffix for a function that panics when its precondition fails. -/
-private def panics (env : Environment) (modules : Array Name) (name : Name) : Bool :=
+/-- Whether a constant of `module` may not use `name`: a panic primitive, or a
+function named `…!`, the suffix of a function that panics or aborts when its
+precondition fails. A typed operation of `Tyr.Core` or `Tyr.IO` may use an
+aborting raw operation of `Tyr.Core.FFI`: it passes only what its own type
+establishes. `Tyr.invariantFailure!` aborts and never returns a value. -/
+private def forbidden (env : Environment) (module name : Name) : Bool :=
   panicPrimitives.contains name ||
-    match name with
+    name != `Tyr.invariantFailure! && match name with
     | .str _ last => last.endsWith "!" &&
-        (env.getModuleIdxFor? name).any fun idx => !modules.contains env.header.moduleNames[idx.toNat]!
+        !(((`Tyr.Core).isPrefixOf module || (`Tyr.IO).isPrefixOf module) &&
+          (env.getModuleIdxFor? name).any fun idx => inFFI env.header.moduleNames[idx.toNat]!)
     | _ => false
 
 private def elaborationMonads : NameSet := NameSet.empty.insertMany #[
@@ -165,8 +170,8 @@ private def derivedJson (name : Name) : Bool :=
     (fn == "fromJson" && inst.startsWith "instFromJson") || (fn == "toJson" && inst.startsWith "instToJson")
   | _ => false
 
-/-- Constants of the modules in `modules` that use a panicking function, with their module
-and the functions they use. -/
+/-- Constants of the modules in `modules` that use a function `forbidden` to them, with their
+module and those functions. -/
 def panickingUses (env : Environment) (modules : Array Name) : Array (Name × Name × Array Name) := Id.run do
   let mut out := #[]
   for (name, info) in env.constants.map₁.toList do
@@ -174,7 +179,7 @@ def panickingUses (env : Environment) (modules : Array Name) : Array (Name × Na
     let module := env.header.moduleNames[idx.toNat]!
     if !modules.contains module then continue
     let some value := info.value? (allowOpaque := true) | continue
-    let used := value.getUsedConstants.filter (panics env modules)
+    let used := value.getUsedConstants.filter (forbidden env module)
     if used.isEmpty then continue
     let owner := ownerOf name.eraseMacroScopes
     if derivedJson owner then continue

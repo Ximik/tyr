@@ -611,7 +611,7 @@ private def withRawLeaves [TensorStruct α] (template : α) (leaves : Array RawT
     let index ← get
     set (index + 1)
     pure (match leaves[index]? with
-      | none => nativeInvariantFailure s!"{decl_name%}: missing leaf"
+      | none => invariantFailure! s!"{decl_name%}: missing leaf"
       | some raw => Tensor.ofRaw! (σ := σ) raw))
     template).run 0).1
 

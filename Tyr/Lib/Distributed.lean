@@ -62,9 +62,7 @@ def broadcast {σ : StaticSpec} (tensor : Tensor σ) (srcRank : Nat) : IO (Tenso
 /-- Allocate private collective storage with the input's exact dtype and device. -/
 private def collectiveOutput {σ : StaticSpec} [DType.Numeric σ.dtype] (shape : Shape) (_input : Tensor σ) :
     IO (Tensor (σ.withShape shape)) := do
-  let template := Tensor.zerosFor { shape, dtype := σ.dtype, device := σ.device }
-  let output ← Data.cloneInferenceIO template
-  pure (Tensor.ofRaw! output.raw)
+  Data.cloneInferenceIO (Tensor.zerosFor (σ.withShape shape))
 
 /-- Reduce-scatter (synchronous), return-allocated: the input's leading axis is
     chunked across `worldSize` ranks, so the result spec is computed from the

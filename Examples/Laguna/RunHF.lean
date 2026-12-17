@@ -168,7 +168,7 @@ def runMain (argv : List String) : IO UInt32 := do
 
   let tok ← Tyr.Laguna.Tokenizer.loadTokenizer modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
-  let cfg ← Config.loadFromPretrainedDir modelDir (packed := onCuda device)
+  let cfg ← Config.loadFromPretrainedDir modelDir (packed := device.isCuda)
     { Config.laguna_s_2_1 with nativePrefill := !args.portableMoe, fusedMoe := !args.noFusedMoe }
   let model ← LagunaForCausalLM.load modelDir cfg device
   runTextBatches tok cfg model.2 args prompts

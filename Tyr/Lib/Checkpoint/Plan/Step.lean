@@ -24,7 +24,7 @@ structure Step (device : Device) (α : Type) where
   inputs : Array Input
   /-- The value, from the tensors of `inputs` in order; `none` if they are
   fewer than `inputs`. -/
-  private run : Array RawTensor → Option α
+  private run : Array (Sigma Tensor) → Option α
 
 namespace Step
 
@@ -32,28 +32,28 @@ variable {device : Device} {α β : Type}
 
 /-- The stored tensor `name`, required to have shape and dtype `spec`. -/
 def stored (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.stored name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+  { inputs := #[.stored name spec], run := fun xs => xs[0]?.bind (Tensor.ofSome? _) }
 
 /-- The stored tensor `name`, required to have shape `spec.shape`, in dtype
 `spec.dtype`: converted as it is read when it is stored in another dtype. -/
 def converted (name : String) (spec : TensorSpec) [DType.Numeric spec.dtype] :
     Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.converted name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+  { inputs := #[.converted name spec], run := fun xs => xs[0]?.bind (Tensor.ofSome? _) }
 
 /-- Zeros of shape and dtype `spec`. -/
 def zeros (spec : TensorSpec) [h : DType.Numeric spec.dtype] :
     Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.zeros spec h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+  { inputs := #[.zeros spec h], run := fun xs => xs[0]?.bind (Tensor.ofSome? _) }
 
 /-- Ones of shape and dtype `spec`. -/
 def ones (spec : TensorSpec) [h : DType.Numeric spec.dtype] :
     Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
-  { inputs := #[.ones spec h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+  { inputs := #[.ones spec h], run := fun xs => xs[0]?.bind (Tensor.ofSome? _) }
 
 /-- The identity matrix of `n` rows in `dtype`. -/
 def eye (n : Nat) (dtype : DType) [h : DType.Numeric dtype] :
     Step device (Tensor ⟨#[n, n], dtype, device⟩) :=
-  { inputs := #[.eye n dtype h], run := fun xs => xs[0]?.map Tensor.ofRaw! }
+  { inputs := #[.eye n dtype h], run := fun xs => xs[0]?.bind (Tensor.ofSome? _) }
 
 instance : Applicative (Step device) where
   pure a := { inputs := #[], run := fun _ => some a }
@@ -79,9 +79,10 @@ def stacked {count : Nat} (names : Vector String count) (elem : Shape) (dtype : 
     haveI : NeZero count := ⟨h⟩
     Tensor.stack <$> all (names.map fun name => stored name ⟨elem, dtype⟩)
 
-/-- `step` with its value erased to the raw tensor. -/
-def eval {σ : StaticSpec} (step : Step device (Tensor σ)) (inputs : Array RawTensor) : Option RawTensor :=
-  (step.run inputs).map (·.raw)
+/-- `step` with its value packed with its specification. -/
+def eval {σ : StaticSpec} (step : Step device (Tensor σ)) (inputs : Array (Sigma Tensor)) :
+    Option (Sigma Tensor) :=
+  (step.run inputs).map Tensor.toSome
 
 end Step
 

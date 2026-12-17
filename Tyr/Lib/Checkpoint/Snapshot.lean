@@ -203,18 +203,20 @@ private def loadTree [TensorStruct α] (src : SafeTensors.Source) (root : String
     let more := if problems.size > 20 then s!"\n  … {problems.size - 20} more" else ""
     throw <| IO.userError
       s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate shown.toList}{more}"
-  let mut loaded : Std.HashMap String RawTensor := {}
+  let mut loaded : Std.HashMap String (Sigma Tensor) := {}
   let devices : Array Device := reads.foldl (fun devices (leaf, _) =>
     if devices.contains leaf.device then devices else devices.push leaf.device) #[]
   for device in devices do
     let group := reads.filter (·.1.device == device)
-    let tensors ← RawTensor.safeTensorsLoad (group.map (SafeTensors.Read.exact ·.2)) device
+    let tensors ← SafeTensors.read (group.map (SafeTensors.Read.exact ·.2)) device
     for ((leaf, _), tensor) in group.zip tensors do
       loaded := loaded.insert leaf.name tensor
   TensorStruct.mapAtM (m := IO) (fun _ path _ => do
     let name := leafName root path
-    let some raw := loaded[name]? | nativeInvariantFailure s!"{decl_name%}: {src.path}: '{name}' was not read"
-    pure (Tensor.ofRaw! raw)) .diff {} template
+    let some tensor := loaded[name]? | invariantFailure! s!"{decl_name%}: {src.path}: '{name}' was not read"
+    let some tensor := Tensor.ofSome? _ tensor
+      | invariantFailure! s!"{decl_name%}: {src.path}: '{name}' was read with another specification"
+    pure tensor) .diff {} template
 
 /-- The tree stored under `root` in the SafeTensors file `file`. The template
 fixes every shape and dtype and selects the destination devices. -/

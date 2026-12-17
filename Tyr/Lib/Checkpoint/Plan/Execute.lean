@@ -9,7 +9,7 @@ Only then does it read: items in batches of about a gibibyte of stored bytes,
 each batch in one native call, each item's step applied as soon as its batch
 is in, so a step's inputs are released with their batch. On the CPU a stored
 tensor whose bytes start at a 64-byte boundary is a view of the file, not a
-copy (`RawTensor.safeTensorsLoad`). -/
+copy (`SafeTensors.read`). -/
 
 namespace Tyr.Checkpoint
 
@@ -37,14 +37,14 @@ private def batches (items : Array Item) : Array (Array Item) := Id.run do
   if !current.isEmpty then out := out.push current
   return out
 
-private def zerosOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : RawTensor :=
-  (Tensor.zerosFor ⟨spec.shape, spec.dtype, device⟩).raw
+private def zerosOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : Sigma Tensor :=
+  (Tensor.zerosFor ⟨spec.shape, spec.dtype, device⟩).toSome
 
-private def onesOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : RawTensor :=
-  (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).raw
+private def onesOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : Sigma Tensor :=
+  (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).toSome
 
-private def eyeOn (n : Nat) (dtype : DType) [DType.Numeric dtype] (device : Device) : RawTensor :=
-  (Tensor.eyeFor (n := n) dtype device).raw
+private def eyeOn (n : Nat) (dtype : DType) [DType.Numeric dtype] (device : Device) : Sigma Tensor :=
+  (Tensor.eyeFor (n := n) dtype device).toSome
 
 /-- Load what `plan` declares from `src` onto `device` and build its value. -/
 def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (Build α)) : IO α := do
@@ -53,9 +53,9 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
   unless errors.isEmpty do
     throw <| IO.userError
       s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate (errors.map toString).toList}"
-  let mut values : Array RawTensor := Array.mkEmpty state.items.size
+  let mut values : Array (Sigma Tensor) := Array.mkEmpty state.items.size
   for group in batches state.items do
-    let mut loaded := (← RawTensor.safeTensorsLoad (group.flatMap readsOf) device).toSubarray
+    let mut loaded := (← SafeTensors.read (group.flatMap readsOf) device).toSubarray
     for item in group do
       let mut inputs := Array.mkEmpty item.inputs.size
       for input in item.inputs do
@@ -64,15 +64,15 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
         | .ones spec _ => inputs := inputs.push (onesOn spec device)
         | .eye n dtype _ => inputs := inputs.push (eyeOn n dtype device)
         | .stored _ =>
-          let some raw := loaded[0]?
-            | nativeInvariantFailure s!"{decl_name%}: {src.path}: {item.names}: the native load returned too few tensors"
-          inputs := inputs.push raw
+          let some tensor := loaded[0]?
+            | invariantFailure! s!"{decl_name%}: {src.path}: {item.names}: the native load returned too few tensors"
+          inputs := inputs.push tensor
           loaded := loaded.drop 1
       let some value := item.finish inputs
-        | nativeInvariantFailure s!"{decl_name%}: {src.path}: {item.names}: the step got too few tensors"
+        | invariantFailure! s!"{decl_name%}: {src.path}: {item.names}: the step got too few tensors"
       values := values.push value
   let some value := build.run values
-    | nativeInvariantFailure s!"{decl_name%}: {src.path}: the plan recorded no error, yet a part of it has no value"
+    | invariantFailure! s!"{decl_name%}: {src.path}: the plan recorded no error, yet a part of it has no value"
   return value
 
 end Tyr.Checkpoint

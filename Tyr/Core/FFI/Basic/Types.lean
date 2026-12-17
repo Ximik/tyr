@@ -286,4 +286,4 @@ structure StaticSpec where
   shape : Shape
   dtype : DType
   device : Device
-deriving Repr, BEq
+deriving Repr, BEq, DecidableEq

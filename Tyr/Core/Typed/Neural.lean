@@ -197,7 +197,7 @@ def maskedSelect {s : Shape} {d : DType} {dev : Device}
   let raw := RawTensor.maskedSelect! input.raw mask.raw
   let n : Nat := match raw.runtimeShape with
     | #[n] => n
-    | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
+    | shape => invariantFailure! s!"{decl_name%}: result of shape {shape}, expected one axis"
   ⟨n, Tensor.ofRaw! raw⟩
 
 /-- `input` with the elements of `source`, in order, written where `mask` holds.
@@ -443,7 +443,7 @@ def findTokenPositions {n : Nat} {dev : Device}
   let raw := RawTensor.findTokenPositions tokens.raw token
   let count : Nat := match raw.runtimeShape with
     | #[count] => count
-    | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected one axis"
+    | shape => invariantFailure! s!"{decl_name%}: result of shape {shape}, expected one axis"
   ⟨count, Tensor.ofRaw! raw⟩
 
 /-- `log (1 + exp x)` elementwise. -/
