@@ -960,9 +960,10 @@ static void validateCrossEntropyTargets(b_lean_obj_arg logits, b_lean_obj_arg ta
   TORCH_CHECK(labels.scalar_type() == torch::kInt64, "cross entropy requires Int64 targets");
   TORCH_CHECK(input.device() == labels.device(), "cross entropy requires matching devices");
   // Validate before dispatch so invalid labels do not cause an asynchronous
-  // device-side assertion. Preserve PyTorch's default ignore_index = -100.
-  TORCH_CHECK(((labels == -100) | ((labels >= 0) & (labels < input.size(1)))).all().item<bool>(),
-              "cross entropy target is outside the class range (except ignore_index -100)");
+  // device-side assertion. libtorch's default ignore_index -100 is rejected on
+  // purpose: such a row would silently drop out of the loss and the mean.
+  TORCH_CHECK(((labels >= 0) & (labels < input.size(1))).all().item<bool>(),
+              "cross entropy target is outside the class range");
 }
 
 lean_object* lean_torch_cross_entropy_none(b_lean_obj_arg logits, b_lean_obj_arg targets) {
