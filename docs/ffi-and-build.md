@@ -257,8 +257,8 @@ error report. Each typed result is still admitted against its full
 specification. `svdReduced?` and `matrixLog?` return only data failures (a factorization that
 does not converge, a matrix with no real logarithm) as errors; a contract
 violation or a missing kernel aborts. `crossEntropy` and `crossEntropyNone` validate
-target labels in the native call against the class range, allowing the default
-ignored label `-100`, before dispatching the loss kernel. The convolution
+target labels in the native call against the class range, rejecting libtorch's
+ignored label `-100` too, before dispatching the loss kernel. The convolution
 adapters `conv1d`, `conv2dBias`, `conv1dGroups`, and `convTranspose1d` take their
 parameter requirements as `ConvValid`, `ConvGroups`, and `ConvTransposeValid`
 proofs.
