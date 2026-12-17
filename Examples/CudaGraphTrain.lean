@@ -66,8 +66,10 @@ def training (device : Device) (steps : Nat) : IO Unit := do
   let ts ← (Array.range steps).mapM fun _ => RawTensor.randn #[batch, outDim] false device
   let xBuf ← RawTensor.randn #[batch, inDim] false device
   let tBuf ← RawTensor.randn #[batch, outDim] false device
-  let lossBuf := RawTensor.toDevice (RawTensor.zeros #[] false .CPU) device
-  let one := RawTensor.toDevice (RawTensor.ones #[] false .CPU) device
+  -- Buffers are made by actions: a pure `let` may be evaluated at its first
+  -- use, inside the recording, where a host-to-device copy is not allowed.
+  let lossBuf ← CudaGraph.pass (RawTensor.toDevice (RawTensor.zeros #[] false .CPU) device)
+  let one ← CudaGraph.pass (RawTensor.toDevice (RawTensor.ones #[] false .CPU) device)
   let reset : IO Unit := do
     CudaGraph.assign p.w1 p0.w1
     CudaGraph.assign p.w2 p0.w2
@@ -131,10 +133,10 @@ def training (device : Device) (steps : Nat) : IO Unit := do
 
 def dropoutMasks (device : Device) : IO Unit := do
   let n := 4096
-  let ones := RawTensor.toDevice (RawTensor.ones #[n] false .CPU) device
-  let out := RawTensor.toDevice (RawTensor.zeros #[n] false .CPU) device
+  let ones ← CudaGraph.pass (RawTensor.toDevice (RawTensor.ones #[n] false .CPU) device)
+  let out ← CudaGraph.pass (RawTensor.toDevice (RawTensor.zeros #[n] false .CPU) device)
   CudaGraph.captureBegin
-  let dropped ← RawTensor.dropout (← CudaGraph.pass ones) 0.5 true
+  let dropped ← RawTensor.dropout ones 0.5 true
   CudaGraph.assign out dropped
   CudaGraph.captureEnd
   CudaGraph.replay
