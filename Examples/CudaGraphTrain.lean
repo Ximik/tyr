@@ -192,11 +192,26 @@ def badIndex (device : Device) : IO Unit := do
   cudaSynchronize
   IO.println "bad index: synchronized without failure"
 
+/-- An out-of-range index in operations Tyr does not check itself: whether
+libtorch's own check ends in Tyr's fatal report. -/
+def libtorchBadIndex (device : Device) (embedding : Bool) : IO Unit := do
+  let data ← CudaGraph.pass (RawTensor.toDevice (RawTensor.ones #[4, 3] false .CPU) device)
+  let index ← CudaGraph.pass (RawTensor.toDevice (RawTensor.reshape! (RawTensor.fromInt64Array #[1, 7]) #[2, 1]) device)
+  let out := if embedding then RawTensor.embedding! (RawTensor.reshape! index #[2]) data
+    else RawTensor.gather! data 0 index
+  CudaGraph.use out
+  IO.println s!"libtorch bad index (embedding {embedding}): launched"
+  (← IO.getStdout).flush
+  cudaSynchronize
+  IO.println s!"libtorch bad index: synchronized; value {RawTensor.item! (RawTensor.mean! out none false)}"
+
 def run (steps : Nat) (mode : Option String) : IO Unit := do
   let device ← Device.acquire (.CUDA 0)
   match mode with
   | some "experts" => experts device
   | some "badIndex" => badIndex device
+  | some "badGather" => libtorchBadIndex device false
+  | some "badEmbedding" => libtorchBadIndex device true
   | some "dropout" => dropoutMasks device
   | _ =>
     training device steps
