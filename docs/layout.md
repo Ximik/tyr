@@ -15,7 +15,9 @@ Where library code under `Tyr/` lives. `lake exe CheckLayers` checks Layers, Nam
 ## FFI
 - `@[extern]` only in `Tyr/Core/FFI/`.
 - `Tyr/Core/FFI/` imports nothing else from `Tyr`.
-- `!` operations only in `Tyr/Core/FFI/`.
+- `!` operations are declared only in `Tyr/Core/FFI/`.
+- `!` operations are called only from `Tyr/Core/` and `Tyr/IO/`.
+- `invariantFailure!` may be called anywhere.
 
 ## Shape
 - Shape arithmetic only in `Tyr/Core/Shape/`.

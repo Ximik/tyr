@@ -30,6 +30,7 @@ import Tyr.Core.Typed.Indices
 import Tyr.Core.TensorStruct
 import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.DeriveCast
+import Tyr.Core.FFI.Laguna
 
 namespace Tyr.Quantization.NVFP4
 
@@ -115,5 +116,24 @@ def dequantAt {experts outFeatures inFeatures : Nat} (bank : Bank (device := dev
   (one.dequant h16 dtype).reshape #[outFeatures, inFeatures]
 
 end Bank
+
+/-- The routed-expert sum `Σ_p w[t,p] · expert_{idx[t,p]}(x[t])` in BF16, with
+`expert_e(x) = down(silu(gate x) * up x)` computed by one fused CUDA operation
+straight from the packed banks. `nativePrefill` lets eligible prefills on
+SM12x GPUs use block-scaled W4A4 GEMMs. -/
+def routedExpertSum {tokens k experts moeInt hidden : Nat}
+    (x : Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 })
+    (topIdx : Indices #[tokens, k] experts device)
+    (topW : Tensor { device := device, shape := #[tokens, k], dtype := .BFloat16 })
+    (gate up : Bank (device := device) experts moeInt hidden)
+    (down : Bank (device := device) experts hidden moeInt)
+    (_cuda : device.isCuda = true) (_dims : 32 ∣ hidden ∧ 32 ∣ moeInt) (_experts : 0 < experts)
+    (_pairs : 0 < tokens * k ∧ tokens * k ≤ 65535) (nativePrefill : Bool) :
+    Tensor { device := device, shape := #[tokens, hidden], dtype := .BFloat16 } :=
+  Tensor.ofRaw! (RawTensor.lagunaMoeFp4Forward! x.raw topIdx.toTensor.raw topW.raw
+    gate.packed.raw gate.scale.raw gate.global.raw
+    up.packed.raw up.scale.raw up.global.raw
+    down.packed.raw down.scale.raw down.global.raw
+    experts moeInt hidden nativePrefill)
 
 end Tyr.Quantization.NVFP4

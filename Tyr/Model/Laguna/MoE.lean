@@ -43,7 +43,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Core.TensorStruct.Indexed
 import Tyr.Model.Laguna.Config
 import Tyr.Core.Quantization.NVFP4
-import Tyr.Model.Laguna.Fused
+import Tyr.Core.Quantization.NVFP4
 import Tyr.Core.Typed.Indices
 import Tyr.Lib.Experts
 
@@ -213,7 +213,7 @@ private def routedPacked {tokens : Nat}
 
 /-- Whether the fused kernel takes `pairs` (token, expert) pairs of BF16 activations. -/
 private def fusedFits (useFused : Bool) (pairs : Nat) : Bool :=
-  useFused && onCuda device && dtype == .BFloat16 && 0 < pairs && pairs ≤ 65535
+  useFused && device.isCuda && dtype == .BFloat16 && 0 < pairs && pairs ≤ 65535
 
 /-- The routed sum `Σ_k w_k · expert_{idx_k}(x)`. -/
 private def routed {tokens : Nat}
@@ -226,12 +226,12 @@ private def routed {tokens : Nat}
   match hPacked : cfg.routedPacked layer, experts with
   | true, .ofTrue pe =>
     if hFits : fusedFits (device := device) (dtype := dtype) useFused (tokens * cfg.num_experts_per_tok) = true then
-      have hCuda : onCuda device = true := by simp [fusedFits] at hFits; simp [hFits]
+      have hCuda : device.isCuda = true := by simp [fusedFits] at hFits; simp [hFits]
       have hPairs : 0 < tokens * cfg.num_experts_per_tok ∧ tokens * cfg.num_experts_per_tok ≤ 65535 := by
         simp [fusedFits] at hFits; omega
       have dims := Config.packedDims_of_routed hPacked
       have hE : 0 < cfg.num_experts := of_decide_eq_true hMoE
-      (lagunaMoeFp4Forward (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
+      (NVFP4.routedExpertSum (x.castDType .BFloat16) topIdx (weights.castDType .BFloat16) pe.gate pe.up pe.down
         hCuda ⟨dims.1, dims.2⟩ hE hPairs cfg.nativePrefill).castDType dtype
     else
       have dims := Config.packedDims_of_routed hPacked

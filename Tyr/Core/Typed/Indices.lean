@@ -147,7 +147,7 @@ def toFinVector {s : Shape} {n : Nat} {dev : Device} (ix : Indices s n dev)
     have : NeZero n := ⟨_bound hEmpty⟩
     let values := toFinArray ix
     if h : values.size = Shape.numel s then ⟨values, h⟩
-    else nativeInvariantFailure s!"{decl_name%}: {values.size} values for {Shape.numel s} elements"
+    else invariantFailure! s!"{decl_name%}: {values.size} values for {Shape.numel s} elements"
 
 end Indices
 

@@ -335,7 +335,7 @@ not consumed. Native regressions cover repeated calls and later differentiation
 of captured graphs. Setup and gradient-engine
 failures return the raw API's `Except.error`; the typed convenience API uses
 Lean's panic mechanism for that error carrier. Missing leaves or invalid leaf
-metadata abort through `nativeInvariantFailure` during tree reconstruction.
+metadata abort through `invariantFailure!` during tree reconstruction.
 The callback must return normally. A native exception from an
 unguarded pure operation inside a compiled callback terminates with an explicit
 diagnostic, because returning after unwinding generated Lean frames would leave

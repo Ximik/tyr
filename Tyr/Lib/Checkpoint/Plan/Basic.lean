@@ -52,7 +52,7 @@ read. -/
 structure Item where
   inputs : Array Resolved
   names : Array String
-  finish : Array RawTensor → Option RawTensor
+  finish : Array (Sigma Tensor) → Option (Sigma Tensor)
 
 structure PlanState where
   items : Array Item := #[]
@@ -64,7 +64,7 @@ its part of the plan recorded an error, and such a plan is not executed. -/
 structure Build (α : Type) where
   private mk ::
   /-- The value, from the values of the plan's items in item order. -/
-  run : Array RawTensor → Option α
+  run : Array (Sigma Tensor) → Option α
 
 instance : Monad Build where
   pure a := ⟨fun _ => some a⟩
@@ -155,7 +155,7 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
   let index := (← get).items.size
   modify fun s => { s with
     items := s.items.push { inputs := resolved, names, finish := step.eval } }
-  return ⟨fun values => values[index]?.map Tensor.ofRaw!⟩
+  return ⟨fun values => values[index]?.bind (Tensor.ofSome? _)⟩
 
 end PlanM
 

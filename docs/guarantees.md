@@ -1,6 +1,6 @@
 # Guarantees
 
-What an operation's type guarantees and where each condition is checked. `lake exe CheckLayers` checks only the ban on panicking functions; the rest is held by review.
+What an operation's type guarantees and where each condition is checked. `lake exe CheckLayers` checks the ban on panicking functions and that only `Tyr/Core/` and `Tyr/IO/` call the `!` operations; the rest is held by review.
 
 ## Meaning
 - A type admits exactly the inputs with a meaningful result. What libtorch accepts or rejects is not an argument.
@@ -29,6 +29,7 @@ A fact the code knows about a value is stated in the value's type.
   - an abstract type whose private constructor lets only its module create values, each keeping the invariant: `Indices s n dev` (indices below `n`).
 - A check exists only where the fact first becomes known: where outside data enters, or in `foo?` on a computed value.
 - A check or a fallback value for a case that cannot occur means the fact was dropped on the way; carry it instead.
+- Where carrying it is unrealistic, the case aborts with `invariantFailure!`: the fact depends on what a native operation returns, or on a structure built at run time, such as a checkpoint plan whose shape the file decides.
 - No function that crashes when its precondition fails (`xs[i]!`, `head!`, `panic!`, …): an access carries its proof or returns an error.
 - The `!` operations of `Tyr/Core/FFI/` are untyped and abort on a bad argument. A typed operation calls one only with what its own type has established, so such an abort is a bug in tyr, never a caller's error.
 

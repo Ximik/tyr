@@ -42,8 +42,8 @@ def readImage (path : System.FilePath) : IO Image := do
   | #[height, width, 3] =>
     if h : 0 < height ∧ 0 < width then
       pure ⟨height, width, Tensor.ofRaw! raw, h.1, h.2⟩
-    else nativeInvariantFailure s!"{decl_name%}: empty image {raw.runtimeShape}"
-  | shape => nativeInvariantFailure s!"{decl_name%}: result of shape {shape}, expected [height, width, 3]"
+    else invariantFailure! s!"{decl_name%}: empty image {raw.runtimeShape}"
+  | shape => invariantFailure! s!"{decl_name%}: result of shape {shape}, expected [height, width, 3]"
 
 /-- The frames a native video read returned; a result of another shape is a binding bug. -/
 private def framesOfNative (raw : RawTensor) (operation : Lean.Name) : IO Frames :=
@@ -51,9 +51,9 @@ private def framesOfNative (raw : RawTensor) (operation : Lean.Name) : IO Frames
   | #[count, height, width, 3] =>
     if h : 0 < count ∧ 0 < height ∧ 0 < width then
       pure ⟨count, height, width, Tensor.ofRaw! raw operation, h.1, h.2.1, h.2.2⟩
-    else nativeInvariantFailure s!"{operation}: empty frames {raw.runtimeShape}"
+    else invariantFailure! s!"{operation}: empty frames {raw.runtimeShape}"
   | shape =>
-    nativeInvariantFailure s!"{operation}: result of shape {shape}, expected [count, height, width, 3]"
+    invariantFailure! s!"{operation}: result of shape {shape}, expected [count, height, width, 3]"
 
 /-- Every `frameStride`-th frame of the video at `path`, from the first, at most
     `maxFrames` of them. Containers: MP4/MOV, Matroska/WebM; codecs: H.264,

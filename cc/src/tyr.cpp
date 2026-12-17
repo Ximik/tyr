@@ -466,7 +466,7 @@ lean_object* lean_torch_get_device(b_lean_obj_arg t) {
     return lean_mk_string(stream.str().c_str());
 }
 
-lean_object* lean_torch_native_invariant_failure(b_lean_obj_arg message) {
+lean_object* lean_torch_invariant_failure(b_lean_obj_arg message) {
   std::fprintf(stderr, "[tyr] native tensor contract violation: %s\n",
     lean_string_cstr(message));
   std::fflush(stderr);

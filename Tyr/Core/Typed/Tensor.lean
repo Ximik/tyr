@@ -157,6 +157,10 @@ def ofTensor? {shape : Shape} (dtype : DType) (raw : RawTensor) :
 def toSome {σ : StaticSpec} (tensor : Tensor σ) : Sigma Tensor :=
   ⟨σ, tensor⟩
 
+/-- `tensor` as a tensor of `σ`, if `σ` is its specification. -/
+def ofSome? (σ : StaticSpec) (tensor : Sigma Tensor) : Option (Tensor σ) :=
+  if h : tensor.1 = σ then some (h ▸ tensor.2) else none
+
 /-- Package an index without native inspection or conversion. -/
 def packDType {σ : StaticSpec} (tensor : Tensor σ) : SomeDTypeTensor σ.shape σ.device :=
   ⟨σ.dtype, tensor⟩

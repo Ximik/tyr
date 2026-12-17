@@ -74,10 +74,12 @@ def stats (t : RawTensor) : String := statsImpl t
 
 end RawTensor
 
-/-- Stop execution when a trusted native operation violates its result
-contract. This never manufactures a fallback value. -/
-@[extern "lean_torch_native_invariant_failure"]
-opaque nativeInvariantFailure {α : Type} [Nonempty α] (message : @& String) : α :=
+/-- Stop execution with a report: a fact the code establishes but no type
+carries does not hold, such as a native result that breaks its contract. It
+never returns a value. A fact is carried in a type wherever that is
+realistic; this is for the rest. -/
+@[extern "lean_torch_invariant_failure"]
+opaque invariantFailure! {α : Type} [Nonempty α] (message : @& String) : α :=
   Classical.choice inferInstance
 
 -- Keep the representation opaque even to constructor/cases/unfold tactics.
@@ -125,7 +127,7 @@ private unsafe def ofRawImpl {σ : StaticSpec} (raw : RawTensor) (operation : @&
     Tensor σ :=
   match checkSpec σ raw with
   | .ok () => unsafeCast raw
-  | .error message => nativeInvariantFailure s!"{operation}: {message}"
+  | .error message => invariantFailure! s!"{operation}: {message}"
 
 @[implemented_by ofRawImpl]
 private opaque ofRawCore {σ : StaticSpec} (raw : RawTensor) (operation : @& Lean.Name) : Tensor σ :=

@@ -89,16 +89,16 @@ class RecoveryTests(unittest.TestCase):
                 self.assertTrue(any("cc/src/tyr_parquet.cpp:4" in error for error in self.errors()))
 
     def test_polymorphic_invariant_failure_must_only_report_and_abort(self):
-        self.declare("NoReturn", "lean_torch_native_invariant_failure", "Tyr.Core.FFI.Basic")
+        self.declare("NoReturn", "lean_torch_invariant_failure", "Tyr.Core.FFI.Basic")
         body = ('std::fprintf(stderr, "failure: %s\\n", lean_string_cstr(message)); '
                 'std::fflush(stderr); std::abort();')
-        self.native(body, "cc/src/tyr.cpp", "lean_torch_native_invariant_failure")
+        self.native(body, "cc/src/tyr.cpp", "lean_torch_invariant_failure")
         self.assertEqual(self.errors(), [])
         self.assertEqual(audit(self.root)[1]["noreturn definitions"], 1)
         for invalid in ['return lean_box(0);', 'allocate(); ' + body,
                         body.replace('std::abort();', 'throw error();')]:
             with self.subTest(body=invalid):
-                self.native(invalid, "cc/src/tyr.cpp", "lean_torch_native_invariant_failure")
+                self.native(invalid, "cc/src/tyr.cpp", "lean_torch_invariant_failure")
                 self.assertTrue(any("must contain only" in error for error in self.errors()))
 
     def test_work_before_guard_is_rejected_including_release(self):

@@ -19,7 +19,7 @@ def loadFromPretrained
     (defaults : Config := Config.laguna_s_2_1)
     (device : Device := Device.CPU)
     : IO (Σ cfg : Config, Σ dtype : RealFloatingDType, LagunaForCausalLM (device := device) cfg dtype.val) := do
-  let cfg ← Config.loadFromPretrainedDir modelDir (packed := onCuda device) defaults
+  let cfg ← Config.loadFromPretrainedDir modelDir (packed := device.isCuda) defaults
   pure ⟨cfg, ← LagunaForCausalLM.load modelDir cfg device⟩
 
 end LagunaForCausalLM

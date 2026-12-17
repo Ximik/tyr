@@ -41,6 +41,12 @@ class SameDeviceCompatible (left right : Device) : Prop where
 
 instance sameDevice (device : Device) : SameDeviceCompatible device device := ⟨rfl⟩
 
+/-- Whether `device` is a CUDA device. -/
+def isCuda (device : Device) : Bool :=
+  match device.kind with
+  | .CUDA _ => true
+  | _ => false
+
 /-- Check placement at a native admission or conversion boundary. -/
 def check (expected actual : Device) : Except String Unit :=
   if actual == expected then .ok ()
