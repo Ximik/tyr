@@ -5,6 +5,8 @@
 #include <ATen/ops/_grouped_mm.h>
 #include <torch/torch.h>
 
+#include "tyr_failure.h"
+
 namespace tyr_ops {
 
 enum class GatedActivation { Silu, GeluTanh };
@@ -14,7 +16,7 @@ inline torch::Tensor gated_activation(const torch::Tensor& x, GatedActivation ac
     case GatedActivation::Silu: return at::silu(x);
     case GatedActivation::GeluTanh: return at::gelu(x, "tanh");
   }
-  TORCH_CHECK(false, "tyr::experts: unknown activation");
+  TYR_CONTRACT(false, "tyr::experts: unknown activation");
 }
 
 // Each (token, slot) pair's expert output, rows in pair order t * k + j, in x's
@@ -47,7 +49,7 @@ inline torch::Tensor expert_outputs_looped(
   const auto* id = host.data_ptr<int64_t>();
   std::vector<std::vector<int64_t>> pairs(experts);
   for (int64_t p = 0; p < host.numel(); ++p) {
-    TORCH_CHECK(id[p] >= 0 && id[p] < experts, "tyr::experts: expert id out of range");
+    TYR_CONTRACT(id[p] >= 0 && id[p] < experts, "tyr::experts: expert id out of range");
     pairs[id[p]].push_back(p);
   }
   auto out = torch::empty({host.numel(), down.size(1)}, x.options());
@@ -78,13 +80,13 @@ inline torch::Tensor gated_experts(
     const torch::Tensor& x, const torch::Tensor& gate, const torch::Tensor& up,
     const torch::Tensor& down, const torch::Tensor& ids, const torch::Tensor& weights,
     GatedActivation activation) {
-  TORCH_CHECK(x.dim() == 2 && gate.dim() == 3 && up.sizes() == gate.sizes() && down.dim() == 3 &&
+  TYR_CONTRACT(x.dim() == 2 && gate.dim() == 3 && up.sizes() == gate.sizes() && down.dim() == 3 &&
       ids.dim() == 2 && weights.sizes() == ids.sizes(),
       "tyr::experts: X [T,H], gate/up [E,I,H], down [E,H,I], ids/weights [T,k] expected");
-  TORCH_CHECK(gate.size(2) == x.size(1) && down.size(0) == gate.size(0) &&
+  TYR_CONTRACT(gate.size(2) == x.size(1) && down.size(0) == gate.size(0) &&
       down.size(1) == x.size(1) && down.size(2) == gate.size(1) && ids.size(0) == x.size(0),
       "tyr::experts: shape mismatch");
-  TORCH_CHECK(gate.scalar_type() == x.scalar_type() && up.scalar_type() == x.scalar_type() &&
+  TYR_CONTRACT(gate.scalar_type() == x.scalar_type() && up.scalar_type() == x.scalar_type() &&
       down.scalar_type() == x.scalar_type() && ids.scalar_type() == torch::kLong,
       "tyr::experts: experts must have X's dtype and ids must be Int64");
   const auto tokens = x.size(0), k = ids.size(1), hidden = x.size(1);

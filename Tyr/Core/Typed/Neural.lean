@@ -148,7 +148,7 @@ def attentionIO {batch heads seq dim : Nat} {d : DType} {dev : Device} [DType.Re
     (q k v : Tensor ⟨#[batch, heads, seq, dim], d, dev⟩)
     (dropout : Probability) (training : Bool) (causal : Bool := true) : IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective := if training then dropout.val else 0.0
-  let raw ← RawTensor.attentionIO
+  let raw ← RawTensor.attentionIO!
     q.raw k.raw v.raw effective causal
   pure (Tensor.ofRaw! raw)
 
@@ -167,7 +167,7 @@ def attentionGQAIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Device
     (dropout : Probability) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective := if training then dropout.val else 0.0
-  let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
+  let raw ← RawTensor.attentionGQAIO! (groupHeads q hkv).raw k.raw v.raw effective causal
   pure (ungroupHeads raw hkv)
 
 /-- Zero-dropout grouped-query attention with a key padding mask. -/
@@ -187,7 +187,7 @@ def attentionGQAMaskIO {batch heads kvHeads seq dim : Nat} {d dm : DType} {dev :
     (dropout : Probability) (training : Bool) (causal : Bool := true) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective := if training then dropout.val else 0.0
-  let raw ← RawTensor.attentionGQAMaskIO (groupHeads q hkv).raw k.raw v.raw mask.raw effective causal
+  let raw ← RawTensor.attentionGQAMaskIO! (groupHeads q hkv).raw k.raw v.raw mask.raw effective causal
   pure (ungroupHeads raw hkv)
 
 /-- Masked selection returns an existential vector length, checked against the native result. -/
@@ -233,7 +233,7 @@ def attentionGQAQKVIO {batch heads kvHeads qSeq kvSeq dim : Nat} {d : DType} {de
     (dropout : Probability) (training : Bool) (causal : Bool := false) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, qSeq, dim], d, dev⟩) := do
   let effective := if training then dropout.val else 0.0
-  let raw ← RawTensor.attentionGQAIO (groupHeads q hkv).raw k.raw v.raw effective causal
+  let raw ← RawTensor.attentionGQAIO! (groupHeads q hkv).raw k.raw v.raw effective causal
   pure (ungroupHeads raw hkv)
 
 def sliceScatter {s sourceShape : Shape} {d : DType} {dev : Device}
@@ -369,7 +369,7 @@ def attentionWindowIO {batch heads kvHeads seq dim : Nat} {d : DType} {dev : Dev
     (dropout : Probability) (training : Bool) (window : Nat) (hkv : kvHeads ∣ heads := by attention_heads) :
     IO (Tensor ⟨#[batch, heads, seq, dim], d, dev⟩) := do
   let effective := if training then dropout.val else 0.0
-  let raw ← RawTensor.attentionWindowIO (groupHeads q hkv).raw k.raw v.raw effective window
+  let raw ← RawTensor.attentionWindowIO! (groupHeads q hkv).raw k.raw v.raw effective window
   pure (ungroupHeads raw hkv)
 
 def log {σ : StaticSpec} (input : Tensor σ)
@@ -431,7 +431,7 @@ def logspace (start stop : Float) (steps : Nat) (base : Float := 10.0) :
 default; omitted retention follows `createGraph`, as in PyTorch. -/
 def backward {σ : StaticSpec} (output cotangent : Tensor σ)
     (retainGraph : Option Bool := none) (createGraph : Bool := false) : IO Unit :=
-  RawTensor.backward output.raw cotangent.raw (retainGraph.getD createGraph) createGraph
+  RawTensor.backward! output.raw cotangent.raw (retainGraph.getD createGraph) createGraph
 
 def hasGradFn {σ : StaticSpec} (input : Tensor σ) : Bool :=
   RawTensor.hasGradFn input.raw
@@ -540,7 +540,7 @@ def timestepEmbedding {batch : Nat} {dev : Device}
 /-- The first image of a batch with values in `[-1, 1]`, as a binary PPM file. -/
 def savePPM {b h w : Nat} {d : DType} {dev : Device} [NeZero b]
     (image : Tensor ⟨#[b, 3, h, w], d, dev⟩) (path : System.FilePath) : IO Unit :=
-  RawTensor.savePPM image.raw path.toString
+  RawTensor.savePPM! image.raw path.toString
 
 /-- `n` tensors of one shape along a new first axis. -/
 def stack {s : Shape} {d : DType} {dev : Device} {n : Nat} [NeZero n]

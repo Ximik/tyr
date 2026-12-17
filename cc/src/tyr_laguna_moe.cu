@@ -1252,30 +1252,30 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     /* The Lean types guarantee these; the checks are backstops and abort
        through the terminate handler like any contract violation. */
     if (E <= 0 || mi <= 0 || h <= 0 || (h % 32) != 0 || (mi % 32) != 0) {
-      TORCH_CHECK(false, "require hidden%32==0 and moeInt%32==0");
+      TYR_CONTRACT(false, "require hidden%32==0 and moeInt%32==0");
     }
     if (!x_.is_cuda() || x_.scalar_type() != at::kBFloat16 ||
         x_.dim() != 2 || x_.size(1) != h) {
-      TORCH_CHECK(false, "x must be CUDA BFloat16 [tokens, hidden]");
+      TYR_CONTRACT(false, "x must be CUDA BFloat16 [tokens, hidden]");
     }
     const int64_t tokens = x_.size(0);
     if (!topIdx_.is_cuda() || topIdx_.scalar_type() != at::kLong ||
         topIdx_.dim() != 2 || topIdx_.size(0) != tokens) {
-      TORCH_CHECK(false, "topIdx must be CUDA Int64 [tokens, k]");
+      TYR_CONTRACT(false, "topIdx must be CUDA Int64 [tokens, k]");
         }
     const int64_t k = topIdx_.size(1);
     if (!topW_.is_cuda() || topW_.scalar_type() != at::kBFloat16 ||
         topW_.dim() != 2 || topW_.size(0) != tokens || topW_.size(1) != k) {
-      TORCH_CHECK(false, "topW must be CUDA BFloat16 [tokens, k]");
+      TYR_CONTRACT(false, "topW must be CUDA BFloat16 [tokens, k]");
         }
     if (tokens < 1 || k < 1 || tokens * k > 65535) {
-      TORCH_CHECK(false, "require 1 <= tokens*k <= 65535");
+      TYR_CONTRACT(false, "require 1 <= tokens*k <= 65535");
     }
     std::string bankErr;
     if (!checkBank(gp_, gs_, gg_, E, mi, h, "gate", bankErr) ||
         !checkBank(up_, us_, ug_, E, mi, h, "up", bankErr) ||
         !checkBank(dp_, ds_, dg_, E, h, mi, "down", bankErr)) {
-      TORCH_CHECK(false, bankErr);
+      TYR_CONTRACT(false, bankErr);
     }
 
     const c10::cuda::OptionalCUDAGuard guard(x_.device());
@@ -1307,7 +1307,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
               xc, ic, wc,
               gpc, gsc, ggc, upc, usc, ugc, dpc, dsc, dgc,
               E, mi, h, nativeOut, nativeErr)) {
-        TORCH_CHECK(false, "native NVFP4 prefill failed: " +
+        TYR_CONTRACT(false, "native NVFP4 prefill failed: " +
             nativeErr);
       }
       return giveTensor(nativeOut);
@@ -1414,7 +1414,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     }
     cudaError_t errA = cudaGetLastError();
     if (errA != cudaSuccess) {
-      TORCH_CHECK(false, std::string(
+      TYR_CONTRACT(false, std::string(
           "laguna_moe_fp4_forward: stage A launch failed: ") +
           cudaGetErrorString(errA));
     }
@@ -1455,7 +1455,7 @@ extern "C" lean_object* lean_torch_laguna_moe_fp4_forward(
     }
     cudaError_t errB = cudaGetLastError();
     if (errB != cudaSuccess) {
-      TORCH_CHECK(false, std::string(
+      TYR_CONTRACT(false, std::string(
           "laguna_moe_fp4_forward: stage B launch failed: ") +
           cudaGetErrorString(errB));
     }

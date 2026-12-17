@@ -622,7 +622,7 @@ Unused leaves receive zero gradients. -/
 def grad {σ : StaticSpec} [TensorStruct α]
     (output : Tensor σ) (inputs : α) (cotangent : Tensor σ)
     (retainGraph : Option Bool := none) (createGraph : Bool := false) : IO α := do
-  let gradients ← RawTensor.gradMany output.raw (rawLeaves inputs) cotangent.raw
+  let gradients ← RawTensor.gradMany! output.raw (rawLeaves inputs) cotangent.raw
     (retainGraph.getD createGraph) createGraph
   let (result, count) ← ((mapM (m := StateT Nat IO) (fun {τ} _ => do
     let index ← get

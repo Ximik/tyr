@@ -40,11 +40,11 @@ namespace RawTensor
 @[extern "lean_torch_tensor_cos"] opaque cos! (t : @& RawTensor) : RawTensor
 @[extern "lean_torch_sdpa_gqa"] opaque attentionGQA!
     (q k v : @& RawTensor) (causal : Bool) : RawTensor
-@[extern "lean_torch_sdpa_gqa_io"] opaque attentionGQAIO
+@[extern "lean_torch_sdpa_gqa_io"] opaque attentionGQAIO!
     (q k v : @& RawTensor) (dropout : Float) (causal : Bool) : IO RawTensor
 @[extern "lean_torch_sdpa_gqa_mask"] opaque attentionGQAMask!
     (q k v mask : @& RawTensor) (causal : Bool) : RawTensor
-@[extern "lean_torch_sdpa_gqa_mask_io"] opaque attentionGQAMaskIO
+@[extern "lean_torch_sdpa_gqa_mask_io"] opaque attentionGQAMaskIO!
     (q k v mask : @& RawTensor) (dropout : Float) (causal : Bool) : IO RawTensor
 @[extern "lean_torch_sdpa_gqa_mask_qkv"] opaque attentionGQAMaskQKV!
     (query key value mask : @& RawTensor) : RawTensor
@@ -80,7 +80,7 @@ namespace RawTensor
     (input weight bias : @& RawTensor) (stride padding outputPadding dilation : @& Nat) : RawTensor
 @[extern "lean_torch_sdpa_gqa_window"] opaque attentionWindow!
     (q k v : @& RawTensor) (window : @& Nat) : RawTensor
-@[extern "lean_torch_sdpa_gqa_window_io"] opaque attentionWindowIO
+@[extern "lean_torch_sdpa_gqa_window_io"] opaque attentionWindowIO!
     (q k v : @& RawTensor) (dropout : Float) (window : @& Nat) : IO RawTensor
 
 @[extern "lean_torch_tensor_elu"] opaque elu! (input : @& RawTensor) : RawTensor
@@ -108,7 +108,7 @@ namespace RawTensor
 @[extern "lean_torch_logspace"] opaque logspace (start stop : Float) (steps : @& Nat)
     (base : Float) (requiresGrad : Bool) (noGrad : requiresGrad = false := by decide) : RawTensor
 
-@[extern "lean_torch_backward_unit"] opaque backward
+@[extern "lean_torch_backward_unit"] opaque backward!
     (output cotangent : @& RawTensor) (retainGraph createGraph : Bool) : IO Unit
 @[extern "lean_torch_has_grad_fn"] opaque hasGradFn
     (input : @& RawTensor) : Bool
@@ -135,7 +135,7 @@ namespace RawTensor
     (center normalized : Bool) (length : @& Nat) : RawTensor
 @[extern "lean_torch_timestep_embedding"] opaque timestepEmbedding! (t : @& RawTensor) (dim : @& Nat)
     (maxPeriod timeFactor : Float) : RawTensor
-@[extern "lean_torch_save_ppm"] opaque savePPM (image : @& RawTensor) (path : @& String) : IO Unit
+@[extern "lean_torch_save_ppm"] opaque savePPM! (image : @& RawTensor) (path : @& String) : IO Unit
 
 end RawTensor
 end Tyr

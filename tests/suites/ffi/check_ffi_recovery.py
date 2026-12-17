@@ -3,13 +3,17 @@
 
 The exports and their results come from `.lake/build/ffi/tyr_ffi_results.tsv`,
 which `GenerateFfiHeader` writes from the compiled extern declarations during
-`lake build`. Every extern returning `IO` or `Except` is in scope. Every native definition of one, including inactive platform
-branches, must contain only a tryCall (Except) or ioCall (IO) return with a
-literal context and reference-capture lambda. tryCall converts only data
-failures and lets the rest abort. This forbids throwable work in argument
-evaluation before the guard as well as statements before/after it. An extern
-returning a type variable cannot return; its definition must only report and
-abort.
+`lake build`. Every extern returning `IO` or `Except` is in scope, and every
+native definition of one, including inactive platform branches, is checked.
+
+An `Except` export must contain only a tryCall return with a literal context
+and reference-capture lambda. An `IO` export is either that with ioCall, or has
+no guard at all; then its body may not raise an outside or a value failure
+itself, since nothing would turn it into an `IO` error. tryCall converts only
+value failures, ioCall only outside and value failures; both let the rest
+abort. The guard form forbids throwable work in argument evaluation before the
+guard as well as statements before/after it. An extern returning a type
+variable cannot return; its definition must only report and abort.
 
 This is a conservative source convention check, complementary to the generated FFI header
 and native runtime tests. It does not prove C++ exception interoperability or
@@ -173,14 +177,31 @@ def native_definitions(source: str, path: str, symbols: set[str]) -> list[Defini
     return definitions
 
 
-def guarded_body(body: tuple[Token, ...], carrier: str) -> bool:
-    wrappers = ["ioCall"] if carrier == "IO" else ["tryCall"]
-    for wrapper in wrappers:
-        prefix = ["return", "tyr", "::", wrapper, "(", "<string>", ",", "[", "&", "]", "{"]
-        if [t.text for t in body[:len(prefix)]] == prefix:
-            end = group_end(body, len(prefix) - 1)
-            return [t.text for t in body[end + 1:]] == [")", ";"]
-    return False
+RECOVERABLE = {"TYR_OUTSIDE", "TYR_VALUE", "OutsideFailure", "ValueFailure", "refusalAs", "outsideNatTo",
+               "ioErrorResult"}
+
+
+def guarded_body(body: tuple[Token, ...], wrapper: str) -> bool:
+    prefix = ["return", "tyr", "::", wrapper, "(", "<string>", ",", "[", "&", "]", "{"]
+    if [t.text for t in body[:len(prefix)]] != prefix:
+        return False
+    end = group_end(body, len(prefix) - 1)
+    return [t.text for t in body[end + 1:]] == [")", ";"]
+
+
+def body_error(body: tuple[Token, ...], carrier: str) -> str | None:
+    """Why `body` breaks the convention for its carrier, if it does."""
+    texts = {t.text for t in body}
+    if carrier == "Except" or "ioCall" in texts:
+        wrapper = "tryCall" if carrier == "Except" else "ioCall"
+        if guarded_body(body, wrapper):
+            return None
+        return (f'must contain only return tyr::{wrapper}("literal context", [&] {{ ... }}); '
+                "(no work before the guard, computed context, or initializing captures)")
+    raised = sorted(texts & RECOVERABLE)
+    if raised:
+        return f"raises a recoverable failure ({', '.join(raised)}) outside ioCall"
+    return None
 
 
 def audit(root: Path) -> tuple[list[str], Counter]:
@@ -212,14 +233,12 @@ def audit(root: Path) -> tuple[list[str], Counter]:
                         f"{definition.path}:{definition.line}: {symbol} from {source} must contain only "
                         "fprintf of the borrowed message, fflush(stderr), and std::abort()")
                 continue
-            if guarded_body(definition.body, export.carrier):
-                counts["guarded definitions"] += 1
+            error = body_error(definition.body, export.carrier)
+            if error is None:
+                guarded = export.carrier == "Except" or any(t.text == "ioCall" for t in definition.body)
+                counts["guarded definitions" if guarded else "unguarded IO definitions"] += 1
                 continue
-            wrapper = "ioCall" if export.carrier == "IO" else "tryCall"
-            errors.append(
-                f"{definition.path}:{definition.line}: {symbol} from {source} must contain only "
-                f'return tyr::{wrapper}("literal context", [&] {{ ... }}); '
-                "(no work before the guard, computed context, or initializing captures)")
+            errors.append(f"{definition.path}:{definition.line}: {symbol} from {source} {error}")
     return errors, counts
 
 

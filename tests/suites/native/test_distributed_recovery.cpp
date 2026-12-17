@@ -117,7 +117,6 @@ struct FakeWork final : c10d::Work {
   ~FakeWork() override { ++counts.destroyed; }
   static void fail(int kind) {
     if (kind == 1) throw std::runtime_error("injected standard Work exception");
-    if (kind == 2) throw 17;
   }
   bool wait(std::chrono::milliseconds = kNoTimeout) override {
     ++counts.waits; fail(waitError); return waitSucceeded;
@@ -273,15 +272,16 @@ int main() {
     require(counts.waits == 2 && counts.destroyed == 2, "aborted teardown skipped other work");
     require(!g_initialized && !g_process_group && g_pending_work.empty(), "aborted teardown retained state");
   });
-  for (int error : {1, 2}) {
-    test(error == 1 ? "standard wait exception contained and erased" : "unknown wait exception contained and erased", [=] {
+  {
+    const int error = 1;
+    test("wait exception contained and erased", [=] {
       Counts counts;
       g_pending_work[41] = {c10::make_intrusive<FakeWork>(counts, error), {}};
       expectError(lean_torch_dist_wait(41));
       require(g_pending_work.empty() && counts.waits == 1 && counts.destroyed == 1, "failed wait leaked work");
       clearFakeState();
     });
-    test(error == 1 ? "standard poll exception contained" : "unknown poll exception contained", [=] {
+    test("poll exception contained", [=] {
       Counts counts;
       g_pending_work[42] = {c10::make_intrusive<FakeWork>(counts, 0, error), {}};
       expectError(lean_torch_dist_is_completed(42));
@@ -290,7 +290,7 @@ int main() {
       require(counts.waits == 1 && counts.destroyed == 1, "failed poll was not drainable");
       clearFakeState();
     });
-    test(error == 1 ? "standard teardown failure drains all and resets" : "unknown teardown failure drains all and resets", [=] {
+    test("teardown failure drains all and resets", [=] {
       Counts counts;
       g_process_group = c10::make_intrusive<FakeBackend>(counts); g_initialized = true;
       auto store = c10::make_intrusive<c10d::HashStore>(); g_store = store;

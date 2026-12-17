@@ -8,6 +8,8 @@
 #include <string>
 #include <type_traits>
 
+#include "tyr_failure.h"
+
 namespace tyr {
 
 // A Lean `Nat` argument, checked against `T`, the native type it is narrowed
@@ -22,6 +24,20 @@ uint64_t natTo(b_lean_obj_arg value, const char* name) {
     if (n <= max) return n;
   }
   throw std::out_of_range(std::string(name) + " exceeds " + std::to_string(max));
+}
+
+// `natTo` for a `Nat` that reaches an effectful export unchecked, such as a
+// device ordinal or a rank taken from the environment: a value that does not
+// fit `T` is an outside failure.
+template <typename T>
+uint64_t outsideNatTo(b_lean_obj_arg value, const char* name) {
+  static_assert(std::is_integral_v<T> && sizeof(T) <= sizeof(uint64_t));
+  constexpr auto max = static_cast<uint64_t>(std::numeric_limits<T>::max());
+  if (lean_is_scalar(value)) {
+    const auto n = static_cast<uint64_t>(lean_unbox(value));
+    if (n <= max) return n;
+  }
+  throw OutsideFailure(std::string(name) + " exceeds " + std::to_string(max));
 }
 
 // Releases an owned Lean argument on every path out of its scope. Lean passes a

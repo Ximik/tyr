@@ -21,6 +21,13 @@
 
 namespace fs = std::filesystem;
 
+// A call into Arrow or Parquet that reads the file. Parquet reports a malformed
+// file by throwing, so its refusal is an outside failure.
+template <typename F>
+static auto readingFile(F&& read) {
+    return tyr::refusalAs<tyr::OutsideFailure>(std::forward<F>(read));
+}
+
 extern "C" {
 
 // ============================================================================
@@ -76,17 +83,15 @@ static lean_object* mk_row_group_data(const std::vector<std::string>& documents)
 
 static std::unique_ptr<parquet::arrow::FileReader> openParquetReader(const std::string& path) {
     auto maybe_infile = arrow::io::ReadableFile::Open(path);
-    if (!maybe_infile.ok()) {
-        throw std::runtime_error("Failed to open file: " + maybe_infile.status().message());
-    }
+    TYR_OUTSIDE(maybe_infile.ok(), "Failed to open file: ", maybe_infile.status().message());
     std::unique_ptr<parquet::arrow::FileReader> reader;
-    auto status = parquet::arrow::FileReader::Make(
-        arrow::default_memory_pool(),
-        parquet::ParquetFileReader::Open(*maybe_infile),
-        &reader);
-    if (!status.ok()) {
-        throw std::runtime_error("Failed to open parquet file: " + status.message());
-    }
+    auto status = readingFile([&] {
+        return parquet::arrow::FileReader::Make(
+            arrow::default_memory_pool(),
+            parquet::ParquetFileReader::Open(*maybe_infile),
+            &reader);
+    });
+    TYR_OUTSIDE(status.ok(), "Failed to open parquet file: ", status.message());
     return reader;
 }
 
@@ -128,7 +133,7 @@ lean_object* lean_parquet_get_metadata(b_lean_obj_arg file_path) {
 lean_object* lean_parquet_read_row_group(b_lean_obj_arg file_path, b_lean_obj_arg row_group_idx_obj,
                                           b_lean_obj_arg text_column) {
     return tyr::ioCall("Parquet.readRowGroup", [&] {
-  const uint64_t row_group_idx = tyr::natTo<int>(row_group_idx_obj, "row_group_idx");
+  const uint64_t row_group_idx = tyr::outsideNatTo<int>(row_group_idx_obj, "row_group_idx");
     std::string path = lean_string_cstr(file_path);
     std::string column_name = lean_string_cstr(text_column);
 
@@ -137,10 +142,8 @@ lean_object* lean_parquet_read_row_group(b_lean_obj_arg file_path, b_lean_obj_ar
     // Check row group index is valid
     auto parquet_reader = reader->parquet_reader();
     auto file_metadata = parquet_reader->metadata();
-    if (row_group_idx >= static_cast<uint64_t>(file_metadata->num_row_groups())) {
-        return tyr::ioErrorResult("Parquet.readRowGroup", "Row group index out of range: " + std::to_string(row_group_idx) +
-                          " >= " + std::to_string(file_metadata->num_row_groups()));
-    }
+    TYR_OUTSIDE(row_group_idx < static_cast<uint64_t>(file_metadata->num_row_groups()),
+        "Row group index out of range: ", row_group_idx, " >= ", file_metadata->num_row_groups());
 
     // Find column index by name
     int column_idx = -1;
@@ -152,16 +155,14 @@ lean_object* lean_parquet_read_row_group(b_lean_obj_arg file_path, b_lean_obj_ar
         }
     }
 
-    if (column_idx < 0) {
-        return tyr::ioErrorResult("Parquet.readRowGroup", "Column not found: " + column_name);
-    }
+    TYR_OUTSIDE(column_idx >= 0, "Column not found: ", column_name);
 
     // Read the specific row group
     std::shared_ptr<arrow::Table> table;
-    auto status = reader->ReadRowGroup(static_cast<int>(row_group_idx), {column_idx}, &table);
-    if (!status.ok()) {
-        return tyr::ioErrorResult("Parquet.readRowGroup", "Failed to read row group: " + status.message());
-    }
+    auto status = readingFile([&] {
+        return reader->ReadRowGroup(static_cast<int>(row_group_idx), {column_idx}, &table);
+    });
+    TYR_OUTSIDE(status.ok(), "Failed to read row group: ", status.message());
 
     // Extract text column data
     auto column = table->column(0);
@@ -188,7 +189,7 @@ lean_object* lean_parquet_read_row_group(b_lean_obj_arg file_path, b_lean_obj_ar
                 }
             }
         } else {
-            return tyr::ioErrorResult("Parquet.readRowGroup", "Column is not a string type");
+            TYR_OUTSIDE(false, "Column is not a string type");
         }
     }
 
@@ -347,9 +348,7 @@ static lean_object* tableJsonRows(const std::shared_ptr<arrow::Table>& table) {
     for (int col_idx = 0; col_idx < table->num_columns(); col_idx++) {
         auto chunked = table->column(col_idx);
         auto maybe_combined = arrow::Concatenate(chunked->chunks(), arrow::default_memory_pool());
-        if (!maybe_combined.ok()) {
-            throw std::runtime_error("Failed to concatenate chunks: " + maybe_combined.status().message());
-        }
+        TYR_OUTSIDE(maybe_combined.ok(), "Failed to concatenate chunks: ", maybe_combined.status().message());
         columns.push_back(*maybe_combined);
     }
 
@@ -385,10 +384,8 @@ lean_object* lean_parquet_read_as_json(b_lean_obj_arg file_path) {
 
     // Read entire table
     std::shared_ptr<arrow::Table> table;
-    auto status = reader->ReadTable(&table);
-    if (!status.ok()) {
-        return tyr::ioErrorResult("Parquet.readAsJson", "Failed to read parquet table: " + status.message());
-    }
+    auto status = readingFile([&] { return reader->ReadTable(&table); });
+    TYR_OUTSIDE(status.ok(), "Failed to read parquet table: ", status.message());
 
     return mk_io_ok(tableJsonRows(table));
     });
@@ -402,7 +399,7 @@ lean_object* lean_parquet_read_as_json(b_lean_obj_arg file_path) {
 
 lean_object* lean_parquet_read_row_group_as_json(b_lean_obj_arg file_path, b_lean_obj_arg row_group_idx_obj) {
     return tyr::ioCall("Parquet.readRowGroupAsJson", [&] {
-  const uint64_t row_group_idx = tyr::natTo<int>(row_group_idx_obj, "row_group_idx");
+  const uint64_t row_group_idx = tyr::outsideNatTo<int>(row_group_idx_obj, "row_group_idx");
     std::string path = lean_string_cstr(file_path);
 
     auto reader = openParquetReader(path);
@@ -410,17 +407,15 @@ lean_object* lean_parquet_read_row_group_as_json(b_lean_obj_arg file_path, b_lea
     // Check row group index
     auto parquet_reader = reader->parquet_reader();
     auto file_metadata = parquet_reader->metadata();
-    if (row_group_idx >= static_cast<uint64_t>(file_metadata->num_row_groups())) {
-        return tyr::ioErrorResult("Parquet.readRowGroupAsJson", "Row group index out of range: " + std::to_string(row_group_idx) +
-                          " >= " + std::to_string(file_metadata->num_row_groups()));
-    }
+    TYR_OUTSIDE(row_group_idx < static_cast<uint64_t>(file_metadata->num_row_groups()),
+        "Row group index out of range: ", row_group_idx, " >= ", file_metadata->num_row_groups());
 
     // Read the row group
     std::shared_ptr<arrow::Table> table;
-    auto status = reader->ReadRowGroup(static_cast<int>(row_group_idx), &table);
-    if (!status.ok()) {
-        return tyr::ioErrorResult("Parquet.readRowGroupAsJson", "Failed to read row group: " + status.message());
-    }
+    auto status = readingFile([&] {
+        return reader->ReadRowGroup(static_cast<int>(row_group_idx), &table);
+    });
+    TYR_OUTSIDE(status.ok(), "Failed to read row group: ", status.message());
 
     return mk_io_ok(tableJsonRows(table));
     });

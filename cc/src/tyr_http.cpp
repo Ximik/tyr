@@ -48,21 +48,21 @@ struct Url {
 
 Url parseUrl(const std::string& url) {
   const auto scheme_end = url.find("://");
-  if (scheme_end == std::string::npos) throw std::runtime_error("not an absolute URL: " + url);
+  if (scheme_end == std::string::npos) throw tyr::OutsideFailure("not an absolute URL: " + url);
   const std::string scheme = url.substr(0, scheme_end);
-  if (scheme != "https" && scheme != "http") throw std::runtime_error("unsupported URL scheme: " + url);
+  if (scheme != "https" && scheme != "http") throw tyr::OutsideFailure("unsupported URL scheme: " + url);
   const auto host_start = scheme_end + 3;
   const auto path_start = url.find('/', host_start);
   Url out;
   out.origin = url.substr(0, path_start);
   out.target = path_start == std::string::npos ? "/" : url.substr(path_start);
-  if (out.origin.size() == host_start) throw std::runtime_error("URL has no host: " + url);
+  if (out.origin.size() == host_start) throw tyr::OutsideFailure("URL has no host: " + url);
   return out;
 }
 
 std::unique_ptr<httplib::Client> makeClient(const Url& url) {
   auto client = std::make_unique<httplib::Client>(url.origin);
-  if (!client->is_valid()) throw std::runtime_error("cannot create a client for " + url.origin);
+  if (!client->is_valid()) throw tyr::OutsideFailure("cannot create a client for " + url.origin);
   client->set_follow_location(false);
   client->set_connection_timeout(kConnectTimeoutSeconds, 0);
   client->set_read_timeout(kReadTimeoutSeconds, 0);
@@ -111,19 +111,18 @@ class Sha256 {
  public:
   Sha256() {
     mbedtls_sha256_init(&ctx_);
-    if (mbedtls_sha256_starts(&ctx_, 0) != 0) throw std::runtime_error("sha256 start failed");
+    TYR_CONTRACT(mbedtls_sha256_starts(&ctx_, 0) == 0, "sha256 start failed");
   }
   ~Sha256() { mbedtls_sha256_free(&ctx_); }
   Sha256(const Sha256&) = delete;
   Sha256& operator=(const Sha256&) = delete;
   void update(const char* data, size_t size) {
-    if (mbedtls_sha256_update(&ctx_, reinterpret_cast<const unsigned char*>(data), size) != 0) {
-      throw std::runtime_error("sha256 update failed");
-    }
+    TYR_CONTRACT(mbedtls_sha256_update(&ctx_, reinterpret_cast<const unsigned char*>(data), size) == 0,
+        "sha256 update failed");
   }
   std::string hex() {
     unsigned char digest[32];
-    if (mbedtls_sha256_finish(&ctx_, digest) != 0) throw std::runtime_error("sha256 finish failed");
+    TYR_CONTRACT(mbedtls_sha256_finish(&ctx_, digest) == 0, "sha256 finish failed");
     static const char* digits = "0123456789abcdef";
     std::string out(64, '0');
     for (int i = 0; i < 32; i++) {
@@ -140,7 +139,7 @@ class Sha256 {
 struct File {
   std::FILE* handle = nullptr;
   File(const std::string& path, const char* mode) : handle(std::fopen(path.c_str(), mode)) {
-    if (!handle) throw std::runtime_error("cannot open " + path);
+    if (!handle) throw tyr::OutsideFailure("cannot open " + path);
   }
   ~File() {
     if (handle) std::fclose(handle);
@@ -150,7 +149,7 @@ struct File {
   void close(const std::string& path) {
     const int rc = std::fclose(handle);
     handle = nullptr;
-    if (rc != 0) throw std::runtime_error("cannot write " + path);
+    if (rc != 0) throw tyr::OutsideFailure("cannot write " + path);
   }
 };
 
@@ -168,7 +167,7 @@ uint64_t hashExisting(const std::string& path, Sha256& sha) {
       total += n;
     }
     if (n < buffer.size()) {
-      if (std::ferror(f)) throw std::runtime_error("cannot read " + path);
+      if (std::ferror(f)) throw tyr::OutsideFailure("cannot read " + path);
       return total;
     }
   }
@@ -261,14 +260,14 @@ lean_object* lean_tyr_http_download_once(b_lean_obj_arg url_obj, b_lean_obj_arg 
           written += size;
           return true;
         });
-    if (!layout_error.empty()) throw std::runtime_error(layout_error);
+    if (!layout_error.empty()) throw tyr::OutsideFailure(layout_error);
     if (file) file->close(path);
-    if (!result) throw std::runtime_error(failure(result, url));
+    if (!result) throw tyr::OutsideFailure(failure(result, url));
     std::string digest;
     if (mode != Mode::Error) {
       const auto length = result->get_header_value_u64("Content-Length", 0);
       if (result->has_header("Content-Length") && written - (mode == Mode::Append ? existing : 0) != length) {
-        throw std::runtime_error("response from " + url + " ended after " + std::to_string(written) +
+        throw tyr::OutsideFailure("response from " + url + " ended after " + std::to_string(written) +
                                  " bytes of " + path);
       }
       digest = sha->hex();
@@ -292,7 +291,8 @@ lean_object* lean_tyr_http_download_once(b_lean_obj_arg url_obj, b_lean_obj_arg 
 lean_object* lean_tyr_sha256_of_file(b_lean_obj_arg path_obj) {
   return tyr::ioCall("Sha256.ofFile", [&] {
     const std::string path(lean_string_cstr(path_obj));
-    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("not a file: " + path);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) throw tyr::OutsideFailure("not a file: " + path);
     Sha256 sha;
     hashExisting(path, sha);
     return lean_io_result_mk_ok(mkString(sha.hex()));

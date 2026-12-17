@@ -61,11 +61,24 @@ struct PendingWork {
 std::unordered_map<uint64_t, PendingWork> g_pending_work;
 std::atomic<uint64_t> g_next_work_id{1};
 
+// A call into the process group or its store. Whether it succeeds depends on
+// the backend, the peers and the network, none of which a Lean type carries, so
+// its refusal is an outside failure.
+template <typename F>
+auto inGroup(F&& call) {
+    return tyr::refusalAs<tyr::OutsideFailure>(std::forward<F>(call));
+}
+
+// Caller holds g_dist_mutex.
+void requireInitialized() {
+    TYR_OUTSIDE(g_initialized, "Process group not initialized");
+}
+
 // Work::wait throws on failure but returns false on abortion. Both outcomes
 // must prevent exposing a collective result as successfully completed.
 void waitForCompletion(const c10::intrusive_ptr<c10d::Work>& work) {
-    if (!work->wait())
-        throw std::runtime_error("Distributed operation was aborted");
+    const bool completed = inGroup([&] { return work->wait(); });
+    TYR_OUTSIDE(completed, "Distributed operation was aborted");
 }
 
 // Caller holds g_dist_mutex. Returns the work ID, or 0 after a synchronous wait.
@@ -82,27 +95,18 @@ lean_object* completeCollective(c10::intrusive_ptr<c10d::Work> work,
 
 enum class BackendKind { Gloo, Nccl };
 
-// Validate before creating a TCPStore or narrowing UInt64 fields to libtorch's
-// native index types. In particular, unavailable backends must not rendezvous.
-BackendKind validateInit(const std::string& backend, uint64_t port,
-                         uint64_t rank, uint64_t world_size) {
-    if (port > std::numeric_limits<uint16_t>::max())
-        throw std::invalid_argument("master_port must be in [0, 65535]");
-    if (world_size == 0 || world_size > static_cast<uint64_t>(std::numeric_limits<int>::max()))
-        throw std::invalid_argument("world_size must be in [1, INT_MAX]");
-    if (rank >= world_size)
-        throw std::invalid_argument("rank must be less than world_size");
+// The arguments of an initialization come from the environment of the process.
+// Validate before creating a TCPStore. In particular, unavailable backends
+// must not rendezvous.
+BackendKind validateInit(const std::string& backend, uint64_t rank, uint64_t world_size) {
+    TYR_OUTSIDE(world_size != 0, "world_size must be positive");
+    TYR_OUTSIDE(rank < world_size, "rank must be less than world_size");
     if (backend == "gloo") {
         return BackendKind::Gloo;
     }
-    if (backend == "nccl") {
-#if TYR_HAS_NCCL
-        return BackendKind::Nccl;
-#else
-        throw std::invalid_argument("NCCL backend requested but ProcessGroupNCCL is unavailable in this build");
-#endif
-    }
-    throw std::invalid_argument("Unsupported backend: " + backend);
+    TYR_OUTSIDE(backend == "nccl", "Unsupported backend: ", backend);
+    TYR_OUTSIDE(TYR_HAS_NCCL, "NCCL backend requested but ProcessGroupNCCL is unavailable in this build");
+    return BackendKind::Nccl;
 }
 
 static_assert(tyr::lean::ReduceOpCount == 5, "reduceOpFromLean must map every Lean ReduceOp");
@@ -115,7 +119,7 @@ c10d::ReduceOp::RedOpType reduceOpFromLean(uint8_t op) {
         case tyr::lean::ReduceOp::min: return c10d::ReduceOp::MIN;
         case tyr::lean::ReduceOp::max: return c10d::ReduceOp::MAX;
     }
-    throw std::invalid_argument("Invalid Lean ReduceOp tag: " + std::to_string(op));
+    TYR_CONTRACT(false, "Invalid Lean ReduceOp tag: ", static_cast<unsigned>(op));
 }
 
 void maybeSetCurrentCudaDeviceFromTensor(const torch::Tensor& t) {
@@ -140,12 +144,12 @@ extern "C" {
  */
 lean_object* lean_torch_dist_set_cuda_device(b_lean_obj_arg device_obj) {
   return tyr::ioCall("lean_torch_dist_set_cuda_device", [&] {
-          const uint64_t device = tyr::natTo<c10::DeviceIndex>(device_obj, "CUDA device index");
+          const uint64_t device = tyr::outsideNatTo<c10::DeviceIndex>(device_obj, "CUDA device index");
   #if TYR_HAS_NCCL
           if (!torch::cuda::is_available()) {
               return lean_io_result_mk_ok(lean_box(0));
           }
-          c10::cuda::set_device(static_cast<c10::DeviceIndex>(device));
+          inGroup([&] { c10::cuda::set_device(static_cast<c10::DeviceIndex>(device)); });
   #else
           (void)device;
   #endif
@@ -169,19 +173,17 @@ lean_object* lean_torch_dist_init_process_group(
     b_lean_obj_arg rank_obj,
     b_lean_obj_arg world_size_obj) {
   return tyr::ioCall("lean_torch_dist_init_process_group", [&] {
-  const uint64_t master_port = tyr::natTo<uint16_t>(master_port_obj, "master_port");
-  const uint64_t rank = tyr::natTo<int>(rank_obj, "rank");
-  const uint64_t world_size = tyr::natTo<int>(world_size_obj, "world_size");
+  const uint64_t master_port = tyr::outsideNatTo<uint16_t>(master_port_obj, "master_port");
+  const uint64_t rank = tyr::outsideNatTo<int>(rank_obj, "rank");
+  const uint64_t world_size = tyr::outsideNatTo<int>(world_size_obj, "world_size");
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_init_process_group", "Process group already initialized");
-      }
+      TYR_OUTSIDE(!g_initialized, "Process group already initialized");
 
           std::string backend(lean_string_cstr(backend_obj));
           std::string master_addr(lean_string_cstr(master_addr_obj));
 
-          const auto kind = validateInit(backend, master_port, rank, world_size);
+          const auto kind = validateInit(backend, rank, world_size);
           const auto native_rank = static_cast<int>(rank);
           const auto native_world_size = static_cast<int>(world_size);
 
@@ -193,22 +195,26 @@ lean_object* lean_torch_dist_init_process_group(
           store_opts.numWorkers = native_world_size;
           store_opts.waitWorkers = true;
 
-          auto store = c10::make_intrusive<c10d::TCPStore>(master_addr, store_opts);
+          auto store = inGroup([&] {
+              return c10::make_intrusive<c10d::TCPStore>(master_addr, store_opts);
+          });
           c10::intrusive_ptr<c10d::Backend> process_group;
 
-          if (kind == BackendKind::Nccl) {
+          inGroup([&] {
+              if (kind == BackendKind::Nccl) {
   #if TYR_HAS_NCCL
-              auto options = c10d::ProcessGroupNCCL::Options::create();
-              options->is_high_priority_stream = true;
-              process_group = c10::make_intrusive<c10d::ProcessGroupNCCL>(
-                  store, native_rank, native_world_size, options);
+                  auto options = c10d::ProcessGroupNCCL::Options::create();
+                  options->is_high_priority_stream = true;
+                  process_group = c10::make_intrusive<c10d::ProcessGroupNCCL>(
+                      store, native_rank, native_world_size, options);
   #endif
-          } else {
-              auto options = c10d::ProcessGroupGloo::Options::create();
-              options->devices.push_back(c10d::ProcessGroupGloo::createDefaultDevice());
-              process_group = c10::make_intrusive<c10d::ProcessGroupGloo>(
-                  store, native_rank, native_world_size, options);
-          }
+              } else {
+                  auto options = c10d::ProcessGroupGloo::Options::create();
+                  options->devices.push_back(c10d::ProcessGroupGloo::createDefaultDevice());
+                  process_group = c10::make_intrusive<c10d::ProcessGroupGloo>(
+                      store, native_rank, native_world_size, options);
+              }
+          });
 
           // Local RAII owns both resources until construction has fully succeeded.
           g_store = std::move(store);
@@ -226,9 +232,7 @@ lean_object* lean_torch_dist_init_process_group(
 lean_object* lean_torch_dist_get_rank() {
   return tyr::ioCall("lean_torch_dist_get_rank", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_get_rank", "Process group not initialized");
-      }
+      requireInitialized();
       return lean_io_result_mk_ok(lean_uint64_to_nat(static_cast<uint64_t>(g_rank)));
   });
 }
@@ -239,9 +243,7 @@ lean_object* lean_torch_dist_get_rank() {
 lean_object* lean_torch_dist_get_world_size() {
   return tyr::ioCall("lean_torch_dist_get_world_size", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_get_world_size", "Process group not initialized");
-      }
+      requireInitialized();
       return lean_io_result_mk_ok(lean_uint64_to_nat(static_cast<uint64_t>(g_world_size)));
   });
 }
@@ -250,10 +252,8 @@ lean_object* lean_torch_dist_get_world_size() {
  * Check if distributed is initialized.
  */
 lean_object* lean_torch_dist_is_initialized() {
-  return tyr::ioCall("lean_torch_dist_is_initialized", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
       return lean_io_result_mk_ok(lean_box(g_initialized ? 1 : 0));
-  });
 }
 
 /**
@@ -290,12 +290,10 @@ lean_object* lean_torch_dist_barrier() {
   return tyr::ioCall("lean_torch_dist_barrier", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_barrier", "Process group not initialized");
-      }
+      requireInitialized();
 
       c10d::BarrierOptions opts;
-      auto work = g_process_group->barrier(opts);
+      auto work = inGroup([&] { return g_process_group->barrier(opts); });
       waitForCompletion(work);
       return lean_io_result_mk_ok(lean_box(0));
   });
@@ -315,9 +313,7 @@ lean_object* lean_torch_dist_all_reduce(
   return tyr::ioCall("lean_torch_dist_all_reduce", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_all_reduce", "Process group not initialized");
-      }
+      requireInitialized();
 
       auto t = borrowTensor(tensor);
       maybeSetCurrentCudaDeviceFromTensor(t);
@@ -326,7 +322,7 @@ lean_object* lean_torch_dist_all_reduce(
       c10d::AllreduceOptions opts;
       opts.reduceOp = c10d::ReduceOp(reduceOpFromLean(op));
 
-      auto work = g_process_group->allreduce(tensors, opts);
+      auto work = inGroup([&] { return g_process_group->allreduce(tensors, opts); });
 
       return completeCollective(std::move(work), {t}, async_op);
   });
@@ -342,15 +338,13 @@ lean_object* lean_torch_dist_broadcast(
     b_lean_obj_arg tensor,
     b_lean_obj_arg src_rank_obj) {
   return tyr::ioCall("lean_torch_dist_broadcast", [&] {
-  const uint64_t src_rank = tyr::natTo<int>(src_rank_obj, "src_rank");
+  const uint64_t src_rank = tyr::outsideNatTo<int>(src_rank_obj, "src_rank");
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_broadcast", "Process group not initialized");
-      }
+      requireInitialized();
 
-      if (src_rank >= static_cast<uint64_t>(g_world_size))
-          throw std::invalid_argument("broadcast source rank must be less than world_size");
+      TYR_OUTSIDE(src_rank < static_cast<uint64_t>(g_world_size),
+          "broadcast source rank must be less than world_size");
       auto t = borrowTensor(tensor);
       maybeSetCurrentCudaDeviceFromTensor(t);
       std::vector<torch::Tensor> tensors = {t};
@@ -358,7 +352,7 @@ lean_object* lean_torch_dist_broadcast(
       c10d::BroadcastOptions opts;
       opts.rootRank = static_cast<int>(src_rank);
 
-      auto work = g_process_group->broadcast(tensors, opts);
+      auto work = inGroup([&] { return g_process_group->broadcast(tensors, opts); });
       waitForCompletion(work);
 
       return lean_io_result_mk_ok(lean_box(0));
@@ -382,9 +376,7 @@ lean_object* lean_torch_dist_reduce_scatter_tensor(
   return tyr::ioCall("lean_torch_dist_reduce_scatter_tensor", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_reduce_scatter_tensor", "Process group not initialized");
-      }
+      requireInitialized();
 
       auto out_tensor = borrowTensor(output);
       auto in_tensor = borrowTensor(input);
@@ -403,10 +395,9 @@ lean_object* lean_torch_dist_reduce_scatter_tensor(
 
       std::vector<torch::Tensor> output_tensors = {out_tensor};
       std::vector<std::vector<torch::Tensor>> input_tensor_lists = {input_tensors};
-      auto work = g_process_group->reduce_scatter(
-          output_tensors,
-          input_tensor_lists,
-          opts);
+      auto work = inGroup([&] {
+          return g_process_group->reduce_scatter(output_tensors, input_tensor_lists, opts);
+      });
 
       return completeCollective(std::move(work), {out_tensor, in_tensor}, async_op);
   });
@@ -429,17 +420,14 @@ lean_object* lean_torch_dist_reduce_scatter_list(
   return tyr::ioCall("lean_torch_dist_reduce_scatter_list", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_reduce_scatter_list", "Process group not initialized");
-      }
+      requireInitialized();
 
       auto out_tensor = borrowTensor(output);
       maybeSetCurrentCudaDeviceFromTensor(out_tensor);
 
       size_t n = lean_array_size(inputs);
-      if (n != static_cast<size_t>(g_world_size)) {
-          return tyr::ioErrorResult("lean_torch_dist_reduce_scatter_list", "reduce_scatter_list requires inputs length == world size");
-      }
+      TYR_OUTSIDE(n == static_cast<size_t>(g_world_size),
+          "reduce_scatter_list requires inputs length == world size");
 
       std::vector<torch::Tensor> input_tensors;
       input_tensors.reserve(n);
@@ -453,10 +441,9 @@ lean_object* lean_torch_dist_reduce_scatter_list(
 
       std::vector<torch::Tensor> output_tensors = {out_tensor};
       std::vector<std::vector<torch::Tensor>> input_tensor_lists = {input_tensors};
-      auto work = g_process_group->reduce_scatter(
-          output_tensors,
-          input_tensor_lists,
-          opts);
+      auto work = inGroup([&] {
+          return g_process_group->reduce_scatter(output_tensors, input_tensor_lists, opts);
+      });
       waitForCompletion(work);
 
       return lean_io_result_mk_ok(lean_box(0));
@@ -477,9 +464,7 @@ lean_object* lean_torch_dist_all_gather_into_tensor(
   return tyr::ioCall("lean_torch_dist_all_gather_into_tensor", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_all_gather_into_tensor", "Process group not initialized");
-      }
+      requireInitialized();
 
       auto out_tensor = borrowTensor(output);
       auto in_tensor = borrowTensor(input);
@@ -494,9 +479,9 @@ lean_object* lean_torch_dist_all_gather_into_tensor(
 
       std::vector<std::vector<torch::Tensor>> output_tensor_lists = {output_list};
       std::vector<torch::Tensor> input_tensors = {in_tensor};
-      auto work = g_process_group->allgather(
-          output_tensor_lists,
-          input_tensors);
+      auto work = inGroup([&] {
+          return g_process_group->allgather(output_tensor_lists, input_tensors);
+      });
 
       return completeCollective(std::move(work), {out_tensor, in_tensor}, async_op);
   });
@@ -517,17 +502,14 @@ lean_object* lean_torch_dist_all_gather_list(
   return tyr::ioCall("lean_torch_dist_all_gather_list", [&] {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
-      if (!g_initialized) {
-          return tyr::ioErrorResult("lean_torch_dist_all_gather_list", "Process group not initialized");
-      }
+      requireInitialized();
 
       auto in_tensor = borrowTensor(input);
       maybeSetCurrentCudaDeviceFromTensor(in_tensor);
 
       size_t n = lean_array_size(outputs);
-      if (n != static_cast<size_t>(g_world_size)) {
-          return tyr::ioErrorResult("lean_torch_dist_all_gather_list", "all_gather_list requires outputs length == world size");
-      }
+      TYR_OUTSIDE(n == static_cast<size_t>(g_world_size),
+          "all_gather_list requires outputs length == world size");
 
       std::vector<torch::Tensor> output_list;
       output_list.reserve(n);
@@ -538,9 +520,9 @@ lean_object* lean_torch_dist_all_gather_list(
 
       std::vector<std::vector<torch::Tensor>> output_tensor_lists = {output_list};
       std::vector<torch::Tensor> input_tensors = {in_tensor};
-      auto work = g_process_group->allgather(
-          output_tensor_lists,
-          input_tensors);
+      auto work = inGroup([&] {
+          return g_process_group->allgather(output_tensor_lists, input_tensors);
+      });
       waitForCompletion(work);
 
       return lean_io_result_mk_ok(lean_box(0));
@@ -557,12 +539,10 @@ lean_object* lean_torch_dist_wait(uint64_t work_id) {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
       auto it = g_pending_work.find(work_id);
-      if (it == g_pending_work.end()) {
-          return tyr::ioErrorResult("lean_torch_dist_wait", "Invalid work ID");
-      }
+      TYR_OUTSIDE(it != g_pending_work.end(), "Invalid work ID");
 
-      // Remove before waiting so both standard and unknown exceptions release the
-      // handle exactly once; the local owner keeps work and tensors alive until exit.
+      // Remove before waiting so a failed wait releases the handle exactly once;
+      // the local owner keeps work and tensors alive until exit.
       auto pending = std::move(it->second);
       g_pending_work.erase(it);
       waitForCompletion(pending.work);
@@ -582,15 +562,15 @@ lean_object* lean_torch_dist_is_completed(uint64_t work_id) {
       std::lock_guard<std::mutex> lock(g_dist_mutex);
 
       auto it = g_pending_work.find(work_id);
-      if (it == g_pending_work.end()) {
-          return tyr::ioErrorResult("lean_torch_dist_is_completed", "Invalid work ID");
-      }
+      TYR_OUTSIDE(it != g_pending_work.end(), "Invalid work ID");
 
       const auto& work = it->second.work;
-      bool completed = work->isCompleted();
+      const bool completed = inGroup([&] { return work->isCompleted(); });
       if (completed && !work->isSuccess()) {
-          if (auto error = work->exception()) std::rethrow_exception(error);
-          throw std::runtime_error("Distributed operation did not complete successfully");
+          inGroup([&] {
+              if (auto error = work->exception()) std::rethrow_exception(error);
+          });
+          TYR_OUTSIDE(false, "Distributed operation did not complete successfully");
       }
       return lean_io_result_mk_ok(lean_box(completed ? 1 : 0));
   });

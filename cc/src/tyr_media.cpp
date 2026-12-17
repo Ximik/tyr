@@ -28,7 +28,7 @@ std::string av_message(int code) {
 }
 
 void check(int code, const char* what) {
-  if (code < 0) throw std::runtime_error(std::string(what) + ": " + av_message(code));
+  if (code < 0) throw tyr::OutsideFailure(std::string(what) + ": " + av_message(code));
 }
 
 struct FormatContext {
@@ -108,7 +108,7 @@ std::pair<torch::Tensor, uint64_t> decode(const char* path, Copies copies, Done 
   const AVCodecParameters* parameters = input.video()->codecpar;
   const AVCodec* codec = avcodec_find_decoder(parameters->codec_id);
   if (codec == nullptr) {
-    throw std::runtime_error(std::string("no decoder for ") + avcodec_get_name(parameters->codec_id));
+    throw tyr::OutsideFailure(std::string("no decoder for ") + avcodec_get_name(parameters->codec_id));
   }
   CodecContext decoder;
   decoder.value = avcodec_alloc_context3(codec);
@@ -141,7 +141,7 @@ std::pair<torch::Tensor, uint64_t> decode(const char* path, Copies copies, Done 
           width = frame.value->width;
           height = frame.value->height;
         } else if (frame.value->width != width || frame.value->height != height) {
-          throw std::runtime_error("frames have different sizes");
+          throw tyr::OutsideFailure("frames have different sizes");
         }
         const auto decoded_format = static_cast<AVPixelFormat>(frame.value->format);
         const auto format = without_jpeg_range(decoded_format);
@@ -150,7 +150,7 @@ std::pair<torch::Tensor, uint64_t> decode(const char* path, Copies copies, Done 
         scaler.value = sws_getCachedContext(
             scaler.value, width, height, format, width, height, AV_PIX_FMT_RGB24,
             SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
-        if (scaler.value == nullptr) throw std::runtime_error("no conversion to RGB");
+        if (scaler.value == nullptr) throw tyr::OutsideFailure("no conversion to RGB");
         // Fails for an RGB source, which has no coefficients; nothing to set then.
         sws_setColorspaceDetails(
             scaler.value, sws_getCoefficients(sws_colorspace(frame.value->colorspace)),
@@ -188,7 +188,7 @@ std::pair<torch::Tensor, uint64_t> decode(const char* path, Copies copies, Done 
     check(avcodec_send_packet(decoder.value, nullptr), "cannot decode");
     drain();
   }
-  if (kept == 0) throw std::runtime_error("no frames");
+  if (kept == 0) throw tyr::OutsideFailure("no frames");
 
   auto result = torch::empty({static_cast<int64_t>(kept), height, width, 3}, torch::kUInt8);
   std::memcpy(result.data_ptr<uint8_t>(), pixels.data(), pixels.size());
@@ -211,9 +211,9 @@ torch::Tensor decode_strided(const char* path, uint64_t stride, std::optional<ui
 // The frames numbered by `indices`, in their order; a number given twice gives
 // its frame twice.
 torch::Tensor decode_indices(const char* path, const std::vector<uint64_t>& indices) {
-  if (indices.empty()) throw std::runtime_error("no frame numbers");
+  TYR_CONTRACT(!indices.empty(), "no frame numbers");
   if (!std::is_sorted(indices.begin(), indices.end())) {
-    throw std::runtime_error("frame numbers must not decrease");
+    throw tyr::OutsideFailure("frame numbers must not decrease");
   }
   size_t next = 0;
   auto [frames, decoded] = decode(
@@ -228,7 +228,7 @@ torch::Tensor decode_indices(const char* path, const std::vector<uint64_t>& indi
       },
       [&] { return next == indices.size(); });
   if (next < indices.size()) {
-    throw std::runtime_error("frame " + std::to_string(indices[next]) + " requested of a video with " +
+    throw tyr::OutsideFailure("frame " + std::to_string(indices[next]) + " requested of a video with " +
                              std::to_string(decoded) + " frames");
   }
   return frames;
@@ -267,6 +267,7 @@ lean_object* lean_tyr_media_read_video(
     b_lean_obj_arg path, b_lean_obj_arg stride_obj, b_lean_obj_arg max_frames_obj) {
   return tyr::ioCall("readVideo", [&] {
     const uint64_t stride = tyr::natTo<uint64_t>(stride_obj, "frameStride");
+    TYR_CONTRACT(stride > 0, "frameStride must be positive");
     std::optional<uint64_t> max_frames;
     if (!lean_is_scalar(max_frames_obj)) {
       max_frames = tyr::natTo<uint64_t>(lean_ctor_get(max_frames_obj, 0), "maxFrames");

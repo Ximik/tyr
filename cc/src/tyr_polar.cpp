@@ -14,6 +14,7 @@
 #include <torch/torch.h>
 
 #include "tyr_tensor.h"
+#include "tyr_failure.h"
 
 namespace {
 
@@ -46,7 +47,7 @@ lean_object* lean_torch_xxt(
     b_lean_obj_arg A_obj) {
     auto A = borrowTensor(A_obj);
 
-    TORCH_CHECK(A.dim() == 2 || A.dim() == 3, "xxt requires a 2D or 3D tensor");
+    TYR_CONTRACT(A.dim() == 2 || A.dim() == 3, "xxt requires a 2D or 3D tensor");
     auto result = mmOrBmm(A, A.transpose(-1, -2));
 
     return giveTensor(result);
@@ -75,8 +76,8 @@ lean_object* lean_torch_ba_plus_cAA(
 
     // Validate input is square (last two dims must match for the addition)
     auto sizes = A.sizes();
-    TORCH_CHECK(sizes.size() == 2 || sizes.size() == 3, "baPlusCaa requires a 2D or 3D tensor");
-    TORCH_CHECK(sizes[sizes.size()-1] == sizes[sizes.size()-2],
+    TYR_CONTRACT(sizes.size() == 2 || sizes.size() == 3, "baPlusCaa requires a 2D or 3D tensor");
+    TYR_CONTRACT(sizes[sizes.size()-1] == sizes[sizes.size()-2],
                 "baPlusCaa requires square matrices (last two dims must match)");
     auto AA = mmOrBmm(A, A.transpose(-1, -2));
 
@@ -105,7 +106,7 @@ lean_object* lean_torch_newton_schulz_step(
     double c) {
     auto X = borrowTensor(X_obj);
 
-    TORCH_CHECK(X.dim() == 2 || X.dim() == 3, "newtonSchulzStep requires a 2D or 3D tensor");
+    TYR_CONTRACT(X.dim() == 2 || X.dim() == 3, "newtonSchulzStep requires a 2D or 3D tensor");
     auto result = newtonSchulzStep(X, a, b, c);
 
     return giveTensor(result);
@@ -172,7 +173,7 @@ lean_object* lean_torch_muon_orthogonalize(
     b_lean_obj_arg num_iters_obj) {
     const uint64_t num_iters = tyr::natTo<uint64_t>(num_iters_obj, "num_iters");
     auto G = borrowTensor(G_obj);
-    TORCH_CHECK(G.dim() >= 2, "muonOrthogonalize requires tensor rank >= 2");
+    TYR_CONTRACT(G.dim() >= 2, "muonOrthogonalize requires tensor rank >= 2");
 
     auto sizes = G.sizes();
     int64_t out_dim = sizes[sizes.size() - 2];

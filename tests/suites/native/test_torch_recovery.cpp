@@ -130,11 +130,8 @@ int main() {
   });
   if (cudaUnavailable) {
     test("unavailable CUDA stream and synchronization", [] {
-      Object stream(lean_torch_cuda_current_stream(), lean_dec);
-      require(lean_io_result_is_ok(stream.get()), "unavailable CUDA stream returned IO.error");
-      require(lean_unbox_uint64(lean_io_result_get_value(stream.get())) == 0,
-        "unavailable CUDA stream should be zero");
-      expectSuccess(lean_torch_cuda_synchronize());
+      expectError(lean_torch_cuda_current_stream());
+      expectError(lean_torch_cuda_synchronize());
     });
     bool eventStub = false;
     test("unavailable CUDA event creation", [&] {
@@ -144,14 +141,14 @@ int main() {
         expectSuccess(lean_torch_cuda_event_destroy(lean_unbox_uint64(lean_io_result_get_value(event.get()))));
         throw std::runtime_error("CUDA event created while CUDA unavailable");
       }
-      eventStub = userErrorContains(event.get(), "requires the CUDA runtime API");
+      eventStub = userErrorContains(event.get(), "no CUDA runtime API");
     });
     if (eventStub) {
       test("CPU CUDA-event stubs return correct carriers", [] {
         expectError(lean_torch_cuda_event_record(0, 0));
         expectError(lean_torch_cuda_event_synchronize(0));
         expectError(lean_torch_cuda_event_elapsed_ms(0, 0));
-        expectSuccess(lean_torch_cuda_event_destroy(0));
+        expectError(lean_torch_cuda_event_destroy(0));
       });
     } else {
       ++skipped;

@@ -244,23 +244,23 @@ static torch::Tensor tensorForValueUpdate(torch::Tensor tensor) {
 }
 
 static void checkCopyMetadata(const torch::Tensor& destination, const torch::Tensor& source) {
-  TORCH_CHECK(destination.sizes() == source.sizes(), "copy: tensor shape mismatch");
-  TORCH_CHECK(destination.scalar_type() == source.scalar_type(), "copy: tensor dtype mismatch");
+  TYR_CONTRACT(destination.sizes() == source.sizes(), "copy: tensor shape mismatch");
+  TYR_CONTRACT(destination.scalar_type() == source.scalar_type(), "copy: tensor dtype mismatch");
   // copy_ transfers across devices while retaining destination placement.
 }
 
 static int64_t checkSliceCopy(const torch::Tensor& destination, const torch::Tensor& source,
                               uint64_t dim, uint64_t start) {
-  TORCH_CHECK(dim < static_cast<uint64_t>(destination.dim()), "slice copy dimension out of range");
-  TORCH_CHECK(source.dim() == destination.dim(), "slice copy rank mismatch");
+  TYR_CONTRACT(dim < static_cast<uint64_t>(destination.dim()), "slice copy dimension out of range");
+  TYR_CONTRACT(source.dim() == destination.dim(), "slice copy rank mismatch");
   const auto axis = static_cast<int64_t>(dim);
-  TORCH_CHECK(start <= static_cast<uint64_t>(destination.size(axis)) &&
+  TYR_CONTRACT(start <= static_cast<uint64_t>(destination.size(axis)) &&
     static_cast<uint64_t>(source.size(axis)) <= static_cast<uint64_t>(destination.size(axis)) - start,
     "slice copy exceeds capacity");
   for (int64_t i = 0; i < destination.dim(); ++i) {
-    TORCH_CHECK(i == axis || destination.size(i) == source.size(i), "slice copy shape mismatch");
+    TYR_CONTRACT(i == axis || destination.size(i) == source.size(i), "slice copy shape mismatch");
   }
-  TORCH_CHECK(destination.device() == source.device() && destination.scalar_type() == source.scalar_type(),
+  TYR_CONTRACT(destination.device() == source.device() && destination.scalar_type() == source.scalar_type(),
     "slice copy device/dtype mismatch");
   return axis;
 }
@@ -320,7 +320,7 @@ std::vector<int64_t> getShape(b_lean_obj_arg s) {
   shape.reserve(lean_array_size(s));
   for (size_t i = 0; i < lean_array_size(s); i++) {
     lean_object* dim = lean_array_get_core(s, i);
-    TORCH_CHECK(lean_is_scalar(dim), "dimension ", i, " is too large for a LibTorch size");
+    TYR_CONTRACT(lean_is_scalar(dim), "dimension ", i, " is too large for a LibTorch size");
     shape.push_back(static_cast<int64_t>(lean_unbox(dim)));
   }
   return shape;
@@ -329,7 +329,7 @@ std::vector<int64_t> getShape(b_lean_obj_arg s) {
 torch::Device getDevice(b_lean_obj_arg device) {
   const auto tag = lean_obj_tag(device);
   const bool cuda = tag == static_cast<unsigned>(tyr::lean::DeviceKind::CUDA);
-  TORCH_CHECK(!cuda || !lean_is_scalar(device), "Malformed Lean CUDA device constructor");
+  TYR_CONTRACT(!cuda || !lean_is_scalar(device), "Malformed Lean CUDA device constructor");
   const auto cuda_index =
     cuda ? tyr::natTo<c10::DeviceIndex>(lean_ctor_get(device, 0), "CUDA device index") : 0;
   const auto result = tyr::metadata::deviceFromLeanTag(tag, cuda_index);
@@ -358,10 +358,6 @@ torch::Device getDevice(b_lean_obj_arg device) {
 // table and C++ backtrace the default handler dumps — and then abort.
 // Set TYR_VERBOSE_ERRORS=1 to get the full libtorch report instead.
 //
-// Caveat: on toolchains where libtorch's exception cannot unwind into our
-// runtime (see the libc++abi/libstdc++ note in `lean_torch_manual_seed`
-// below), the foreign runtime may invoke its own terminate handler instead
-// of this one.
 namespace {
 
 std::terminate_handler g_prev_terminate_handler = nullptr;
@@ -404,47 +400,39 @@ const bool g_tyr_terminate_handler_installed = [] {
 
 }  // namespace
 
+// Runs the autograd engine. Whether `output` has a graph, and whether that
+// graph still holds its saved intermediates, is state no Lean type carries, so
+// the engine's refusal is an outside failure.
+template <typename F>
+static auto runAutograd(F&& traverse) {
+  return tyr::refusalAs<tyr::OutsideFailure>(std::forward<F>(traverse));
+}
+
+static void checkCotangent(const torch::Tensor& output, const torch::Tensor& cotangent) {
+  TYR_CONTRACT(cotangent.sizes() == output.sizes() &&
+      cotangent.scalar_type() == output.scalar_type() && cotangent.device() == output.device(),
+      "the cotangent must have the output's shape, dtype and device");
+}
+
+#if !TYR_HAS_CUDA_API
+[[noreturn]] static lean_object* cudaRuntimeUnavailable() {
+  throw tyr::OutsideFailure("this build has no CUDA runtime API");
+}
+#endif
+
 extern "C" {
 
 lean_object* lean_torch_get_live_tensors() {
-  return tyr::ioCall("get_live_tensors", [&] {
     return lean_io_result_mk_ok(lean_box_uint64(static_cast<uint64_t>(g_live_lean_tensors.load())));
-  });
 }
 
-// Background on the workarounds below:
-//
-// The Lean toolchain statically embeds libc++abi + llvm-libunwind into
-// every executable. libtorch is built against libstdc++. The two C++
-// runtimes tag exceptions with different runtime classes
-// ("CLNGC++" vs "GNUCC++") that the personality functions in libtorch's
-// frames don't reconcile, so any `c10::Error` thrown by libtorch escapes
-// all `catch` blocks in this translation unit and trips
-// `std::terminate()` → SIGABRT.
-//
-// We can't fix the toolchain mismatch from within Tyr, but we can avoid
-// the throwing paths in the two FFI sites that hit it:
-//   - `torch::manual_seed` iterates every CUDA generator and calls
-//     `set_current_seed` → `assertNotCapturing` → `c10_cuda_check` →
-//     throw. Replaced with a CPU-only seed via the default CPU
-//     generator.
-//   - `c10::cuda::device_synchronize()` wraps `cudaDeviceSynchronize`
-//     and translates errors via `c10_cuda_check` → throw. Replaced
-//     with a direct `cudaDeviceSynchronize` call that returns
-//     `cudaError_t` and never throws.
-
 lean_object* lean_torch_manual_seed(uint64_t seed) {
-  return tyr::ioCall("manual_seed", [&] {
   auto cpu_gen = at::detail::getDefaultCPUGenerator();
   {
     std::lock_guard<std::mutex> lock(cpu_gen.mutex());
     cpu_gen.set_current_seed(seed);
   }
-  // Deliberately skip CUDA generator seeding: the libtorch path
-  // throws across the libc++abi/libstdc++ ABI boundary on this
-  // toolchain.
   return lean_io_result_mk_ok(lean_box(0));
-  });
 }
 
 // ============================================================================
@@ -549,7 +537,6 @@ lean_object* lean_torch_get_stats(b_lean_obj_arg t) {
 // --
 // tensor creation api
 lean_object* lean_torch_randn(lean_obj_arg s, uint8_t requires_grad, lean_obj_arg device) {
-  return tyr::ioCall("randn", [&] {
   OwnedLeanObject s_owner(s, lean_dec);
   OwnedLeanObject device_owner(device, lean_dec);
   auto device_ = getDevice(device);
@@ -560,29 +547,25 @@ lean_object* lean_torch_randn(lean_obj_arg s, uint8_t requires_grad, lean_obj_ar
   t.requires_grad_(requires_grad != 0);
   s_owner.reset();
   return lean_io_result_mk_ok(giveTensor(t));
-  });
 }
 
 // Initialize on CPU, then transfer, matching the GB10-safe random factory path.
 // Unlike a Float32 sample followed by a cast, this samples in the reference dtype.
 lean_object* lean_torch_uniform_like(lean_obj_arg shape, b_lean_obj_arg reference,
                                      double lo, double hi) {
-  return tyr::ioCall("uniformLike", [&] {
   OwnedLeanObject shape_owner(shape, lean_dec);
   auto dims = getShape(shape);
   shape_owner.reset();
   auto ref = borrowTensor(reference);
   const auto dtype = ref.scalar_type();
-  TORCH_CHECK(std::isfinite(lo) && std::isfinite(hi) && lo <= hi,
+  TYR_CONTRACT(std::isfinite(lo) && std::isfinite(hi) && lo <= hi,
     "uniformLike requires finite bounds with lo <= hi");
   auto sample = torch::empty(dims, torch::TensorOptions().dtype(dtype)).uniform_(lo, hi);
   if (!ref.device().is_cpu()) sample = sample.to(ref.device());
   return lean_io_result_mk_ok(giveTensor(sample));
-  });
 }
 
 lean_object* lean_torch_randint(uint64_t lowBits, uint64_t highBits, lean_obj_arg s, lean_obj_arg device) {
-  return tyr::ioCall("randint", [&] {
   OwnedLeanObject s_owner(s, lean_dec);
   OwnedLeanObject device_owner(device, lean_dec);
   const auto low = std::bit_cast<int64_t>(lowBits);
@@ -594,7 +577,6 @@ lean_object* lean_torch_randint(uint64_t lowBits, uint64_t highBits, lean_obj_ar
   auto t = device_.is_cpu() ? cpu_t : cpu_t.to(device_);
   s_owner.reset();
   return lean_io_result_mk_ok(giveTensor(t));
-  });
 }
 
 lean_object* lean_torch_full(lean_obj_arg s, double value, uint8_t requires_grad, lean_obj_arg device) {
@@ -656,7 +638,7 @@ lean_object* lean_torch_arange(b_lean_obj_arg start_obj, b_lean_obj_arg stop_obj
   const uint64_t stop = tyr::natTo<int64_t>(stop_obj, "stop");
   const uint64_t step = tyr::natTo<int64_t>(step_obj, "step");
   constexpr auto max_index = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
-  TORCH_CHECK(start <= max_index && stop <= max_index && step <= max_index,
+  TYR_CONTRACT(start <= max_index && stop <= max_index && step <= max_index,
               "arange: arguments must fit in signed 64-bit tensor indices");
   auto t = torch::arange(static_cast<int64_t>(start), static_cast<int64_t>(stop),
                          static_cast<int64_t>(step), torch::kLong);
@@ -665,7 +647,7 @@ lean_object* lean_torch_arange(b_lean_obj_arg start_obj, b_lean_obj_arg stop_obj
 
 lean_object* lean_torch_eye(b_lean_obj_arg n_obj, uint8_t requires_grad) {
   const uint64_t n = tyr::natTo<int64_t>(n_obj, "n");
-  TORCH_CHECK(n <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+  TYR_CONTRACT(n <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
               "eye: dimension must fit in signed 64 bits");
   auto t = torch::eye(n, torch::TensorOptions().dtype(torch::kFloat32).requires_grad(requires_grad));
   return giveTensor(t);
@@ -673,7 +655,7 @@ lean_object* lean_torch_eye(b_lean_obj_arg n_obj, uint8_t requires_grad) {
 
 lean_object* lean_torch_linspace(double start, double stop, b_lean_obj_arg steps_obj, uint8_t requires_grad) {
   const uint64_t steps = tyr::natTo<int64_t>(steps_obj, "steps");
-  TORCH_CHECK(steps <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+  TYR_CONTRACT(steps <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
               "linspace: steps must fit in signed 64 bits");
   auto t = torch::linspace(start, stop, steps, torch::TensorOptions().dtype(torch::kFloat32).requires_grad(requires_grad));
   return giveTensor(t);
@@ -681,7 +663,7 @@ lean_object* lean_torch_linspace(double start, double stop, b_lean_obj_arg steps
 
 lean_object* lean_torch_logspace(double start, double stop, b_lean_obj_arg steps_obj, double base, uint8_t requires_grad) {
   const uint64_t steps = tyr::natTo<int64_t>(steps_obj, "steps");
-  TORCH_CHECK(steps <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+  TYR_CONTRACT(steps <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
               "logspace: steps must fit in signed 64 bits");
   auto t = torch::logspace(start, stop, steps, base, torch::TensorOptions().dtype(torch::kFloat32).requires_grad(requires_grad));
   return giveTensor(t);
@@ -765,6 +747,7 @@ UNOP_FUN(log10)
 UNOP_FUN(softplus)
 #undef UNOP_FUN
 
+
 lean_object* lean_torch_atan2(b_lean_obj_arg y, b_lean_obj_arg x) {
   auto y_ = borrowTensor(y);
   auto x_ = borrowTensor(x);
@@ -779,8 +762,11 @@ lean_object* lean_torch_tensor_grad(
     auto output_ = borrowTensor(output);
     auto input_ = borrowTensor(input);
     auto grad_output_ = borrowTensor(grad_output);
-    auto gradients = torch::autograd::grad({output_}, {input_}, {grad_output_},
-        retain_graph != 0, create_graph != 0, /*allow_unused=*/true);
+    checkCotangent(output_, grad_output_);
+    auto gradients = runAutograd([&] {
+      return torch::autograd::grad({output_}, {input_}, {grad_output_},
+          retain_graph != 0, create_graph != 0, /*allow_unused=*/true);
+    });
     auto gradient = gradients[0].defined() ? gradients[0] : torch::zeros_like(input_);
     return lean_io_result_mk_ok(giveTensor(std::move(gradient)));
   });
@@ -796,10 +782,15 @@ lean_object* lean_torch_tensor_grad_many(b_lean_obj_arg output,
     for (size_t i = 0; i < size; ++i)
       input_tensors.push_back(borrowTensor(lean_array_get_core(inputs, i)));
     std::vector<torch::Tensor> gradients;
-    if (size != 0)
-      gradients = torch::autograd::grad({borrowTensor(output)}, input_tensors,
-          {borrowTensor(grad_output)}, retain_graph != 0, create_graph != 0,
-          /*allow_unused=*/true);
+    if (size != 0) {
+      auto output_ = borrowTensor(output);
+      auto grad_output_ = borrowTensor(grad_output);
+      checkCotangent(output_, grad_output_);
+      gradients = runAutograd([&] {
+        return torch::autograd::grad({output_}, input_tensors, {grad_output_},
+            retain_graph != 0, create_graph != 0, /*allow_unused=*/true);
+      });
+    }
     OwnedLeanObject result(lean_mk_empty_array(), lean_dec);
     for (size_t i = 0; i < size; ++i) {
       auto gradient = gradients[i].defined() ? gradients[i] : torch::zeros_like(input_tensors[i]);
@@ -816,19 +807,16 @@ uint8_t lean_torch_allclose(b_lean_obj_arg a, b_lean_obj_arg b, double rtol, dou
 }
 
 lean_object* lean_torch_grad_of(b_lean_obj_arg x) {
-  return tyr::ioCall("gradOf", [&] {
   torch::NoGradGuard guard;
   auto out_ = borrowTensor(x);
   auto grad_out_ = out_.grad();
   // Gradient state is mutable. Return an independent, detached snapshot.
   auto snapshot = grad_out_.defined() ? grad_out_.detach().clone() : torch::zeros_like(out_);
   return lean_io_result_mk_ok(giveTensor(std::move(snapshot)));
-  });
 }
 
 // Zero gradients
 lean_object* lean_torch_zero_grad(b_lean_obj_arg x, uint8_t set_to_none) {
-  return tyr::ioCall("zeroGrad", [&] {
   torch::NoGradGuard guard;
   auto x_ = borrowTensor(x);
   if (set_to_none != 0) {
@@ -837,7 +825,6 @@ lean_object* lean_torch_zero_grad(b_lean_obj_arg x, uint8_t set_to_none) {
       x_.grad().zero_();
   }
   return lean_io_result_mk_ok(lean_box(0));
-  });
 }
 
 // Generated Lean frames release owned references only on normal return. Native
@@ -878,7 +865,7 @@ lean_object* lean_torch_functional_grad(b_lean_obj_arg inputs, lean_obj_arg f) {
   }
   OwnedLeanObject loss_object(applyPureAutogradCallback(callback.release(), arguments.release()), lean_dec);
   auto loss = borrowTensor(loss_object.get());
-  TORCH_CHECK(loss.numel() == 1, "functionalGrad: expected scalar output");
+  TYR_CONTRACT(loss.numel() == 1, "functionalGrad: expected scalar output");
   std::vector<torch::Tensor> gradients(size);
   if (size != 0 && loss.requires_grad()) {
     // Only nodes on paths to these fresh leaves execute. Captured older graph
@@ -896,14 +883,17 @@ lean_object* lean_torch_functional_grad(b_lean_obj_arg inputs, lean_obj_arg f) {
 }
 
 // Parameter identity is effectful. Consume the Lean reference before the native
-// uniqueness check, and carry all failures through IO.
+// uniqueness check. Whether a tensor is a leaf is state no Lean type carries,
+// and the typed operation admits every dtype.
 lean_object* lean_torch_set_requires_grad(lean_obj_arg x, uint8_t requires_grad) {
   return tyr::ioCall("setRequiresGrad", [&] {
   auto tensor = takeTensor(x);
   const bool enabled = requires_grad != 0;
   if (tensor.requires_grad() == enabled)
     return lean_io_result_mk_ok(giveTensor(std::move(tensor)));
-  TORCH_CHECK(tensor.is_leaf(), "you can only change requires_grad flags of leaf variables");
+  TYR_OUTSIDE(tensor.is_leaf(), "you can only change requires_grad flags of leaf variables");
+  TYR_OUTSIDE(!enabled || tensor.is_floating_point() || tensor.is_complex(),
+      "only floating point and complex tensors can require gradients");
   if (!canReuseTensorValue(tensor)) {
     torch::NoGradGuard guard;
     auto result = tensor.clone();
@@ -939,7 +929,7 @@ uint8_t lean_torch_has_grad_fn(b_lean_obj_arg x) {
 // Matches the typed `dim < max 1 rank` contract: a scalar accepts axis zero.
 static int64_t softmaxAxis(const torch::Tensor& input, b_lean_obj_arg dim_obj) {
   const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
-  TORCH_CHECK(dim < static_cast<uint64_t>(std::max<int64_t>(1, input.dim())), "dimension out of range");
+  TYR_CONTRACT(dim < static_cast<uint64_t>(std::max<int64_t>(1, input.dim())), "dimension out of range");
   return static_cast<int64_t>(dim);
 }
 
@@ -953,16 +943,16 @@ lean_object* lean_torch_tensor_softmax(b_lean_obj_arg a, b_lean_obj_arg dim_obj)
 static void validateCrossEntropyTargets(b_lean_obj_arg logits, b_lean_obj_arg targets) {
   const auto input = borrowTensor(logits);
   const auto labels = borrowTensor(targets);
-  TORCH_CHECK(input.dim() == 2 && labels.dim() == 1 && input.size(0) == labels.size(0),
+  TYR_CONTRACT(input.dim() == 2 && labels.dim() == 1 && input.size(0) == labels.size(0),
               "cross entropy requires logits [N,C] and targets [N]");
-  TORCH_CHECK(input.is_floating_point() && !input.is_complex(),
+  TYR_CONTRACT(input.is_floating_point() && !input.is_complex(),
               "cross entropy requires real floating logits");
-  TORCH_CHECK(labels.scalar_type() == torch::kInt64, "cross entropy requires Int64 targets");
-  TORCH_CHECK(input.device() == labels.device(), "cross entropy requires matching devices");
+  TYR_CONTRACT(labels.scalar_type() == torch::kInt64, "cross entropy requires Int64 targets");
+  TYR_CONTRACT(input.device() == labels.device(), "cross entropy requires matching devices");
   // Validate before dispatch so invalid labels do not cause an asynchronous
   // device-side assertion. libtorch's default ignore_index -100 is rejected on
   // purpose: such a row would silently drop out of the loss and the mean.
-  TORCH_CHECK(((labels >= 0) & (labels < input.size(1))).all().item<bool>(),
+  TYR_CONTRACT(((labels >= 0) & (labels < input.size(1))).all().item<bool>(),
               "cross entropy target is outside the class range");
 }
 
@@ -1106,11 +1096,9 @@ lean_object* lean_torch_avg_pool2d(
 }
 
 lean_object* lean_torch_dropout(b_lean_obj_arg input, double p, uint8_t training) {
-  return tyr::ioCall("dropout", [&] {
   auto input_ = borrowTensor(input);
   auto output_ = torch::nn::functional::dropout(input_, torch::nn::functional::DropoutFuncOptions().p(p).training(training));
   return lean_io_result_mk_ok(giveTensor(output_));
-  });
 }
 
 lean_object* lean_torch_log_softmax(b_lean_obj_arg input, b_lean_obj_arg dim_obj) {
@@ -1225,7 +1213,7 @@ lean_object* lean_torch_transpose(b_lean_obj_arg input, b_lean_obj_arg dim0_obj,
   auto input_ = borrowTensor(input);
   // libtorch accepts axis zero on a scalar; reject wrapped UInt64 axes.
   const auto axes = static_cast<uint64_t>(std::max<int64_t>(1, input_.dim()));
-  TORCH_CHECK(dim0 < axes && dim1 < axes, "dimension out of range");
+  TYR_CONTRACT(dim0 < axes && dim1 < axes, "dimension out of range");
   return giveTensor(torch::transpose(input_, static_cast<int64_t>(dim0), static_cast<int64_t>(dim1)));
 }
 
@@ -1247,16 +1235,16 @@ lean_object* lean_torch_cat_dyn(b_lean_obj_arg tensors, b_lean_obj_arg dim_obj) 
   std::vector<torch::Tensor> inputs;
   for (size_t i = 0; i < lean_array_size(tensors); ++i)
     inputs.push_back(borrowTensor(lean_array_get_core(tensors, i)));
-  TYR_DATA_CHECK(!inputs.empty(), "catMany requires at least one tensor");
+  TYR_VALUE(!inputs.empty(), "catMany requires at least one tensor");
   const auto& first = inputs.front();
-  TYR_DATA_CHECK(dim < first.dim(), "catMany axis ", dim, " is out of range for rank ", first.dim());
+  TYR_VALUE(dim < first.dim(), "catMany axis ", dim, " is out of range for rank ", first.dim());
   for (const auto& input : inputs) {
-    TORCH_CHECK(input.scalar_type() == first.scalar_type(), "catMany requires one dtype");
-    TORCH_CHECK(input.device() == first.device(), "catMany requires one device");
-    TYR_DATA_CHECK(input.dim() == first.dim(), "catMany requires equal ranks, got ",
+    TYR_CONTRACT(input.scalar_type() == first.scalar_type(), "catMany requires one dtype");
+    TYR_CONTRACT(input.device() == first.device(), "catMany requires one device");
+    TYR_VALUE(input.dim() == first.dim(), "catMany requires equal ranks, got ",
       first.dim(), " and ", input.dim());
     for (int64_t axis = 0; axis < first.dim(); ++axis)
-      TYR_DATA_CHECK(axis == dim || input.size(axis) == first.size(axis),
+      TYR_VALUE(axis == dim || input.size(axis) == first.size(axis),
         "catMany sizes differ on axis ", axis, ": ", first.sizes(), " and ", input.sizes());
   }
   return giveTensor(torch::cat(inputs, dim));
@@ -1407,10 +1395,10 @@ lean_object* lean_torch_masked_scatter_try(b_lean_obj_arg input, b_lean_obj_arg 
     auto input_ = borrowTensor(input);
     auto mask_ = borrowTensor(mask);
     auto source_ = borrowTensor(source);
-    TORCH_CHECK(mask_.sizes() == input_.sizes(), "maskedScatter: the mask must have the input's shape");
+    TYR_CONTRACT(mask_.sizes() == input_.sizes(), "maskedScatter: the mask must have the input's shape");
     // libtorch rejects only a source with fewer elements than selected positions.
     const auto selected = mask_.sum().item<int64_t>();
-    TYR_DATA_CHECK(selected == source_.numel(), selected,
+    TYR_VALUE(selected == source_.numel(), selected,
         " selected positions, ", source_.numel(), " source elements");
     return giveTensor(input_.masked_scatter(mask_, source_));
   });
@@ -1423,7 +1411,7 @@ lean_object* lean_torch_gated_experts(
   switch (static_cast<tyr::lean::GatedActivation>(activation)) {
     case tyr::lean::GatedActivation::silu: act = tyr_ops::GatedActivation::Silu; break;
     case tyr::lean::GatedActivation::geluTanh: act = tyr_ops::GatedActivation::GeluTanh; break;
-    default: TORCH_CHECK(false, "gatedExperts: unknown activation");
+    default: TYR_CONTRACT(false, "gatedExperts: unknown activation");
   }
   return giveTensor(tyr_ops::gated_experts(borrowTensor(x), borrowTensor(gate), borrowTensor(up),
       borrowTensor(down), borrowTensor(ids), borrowTensor(weights), act));
@@ -1471,19 +1459,22 @@ lean_object* lean_torch_sub_scalar(b_lean_obj_arg input, double scalar) {
   return giveTensor(result_);
 }
 
-// Multinomial sampling
+// Multinomial sampling. Whether a row can be sampled (no negative or non-finite
+// weight, enough positive weights) depends on its values, so libtorch's refusal
+// is a value failure.
 lean_object* lean_torch_multinomial(b_lean_obj_arg input, b_lean_obj_arg num_samples_obj, uint8_t replacement) {
   return tyr::ioCall("multinomial", [&] {
   const uint64_t num_samples = tyr::natTo<int64_t>(num_samples_obj, "num_samples");
   auto input_ = borrowTensor(input);
-  auto result_ = torch::multinomial(input_, num_samples, replacement);
+  auto result_ = tyr::refusalAs<tyr::ValueFailure>([&] {
+    return torch::multinomial(input_, num_samples, replacement);
+  });
   return lean_io_result_mk_ok(giveTensor(result_));
   });
 }
 
 // Gradient clipping (in-place, returns norm)
 lean_object* lean_torch_clip_grad_norm_(b_lean_obj_arg param, double max_norm) {
-  return tyr::ioCall("clipGradNorm", [&] {
   torch::NoGradGuard guard;
   auto param_ = borrowTensor(param);
   double total_norm = 0.0;
@@ -1496,7 +1487,6 @@ lean_object* lean_torch_clip_grad_norm_(b_lean_obj_arg param, double max_norm) {
     }
   }
   return lean_io_result_mk_ok(lean_box_float(total_norm));
-  });
 }
 
 // Item extraction (get scalar value from 0-d tensor)
@@ -1558,7 +1548,7 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
     b_lean_obj_arg target_sr_obj) {
   const uint64_t orig_sr = tyr::natTo<uint64_t>(orig_sr_obj, "orig_sr");
   const uint64_t target_sr = tyr::natTo<uint64_t>(target_sr_obj, "target_sr");
-  TORCH_CHECK(orig_sr != 0 && target_sr != 0, "resampleSoxrHq: sample rates must be non-zero");
+  TYR_CONTRACT(orig_sr != 0 && target_sr != 0, "resampleSoxrHq: sample rates must be non-zero");
 
   size_t in_len = lean_array_size(samples);
   if (in_len == 0 || orig_sr == target_sr) {
@@ -1581,7 +1571,7 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
   const auto max_lean_length = (std::numeric_limits<size_t>::max() -
       sizeof(lean_array_object)) / sizeof(void*);
   const auto max_output_length = std::min(std::vector<float>().max_size(), max_lean_length);
-  TORCH_CHECK(output_length <= max_output_length,
+  TYR_CONTRACT(output_length <= max_output_length,
               "resampleSoxrHq: output length exceeds the native array limit");
   const size_t out_len = static_cast<size_t>(output_length);
   std::vector<float> out_data(out_len, 0.0f);
@@ -1597,7 +1587,7 @@ lean_object* lean_torch_resample_soxr_hq(b_lean_obj_arg samples,
       in_data.data(), in_len, &idone,
       out_data.data(), out_len, &odone,
       &io_spec, &q_spec, nullptr);
-  TORCH_CHECK(err == nullptr, "resampleSoxrHq: ", err);
+  TYR_CONTRACT(err == nullptr, "resampleSoxrHq: ", err);
   if (odone < out_len) {
     for (size_t i = odone; i < out_len; i++) {
       out_data[i] = 0.0f;
@@ -1618,7 +1608,8 @@ lean_object* lean_torch_backward_unit(b_lean_obj_arg output,
   return tyr::ioCall("backward", [&] {
   auto output_ = borrowTensor(output);
   auto grad_output_ = borrowTensor(grad_output);
-  output_.backward(grad_output_, retain_graph != 0, create_graph != 0);
+  checkCotangent(output_, grad_output_);
+  runAutograd([&] { output_.backward(grad_output_, retain_graph != 0, create_graph != 0); });
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -1629,14 +1620,10 @@ lean_object* lean_torch_bin_file_token_count(b_lean_obj_arg path_obj) {
   const char* path = lean_string_cstr(path_obj);
 
   std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("bin_file_token_count", "Failed to open file: " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open file: ", path);
 
   std::streamsize size = file.tellg();
-  if (size < 0) {
-    return tyr::ioErrorResult("bin_file_token_count", "Failed to read the size of file: " + std::string(path));
-  }
+  TYR_OUTSIDE(size >= 0, "Failed to read the size of file: ", path);
   const uint64_t num_tokens = static_cast<uint64_t>(size) / sizeof(uint16_t);
 
   return lean_io_result_mk_ok(lean_uint64_to_nat(num_tokens));
@@ -1652,15 +1639,13 @@ lean_object* lean_torch_load_u16_bin(b_lean_obj_arg n_obj, b_lean_obj_arg path_o
 
   // Open file
   std::ifstream file(path, std::ios::binary);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("loadU16Bin", "Failed to open file: " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open file: ", path);
 
   // Read as uint16
   std::vector<uint16_t> buffer(expected_tokens);
-  if (!file.read(reinterpret_cast<char*>(buffer.data()), expected_tokens * sizeof(uint16_t))) {
-    return tyr::ioErrorResult("loadU16Bin", "Failed to read file.");
-  }
+  TYR_OUTSIDE(static_cast<bool>(file.read(reinterpret_cast<char*>(buffer.data()),
+                                          expected_tokens * sizeof(uint16_t))),
+      "Failed to read ", expected_tokens, " tokens from ", path);
 
   // Convert to int64 tensor (PyTorch uses int64 for indices)
   std::vector<int64_t> data(expected_tokens);
@@ -1684,17 +1669,17 @@ lean_object* lean_torch_index_select(
   auto data = borrowTensor(input);
   auto index = borrowTensor(indices);
   const auto dim = tyr::natTo<int64_t>(dim_obj, "dim");
-  TORCH_CHECK(dim < data.dim(), "indexSelect axis is out of range for rank ", data.dim());
-  TORCH_CHECK(index.dim() == 1, "indexSelect requires vector indices");
-  TORCH_CHECK(index.scalar_type() == torch::kInt64 || index.scalar_type() == torch::kInt32,
+  TYR_CONTRACT(dim < data.dim(), "indexSelect axis is out of range for rank ", data.dim());
+  TYR_CONTRACT(index.dim() == 1, "indexSelect requires vector indices");
+  TYR_CONTRACT(index.scalar_type() == torch::kInt64 || index.scalar_type() == torch::kInt32,
     "indexSelect requires Int64 or Int32 indices");
-  TORCH_CHECK(data.device() == index.device(), "indexSelect requires matching devices");
+  TYR_CONTRACT(data.device() == index.device(), "indexSelect requires matching devices");
   // Validate before launching device indexing: CUDA out-of-bounds indexing
   // may assert asynchronously and poison the context instead of throwing.
   // Device-local comparisons copy only one validity bit back to the host.
   const auto limit = data.size(dim);
   if (index.numel() > 0) {
-    TORCH_CHECK((index.ge(0) & index.lt(limit)).all().item<bool>(),
+    TYR_CONTRACT((index.ge(0) & index.lt(limit)).all().item<bool>(),
       "indexSelect index is out of range for length ", limit);
   }
   return giveTensor(torch::index_select(data, dim, index));
@@ -1710,7 +1695,7 @@ lean_object* lean_torch_slice_along_dim(
   const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
   const uint64_t start = tyr::natTo<int64_t>(start_obj, "start");
   const uint64_t len = tyr::natTo<int64_t>(len_obj, "len");
-  TORCH_CHECK(len <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - start,
+  TYR_CONTRACT(len <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - start,
               "slice end exceeds the signed 64-bit range");
   auto input_ = borrowTensor(input);
   auto result_ = input_.slice(static_cast<int64_t>(dim),
@@ -1739,22 +1724,16 @@ lean_object* lean_torch_slice_scatter_along_dim(
 
 // Allocation is effectful so separate mutable buffers cannot be commoned by Lean.
 lean_object* lean_torch_clone_inference_io(b_lean_obj_arg src) {
-  return tyr::ioCall("cloneInferenceIO", [&] {
     torch::NoGradGuard guard;
     return lean_io_result_mk_ok(giveTensor(borrowTensor(src).clone()));
-  });
 }
 
 lean_object* lean_torch_value_update_copies() {
-  return tyr::ioCall("valueUpdateCopies", [&] {
     return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copies.load(std::memory_order_relaxed)));
-  });
 }
 
 lean_object* lean_torch_value_update_copy_bytes() {
-  return tyr::ioCall("valueUpdateCopyBytes", [&] {
     return lean_io_result_mk_ok(lean_box_uint64(g_value_update_copy_bytes.load(std::memory_order_relaxed)));
-  });
 }
 
 // Stack multiple 1D tensors into 2D
@@ -1781,7 +1760,7 @@ lean_object* lean_torch_unbind(
 ) {
   const auto axis = tyr::natTo<int64_t>(dim, "dim");
   auto t_ = borrowTensor(t);
-  TORCH_CHECK(axis < static_cast<uint64_t>(t_.dim()), "unbind: dimension out of range");
+  TYR_CONTRACT(axis < static_cast<uint64_t>(t_.dim()), "unbind: dimension out of range");
   auto unbinded = torch::unbind(t_, static_cast<int64_t>(axis));
   size_t n = unbinded.size();
   lean_object* result = lean_alloc_array(n, n);
@@ -1796,7 +1775,7 @@ lean_object* lean_torch_backward_loss(b_lean_obj_arg loss,
     uint8_t retain_graph, uint8_t create_graph) {
   return tyr::ioCall("backwardLoss", [&] {
   auto loss_ = borrowTensor(loss);
-  loss_.backward({}, retain_graph != 0, create_graph != 0);
+  runAutograd([&] { loss_.backward({}, retain_graph != 0, create_graph != 0); });
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -1868,15 +1847,15 @@ lean_object* lean_torch_cross_entropy_2d(
 // All callers enter a checked boundary before borrowing tensors or validating.
 static void checkAttentionInputs(const torch::Tensor& q, const torch::Tensor& k,
     const torch::Tensor& v, double dropout_p) {
-  TORCH_CHECK(std::isfinite(dropout_p) && dropout_p >= 0.0 && dropout_p <= 1.0,
+  TYR_CONTRACT(std::isfinite(dropout_p) && dropout_p >= 0.0 && dropout_p <= 1.0,
       "attention: dropout must be finite and in [0, 1]");
-  TORCH_CHECK(k.dim() == 4 && v.dim() == 4, "attention: K/V must be rank-4");
+  TYR_CONTRACT(k.dim() == 4 && v.dim() == 4, "attention: K/V must be rank-4");
   // libtorch's SDPA divides by the head count: zero heads is SIGFPE, not an exception.
-  TORCH_CHECK(q.dim() >= 2 && q.size(1) > 0 && k.size(1) > 0 && v.size(1) > 0,
+  TYR_CONTRACT(q.dim() >= 2 && q.size(1) > 0 && k.size(1) > 0 && v.size(1) > 0,
       "attention: the head counts must be positive");
-  TORCH_CHECK(q.scalar_type() == k.scalar_type() && k.scalar_type() == v.scalar_type(),
+  TYR_CONTRACT(q.scalar_type() == k.scalar_type() && k.scalar_type() == v.scalar_type(),
       "attention: Q/K/V must have the same dtype");
-  TORCH_CHECK(q.device() == k.device() && k.device() == v.device(),
+  TYR_CONTRACT(q.device() == k.device() && k.device() == v.device(),
       "attention: Q/K/V must be on the same device");
 }
 
@@ -1884,7 +1863,7 @@ static torch::Tensor attentionFromLean(b_lean_obj_arg query, b_lean_obj_arg key,
     b_lean_obj_arg value, double dropout_p, bool causal) {
   auto q = borrowTensor(query), k = borrowTensor(key), v = borrowTensor(value);
   checkAttentionInputs(q, k, v, dropout_p);
-  TORCH_CHECK(q.dim() == 4, "attention: Q must be rank-4");
+  TYR_CONTRACT(q.dim() == 4, "attention: Q must be rank-4");
   return torch::scaled_dot_product_attention(q, k, v, c10::nullopt, dropout_p, causal);
 }
 
@@ -1897,11 +1876,11 @@ static torch::Tensor groupedAttentionFromLean(b_lean_obj_arg query, b_lean_obj_a
   c10::optional<torch::Tensor> mask_tensor = c10::nullopt;
   if (mask != nullptr) {
     mask_tensor = borrowTensor(mask);
-    TORCH_CHECK(mask_tensor->device() == q.device(), "attention: mask must be on the Q/K/V device");
+    TYR_CONTRACT(mask_tensor->device() == q.device(), "attention: mask must be on the Q/K/V device");
   }
-  TORCH_CHECK(q.dim() == 5, "attention: grouped Q must be rank-5");
-  TORCH_CHECK(q.size(2) > 0, "attention: the query heads per K/V head must be positive");
-  TORCH_CHECK(q.size(4) == k.size(3) && k.size(3) == v.size(3),
+  TYR_CONTRACT(q.dim() == 5, "attention: grouped Q must be rank-5");
+  TYR_CONTRACT(q.size(2) > 0, "attention: the query heads per K/V head must be positive");
+  TYR_CONTRACT(q.size(4) == k.size(3) && k.size(3) == v.size(3),
       "attention: head-dimension mismatch between Q/K/V");
   if (window_size) {
     // Preserve the existing always-causal window contract and clamp before narrowing.
@@ -1927,9 +1906,7 @@ lean_object* lean_torch_sdpa_4d_io(
     b_lean_obj_arg value,
     double dropout_p,
     uint8_t is_causal) {
-  return tyr::ioCall("attentionIO", [&] {
     return lean_io_result_mk_ok(giveTensor(attentionFromLean(query, key, value, dropout_p, is_causal != 0)));
-  });
 }
 
 // Save image tensor as PPM file
@@ -1948,9 +1925,7 @@ lean_object* lean_torch_save_ppm(
   int64_t height = tensor.size(2);
   int64_t width = tensor.size(3);
 
-  if (channels != 3) {
-    return tyr::ioErrorResult("savePPM", "PPM requires 3 channels (RGB)");
-  }
+  TYR_CONTRACT(channels == 3, "PPM requires 3 channels (RGB)");
 
   // Take first image, convert from [-1, 1] to [0, 255]
   auto img = tensor[0];  // [3, height, width]
@@ -1961,9 +1936,7 @@ lean_object* lean_torch_save_ppm(
 
   // Write PPM file
   std::ofstream file(path, std::ios::binary);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("savePPM", "Failed to open file for writing: " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open file for writing: ", path);
 
   // PPM header
   file << "P6\n" << width << " " << height << "\n255\n";
@@ -1973,6 +1946,7 @@ lean_object* lean_torch_save_ppm(
   file.write(reinterpret_cast<const char*>(data_ptr), height * width * 3);
 
   file.close();
+  TYR_OUTSIDE(!file.fail(), "Failed to write ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -2044,18 +2018,14 @@ lean_object* lean_torch_save_wav(
   int64_t n_samples = wav.numel();
 
   const uint64_t data_size64 = static_cast<uint64_t>(n_samples) * sizeof(int16_t);
-  if (!wav_data_size_fits_riff(data_size64)) {
-    return tyr::ioErrorResult("saveWav", "Cannot save WAV: data size exceeds RIFF 32-bit limit (~4GiB)");
-  }
+  TYR_OUTSIDE(wav_data_size_fits_riff(data_size64),
+      "Cannot save WAV: data size exceeds RIFF 32-bit limit (~4GiB)");
 
   std::ofstream file(path, std::ios::binary);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("saveWav", "Failed to open file for writing: " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open file for writing: ", path);
 
-  if (!write_wav_header(file, static_cast<uint32_t>(sample_rate), data_size64)) {
-    return tyr::ioErrorResult("saveWav", "Failed to write WAV header");
-  }
+  TYR_OUTSIDE(write_wav_header(file, static_cast<uint32_t>(sample_rate), data_size64),
+      "Failed to write WAV header");
 
   const float* ptr = wav.data_ptr<float>();
   for (int64_t i = 0; i < n_samples; ++i) {
@@ -2066,6 +2036,7 @@ lean_object* lean_torch_save_wav(
     file.write(reinterpret_cast<const char*>(&pcm), sizeof(int16_t));
   }
   file.close();
+  TYR_OUTSIDE(!file.fail(), "Failed to write ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -2078,13 +2049,11 @@ lean_object* lean_torch_wav_begin(b_lean_obj_arg path_obj,
   const uint64_t sample_rate = tyr::natTo<uint32_t>(sample_rate_obj, "sample_rate");
   const char* path = lean_string_cstr(path_obj);
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("wavBegin", "Failed to open WAV for writing: " + std::string(path));
-  }
-  if (!write_wav_header(file, static_cast<uint32_t>(sample_rate), 0)) {
-    return tyr::ioErrorResult("wavBegin", "Failed to write WAV stream header");
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open WAV for writing: ", path);
+  TYR_OUTSIDE(write_wav_header(file, static_cast<uint32_t>(sample_rate), 0),
+      "Failed to write WAV stream header");
   file.close();
+  TYR_OUTSIDE(!file.fail(), "Failed to write ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -2104,24 +2073,20 @@ lean_object* lean_torch_wav_append(
   }
 
   std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("wavAppend", "Failed to open WAV stream (call wavBegin first): " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open WAV stream (call wavBegin first): ", path);
 
   file.seekg(0, std::ios::end);
   std::streampos file_size = file.tellg();
-  if (file_size == std::streampos(-1) ||
-      file_size < static_cast<std::streampos>(kWavHeaderSizeBytes)) {
-    return tyr::ioErrorResult("wavAppend", "WAV stream is invalid (too small for header)");
-  }
+  TYR_OUTSIDE(file_size != std::streampos(-1) &&
+      file_size >= static_cast<std::streampos>(kWavHeaderSizeBytes),
+      "WAV stream is invalid (too small for header)");
 
   const uint64_t existing_data_bytes64 = static_cast<uint64_t>(file_size) - kWavHeaderSizeBytes;
   const uint64_t append_bytes64 = static_cast<uint64_t>(n_samples) * sizeof(int16_t);
-  if (!wav_data_size_fits_riff(existing_data_bytes64) ||
-      append_bytes64 > kWavMaxDataSizeBytes ||
-      existing_data_bytes64 > (kWavMaxDataSizeBytes - append_bytes64)) {
-    return tyr::ioErrorResult("wavAppend", "WAV stream exceeds RIFF 32-bit data size limit (~4GiB)");
-  }
+  TYR_OUTSIDE(wav_data_size_fits_riff(existing_data_bytes64) &&
+      append_bytes64 <= kWavMaxDataSizeBytes &&
+      existing_data_bytes64 <= (kWavMaxDataSizeBytes - append_bytes64),
+      "WAV stream exceeds RIFF 32-bit data size limit (~4GiB)");
 
   file.clear();
   file.seekp(0, std::ios::end);
@@ -2134,15 +2099,12 @@ lean_object* lean_torch_wav_append(
     file.write(reinterpret_cast<const char*>(&pcm), sizeof(int16_t));
   }
 
-  if (!file.good()) {
-    return tyr::ioErrorResult("wavAppend", "Failed while appending WAV stream data");
-  }
+  TYR_OUTSIDE(file.good(), "Failed while appending WAV stream data");
 
   const uint64_t data_bytes64 = existing_data_bytes64 + append_bytes64;
-  if (!patch_wav_sizes(file, data_bytes64)) {
-    return tyr::ioErrorResult("wavAppend", "Failed to patch WAV header sizes");
-  }
+  TYR_OUTSIDE(patch_wav_sizes(file, data_bytes64), "Failed to patch WAV header sizes");
   file.close();
+  TYR_OUTSIDE(!file.fail(), "Failed to write ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -2152,30 +2114,25 @@ lean_object* lean_torch_wav_finalize(b_lean_obj_arg path_obj) {
   return tyr::ioCall("wavFinalize", [&] {
   const char* path = lean_string_cstr(path_obj);
   std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("wavFinalize", "Failed to open WAV for finalize: " + std::string(path));
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open WAV for finalize: ", path);
   file.seekg(0, std::ios::end);
   std::streampos file_size = file.tellg();
-  if (file_size == std::streampos(-1) ||
-      file_size < static_cast<std::streampos>(kWavHeaderSizeBytes)) {
-    return tyr::ioErrorResult("wavFinalize", "WAV file is invalid (too small for header)");
-  }
+  TYR_OUTSIDE(file_size != std::streampos(-1) &&
+      file_size >= static_cast<std::streampos>(kWavHeaderSizeBytes),
+      "WAV file is invalid (too small for header)");
   uint64_t data_bytes64 = static_cast<uint64_t>(file_size) - kWavHeaderSizeBytes;
-  if (!wav_data_size_fits_riff(data_bytes64)) {
-    return tyr::ioErrorResult("wavFinalize", "WAV file exceeds RIFF 32-bit data size limit (~4GiB)");
-  }
-  if (!patch_wav_sizes(file, data_bytes64)) {
-    return tyr::ioErrorResult("wavFinalize", "Failed to finalize WAV header sizes");
-  }
+  TYR_OUTSIDE(wav_data_size_fits_riff(data_bytes64),
+      "WAV file exceeds RIFF 32-bit data size limit (~4GiB)");
+  TYR_OUTSIDE(patch_wav_sizes(file, data_bytes64), "Failed to finalize WAV header sizes");
   file.close();
+  TYR_OUTSIDE(!file.fail(), "Failed to write ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
 
 static c10::ScalarType scalarTypeOfLeanDType(unsigned tag) {
   const auto dtype = tyr::metadata::scalarTypeFromLeanDTypeTag(tag);
-  TORCH_CHECK(dtype.has_value(), "Invalid Lean DType tag: ", tag);
+  TYR_CONTRACT(dtype.has_value(), "Invalid Lean DType tag: ", tag);
   return *dtype;
 }
 
@@ -2189,7 +2146,7 @@ extern "C" LEAN_EXPORT lean_object* lean_torch_convert_tensor(
   OwnedLeanObject shape_owner(shape, lean_dec);
   const auto expected_shape = getShape(shape);
   auto source = borrowTensor(tensor);
-  TORCH_CHECK(source.sizes().vec() == expected_shape,
+  TYR_CONTRACT(source.sizes().vec() == expected_shape,
               "source tensor shape mismatch");
 
   auto target_dtype = source.scalar_type();
@@ -2230,12 +2187,12 @@ struct FileMapping {
 
 std::shared_ptr<FileMapping> mapFile(const std::string& path) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (fd < 0) throw std::runtime_error("cannot open " + path + ": " + std::strerror(errno));
+  TYR_OUTSIDE(fd >= 0, "cannot open ", path, ": ", std::strerror(errno));
   struct stat st {};
   if (::fstat(fd, &st) != 0) {
     const int err = errno;
     ::close(fd);
-    throw std::runtime_error("cannot stat " + path + ": " + std::strerror(err));
+    TYR_OUTSIDE(false, "cannot stat ", path, ": ", std::strerror(err));
   }
   auto mapping = std::make_shared<FileMapping>();
   mapping->size = static_cast<size_t>(st.st_size);
@@ -2243,7 +2200,7 @@ std::shared_ptr<FileMapping> mapFile(const std::string& path) {
     void* base = ::mmap(nullptr, mapping->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
     const int err = errno;
     ::close(fd);
-    if (base == MAP_FAILED) throw std::runtime_error("cannot map " + path + ": " + std::strerror(err));
+    TYR_OUTSIDE(base != MAP_FAILED, "cannot map ", path, ": ", std::strerror(err));
     mapping->base = base;
   } else {
     ::close(fd);
@@ -2256,9 +2213,9 @@ void readAt(int fd, const std::string& path, char* dst, size_t length, uint64_t 
     const ssize_t n = ::pread(fd, dst, length, static_cast<off_t>(offset));
     if (n < 0) {
       if (errno == EINTR) continue;
-      throw std::runtime_error("cannot read " + path + ": " + std::strerror(errno));
+      TYR_OUTSIDE(false, "cannot read ", path, ": ", std::strerror(errno));
     }
-    if (n == 0) throw std::runtime_error(path + " ends before the tensor data");
+    TYR_OUTSIDE(n != 0, path, " ends before the tensor data");
     dst += n;
     length -= static_cast<size_t>(n);
     offset += static_cast<uint64_t>(n);
@@ -2305,17 +2262,14 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
     int64_t numel = 1;
     for (auto d : shape) numel *= d;
     const auto itemsize = static_cast<uint64_t>(c10::elementSize(dtype));
-    if (static_cast<uint64_t>(numel) * itemsize != length) {
-      return tyr::ioErrorResult("safeTensorsLoad", path + ": byte range of " + std::to_string(length) +
-                                " bytes does not hold the requested shape and dtype");
-    }
+    TYR_OUTSIDE(static_cast<uint64_t>(numel) * itemsize == length, path, ": byte range of ", length,
+        " bytes does not hold the requested shape and dtype");
     torch::Tensor tensor;
     if (device.is_cpu()) {
       if (!mappings[file]) mappings[file] = mapFile(path);
       const auto& mapping = mappings[file];
-      if (offset > mapping->size || length > mapping->size - offset) {
-        return tyr::ioErrorResult("safeTensorsLoad", path + " ends before the tensor data");
-      }
+      TYR_OUTSIDE(offset <= mapping->size && length <= mapping->size - offset,
+          path, " ends before the tensor data");
       char* data = static_cast<char*>(mapping->base) + offset;
       // A view is aligned like any tensor libtorch allocates; some kernels
       // (grouped matmul) reject data that is only element-aligned. A converted
@@ -2334,9 +2288,7 @@ lean_object* lean_tyr_safetensors_load(b_lean_obj_arg stored_obj, b_lean_obj_arg
       auto& descriptor = descriptors[file];
       if (descriptor.fd < 0) {
         descriptor.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-        if (descriptor.fd < 0) {
-          return tyr::ioErrorResult("safeTensorsLoad", "cannot open " + path + ": " + std::strerror(errno));
-        }
+        TYR_OUTSIDE(descriptor.fd >= 0, "cannot open ", path, ": ", std::strerror(errno));
       }
       // Read in pieces, each copied to the device as soon as it is read, so a
       // large tensor's copy runs while its later pieces are still being read.
@@ -2368,33 +2320,27 @@ lean_object* lean_torch_safetensors_write(
   return tyr::ioCall("safeTensorsWrite", [&] {
   const std::string path(lean_string_cstr(path_obj));
   const size_t count = lean_array_size(tensors_obj);
-  if (lean_array_size(lengths_obj) != count) {
-    return tyr::ioErrorResult("safeTensorsWrite", "SafeTensors save error: tensor and length counts differ.");
-  }
+  TYR_OUTSIDE(lean_array_size(lengths_obj) == count,
+      "SafeTensors save error: tensor and length counts differ.");
   std::vector<torch::Tensor> tensors;
   tensors.reserve(count);
   for (size_t i = 0; i < count; i++) {
     auto t = borrowTensor(lean_array_get_core(tensors_obj, i)).detach().to(torch::kCPU).contiguous();
     const uint64_t declared = lean_unbox_uint64(lean_array_get_core(lengths_obj, i));
-    if (t.nbytes() != declared) {
-      return tyr::ioErrorResult("safeTensorsWrite", "SafeTensors save error: tensor " + std::to_string(i) + " has " +
-                           std::to_string(t.nbytes()) + " bytes, the header declares " +
-                           std::to_string(declared) + ".");
-    }
+    TYR_OUTSIDE(t.nbytes() == declared, "SafeTensors save error: tensor ", i, " has ", t.nbytes(),
+        " bytes, the header declares ", declared, ".");
     tensors.push_back(std::move(t));
   }
   const uint64_t header_size = lean_string_size(header_obj) - 1;
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
-  if (!file.is_open()) {
-    return tyr::ioErrorResult("safeTensorsWrite", "Failed to open output safetensors file: " + path);
-  }
+  TYR_OUTSIDE(file.is_open(), "Failed to open output safetensors file: ", path);
   file.write(reinterpret_cast<const char*>(&header_size), sizeof(uint64_t));
   file.write(lean_string_cstr(header_obj), static_cast<std::streamsize>(header_size));
   for (const auto& t : tensors) {
     file.write(reinterpret_cast<const char*>(t.data_ptr()), static_cast<std::streamsize>(t.nbytes()));
   }
   file.close();
-  if (!file) return tyr::ioErrorResult("safeTensorsWrite", "Failed to write safetensors file: " + path);
+  TYR_OUTSIDE(!file.fail(), "Failed to write safetensors file: ", path);
   return lean_io_result_mk_ok(lean_box(0));
   });
 }
@@ -2455,7 +2401,7 @@ lean_object* lean_torch_tensor_to_nat_array_below(
   lean_object* arr = lean_mk_empty_array();
   const auto* ptr = t.data_ptr<int64_t>();
   for (int64_t i = 0; i < numel; i++) {
-    TORCH_CHECK(ptr[i] >= 0 && ptr[i] < bound, "index ", ptr[i], " outside [0, ", bound, ")");
+    TYR_CONTRACT(ptr[i] >= 0 && ptr[i] < bound, "index ", ptr[i], " outside [0, ", bound, ")");
     arr = lean_array_push(arr, lean_usize_to_nat(static_cast<size_t>(ptr[i])));
   }
   return arr;
@@ -2608,7 +2554,7 @@ lean_object* lean_torch_apply_rotary_emb(
   auto x_ = borrowTensor(x);
   auto cos_ = borrowTensor(cos);
   auto sin_ = borrowTensor(sin);
-  TORCH_CHECK(cos_.device() == x_.device() && sin_.device() == x_.device(),
+  TYR_CONTRACT(cos_.device() == x_.device() && sin_.device() == x_.device(),
               "applyRotary: cos and sin must be on the input's device");
 
   int64_t d = x_.size(3) / 2;
@@ -2643,7 +2589,7 @@ lean_object* lean_torch_timestep_embedding(
 ) {
   const uint64_t dim = tyr::natTo<int64_t>(dim_obj, "dim");
   auto t = borrowTensor(t_obj);
-  TORCH_CHECK(t.dim() == 1 && t.scalar_type() == torch::kFloat32,
+  TYR_CONTRACT(t.dim() == 1 && t.scalar_type() == torch::kFloat32,
               "timestepEmbedding requires a Float32 vector of timesteps");
   auto device = t.device();
 
@@ -2691,9 +2637,7 @@ lean_object* lean_torch_sdpa_gqa_io(
     b_lean_obj_arg value,
     double dropout_p,
     uint8_t is_causal) {
-  return tyr::ioCall("attentionGQAIO", [&] {
     return lean_io_result_mk_ok(giveTensor(groupedAttentionFromLean(query, key, value, nullptr, dropout_p, is_causal != 0)));
-  });
 }
 
 // Grouped scaled dot-product attention with a causal sliding window
@@ -2713,10 +2657,8 @@ lean_object* lean_torch_sdpa_gqa_window_io(
     b_lean_obj_arg value,
     double dropout_p,
     b_lean_obj_arg window_size_obj) {
-  return tyr::ioCall("attentionWindowIO", [&] {
   const uint64_t window_size = tyr::natTo<uint64_t>(window_size_obj, "window_size");
     return lean_io_result_mk_ok(giveTensor(groupedAttentionFromLean(query, key, value, nullptr, dropout_p, false, tyr_ops::AttentionMaskKind::Padding, window_size)));
-  });
 }
 
 // Grouped scaled dot-product attention with a key padding mask
@@ -2737,9 +2679,7 @@ lean_object* lean_torch_sdpa_gqa_mask_io(
     b_lean_obj_arg mask,
     double dropout_p,
     uint8_t is_causal) {
-  return tyr::ioCall("attentionGQAMaskIO", [&] {
     return lean_io_result_mk_ok(giveTensor(groupedAttentionFromLean(query, key, value, mask, dropout_p, is_causal != 0)));
-  });
 }
 
 // Grouped scaled dot-product attention with an explicit query/key mask.
@@ -2860,15 +2800,17 @@ lean_object* lean_torch_topk_2d(
 lean_object* lean_torch_device_cuda(lean_obj_arg index_obj) {
   return tyr::ioCall("Device.cuda", [&] {
     tyr::OwnedArg index_owner(index_obj);
-    const uint64_t index = tyr::natTo<c10::DeviceIndex>(index_obj, "CUDA device index");
-    TORCH_CHECK(torch::cuda::is_available(), "CUDA is not available");
+    const uint64_t index = tyr::outsideNatTo<c10::DeviceIndex>(index_obj, "CUDA device index");
+    TYR_OUTSIDE(torch::cuda::is_available(), "CUDA is not available");
     const auto count = torch::cuda::device_count();
-    TORCH_CHECK(index < count, "CUDA device index ", index,
+    TYR_OUTSIDE(index < count, "CUDA device index ", index,
       " is outside the available device count ", count);
     // Exercise initialization as part of acquisition, before admitting a
     // placement into pure tensor code. No tensor storage is retained.
-    (void)torch::empty({0}, torch::TensorOptions().dtype(torch::kFloat32)
-      .device(torch::Device(torch::kCUDA, static_cast<c10::DeviceIndex>(index))));
+    tyr::refusalAs<tyr::OutsideFailure>([&] {
+      (void)torch::empty({0}, torch::TensorOptions().dtype(torch::kFloat32)
+        .device(torch::Device(torch::kCUDA, static_cast<c10::DeviceIndex>(index))));
+    });
     lean_object* device = lean_alloc_ctor(0, 1, 0);
     lean_ctor_set(device, 0, lean_box(index));
     return lean_io_result_mk_ok(device);
@@ -2878,57 +2820,49 @@ lean_object* lean_torch_device_cuda(lean_obj_arg index_obj) {
 lean_object* lean_torch_device_mps() {
   return tyr::ioCall("Device.mps", [&] {
 #ifdef __APPLE__
-    const int debug_flag = std::getenv("TYR_DEBUG_MPS") != nullptr ? 1 : 0;
-    TORCH_CHECK(tyr_apple_mps_is_available(debug_flag), "MPS is not available");
-    (void)torch::empty({0}, torch::TensorOptions().dtype(torch::kFloat32)
-      .device(torch::kMPS));
-    return lean_io_result_mk_ok(lean_box(2));
+    const bool available = tyr_apple_mps_is_available(std::getenv("TYR_DEBUG_MPS") != nullptr ? 1 : 0);
 #else
-    return tyr::ioErrorResult("Device.mps", "MPS is not available");
+    const bool available = false;
 #endif
+    TYR_OUTSIDE(available, "MPS is not available");
+    tyr::refusalAs<tyr::OutsideFailure>([&] {
+      (void)torch::empty({0}, torch::TensorOptions().dtype(torch::kFloat32)
+        .device(torch::kMPS));
+    });
+    return lean_io_result_mk_ok(lean_box(2));
   });
 }
 
 lean_object* lean_torch_cuda_is_available() {
-  return tyr::ioCall("cuda_is_available", [&] {
   return lean_io_result_mk_ok(lean_box(torch::cuda::is_available()));
-  });
 }
 
 // Get the current CUDA stream as an opaque UInt64 handle.
 lean_object* lean_torch_cuda_current_stream() {
   return tyr::ioCall("cuda_current_stream", [&] {
-    if (!torch::cuda::is_available()) {
-      return lean_io_result_mk_ok(lean_box_uint64(0));
-    }
+    TYR_OUTSIDE(torch::cuda::is_available(), "CUDA is not available");
 #if TYR_HAS_CUDA_API
     auto stream = c10::cuda::getCurrentCUDAStream();
     auto raw = reinterpret_cast<uint64_t>(stream.stream());
     return lean_io_result_mk_ok(lean_box_uint64(raw));
 #else
-    return lean_io_result_mk_ok(lean_box_uint64(0));
+    return cudaRuntimeUnavailable();
 #endif
   });
 }
 
 // Synchronize CUDA device for deterministic validation around external
-// launches. Calls cudart directly rather than `c10::cuda::device_synchronize`
-// because the latter throws `c10::Error` on failure, which cannot be
-// caught across the libc++abi/libstdc++ ABI boundary in Tyr binaries
-// (see the comment block above `lean_torch_manual_seed`). `cudaDeviceSynchronize`
-// returns a `cudaError_t` and never throws.
+// launches.
 lean_object* lean_torch_cuda_synchronize() {
   return tyr::ioCall("cuda_synchronize", [&] {
-  if (!torch::cuda::is_available()) {
-    return lean_io_result_mk_ok(lean_box(0));
-  }
+    TYR_OUTSIDE(torch::cuda::is_available(), "CUDA is not available");
 #if TYR_HAS_CUDA_API
-  cudaError_t err = cudaDeviceSynchronize();
-  if (err != cudaSuccess) {
-    return tyr::ioErrorResult("cuda_synchronize", cudaGetErrorString(err));
-  }
+    const cudaError_t err = cudaDeviceSynchronize();
+    TYR_CONTRACT(err == cudaSuccess, "cudaDeviceSynchronize: ", cudaGetErrorString(err));
+    return lean_io_result_mk_ok(lean_box(0));
+#else
+    return cudaRuntimeUnavailable();
 #endif
-  return lean_io_result_mk_ok(lean_box(0));
   });
 }
 
@@ -2937,8 +2871,10 @@ static cudaEvent_t tyr_cuda_event_from_raw(uint64_t raw) {
   return reinterpret_cast<cudaEvent_t>(raw);
 }
 
-static lean_object* tyr_cuda_error(const char* operation, cudaError_t err) {
-  return tyr::ioErrorResult(operation, cudaGetErrorString(err));
+// An event handle is a bare number Lean can pass back changed, so the CUDA
+// runtime's refusal of one is an outside failure.
+static void checkCudaEvent(const char* operation, cudaError_t err) {
+  TYR_OUTSIDE(err == cudaSuccess, operation, ": ", cudaGetErrorString(err));
 }
 #endif
 
@@ -2946,11 +2882,10 @@ lean_object* lean_torch_cuda_event_create() {
   return tyr::ioCall("cuda_event_create", [&] {
 #if TYR_HAS_CUDA_API
   cudaEvent_t event{};
-  const cudaError_t err = cudaEventCreate(&event);
-  if (err != cudaSuccess) return tyr_cuda_error("cudaEventCreate", err);
+  checkCudaEvent("cudaEventCreate", cudaEventCreate(&event));
   return lean_io_result_mk_ok(lean_box_uint64(reinterpret_cast<uint64_t>(event)));
 #else
-  return tyr::ioErrorResult("cuda_event_create", "CUDA event timing requires the CUDA runtime API");
+  return cudaRuntimeUnavailable();
 #endif
   });
 }
@@ -2958,12 +2893,11 @@ lean_object* lean_torch_cuda_event_create() {
 lean_object* lean_torch_cuda_event_record(uint64_t raw_event, uint64_t raw_stream) {
   return tyr::ioCall("cuda_event_record", [&] {
 #if TYR_HAS_CUDA_API
-  const cudaError_t err = cudaEventRecord(
-    tyr_cuda_event_from_raw(raw_event), reinterpret_cast<cudaStream_t>(raw_stream));
-  if (err != cudaSuccess) return tyr_cuda_error("cudaEventRecord", err);
+  checkCudaEvent("cudaEventRecord", cudaEventRecord(
+    tyr_cuda_event_from_raw(raw_event), reinterpret_cast<cudaStream_t>(raw_stream)));
   return lean_io_result_mk_ok(lean_box(0));
 #else
-  return tyr::ioErrorResult("cuda_event_record", "CUDA event timing requires the CUDA runtime API");
+  return cudaRuntimeUnavailable();
 #endif
   });
 }
@@ -2971,11 +2905,10 @@ lean_object* lean_torch_cuda_event_record(uint64_t raw_event, uint64_t raw_strea
 lean_object* lean_torch_cuda_event_synchronize(uint64_t raw_event) {
   return tyr::ioCall("cuda_event_synchronize", [&] {
 #if TYR_HAS_CUDA_API
-  const cudaError_t err = cudaEventSynchronize(tyr_cuda_event_from_raw(raw_event));
-  if (err != cudaSuccess) return tyr_cuda_error("cudaEventSynchronize", err);
+  checkCudaEvent("cudaEventSynchronize", cudaEventSynchronize(tyr_cuda_event_from_raw(raw_event)));
   return lean_io_result_mk_ok(lean_box(0));
 #else
-  return tyr::ioErrorResult("cuda_event_synchronize", "CUDA event timing requires the CUDA runtime API");
+  return cudaRuntimeUnavailable();
 #endif
   });
 }
@@ -2984,12 +2917,11 @@ lean_object* lean_torch_cuda_event_elapsed_ms(uint64_t raw_start, uint64_t raw_s
   return tyr::ioCall("cuda_event_elapsed_ms", [&] {
 #if TYR_HAS_CUDA_API
   float elapsed_ms = 0.0f;
-  const cudaError_t err = cudaEventElapsedTime(
-    &elapsed_ms, tyr_cuda_event_from_raw(raw_start), tyr_cuda_event_from_raw(raw_stop));
-  if (err != cudaSuccess) return tyr_cuda_error("cudaEventElapsedTime", err);
+  checkCudaEvent("cudaEventElapsedTime", cudaEventElapsedTime(
+    &elapsed_ms, tyr_cuda_event_from_raw(raw_start), tyr_cuda_event_from_raw(raw_stop)));
   return lean_io_result_mk_ok(lean_box_float(static_cast<double>(elapsed_ms)));
 #else
-  return tyr::ioErrorResult("cuda_event_elapsed_ms", "CUDA event timing requires the CUDA runtime API");
+  return cudaRuntimeUnavailable();
 #endif
   });
 }
@@ -2997,23 +2929,22 @@ lean_object* lean_torch_cuda_event_elapsed_ms(uint64_t raw_start, uint64_t raw_s
 lean_object* lean_torch_cuda_event_destroy(uint64_t raw_event) {
   return tyr::ioCall("cuda_event_destroy", [&] {
 #if TYR_HAS_CUDA_API
-  const cudaError_t err = cudaEventDestroy(tyr_cuda_event_from_raw(raw_event));
-  if (err != cudaSuccess) return tyr_cuda_error("cudaEventDestroy", err);
-#endif
+  checkCudaEvent("cudaEventDestroy", cudaEventDestroy(tyr_cuda_event_from_raw(raw_event)));
   return lean_io_result_mk_ok(lean_box(0));
+#else
+  return cudaRuntimeUnavailable();
+#endif
   });
 }
 
 // Check if MPS is available
 lean_object* lean_torch_mps_is_available() {
-  return tyr::ioCall("mps_is_available", [&] {
 #ifdef __APPLE__
   const int debug_flag = std::getenv("TYR_DEBUG_MPS") != nullptr ? 1 : 0;
   return lean_io_result_mk_ok(lean_box(tyr_apple_mps_is_available(debug_flag)));
 #else
   return lean_io_result_mk_ok(lean_box(false));
 #endif
-  });
 }
 
 lean_object* lean_torch_conv_transpose1d_bias(
@@ -3096,7 +3027,7 @@ lean_object* lean_torch_interpolate(b_lean_obj_arg input,
       options.mode(torch::kBilinear); options.align_corners(align_corners != 0); options.antialias(true); break;
     case tyr::lean::InterpolateMode::antialiasedBicubic:
       options.mode(torch::kBicubic); options.align_corners(align_corners != 0); options.antialias(true); break;
-    default: TORCH_CHECK(false, "interpolate: unknown mode");
+    default: TYR_CONTRACT(false, "interpolate: unknown mode");
   }
 
   auto result_ = torch::nn::functional::interpolate(input_, options);
@@ -3115,8 +3046,8 @@ lean_object* lean_torch_topk_filter(
   const uint64_t k = tyr::natTo<int64_t>(k_obj, "k");
   auto logits_ = borrowTensor(logits);
 
-  TORCH_CHECK(k > 0, "topKFilter: k must be positive");
-  TORCH_CHECK(logits_.dim() > 0, "topKFilter: a scalar has no last axis");
+  TYR_CONTRACT(k > 0, "topKFilter: k must be positive");
+  TYR_CONTRACT(logits_.dim() > 0, "topKFilter: a scalar has no last axis");
   auto vocab_size = logits_.size(-1);
   if (static_cast<int64_t>(k) >= vocab_size) {
     return giveTensor(logits_.clone());
@@ -3226,7 +3157,7 @@ static lean_object* lean_torch_matrix_log(
     b_lean_obj_arg A_obj
 ) {
   auto A = borrowTensor(A_obj);
-  TORCH_CHECK(at::isFloatingType(A.scalar_type()), "matrixLog requires a real floating dtype");
+  TYR_CONTRACT(at::isFloatingType(A.scalar_type()), "matrixLog requires a real floating dtype");
   if (!torch::isfinite(A).all().item<bool>())
     return giveTensor(torch::full_like(A, std::numeric_limits<double>::quiet_NaN()));
   // Eigendecomposition: A = V @ diag(L) @ V^{-1}, so log(A) = V @ diag(log L) @ V^{-1}.
@@ -3234,10 +3165,10 @@ static lean_object* lean_torch_matrix_log(
   auto L = std::get<0>(eig_result);
   auto V = std::get<1>(eig_result);
   auto result = torch::matmul(torch::matmul(V, torch::diag_embed(torch::log(L))), torch::linalg_inv(V));
-  TYR_DATA_CHECK(torch::imag(result).abs().max().item<double>() <= 1e-6,
+  TYR_VALUE(torch::imag(result).abs().max().item<double>() <= 1e-6,
     "matrix logarithm has no real result");
   auto logarithm = torch::real(result).contiguous();
-  TYR_DATA_CHECK(torch::isfinite(logarithm).all().item<bool>(),
+  TYR_VALUE(torch::isfinite(logarithm).all().item<bool>(),
     "matrix logarithm has no finite real result");
   // Eigenvector reconstruction is not reliable for defective or sufficiently
   // ill-conditioned matrices. A finite result alone is not evidence of a
@@ -3246,10 +3177,10 @@ static lean_object* lean_torch_matrix_log(
   // additional autograd graph or changing the returned logarithm's graph.
   auto reference = A.detach();
   auto reconstructed = torch::linalg_matrix_exp(logarithm.detach());
-  TYR_DATA_CHECK(torch::isfinite(reconstructed).all().item<bool>(),
+  TYR_VALUE(torch::isfinite(reconstructed).all().item<bool>(),
     "matrix logarithm reconstruction is nonfinite");
   const double scale = reference.abs().max().item<double>();
-  TYR_DATA_CHECK(scale > 0, "matrix logarithm requires a nonzero input");
+  TYR_VALUE(scale > 0, "matrix logarithm requires a nonzero input");
   // Normalize before subtraction, so tiny matrices do not pass an absolute
   // tolerance and large matrices do not overflow while forming the residual.
   const double residual = ((reconstructed / scale) - (reference / scale))
@@ -3258,7 +3189,7 @@ static lean_object* lean_torch_matrix_log(
     ? std::numeric_limits<double>::epsilon()
     : std::numeric_limits<float>::epsilon();
   const double tolerance = 64.0 * std::max<int64_t>(1, A.size(0)) * epsilon;
-  TYR_DATA_CHECK(std::isfinite(residual) && residual <= tolerance,
+  TYR_VALUE(std::isfinite(residual) && residual <= tolerance,
     "eigendecomposition cannot reliably compute this matrix logarithm: "
     "scaled reconstruction residual ", residual, " exceeds ", tolerance);
   return giveTensor(logarithm);
@@ -3270,7 +3201,7 @@ static lean_object* lean_torch_inv(
 ) {
   auto A = borrowTensor(A_obj);
   auto [result, info] = torch::linalg_inv_ex(A);
-  TYR_DATA_CHECK((info == 0).all().item<bool>(), "inv: the matrix is singular");
+  TYR_VALUE((info == 0).all().item<bool>(), "inv: the matrix is singular");
   return giveTensor(result);
 }
 
@@ -3419,7 +3350,7 @@ lean_object* lean_torch_rms_norm_weighted(
     b_lean_obj_arg input, b_lean_obj_arg weight, double eps) {
   auto xf = borrowTensor(input).to(torch::kFloat32);
   auto w = borrowTensor(weight);
-  TORCH_CHECK(xf.dim() > 0, "rmsNormWeighted: a scalar has no last axis");
+  TYR_CONTRACT(xf.dim() > 0, "rmsNormWeighted: a scalar has no last axis");
   auto variance = torch::mean(xf * xf, {xf.dim() - 1}, true);
   return giveTensor((xf * torch::rsqrt(variance + eps)) * w);
 }

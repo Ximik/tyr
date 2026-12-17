@@ -12,7 +12,7 @@ The result type decides how the export reports a failure. There are three kinds,
 | --- | --- | --- |
 | pure | a plain value | an abort of the process |
 | checked | `Except` | an error value, for failures that depend on the data |
-| effectful | `IO` | an `IO` error |
+| effectful | `IO` | an `IO` error, for failures of what lies outside the program and failures that depend on the data |
 
 A pure export has no channel for an error, so anything it cannot do ends the process. This is deliberate: the Lean types are supposed to exclude every failure of a pure operation, and a failure that happens anyway means the types and the implementation disagree, or that libtorch has no kernel for a call the types allow.
 
@@ -27,6 +27,7 @@ A `Nat` arrives as a `lean_object*`. Small values are stored in the pointer itse
 Three helpers do the narrowing:
 
 - `natTo<T>(object, name)` returns the value if it is a scalar and no larger than the maximum of `T`. Otherwise it throws, naming the argument and the limit.
+- `outsideNatTo<T>(object, name)` is `natTo<T>` for a `Nat` that reaches an effectful export unchecked, such as a device ordinal or a rank taken from the environment. A value that does not fit is an outside failure instead of an abort.
 - `productTo<T>(a, b, name)` multiplies with an overflow check and compares the product with the maximum of `T`. It is for a size that C++ derives from several Lean values, such as a token count times a number of experts.
 - `getShape(array)` turns an `Array Nat` into a vector of `int64_t` and throws if an element is not a scalar.
 
@@ -58,7 +59,7 @@ A few native objects are handed to Lean as a bare `UInt64`. Lean cannot look ins
 
 A *work id* names an asynchronous collective operation of distributed training. Ids come from a counter that starts at 1; `0` means the operation already completed synchronously. An id is looked up in a table, and an unknown id is an `IO` error.
 
-A *CUDA event* and a *CUDA stream* are the bits of the corresponding CUDA pointers. Nothing checks them: the number is cast to a pointer and handed to the CUDA runtime. An event that is never destroyed leaks, and a destroyed or invented number is undefined behavior inside CUDA. The stream is the device's current stream, is not owned by Lean, and is `0` when CUDA is unavailable.
+A *CUDA event* and a *CUDA stream* are the bits of the corresponding CUDA pointers. Nothing checks them: the number is cast to a pointer and handed to the CUDA runtime. An event that is never destroyed leaks, and a destroyed or invented number is undefined behavior inside CUDA. The stream is the device's current stream and is not owned by Lean; asking for it when CUDA is unavailable is an `IO` error.
 
 ## Tensors
 
@@ -93,7 +94,7 @@ The decision is made by `canReuseTensorValue`, which allows a write in place onl
 
 The third condition can hold only if the export took the destination as owned and released the Lean reference, which is what `takeTensor` does. A borrowed destination is always copied.
 
-`tensorForValueUpdate` applies the decision: it returns the tensor itself or a clone. `tensorForNoGradValueUpdate` does the same for updates made with autograd disabled, and its clone keeps the destination's `requires_grad` flag, so a trainable parameter does not silently become a constant. Before the write, `checkCopyMetadata` (for a whole tensor) or `checkSliceCopy` (for a slice along one axis) compares the destination with the source.
+`tensorForValueUpdate` applies the decision: it returns the tensor itself or a clone. Before the write, `checkCopyMetadata` (for a whole tensor) or `checkSliceCopy` (for a slice along one axis) compares the destination with the source.
 
 A reference count says who holds a buffer. It does not say who is still reading it. Two cases need their own argument.
 
@@ -147,15 +148,29 @@ A check is never removed because the Lean types already guarantee what it tests.
 
 ## Failures
 
-A failed check is a C++ exception. What it becomes depends on the kind of export.
+A failed check is a C++ exception. What it becomes depends on the kind of the check and the kind of the export.
+
+Three macros throw, one per kind of check.
+
+| Macro | The check fails when | Pure export | Checked export | Effectful export |
+| --- | --- | --- | --- | --- |
+| `TYR_CONTRACT` | a fact the Lean types establish does not hold, or tyr or the machine is broken | abort | abort | abort |
+| `TYR_VALUE` | the values of a well-typed input cannot be handled: a singular matrix, a matrix with no real logarithm | abort | error value | `IO` error |
+| `TYR_OUTSIDE` | something reaches the export unchecked: a file, the network, a device, another process, state no Lean type carries | abort | abort | `IO` error |
+
+An exception that is none of these aborts in every export: a libtorch error, a missing kernel, exhausted memory, a failed narrowing.
 
 A pure export has no wrapper. The exception reaches Tyr's terminate handler, which prints `[tyr] fatal: uncaught libtorch error at the Lean FFI boundary:` and the message, then aborts. With `TYR_VERBOSE_ERRORS` set it prints libtorch's full report instead of the short message.
 
-A checked export wraps the same function as its pure counterpart in `tryCall`, so both make the same checks. `tryCall` turns two kinds of exception into an error value: Tyr's own data failure and libtorch's linear-algebra error. Everything else still aborts, including a contract violation and a failed narrowing.
+A checked export wraps the same function as its pure counterpart in `tryCall`, so both make the same checks. `tryCall` turns two kinds of exception into an error value: a value failure and libtorch's linear-algebra error.
 
-An effectful export wraps its body in `ioCall`, which turns any exception into an `IO` error of the form `context: message`. Every allocation, narrowing and libtorch call of the export goes inside the wrapper; outside it an exception aborts.
+An effectful export that can fail in one of these two ways wraps its body in `ioCall`, which turns an outside failure and a value failure into an `IO` error of the form `context: message`. Every allocation, narrowing and libtorch call of the export goes inside the wrapper. An effectful export that cannot, such as a random factory or a counter, has no wrapper and returns its `IO` result directly: like a pure export, anything it cannot do aborts.
 
-Two macros throw, and the choice between them is the choice between these outcomes. `TORCH_CHECK` is for a contract violation, an input the Lean types should have excluded. `TYR_DATA_CHECK` is for a data failure: an input of the right type whose values the operation cannot handle, such as a singular matrix or a matrix with no real logarithm.
+Which macro a check in an effectful export uses follows from the typed Lean operation above it. A fact that operation's type carries, such as a probability in `[0, 1]` or a positive sample rate, is `TYR_CONTRACT`. A fact no type carries is `TYR_OUTSIDE`: the contents of a file, an initialized process group, a tensor that still has its autograd graph.
+
+A library reports some of these facts by throwing its own exception. The call is then wrapped in `refusalAs<Failure>`, which rethrows the library's refusal as the named kind: the autograd engine and the process group as outside failures, multinomial sampling as a value failure. A missing kernel and exhausted memory pass through it unchanged and abort.
+
+A `Nat` that no type bounds, such as a device ordinal or a rank, is narrowed with `outsideNatTo` instead of `natTo`, so that a value too large for the native type is an outside failure instead of an abort.
 
 Error strings are built with Lean's allocator, so reporting an exception makes no further C++ allocation.
 

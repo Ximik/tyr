@@ -48,34 +48,11 @@ void indexSelect(bool empty) {
           "Index selection changed borrowed references");
 }
 
-void randintError(bool invalidDevice) {
-  Object dims(shape({4}), lean_dec);
-  auto* cuda = lean_alloc_ctor(static_cast<unsigned>(tyr::lean::DeviceKind::CUDA), 1, 0);
-  lean_ctor_set(cuda, 0, lean_uint64_to_nat(std::numeric_limits<uint64_t>::max()));
-  Object device(invalidDevice ? cuda : cpuDevice(), lean_dec);
-  if (!invalidDevice) lean_dec(cuda);
-  Object result(lean_torch_randint(3, invalidDevice ? 4 : 3, retain(dims.get()),
-    retain(device.get())), lean_dec);
-  require(lean_io_result_is_error(result.get()), "randint did not return IO.error");
-  require(dims->m_rc == 1, "randint leaked shape on failure");
-  if (invalidDevice) require(device->m_rc == 1, "randint leaked device on failure");
-}
 void randintSigned() {
   Object result(lean_torch_randint(std::bit_cast<uint64_t>(int64_t{-7}),
     std::bit_cast<uint64_t>(int64_t{-6}), shape({4}), cpuDevice()), lean_dec);
   require(lean_io_result_is_ok(result.get()), "Valid signed randint failed");
   values(lean_io_result_get_value(result.get()), 4, -7);
-}
-void randomFactoryError(bool invalidDevice) {
-  Object dims(invalidDevice ? shape({4}) : shape({std::numeric_limits<uint64_t>::max()}), lean_dec);
-  auto* cuda = lean_alloc_ctor(static_cast<unsigned>(tyr::lean::DeviceKind::CUDA), 1, 0);
-  lean_ctor_set(cuda, 0, lean_uint64_to_nat(std::numeric_limits<uint64_t>::max()));
-  Object device(invalidDevice ? cuda : cpuDevice(), lean_dec);
-  if (!invalidDevice) lean_dec(cuda);
-  Object result(lean_torch_randn(retain(dims.get()), 0, retain(device.get())), lean_dec);
-  require(lean_io_result_is_error(result.get()), "Random factory did not return IO.error");
-  require(dims->m_rc == 1, "Random factory leaked shape on failure");
-  if (invalidDevice) require(device->m_rc == 1, "Random factory leaked device on failure");
 }
 void randomFactorySuccess() {
   Object dims(shape({2, 3}), lean_dec);
@@ -94,14 +71,6 @@ void randomFactorySuccess() {
     require(lean_torch_is_leaf(tensor), "Random factory did not return a leaf");
     require(dims->m_rc == 1, "Random factory leaked shape on success");
   }
-}
-void dropoutError(double probability, bool invalidCarrier = false) {
-  auto tensor = full({4}, 7);
-  Object invalid(lean_mk_string("not a tensor"), lean_dec);
-  Object result(lean_torch_dropout(
-    invalidCarrier ? invalid.get() : tensor.get(), probability, 1), lean_dec);
-  require(lean_io_result_is_error(result.get()), "Dropout did not return IO.error");
-  require(tensor->m_rc == 1 && invalid->m_rc == 1, "Dropout changed borrowed argument ownership");
 }
 void dropoutSuccess() {
   auto tensor = full({4}, 7);
@@ -197,14 +166,14 @@ void matrix(Binary operation) {
 
 void tryExceptionKinds() {
   Object owned(shape({2}), lean_dec);
-  // Data failures become Except.error and unwind native ownership guards.
+  // Value failures become Except.error and unwind native ownership guards.
   for (int kind : {0, 1}) {
-    Object result(tyr::tryCall("data", [&]() -> lean_object* {
+    Object result(tyr::tryCall("value", [&]() -> lean_object* {
       Object transferred(retain(owned.get()), lean_dec);
-      if (kind == 0) TYR_DATA_CHECK(false, "data test error");
+      if (kind == 0) TYR_VALUE(false, "value test error");
       throw c10::LinAlgError({__func__, __FILE__, static_cast<uint32_t>(__LINE__)}, "linalg test error");
     }), lean_dec);
-    exceptError(result.get(), kind == 0 ? "data test error" : "linalg test error");
+    exceptError(result.get(), kind == 0 ? "value test error" : "linalg test error");
     require(owned->m_rc == 1, "tryCall failed to unwind native ownership guards");
   }
   // Any other exception is not converted: it leaves tryCall unchanged.
@@ -213,38 +182,56 @@ void tryExceptionKinds() {
     try {
       Object result(tyr::tryCall("contract", [&]() -> lean_object* {
         Object transferred(retain(owned.get()), lean_dec);
-        if (kind == 0) TORCH_CHECK(false, "libtorch test error");
+        if (kind == 0) TYR_CONTRACT(false, "contract test error");
         throw std::runtime_error("standard test error");
       }), lean_dec);
     } catch (const std::exception&) {
       propagated = true;
     }
-    require(propagated, "tryCall converted a non-data exception into an error");
+    require(propagated, "tryCall converted a non-value exception into an error");
     require(owned->m_rc == 1, "tryCall propagation leaked native ownership guards");
   }
 }
 
+// Outside and value failures become IO.error and unwind native ownership
+// guards; `test_tensor_aborts.cpp` checks that every other exception aborts.
 void tryIoExceptionKinds() {
   static_assert(noexcept(tyr::ioCall("test", []() -> lean_object* {
     return lean_io_result_mk_ok(lean_box(0));
   })));
   Object owned(shape({2}), lean_dec);
-  for (int kind : {0, 1, 2}) {
-    Object result(tyr::ioCall("IO firewall", [&]() -> lean_object* {
+  for (int kind : {0, 1}) {
+    Object result(tyr::ioCall("IO export", [&]() -> lean_object* {
       Object transferred(retain(owned.get()), lean_dec);
-      if (kind == 0) TORCH_CHECK(false, "libtorch test error");
-      if (kind == 1) throw std::runtime_error("standard test error");
-      throw 7;
+      if (kind == 0) TYR_OUTSIDE(false, "outside test error");
+      TYR_VALUE(false, "value test error");
+      return lean_io_result_mk_ok(lean_box(0));
     }), lean_dec);
-    require(lean_io_result_is_error(result.get()), "IO firewall did not return IO.error");
-    require(owned->m_rc == 1, "IO firewall failed to unwind native ownership guards");
+    require(lean_io_result_is_error(result.get()), "ioCall did not return IO.error");
+    require(owned->m_rc == 1, "ioCall failed to unwind native ownership guards");
   }
-  Object success(tyr::ioCall("IO firewall", [] {
+  // A library's refusal becomes the failure kind its call site names, except a
+  // missing kernel, which stays what it is.
+  bool converted = false, kept = false;
+  try {
+    tyr::refusalAs<tyr::OutsideFailure>([] { throw std::runtime_error("library refusal"); });
+  } catch (const tyr::OutsideFailure&) {
+    converted = true;
+  }
+  try {
+    tyr::refusalAs<tyr::OutsideFailure>([] {
+      throw c10::NotImplementedError({__func__, __FILE__, static_cast<uint32_t>(__LINE__)}, "no kernel");
+    });
+  } catch (const c10::NotImplementedError&) {
+    kept = true;
+  }
+  require(converted && kept, "refusalAs changed the wrong exception kinds");
+  Object success(tyr::ioCall("IO export", [] {
     return lean_io_result_mk_ok(lean_box(23));
   }), lean_dec);
   require(lean_io_result_is_ok(success.get()) &&
     lean_unbox(lean_io_result_get_value(success.get())) == 23,
-    "IO firewall changed the successful result carrier");
+    "ioCall changed the successful result carrier");
 }
 
 void affine() {
@@ -354,16 +341,8 @@ int main() {
   };
   run("indexSelect/success", [] { indexSelect(false); });
   run("indexSelect/empty", [] { indexSelect(true); });
-  run("randint/bounds-error", [] { randintError(false); });
-  run("randint/device-error", [] { randintError(true); });
   run("randint/signed-success", randintSigned);
-  run("randn/device-error", [] { randomFactoryError(true); });
-  run("randn/shape-error", [] { randomFactoryError(false); });
   run("randn/success", [] { randomFactorySuccess(); });
-  run("dropout/negative-probability", [] { dropoutError(-0.5); });
-  run("dropout/excessive-probability", [] { dropoutError(1.5); });
-  run("dropout/nan-probability", [] { dropoutError(std::numeric_limits<double>::quiet_NaN()); });
-  run("dropout/invalid-carrier", [] { dropoutError(0.5, true); });
   run("dropout/success", dropoutSuccess);
   run("transpose/success", transpose);
   run("transpose/scalar-success", transposeScalar);
