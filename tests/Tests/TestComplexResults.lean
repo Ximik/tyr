@@ -5,7 +5,7 @@ namespace Tests.ComplexResults
 
 open Tyr
 
-private def diagonal (dtype : DType) : Tensor ⟨#[2, 2], dtype, .CPU⟩ :=
+private def diagonal (dtype : DType) [DType.Numeric dtype] : Tensor ⟨#[2, 2], dtype, .CPU⟩ :=
   ((Tensor.fromFloatArray #[3, 0, 0, 4]).reshape #[2, 2]).castDType dtype
 
 private def expectError {α : Type} (result : Except String α) : IO Unit :=

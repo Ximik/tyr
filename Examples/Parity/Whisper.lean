@@ -52,7 +52,7 @@ private partial def run [DType.RealFloating dtype] {cap len : Nat}
   let (step, caches) := m.decodeWithCache ids cross caches hlen hcap
   run m cross hcap caches step (steps - 1) choose tokens logits
 
-private def argmaxToken {vocab : Nat} (hVocab : 0 < vocab)
+private def argmaxToken {vocab : Nat} [DType.Numeric dtype] (hVocab : 0 < vocab)
     (logits : Tensor { dtype := dtype, device := device, shape := #[1, vocab] }) : IO Nat := do
   let ids := (Tensor.argmax (Tensor.castDType logits .Float32) 1 (_nonempty := by simpa using hVocab)).toTensor.toUInt64Array
   match ids[0]? with
@@ -78,8 +78,6 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   unless DType.ofString? request.dtype == some dtype.val do
     throw <| IO.userError s!"the checkpoint loads as {dtype.val}; the request asks for '{request.dtype}'"
   have : DType.RealFloating dtype.val := inferInstance
-  let support ← dtype.val.acquireConstantSupport device
-  let _ := support.down
 
   let ⟨hPre⟩ ← if h : pre.FixedLength then pure (PLift.up h) else
     throw <| IO.userError "the preprocessor config does not give a fixed number of feature frames"

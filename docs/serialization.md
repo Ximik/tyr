@@ -56,7 +56,6 @@ A loader is a plan: a description, made against the header, of the tensors a mod
 `execute src device plan` runs a plan.
 
 - All recorded problems are reported together, before any tensor data is read.
-- A dtype of which the plan needs a constant and which the device cannot make is one of those problems.
 - A tensor the plan does not use is not read and is not an error.
 - Stored tensors are read in batches of about a gibibyte, each batch in one native call.
 - `src.load` and `src.loadAs` read one tensor through the same executor.

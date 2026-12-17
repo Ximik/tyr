@@ -37,7 +37,7 @@ def frequencies {vocab : Nat} {device : Device} (logits : Tensor ⟨#[1, vocab],
   pure (counts.map fun c => c.toFloat / draws.toFloat)
 
 /-- The logits after the prompt and after each forced token but the last. -/
-def forcedLogits {cfg : Config} {dtype : DType} {device : Device} [Compute dtype] [DType.ConstantSupported dtype device]
+def forcedLogits {cfg : Config} {dtype : DType} {device : Device} [Compute dtype]
     (m : GPT (device := device) cfg dtype) (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (prompt forced : Array Nat) : IO (Array (Tensor ⟨#[1, 1, cfg.vocabSize], .Float32, device⟩)) := do
   let T := prompt.size
@@ -58,7 +58,7 @@ def forcedLogits {cfg : Config} {dtype : DType} {device : Device} [Compute dtype
       loop (k + 1) (len + 1) (by omega) cache (acc.push next)
   loop forced.size T (by omega) cache #[first]
 
-def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device) [DType.ConstantSupported dtype device]
+def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device)
     (request : Request) (args : Args) : IO Output := do
   let tok ← Tokenizer.load (args.weights / "tokenizer" / "tokenizer.tiktoken")
   let rope ← cfg.rope device
@@ -82,8 +82,6 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   match request.dtype with
   | "float32" => run cfg .Float32 device request args
   | "bfloat16" =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     run cfg .BFloat16 device request args
   | other => throw <| IO.userError s!"nanochat computes in float32 or bfloat16, not '{other}'"
 

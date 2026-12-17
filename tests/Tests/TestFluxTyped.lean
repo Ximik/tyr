@@ -53,6 +53,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     Float.cos 1, Float.cos 0.01, Float.sin 1, Float.sin 0.01, 0]
   close y (expected.reshape #[2, 5])
 
+set_option synthInstance.maxSize 1024 in
 @[test] def testFluxForwardAndDenoiseDTypes : IO Unit := do
   let initial ← FluxModel.init cfg
   let initial := TensorStruct.detach initial
@@ -68,7 +69,7 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let selected : RealFloatingDType :=
       if bf16 then ⟨.BFloat16, by decide⟩ else ⟨.Float32, by decide⟩
     let dtype := selected.val
-    let model := TensorStruct.castTo (FluxModel (device := .CPU) cfg dtype) initial
+    let model := TensorStruct.castTo (FluxModel (device := .CPU) cfg selected.val) initial
     let image := Tensor.castLike model.img_in image
     let text := Tensor.castLike model.txt_in text
     let y := model.forward cfg image text (Tensor.full #[2] 0.5) imageIds textIds

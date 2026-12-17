@@ -23,21 +23,20 @@ namespace Tyr.Gemma4
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-variable [DType.ConstantSupported dtype device]
 
 open Tyr
 open Tyr.Inference
 
 /-- Gemma 4 RMSNorm with standard learned scale. -/
 structure Gemma4RMSNorm (dim : Nat) where
-  weight : SomeDTypeTensor #[dim] device
+  weight : Tensor ⟨#[dim], .Float32, device⟩
   eps : Float := 1e-6
   deriving TensorStruct
 
 namespace Gemma4RMSNorm
 
 def fromCheckpointWeight {dim : Nat}
-    (weight : SomeDTypeTensor #[dim] device)
+    (weight : Tensor ⟨#[dim], .Float32, device⟩)
     (eps : Float := 1e-6)
     : Gemma4RMSNorm (device := device) dim :=
   { weight := weight, eps }
@@ -50,7 +49,7 @@ def forward2d {n dim : Nat}
   let var : Tensor { device := device, shape := #[n, 1], dtype := .Float32 } := Tensor.meanDim (Tensor.mul xf xf) 1 true
   let inv : Tensor { device := device, shape := #[n, 1], dtype := .Float32 } := Tensor.rsqrt (Tensor.addScalar var m.eps)
   let inv : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo inv #[n, dim]
-  let scale : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape (Tensor.toFloat32 m.weight.2) #[1, dim]) #[n, dim]
+  let scale : Tensor { device := device, shape := #[n, dim], dtype := .Float32 } := Tensor.broadcastTo (Tensor.reshape m.weight #[1, dim]) #[n, dim]
   Tensor.castLike x (Tensor.mul (Tensor.mul xf inv) scale)
 
 def forward3d {batch seq dim : Nat}
@@ -92,7 +91,7 @@ def rmsNormNoScale4d {a b c dim : Nat}
   let flat : Tensor { device := device, shape := #[a * b * c, dim], dtype := dtype } := Tensor.reshape x #[a * b * c, dim]
   Tensor.reshape (rmsNormNoScale2d flat eps) #[a, b, c, dim]
 
-private def rmsNormWeighted4d {a b c dim : Nat} {weightDType : DType}
+private def rmsNormWeighted4d {a b c dim : Nat} {weightDType : DType} [DType.Numeric weightDType]
     (w : Tensor { device := device, shape := #[dim], dtype := weightDType })
     (x : Tensor { device := device, shape := #[a, b, c, dim], dtype := dtype })
     (eps : Float := 1e-6)
@@ -270,8 +269,8 @@ private def attentionSlidingNoCache {batch seq : Nat}
   let q0 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := qProj cfg m x
   let k0 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := kProj cfg m x
   let v0 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := values cfg m x k0
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 q0 m.q_norm.eps
-  let k1 := rmsNormWeighted4d m.k_norm.weight.2 k0 m.k_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight q0 m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight k0 m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, seq, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := rmsNormNoScale4d v0 cfg.rms_norm_eps
@@ -295,8 +294,8 @@ private def attentionFullNoCache {batch seq : Nat}
   let q0 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := qProj cfg m x
   let kRaw : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := kProj cfg m x
   let vRaw : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := values cfg m x kRaw
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 q0 m.q_norm.eps
-  let k1 := rmsNormWeighted4d m.k_norm.weight.2 kRaw m.k_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight q0 m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight kRaw m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, seq, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, seq, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := rmsNormNoScale4d vRaw cfg.rms_norm_eps
@@ -321,8 +320,8 @@ private def slidingQKV {batch n : Nat}
       Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim], dtype := dtype } ×
       Tensor { device := device, shape := #[batch, cfg.num_key_value_heads, n, cfg.head_dim], dtype := dtype } :=
   let k0 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := kProj cfg m x
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
-  let k1 := rmsNormWeighted4d m.k_norm.weight.2 k0 m.k_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight k0 m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, n, cfg.num_key_value_heads, cfg.head_dim], dtype := dtype } :=
@@ -337,7 +336,7 @@ private def slidingQuery {batch n : Nat}
     (cos : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, cfg.half_head_dim], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, cfg.head_dim], dtype := dtype } :=
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype }) m.q_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, cfg.head_dim], dtype := dtype } := Tensor.applyRotary q1 cos sin
   Tensor.mulScalar (transposeAttention q2) (attentionScale cfg.head_dim)
 
@@ -360,8 +359,8 @@ private def fullQKV {batch n : Nat}
       Tensor { device := device, shape := #[batch, Config.fullNumKVHeads cfg, n, Config.fullHeadDim cfg], dtype := dtype } :=
   let kRaw : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := kProj cfg m x
   let vRaw : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := values cfg m x kRaw
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
-  let k1 := rmsNormWeighted4d m.k_norm.weight.2 kRaw m.k_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
+  let k1 := rmsNormWeighted4d m.k_norm.weight kRaw m.k_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   let k2 : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary k1 cos sin
   let v2 : Tensor { device := device, shape := #[batch, n, Config.fullNumKVHeads cfg, Config.fullHeadDim cfg], dtype := dtype } := rmsNormNoScale4d vRaw cfg.rms_norm_eps
@@ -375,7 +374,7 @@ private def fullQuery {batch n : Nat}
     (cos : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     (sin : Tensor { device := device, shape := #[n, Config.fullHalfHeadDim cfg], dtype := .Float32 })
     : Tensor { device := device, shape := #[batch, cfg.num_attention_heads, n, Config.fullHeadDim cfg], dtype := dtype } :=
-  let q1 := rmsNormWeighted4d m.q_norm.weight.2 (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
+  let q1 := rmsNormWeighted4d m.q_norm.weight (qProj cfg m x : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype }) m.q_norm.eps
   let q2 : Tensor { device := device, shape := #[batch, n, cfg.num_attention_heads, Config.fullHeadDim cfg], dtype := dtype } := Tensor.applyRotary q1 cos sin
   Tensor.mulScalar (transposeAttention q2) (attentionScale (Config.fullHeadDim cfg))
 
@@ -705,7 +704,7 @@ where
 and values; Lean may share their storage, so caches written in place come from
 `allocCacheIO`. -/
 def initCache {batch : Nat} (cfg : Config) (cap : Nat) (cacheDevice : Device)
-    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap := by omega) :
+    (h : 0 < cap := by omega) :
     Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0 :=
   DVector.ofFn fun i => Id.run <| Select.build (cfg.isFull (cfg.ownerLayer i))
     (pure (KVCache.init (batch := batch) (heads := cfg.num_key_value_heads) (headDim := cfg.head_dim)
@@ -715,7 +714,7 @@ def initCache {batch : Nat} (cfg : Config) (cap : Nat) (cacheDevice : Device)
 
 /-- Empty caches of capacity `cap`, each layer's with its own storage. -/
 def allocCacheIO (cfg : Config) (batch cap : Nat) (cacheDevice : Device)
-    [DType.ConstantSupported dtype cacheDevice] (h : 0 < cap) :
+    (h : 0 < cap) :
     IO (Gemma4Cache (dtype := dtype) (device := cacheDevice) cfg batch cap 0) :=
   DVector.ofFnM (fun i => Select.build (cfg.isFull (cfg.ownerLayer i))
     (KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cfg.sliding_window cacheDevice dtype cfg.sliding_window.property)
@@ -1029,8 +1028,6 @@ private def generateCore {batch seq : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Sigma (fun outSeq => Indices #[batch, outSeq] cfg.vocab_size device)) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let eosTokenIds ← IO.ofExcept (eosIndices? eosTokenIds cfg.vocab_size)
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "generate requires non-empty prompt sequence"
@@ -1058,8 +1055,6 @@ private def forcedCore {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogits requires non-empty prompt sequence"
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else
@@ -1093,8 +1088,6 @@ private def forcedByStepCore {batch seq steps : Nat}
     (pad : Option (Vector (Fin seq) batch) := none)
     : IO (Tensor { device := device, shape := #[batch, steps, cfg.vocab_size], dtype := dtype }) := do
   let pad := pad.map (·.map (·.val))
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let ⟨hSeq⟩ ← if h : 0 < seq then pure (PLift.up h) else
     throw <| IO.userError "forcedLogitsByStep requires non-empty prompt sequence"
   let ⟨hSteps⟩ ← if h : 0 < steps then pure (PLift.up h) else

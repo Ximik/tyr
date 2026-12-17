@@ -23,12 +23,13 @@ the checkpoint has no tensor `scale` and by `quantized` if it has: then both
 dimensions must be whole blocks. -/
 private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outDim inDim : Nat)
     (plain : PlanM device (Build α))
-    (quantized : (weightDType scaleDType : DType) → 128 ∣ outDim ∧ 128 ∣ inDim → PlanM device (Build α)) :
+    (quantized : (weightDType scaleDType : NumericDType) → 128 ∣ outDim ∧ 128 ∣ inDim →
+      PlanM device (Build α)) :
     PlanM device (Build α) := do
-  let some scaleSpec ← stored? scale | plain
-  let some weightSpec ← stored? weight | abort (.missing #[weight])
+  let some (_, scaleSpec) ← firstStored? #[scale] | plain
+  let some (_, weightSpec) ← firstStored? #[weight] | abort (.missing #[weight])
   if h : 128 ∣ outDim ∧ 128 ∣ inDim then
-    quantized weightSpec.dtype scaleSpec.dtype h
+    quantized ⟨weightSpec.dtype, weightSpec.numeric.valid⟩ ⟨scaleSpec.dtype, scaleSpec.numeric.valid⟩ h
   else
     expect weight ⟨lead ++ #[outDim, inDim], weightSpec.dtype⟩
     expect scale ⟨lead ++ #[outDim / 128, inDim / 128], scaleSpec.dtype⟩
@@ -38,25 +39,25 @@ private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outD
 Without a tensor `scale` in the checkpoint it is the stored tensor converted
 to `dtype`. With one it is FP8 in blocks with inverse scales `scale`: it is
 dequantized and converted to `dtype`. -/
-def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) :
+def linearOrFP8 (weight scale : String) (outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨#[outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[] outDim inDim
     (tensorOf #[weight] ⟨#[outDim, inDim], dtype⟩)
     fun weightDType scaleDType h =>
       step ((fun w sc => (dequantizeFP8 w sc h).castDType dtype)
-        <$> Step.stored weight ⟨#[outDim, inDim], weightDType⟩
-        <*> Step.stored scale ⟨#[outDim / 128, inDim / 128], scaleDType⟩)
+        <$> Step.stored weight ⟨#[outDim, inDim], weightDType.val⟩
+        <*> Step.stored scale ⟨#[outDim / 128, inDim / 128], scaleDType.val⟩)
 
 /-- `linearOrFP8` for the weights of `experts` experts in one tensor of shape
 `[experts, outDim, inDim]`, with scales of shape
 `[experts, outDim / 128, inDim / 128]`. -/
-def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) : PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
+def expertsOrFP8 (weight scale : String) (experts outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] : PlanM device (Build (Tensor ⟨#[experts, outDim, inDim], dtype, device⟩)) :=
   blockScaled weight scale #[experts] outDim inDim
     (tensorOf #[weight] ⟨#[experts, outDim, inDim], dtype⟩)
     fun weightDType scaleDType h =>
       step ((fun w sc => (dequantizeFP8Experts w sc h).castDType dtype)
-        <$> Step.stored weight ⟨#[experts, outDim, inDim], weightDType⟩
-        <*> Step.stored scale ⟨#[experts, outDim / 128, inDim / 128], scaleDType⟩)
+        <$> Step.stored weight ⟨#[experts, outDim, inDim], weightDType.val⟩
+        <*> Step.stored scale ⟨#[experts, outDim / 128, inDim / 128], scaleDType.val⟩)
 
 private def names {count : Nat} (prefixes : Vector String count) (suffix : String) : Vector String count :=
   prefixes.map (s!"{·}.{suffix}")
@@ -73,7 +74,7 @@ def nvfp4Bank {count : Nat} (prefixes : Vector String count) (outFeatures inFeat
 /-- The NVFP4 matrices named `prefixes`, each `[outFeatures, inFeatures]`,
 dequantized as they are loaded into one tensor in `dtype`. A plan error
 unless `inFeatures` is whole groups of 16 values. -/
-def nvfp4Dense {count : Nat} (prefixes : Vector String count) (outFeatures inFeatures : Nat) (dtype : DType) :
+def nvfp4Dense {count : Nat} (prefixes : Vector String count) (outFeatures inFeatures : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Tensor ⟨#[count, outFeatures, inFeatures], dtype, device⟩)) :=
   if h16 : 16 ∣ inFeatures then
     step ((fun packed scale global => NVFP4.Bank.dequant { packed, scale, global } h16 dtype)

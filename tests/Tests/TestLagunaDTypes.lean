@@ -57,8 +57,7 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         writeFixture directory mode
         let ⟨selected, model⟩ ← LagunaForCausalLM.load (if sharded then directory.toString else (directory / "model.safetensors").toString) cfg
         LeanTest.assertEqual selected.val .BFloat16
-        LeanTest.assertEqual model.model.norm.1 .Float32
-        LeanTest.assertEqual (model.model.norm.2.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
+        LeanTest.assertEqual (model.model.norm.toFloatArray) #[0.125, 0.125, 0.125, 0.125]
         LeanTest.assertEqual model.tieWordEmbeddings (mode == 3)
         let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
         let logits := model.forward cfg ids
@@ -66,12 +65,11 @@ private def writeFixture (directory : System.FilePath) (mode : Nat)
         LeanTest.assertTrue ((logits.toFloatArray).all Float.isFinite)
 
 /-- With an explicit model dtype, the weights of the model dtype are converted
-to it and the norms keep their stored dtype. -/
+to it. -/
 @[test] def testLagunaLoaderConvertsToTheRequestedDType : IO Unit := IO.FS.withTempDir fun directory => do
   writeFixture directory 0
   let ⟨selected, model⟩ ← LagunaForCausalLM.load directory cfg (dtype? := some ⟨.Float32, rfl⟩)
   LeanTest.assertEqual selected.val .Float32
-  LeanTest.assertEqual model.model.norm.1 .Float32
   let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[0, 1]).reshape #[1, 2]) _)
   let logits := model.forward cfg ids
   LeanTest.assertEqual logits.actualSpec.dtype .Float32

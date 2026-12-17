@@ -49,7 +49,7 @@ def encodeText (dir : System.FilePath) (device : Device) (request : Request) (co
     ((← IO.ofExcept (Indices.ofTensor? ids cfg.vocab_size)).to device) (mask.to device)
   pure (embeddings.reshape #[1, maxSeqLen, contextDim] (by simp [h]))
 
-set_option synthInstance.maxSize 512 in
+set_option synthInstance.maxSize 2048 in
 def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let request : Request ← IO.ofExcept (fromJson? json)
   let some dtype := DType.ofString? request.dtype

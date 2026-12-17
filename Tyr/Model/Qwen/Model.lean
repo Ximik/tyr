@@ -41,8 +41,8 @@ abbrev LayerKVCaches (cfg : QwenConfig) (dtype : DType) (batch cap len : Nat) :=
   DVector (fun (_ : Fin cfg.num_hidden_layers) => LayerKVCache (device := device) cfg dtype batch cap len)
 
 /-- Empty caches of capacity `cap`, each layer's with its own storage. -/
-def allocKVCachesIO (cfg : QwenConfig) (dtype : DType) (batch cap : Nat) (device : Device)
-    [DType.ConstantSupported dtype device] (h : 0 < cap) :
+def allocKVCachesIO (cfg : QwenConfig) (dtype : DType) [DType.RealFloating dtype] (batch cap : Nat) (device : Device)
+    (h : 0 < cap) :
     IO (LayerKVCaches (device := device) cfg dtype batch cap 0) :=
   DVector.ofFnM (fun _ => KVCache.allocIO batch cfg.num_key_value_heads cfg.head_dim cap device dtype h)
 

@@ -39,7 +39,7 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   let hidden := cfg.talkerConfig.hiddenSize
   let src ← SafeTensors.Source.open request.tensors
   let length (name : String) : IO Nat := do
-    let some spec := src.spec? name | throw <| IO.userError s!"{request.tensors} has no '{name}'"
+    let some spec := src.stored? name | throw <| IO.userError s!"{request.tensors} has no '{name}'"
     let some n := spec.shape[1]? | throw <| IO.userError s!"'{name}' has shape {spec.shape}"
     pure n
   let seq ← length "inputs_embeds"

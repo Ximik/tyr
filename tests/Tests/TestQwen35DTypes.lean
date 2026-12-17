@@ -7,7 +7,6 @@ namespace Tests.Qwen35DTypes
 
 /-- Model outputs and caches keep the selected activation dtype. -/
 example {device : Device} {cfg : Config} {batch seq : Nat}
-    [DType.ConstantSupported .BFloat16 device]
     (model : Qwen35ForCausalLM (device := device) cfg .BFloat16)
     (ids : Indices #[batch, seq] cfg.vocab_size device) :
     Tensor ⟨#[batch, seq, cfg.vocab_size], .BFloat16, device⟩ :=

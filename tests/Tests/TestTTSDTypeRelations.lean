@@ -75,6 +75,8 @@ private def tinyConfig : Qwen3TTSConfig := {
     "Loading/initialization must not homogenize the Float32 speaker into the BF16 talker"
   let features ← Tensor.randn #[1, 8, cfg.speakerEncoderConfig.melDim]
   for inputDType in #[DType.Float32, .BFloat16] do
+    let numeric ← IO.ofExcept (DType.numeric? inputDType)
+    let _ := numeric.down
     let mel := features.castDType inputDType
     let embedding : Tensor ⟨#[1, cfg.speakerEncoderConfig.encDim], .Float32, .CPU⟩ ←
       model.extractSpeakerEmbedding mel

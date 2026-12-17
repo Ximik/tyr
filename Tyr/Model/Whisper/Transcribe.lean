@@ -614,8 +614,6 @@ private def prefillPromptCaches
     (crossCaches : WhisperForConditionalGeneration.CrossCaches (device := device) (dtype := dtype) cfg 1 encSeq)
     (promptIds : Array UInt32) (hPrompt : promptIds.size ≤ cfg.maxTargetPositions)
     : IO (Tensor { dtype := dtype, device := device, shape := #[1, cfg.vocabSize] } × WhisperForConditionalGeneration.SelfKVCaches (device := device) (dtype := dtype) cfg 1 cfg.maxTargetPositions promptIds.size) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let ⟨hNonempty⟩ ← if h : 0 < promptIds.size then pure (PLift.up h) else
     throw <| IO.userError "Whisper cached decode prompt is empty"
   let ids ← IO.ofExcept (Indices.ofArray? (promptIds.map (·.toNat)) cfg.vocabSize)

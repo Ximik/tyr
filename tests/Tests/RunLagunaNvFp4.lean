@@ -27,7 +27,7 @@ private def check (cond : Bool) (msg : String) : IO Unit := do
 
 /-- Max abs error and max rel error (denominator clamped by 1e-6) between
     two tensors, computed in FP32. -/
-private def maxErrors {s : Shape} {d e : DType}
+private def maxErrors {s : Shape} {d e : DType} [DType.Numeric d] [DType.Numeric e]
     (got : Tensor { shape := s, dtype := d, device := device }) (expected : Tensor { shape := s, dtype := e, device := device }) : IO (Float × Float) := do
   let a := Tensor.toFloatArray got.toFloat32
   let b := Tensor.toFloatArray expected.toFloat32

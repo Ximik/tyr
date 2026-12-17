@@ -38,7 +38,7 @@ def getSupportedLanguages (_m : Qwen3TTSForConditionalGeneration (device := devi
 /-- Extract speaker embedding from mel features `[batch, frames, melDim]`.
     Features are aligned to the speaker encoder's weight dtype and device.
     The caller is responsible for mel preprocessing and sample-rate alignment. -/
-def extractSpeakerEmbedding {batch frames : Nat} {inputDType : DType}
+def extractSpeakerEmbedding {batch frames : Nat} {inputDType : DType} [DType.Numeric inputDType]
     (m : Qwen3TTSForConditionalGeneration (device := device) cfg dtypes)
     (mel : Tensor { shape := #[batch, frames, cfg.speakerEncoderConfig.melDim], dtype := inputDType, device := device })
     : IO (Tensor { shape := #[batch, cfg.speakerEncoderConfig.encDim], dtype := dtypes.speaker.val, device := device }) := do

@@ -19,7 +19,6 @@ namespace Tyr.Qwen35
 
 variable {device : Device} {dtype visionDType : DType}
 variable [DType.RealFloating dtype] [DType.RealFloating visionDType]
-variable [DType.ConstantSupported dtype device]
 
 open Tyr
 open Tyr.Inference
@@ -74,8 +73,8 @@ private def axisTaps (index size side : Nat) : (Nat × Nat) × (Float32 × Float
 
 /-- LayerNorm for vision stack. -/
 structure Qwen35VisionLayerNorm (dim : Nat) where
-  weight : SomeDTypeTensor #[dim] device
-  bias : SomeDTypeTensor #[dim] device
+  weight : Tensor ⟨#[dim], .Float32, device⟩
+  bias : Tensor ⟨#[dim], .Float32, device⟩
   eps : Float := 1e-6
   deriving TensorStruct
 
@@ -83,8 +82,8 @@ namespace Qwen35VisionLayerNorm
 
 def init (dim : Nat) (eps : Float := 1e-6) (device : Device := .CPU) : IO (Qwen35VisionLayerNorm (device := device) dim) := do
   pure {
-    weight := ⟨.Float32, (← Tensor.parameter (Tensor.ones #[dim] (device := device)))⟩
-    bias := ⟨.Float32, (← Tensor.parameter (Tensor.zeros #[dim] (device := device)))⟩
+    weight := ← Tensor.parameter (Tensor.ones #[dim] (device := device))
+    bias := ← Tensor.parameter (Tensor.zeros #[dim] (device := device))
     eps := eps
   }
 
@@ -93,8 +92,8 @@ def forward2d {tokens dim : Nat}
     (x : Tensor { device := device, shape := #[tokens, dim], dtype := dtype })
     : Tensor { device := device, shape := #[tokens, dim], dtype := dtype } :=
   let x3 : Tensor { device := device, shape := #[1, tokens, dim], dtype := dtype } := Tensor.reshape x #[1, tokens, dim]
-  let weight := Tensor.castDType m.weight.2 dtype
-  let bias := Tensor.castDType m.bias.2 dtype
+  let weight := Tensor.castDType m.weight dtype
+  let bias := Tensor.castDType m.bias dtype
   let y3 : Tensor { device := device, shape := #[1, tokens, dim], dtype := dtype } := Tensor.layerNorm x3 weight bias m.eps
   Tensor.reshape y3 #[tokens, dim]
 
@@ -110,7 +109,7 @@ structure Qwen35VisionMLP (cfg : VisionConfig) (dtype : DType := .Float32) where
 
 namespace Qwen35VisionMLP
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionMLP (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionMLP (dtype := dtype) (device := device) cfg) := do
   let w1 ← Module.initWeight (dtype := dtype) (device := device) #[cfg.intermediate_size, cfg.hidden_size] cfg.hidden_size
   let b1 ← Module.initBias (dtype := dtype) (device := device) #[cfg.intermediate_size]
   let w2 ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, cfg.intermediate_size] cfg.intermediate_size
@@ -143,7 +142,7 @@ structure Qwen35VisionPatchEmbed (cfg : VisionConfig) (dtype : DType := .Float32
 
 namespace Qwen35VisionPatchEmbed
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionPatchEmbed (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionPatchEmbed (dtype := dtype) (device := device) cfg) := do
   let w ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, VisionConfig.patchDim cfg] (VisionConfig.patchDim cfg)
   let b ← Module.initBias (dtype := dtype) (device := device) #[cfg.hidden_size]
   pure { weight := w, bias := b }
@@ -167,7 +166,7 @@ structure Qwen35VisionAttention (cfg : VisionConfig) (dtype : DType := .Float32)
 
 namespace Qwen35VisionAttention
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionAttention (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionAttention (dtype := dtype) (device := device) cfg) := do
   let qkvW ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size * 3, cfg.hidden_size] cfg.hidden_size
   let qkvB ← Module.initBias (dtype := dtype) (device := device) #[cfg.hidden_size * 3]
   let projW ← Module.initWeight (dtype := dtype) (device := device) #[cfg.hidden_size, cfg.hidden_size] cfg.hidden_size
@@ -225,7 +224,7 @@ structure Qwen35VisionBlock (cfg : VisionConfig) (dtype : DType := .Float32) whe
 
 namespace Qwen35VisionBlock
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionBlock (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionBlock (dtype := dtype) (device := device) cfg) := do
   let attn ← Qwen35VisionAttention.init (dtype := dtype) (device := device) cfg
   let mlp ← Qwen35VisionMLP.init (dtype := dtype) (device := device) cfg
   pure {
@@ -257,7 +256,7 @@ structure Qwen35VisionPatchMerger (cfg : VisionConfig) (dtype : DType := .Float3
 
 namespace Qwen35VisionPatchMerger
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionPatchMerger (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionPatchMerger (dtype := dtype) (device := device) cfg) := do
   let mergedHidden := cfg.hidden_size * VisionConfig.mergeUnit cfg
   let fc1W ← Module.initWeight (dtype := dtype) (device := device) #[mergedHidden, mergedHidden] mergedHidden
   let fc1B ← Module.initBias (dtype := dtype) (device := device) #[mergedHidden]
@@ -303,7 +302,7 @@ structure Qwen35VisionModel (cfg : VisionConfig) (dtype : DType := .Float32) whe
 
 namespace Qwen35VisionModel
 
-def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Qwen35VisionModel (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VisionConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Qwen35VisionModel (dtype := dtype) (device := device) cfg) := do
   let patchEmbed ← Qwen35VisionPatchEmbed.init (dtype := dtype) (device := device) cfg
   let posRaw ← Tensor.randn (device := device) #[cfg.num_position_embeddings, cfg.hidden_size]
   let posEmbed ← Tensor.parameter ((Tensor.mulScalar posRaw 0.02).castDType dtype)
@@ -387,7 +386,7 @@ structure Qwen35ForConditionalGeneration (cfg : VLConfig) (dtype : DType := .Flo
 
 namespace Qwen35ForConditionalGeneration
 
-def init (cfg : VLConfig) (device : Device := .CPU) (dtype : DType := .Float32) (visionDType : DType := .Float32) : IO (Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg) := do
+def init (cfg : VLConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] (visionDType : DType := .Float32) [DType.RealFloating visionDType] : IO (Qwen35ForConditionalGeneration (visionDType := visionDType) (dtype := dtype) (device := device) cfg) := do
   let visual ← Qwen35VisionModel.init (dtype := visionDType) (device := device) cfg.vision_config
   let lm ← Qwen35ForCausalLM.init (dtype := dtype) (device := device) cfg.text_config cfg.tie_word_embeddings
   pure { visual := visual, language_model := lm }
@@ -559,8 +558,6 @@ def forwardWithFeatures {batch seq : Nat}
     (images videos : Option (VisualFeatures (device := device) cfg visionDType) := none)
     (attnMask : Option (Tensor { device := device, shape := #[batch, seq], dtype := .Int64 }) := none)
     : IO (Tensor { device := device, shape := #[batch, seq, cfg.text_config.vocab_size], dtype := dtype }) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
   let embeds ← buildInputEmbedsWithFeatures cfg m inputIds images videos
   pure (m.language_model.forwardEmbeds cfg.text_config embeds attnMask (← rotaryFor cfg inputIds images videos seq))
 

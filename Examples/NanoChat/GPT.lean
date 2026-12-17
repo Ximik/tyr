@@ -219,7 +219,7 @@ private def zeroParam (shape : Shape) (device : Device) :
   Tensor.parameter (Tensor.zeros shape (device := device))
 
 private def castParam {s : Shape} (t : Tensor { shape := s, dtype := .Float32, device := device })
-    (dtype : DType) : IO (Tensor { shape := s, dtype, device := device }) :=
+    (dtype : DType) [DType.RealFloating dtype] : IO (Tensor { shape := s, dtype, device := device }) :=
   Tensor.parameter (Tensor.castDType t dtype)
 
 /-- Uniform bound with the standard deviation `1 / sqrt modelDim`. -/
@@ -244,7 +244,7 @@ def Block.init (cfg : Config) (i : Nat) (device : Device) : IO (Block (device :=
 private def layerFractions (nLayer : Nat) : Array Float :=
   Array.ofFn fun (i : Fin nLayer) => i.val.toFloat / (max (nLayer - 1) 1).toFloat
 
-def GPT.init (cfg : Config) (dtype : DType) (device : Device) : IO (GPT (device := device) cfg dtype) := do
+def GPT.init (cfg : Config) (dtype : DType) [DType.RealFloating dtype] (device : Device) : IO (GPT (device := device) cfg dtype) := do
   let s := initBound cfg
   let layers ← DVector.ofFnM (n := cfg.nLayer) (fun i => do
       let block ← Block.init cfg i device
@@ -273,7 +273,7 @@ in Float32 and uses this value, also for BFloat16 inputs. -/
 def rmsEps : Float := 1.1920928955078125e-07
 
 /-- `F.rms_norm` over the last axis, without weight. -/
-def norm {s : Shape} {dtype : DType} (x : Tensor ⟨s, dtype, device⟩)
+def norm {s : Shape} {dtype : DType} [DType.Numeric dtype] (x : Tensor ⟨s, dtype, device⟩)
     (rank : 0 < s.size := by simp) : Tensor ⟨s, dtype, device⟩ :=
   Tensor.castDType (Tensor.rmsNorm x rmsEps rank) dtype
 
@@ -284,7 +284,7 @@ def linear {batch seq inDim outDim : Nat} {dtype : DType} [DType.RealFloating dt
   Tensor.linear3d x (Tensor.castDType w dtype)
 
 /-- `scalar * x` for a one-element Float32 tensor, computed in the dtype of `x`. -/
-def scale {s : Shape} {dtype : DType} [DType.Promotes dtype dtype dtype]
+def scale {s : Shape} {dtype : DType} [DType.Numeric dtype] [DType.Promotes dtype dtype dtype]
     (scalar : Tensor ⟨#[1], .Float32, device⟩) (x : Tensor ⟨s, dtype, device⟩)
     (h : Shape.BroadcastToCompatible #[1] s := by broadcast_shape) : Tensor ⟨s, dtype, device⟩ :=
   Tensor.broadcastTo (Tensor.castDType scalar dtype) s h * x
@@ -306,7 +306,7 @@ structure Rotary (cfg : Config) (dtype : DType) (len : Nat) where
 /-- `apply_rotary_emb` rotates by `-θ` and `Tensor.applyRotary` by `θ`, so the
 table holds `-sin`. -/
 def Rotary.ofCache {cfg : Config} (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
-    (dtype : DType) [DType.ScalarPromotes dtype .Float32 dtype] (start len : Nat)
+    (dtype : DType) [DType.Numeric dtype] [DType.ScalarPromotes dtype .Float32 dtype] (start len : Nat)
     (h : start + len ≤ cfg.rotaryLen) : Rotary (device := device) cfg dtype len :=
   { cos := Tensor.castDType (Tensor.slice rope.cos 0 start len (by simp) (by simpa using h)) dtype
     sin := Tensor.mulScalar (Tensor.castDType (Tensor.slice rope.sin 0 start len (by simp) (by simpa using h)) dtype) (-1.0) }
@@ -420,7 +420,7 @@ def smear {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
   x + gate * prev
 
 /-- Zeros: what stands before the first position of a sequence. -/
-private def noneBefore (batch : Nat) (cfg : Config) (dtype : DType) (device : Device) :
+private def noneBefore (batch : Nat) (cfg : Config) (dtype : DType) [DType.Numeric dtype] (device : Device) :
     Tensor ⟨#[batch, 1, cfg.modelDim], dtype, device⟩ :=
   Tensor.castDType (Tensor.zeros #[batch, 1, cfg.modelDim] (device := device)) dtype
 
@@ -507,7 +507,6 @@ private def runCached {batch seq cap len len' : Nat} {cfg : Config} {dtype : DTy
 /-- `GPT.forward` over a prompt with an empty cache of capacity `cap`: the
 logits and the cache of the prompt. -/
 def GPT.prefill {batch seq : Nat} {cfg : Config} {dtype : DType} [Compute dtype]
-    [DType.ConstantSupported dtype device]
     (m : GPT (device := device) cfg dtype)
     (rope : RoPE.RoPECache (device := device) cfg.rotaryLen cfg.halfHeadDim)
     (idx : Indices #[batch, seq] cfg.vocabSize device) (cap : Nat) (hfit : seq ≤ cap) (hcap : cap ≤ cfg.rotaryLen)

@@ -44,7 +44,7 @@ def parser : String → Except String (Json → Except String Tasks.Example)
   | "openai/openai_humaneval" => pure Tasks.humanEvalOfRow?
   | r => throw s!"no task for {r}"
 
-def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device) [DType.ConstantSupported dtype device]
+def run (cfg : Config) (dtype : DType) [Compute dtype] (device : Device)
     (request : Request) (args : Args) : IO Output := do
   let tok ← Tokenizer.load (args.weights / "tokenizer" / "tokenizer.tiktoken")
   let rope ← cfg.rope device
@@ -72,8 +72,6 @@ def probe (args : Args) (device : Device) (json : Json) : IO Output := do
   match request.dtype with
   | "float32" => run cfg .Float32 device request args
   | "bfloat16" =>
-    let support ← DType.BFloat16.acquireConstantSupport device
-    let _ := support.down
     run cfg .BFloat16 device request args
   | other => throw <| IO.userError s!"nanochat computes in float32 or bfloat16, not '{other}'"
 

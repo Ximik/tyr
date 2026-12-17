@@ -50,7 +50,7 @@ def random (n p : Nat) (h : p ≤ n := by decide) (hp : 0 < p := by decide) : IO
   return ⟨Q, h, hp⟩
 
 /-- Identity element for St(n, n) = O(n) -/
-def identity [DType.ConstantSupported d dev] (n : Nat) (hn : 0 < n := by decide) : Stiefel n n d dev :=
+def identity (n : Nat) (hn : 0 < n := by decide) : Stiefel n n d dev :=
   ⟨Tensor.eyeFor d dev, Nat.le_refl _, hn⟩
 
 /-- Project a general matrix to the Stiefel manifold using QR decomposition.
@@ -73,7 +73,7 @@ structure StiefelTangent (n p : Nat) (dtype : DType := .Float32)
 namespace StiefelTangent
 
 /-- Zero tangent vector -/
-def zero [DType.ConstantSupported d dev] (n p : Nat) : StiefelTangent n p d dev :=
+def zero (n p : Nat) : StiefelTangent n p d dev :=
   ⟨Tensor.zerosFor ⟨#[n, p], d, dev⟩⟩
 
 /-- Add two tangent vectors -/

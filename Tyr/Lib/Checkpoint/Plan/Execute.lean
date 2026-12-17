@@ -1,12 +1,10 @@
 import Tyr.Core.FFI.Basic
-import Tyr.Core.FFI.ConstantSupport
 import Tyr.Lib.Checkpoint.Plan.Tensors
 
 /-! Running a plan: one executor for every loader.
 
 `execute` runs the plan against the header and fails with all its problems if
-there are any, among them a dtype the plan needs a constant of and the device
-cannot make; tensors of the checkpoint the plan does not use are not read.
+there are any; tensors of the checkpoint the plan does not use are not read.
 Only then does it read: items in batches of about a gibibyte of stored bytes,
 each batch in one native call, each item's step applied as soon as its batch
 is in, so a step's inputs are released with their batch. On the CPU a stored
@@ -39,41 +37,19 @@ private def batches (items : Array Item) : Array (Array Item) := Id.run do
   if !current.isEmpty then out := out.push current
   return out
 
-/-- The dtypes `items` need constants of that `device` cannot make. -/
-private def missingConstants (items : Array Item) (device : Device) : IO (Array LoadError) := do
-  let mut seen : Array DType := #[]
-  let mut errors := #[]
-  for item in items do
-    for input in item.inputs do
-      let dtype ← match input with
-        | .zeros spec | .ones spec => pure spec.dtype
-        | .eye _ dtype => pure dtype
-        | .stored _ => continue
-      if seen.contains dtype then continue
-      seen := seen.push dtype
-      try discard <| dtype.acquireConstantSupport device
-      catch err => errors := errors.push (.constants dtype (toString err))
-  return errors
+private def zerosOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : RawTensor :=
+  (Tensor.zerosFor ⟨spec.shape, spec.dtype, device⟩).raw
 
-private def zerosOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
-  let support ← spec.dtype.acquireConstantSupport device
-  let _ := support.down
-  return (Tensor.zerosFor ⟨spec.shape, spec.dtype, device⟩).raw
+private def onesOn (spec : TensorSpec) [DType.Numeric spec.dtype] (device : Device) : RawTensor :=
+  (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).raw
 
-private def onesOn (spec : TensorSpec) (device : Device) : IO RawTensor := do
-  let support ← spec.dtype.acquireConstantSupport device
-  let _ := support.down
-  return (Tensor.onesFor ⟨spec.shape, spec.dtype, device⟩).raw
-
-private def eyeOn (n : Nat) (dtype : DType) (device : Device) : IO RawTensor := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
-  return (Tensor.eyeFor (n := n) dtype device).raw
+private def eyeOn (n : Nat) (dtype : DType) [DType.Numeric dtype] (device : Device) : RawTensor :=
+  (Tensor.eyeFor (n := n) dtype device).raw
 
 /-- Load what `plan` declares from `src` onto `device` and build its value. -/
 def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (Build α)) : IO α := do
   let (build, state) := plan.run src
-  let errors := state.errors ++ (← missingConstants state.items device)
+  let errors := state.errors
   unless errors.isEmpty do
     throw <| IO.userError
       s!"{src.path}: the checkpoint does not fit the model:\n  {"\n  ".intercalate (errors.map toString).toList}"
@@ -84,9 +60,9 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
       let mut inputs := Array.mkEmpty item.inputs.size
       for input in item.inputs do
         match input with
-        | .zeros spec => inputs := inputs.push (← zerosOn spec device)
-        | .ones spec => inputs := inputs.push (← onesOn spec device)
-        | .eye n dtype => inputs := inputs.push (← eyeOn n dtype device)
+        | .zeros spec _ => inputs := inputs.push (zerosOn spec device)
+        | .ones spec _ => inputs := inputs.push (onesOn spec device)
+        | .eye n dtype _ => inputs := inputs.push (eyeOn n dtype device)
         | .stored _ =>
           let some raw := loaded[0]?
             | throw <| IO.userError s!"{src.path}: {item.names}: the native load returned too few tensors"
@@ -107,7 +83,7 @@ open Tyr.Checkpoint
 
 /-- The one tensor `name` of `src` on `device`, in the dtype it is stored in. -/
 def load (src : Source) (name : String) (shape : Shape) (device : Device := .CPU) :
-    IO (SomeDTypeTensor shape device) :=
+    IO (Σ dtype : NumericDType, Tensor ⟨shape, dtype.val, device⟩) :=
   execute src device (PlanM.tensorAnyOf #[name] shape)
 
 /-- The one tensor `name` of `src` on `device`, required to be stored with

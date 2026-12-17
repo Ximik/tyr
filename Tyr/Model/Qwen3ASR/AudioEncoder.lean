@@ -18,19 +18,17 @@ open Tyr.Module
 
 namespace Tyr.Qwen3ASR
 
-variable {device : Device} {dtype featureDType : DType}
+variable {device : Device} {dtype featureDType : DType} [DType.Numeric featureDType]
 variable [DType.RealFloating dtype]
 open Tyr.Module
 
-private def initWeight (shape : Shape) (fanIn : Nat) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
+private def initWeight (shape : Shape) (fanIn : Nat) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
   Module.initWeight (device := device) shape fanIn dtype
 
-private def initBias (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
+private def initBias (shape : Shape) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Tensor { dtype := dtype, device := device, shape := shape }) :=
   Module.initBias (device := device) shape dtype
 
-private def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (device : Device := .CPU) (dtype : DType := .Float32) : IO (LayerNorm (device := device) dim dtype) := do
-  let support ← dtype.acquireConstantSupport device
-  let _ := support.down
+private def initLayerNorm (dim : Nat) (eps : Float := 1e-5) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (LayerNorm (device := device) dim dtype) := do
   pure {
     weight := (← (Tensor.onesFor { shape := #[dim], dtype, device }).parameter)
     bias := (← (Tensor.zerosFor { shape := #[dim], dtype, device }).parameter)
@@ -74,7 +72,7 @@ structure AudioAttention (cfg : AudioEncoderConfig) (dtype : DType := .Float32) 
 
 namespace AudioAttention
 
-def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (AudioAttention (device := device) (dtype := dtype) cfg) := do
+def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (AudioAttention (device := device) (dtype := dtype) cfg) := do
   let qProjWeight ← initWeight (dtype := dtype) (device := device)
     #[cfg.encoderAttentionHeads * AudioEncoderConfig.headDim cfg, cfg.dModel] cfg.dModel
   let qProjBias ← initBias (dtype := dtype) (device := device) #[cfg.encoderAttentionHeads * AudioEncoderConfig.headDim cfg]
@@ -169,7 +167,7 @@ structure AudioEncoderLayer (cfg : AudioEncoderConfig) (dtype : DType := .Float3
 
 namespace AudioEncoderLayer
 
-def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (AudioEncoderLayer (device := device) (dtype := dtype) cfg) := do
+def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (AudioEncoderLayer (device := device) (dtype := dtype) cfg) := do
   let selfAttn ← AudioAttention.init (device := device) (dtype := dtype) cfg
   let selfAttnLayerNorm ← initLayerNorm (dtype := dtype) (device := device) cfg.dModel 1e-5
   let fc1Weight ← initWeight (dtype := dtype) (device := device) #[cfg.encoderFfnDim, cfg.dModel] cfg.dModel
@@ -254,7 +252,7 @@ private def alignFeatures {batch frames : Nat} (m : AudioEncoder (device := devi
   let features := Tensor.castLike m.conv2d1Weight features
   features.to m.conv2d1Weight.device
 
-def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) : IO (AudioEncoder (device := device) (dtype := dtype) cfg) := do
+def init (cfg : AudioEncoderConfig) (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (AudioEncoder (device := device) (dtype := dtype) cfg) := do
   let conv2d1Weight ← initWeight (dtype := dtype) (device := device) #[cfg.downsampleHiddenSize, 1, 3, 3] 1
   let conv2d1Bias ← initBias (dtype := dtype) (device := device) #[cfg.downsampleHiddenSize]
   let conv2d2Weight ← initWeight (dtype := dtype) (device := device) #[cfg.downsampleHiddenSize, cfg.downsampleHiddenSize, 3, 3] cfg.downsampleHiddenSize

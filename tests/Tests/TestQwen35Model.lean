@@ -222,7 +222,7 @@ def testQwen35AttentionUsesPerHeadQGateLayout : IO Unit := do
 @[test]
 def testQwen35RMSNormCheckpointWeightIsZeroCentered : IO Unit := do
   let raw : Tensor { shape := #[2], device := .CPU, dtype := .Float32 } := floatArrayDynamic #[0.25, -0.5]
-  let norm := Qwen35RMSNorm.fromCheckpointWeight ⟨.Float32, raw⟩
+  let norm := Qwen35RMSNorm.fromCheckpointWeight raw
   let x : Tensor { shape := #[1, 2], device := .CPU, dtype := .Float32 } := Tensor.reshape (floatArrayDynamic #[1.0, 1.0]) #[1, 2]
   let out := norm.forward2d x
   let vals := Tensor.toFloatArray (id out)
@@ -559,8 +559,6 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
             let model ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) cfg
             let selectedDType := model.1
             let model := TensorStruct.detach model.2
-            let support ← selectedDType.val.acquireConstantSupport .CPU
-            let _ := support.down
             let dtype := if bf16 then DType.BFloat16 else .Float32
             LeanTest.assertEqual selectedDType.val dtype
             LeanTest.assertEqual model.model.embed_tokens.actualSpec.dtype dtype
@@ -585,11 +583,8 @@ private def writeQwen35Fixture (dir : System.FilePath) (cfg : Config)
       writeQwen35Fixture dir tinyDenseCfg true sharded true
         (some ("model.norm.weight", false))
       let ⟨dtype, model⟩ ← Qwen35ForCausalLM.load (if sharded then dir.toString else (dir / "model-00001-of-00001.safetensors").toString) tinyDenseCfg
-      let support ← dtype.val.acquireConstantSupport .CPU
-      let _ := support.down
       LeanTest.assertEqual dtype.val DType.BFloat16
-      LeanTest.assertEqual model.model.norm.weight.1 DType.Float32
-      LeanTest.assertEqual (model.model.norm.weight.2.toFloatArray)
+      LeanTest.assertEqual (model.model.norm.weight.toFloatArray)
         (Array.replicate tinyDenseCfg.hidden_size 0.125)
       let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[1, 2]).reshape #[1, 2]) _)
       let logits := model.forward tinyDenseCfg ids

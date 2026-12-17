@@ -32,8 +32,6 @@ private def close {σ τ : StaticSpec} (x : Tensor σ) (y : Tensor τ) (tol : Fl
     let selected : RealFloatingDType :=
       if bf16 then ⟨.BFloat16, by decide⟩ else ⟨.Float32, by decide⟩
     let dtype := selected.val
-    let support ← dtype.acquireConstantSupport .CPU
-    let _ := support.down
     let model ← WhisperForConditionalGeneration.init cfg (dtype := dtype)
     let model := TensorStruct.detach model
     let encoded ← model.encode features (by decide)

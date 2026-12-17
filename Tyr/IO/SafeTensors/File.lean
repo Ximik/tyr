@@ -28,6 +28,7 @@ def maxHeaderBytes : Nat := 100 * 1024 * 1024
 /-- One tensor's header entry. The byte range is relative to the data section. -/
 structure Entry where
   dtype : DType
+  numeric : DType.Numeric dtype
   shape : Shape
   dataStart : Nat
   dataEnd : Nat
@@ -62,8 +63,13 @@ private def parseEntry (name : String) (json : Json) (dataSize : Nat) : Except S
     | throw s!"entry '{name}' is missing 'dtype'"
   let .str tag := dtypeJson
     | throw s!"entry '{name}' has non-string 'dtype'"
-  let some (dtype, width) := DType.all.findSome? fun dtype =>
-      dtype.safeTensorFormat?.bind fun (t, w) => if t == tag then some (dtype, w) else none
+  let found : Option ((dtype : DType) × PLift (DType.Numeric dtype) × Nat) :=
+    DType.all.findSome? fun dtype =>
+      match h : dtype.safeTensorFormat? with
+      | some (t, w) =>
+        if t == tag then some ⟨dtype, ⟨DType.numeric_of_safeTensorFormat (by simp [h])⟩, w⟩ else none
+      | none => none
+  let some ⟨dtype, numeric, width⟩ := found
     | throw s!"entry '{name}' has unsupported dtype '{tag}'"
   let some shapeJson := (json.getObjVal? "shape").toOption
     | throw s!"entry '{name}' is missing 'shape'"
@@ -79,7 +85,7 @@ private def parseEntry (name : String) (json : Json) (dataSize : Nat) : Except S
     throw s!"entry '{name}' exceeds the file's data section (truncated file)"
   if dataEnd - dataStart != dims.foldl (· * ·) 1 * width then
     throw s!"entry '{name}': data size mismatch (offset range {dataEnd - dataStart} bytes)"
-  pure { dtype, shape := dims, dataStart, dataEnd }
+  pure { dtype, numeric := numeric.down, shape := dims, dataStart, dataEnd }
 
 private def parseMetadata (json : Json) : Except String (Array (String × String)) := do
   let .obj fields := json | throw "'__metadata__' is not an object"

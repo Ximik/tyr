@@ -12,7 +12,7 @@ open Tyr.Module
 
 namespace Tyr.Flux
 
-variable {device : Device} {dtype : DType}
+variable {device : Device} {dtype : DType} [DType.RealFloating dtype]
 
 open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build execute)

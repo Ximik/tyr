@@ -47,7 +47,7 @@ def project (x : Sphere n d dev) (v : Tensor ⟨#[n], d, dev⟩) : SphereTangent
   ⟨Tensor.sub v correction⟩
 
 /-- Zero tangent vector. -/
-def zero [DType.ConstantSupported d dev] (n : Nat) : SphereTangent n d dev := ⟨Tensor.zerosFor ⟨#[n], d, dev⟩⟩
+def zero (n : Nat) : SphereTangent n d dev := ⟨Tensor.zerosFor ⟨#[n], d, dev⟩⟩
 
 /-- Add tangent vectors. -/
 def add (a b : SphereTangent n d dev) : SphereTangent n d dev :=

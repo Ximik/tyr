@@ -410,8 +410,6 @@ private def generateFrameFromLastHidden {batch : Nat} (cfg : TalkerConfig)
           cpSinRaw.to cpDevice
         (cpCosAll, cpSinAll)
 
-  let support ← dtype.val.acquireConstantSupport cpDevice
-  let _ := support.down
   let cpCachesInit ← DVector.ofFnM (n := cpCfg.numHiddenLayers) (fun _ => KVCache.allocIO batch cpCfg.numKeyValueHeads cpCfg.headDim
     cpMaxSeq cpDevice dtype.val (Nat.succ_pos _))
 
@@ -594,8 +592,6 @@ def streamCodes {batch seq : Nat} (cfg : TalkerConfig)
       return Array.replicate batch 0
 
     let cacheDevice := talkerInputs.device
-    let support ← dtype.val.acquireConstantSupport cacheDevice
-    let _ := support.down
     let cacheMaxLen : Nat := seq + maxFrames + 1
     let caches0 ← DVector.ofFnM (n := cfg.numHiddenLayers) (fun _ => KVCache.allocIO batch cfg.numKeyValueHeads cfg.headDim
       cacheMaxLen cacheDevice dtype.val (Nat.succ_pos _))

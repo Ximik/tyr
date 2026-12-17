@@ -73,7 +73,7 @@ structure Decoder (dtype : DType := .Float32) where
 namespace Decoder
 
 /-- Initialize decoder -/
-def init (device : Device := .CPU) (dtype : DType := .Float32) : IO (Decoder (device := device) (dtype := dtype)) := do
+def init (device : Device := .CPU) (dtype : DType := .Float32) [DType.RealFloating dtype] : IO (Decoder (device := device) (dtype := dtype)) := do
   -- Post-quant conv
   let post_quant_conv ← Conv2dParams.init (dtype := dtype) (device := device) 32 32 1 0
   -- Initial conv

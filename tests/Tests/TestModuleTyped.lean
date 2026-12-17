@@ -39,8 +39,6 @@ def testPureModuleForward : IO Unit := do
     "Each output is the sum of three unit products plus a unit bias"
 
 private def checkUniformLike (dtype : DType) [DType.RealFloating dtype] : IO Unit := do
-  let support ← dtype.acquireConstantSupport .CPU
-  let _ := support.down
   let reference : Tensor ⟨#[2, 3], dtype, .CPU⟩ := Tensor.zerosFor _
   let sample ← Tensor.uniformLike reference (← IO.ofExcept (Interval.ofBounds? (-0.25) 0.5))
   let values := sample.raw.getValues
