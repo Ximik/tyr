@@ -54,8 +54,11 @@ private def parseCodePredictorConfig (j : Json) (d : TalkerCodePredictorConfig :
   let rmsNormEps ← fieldD? j "rms_norm_eps" d.rmsNormEps
   let ⟨hEps⟩ ← if h : 0 < rmsNormEps then pure (PLift.up h) else
     throw s!"Invalid Qwen3-TTS code predictor config: rms_norm_eps={rmsNormEps} must be positive"
+  let vocabSize ← fieldD? j "vocab_size" d.vocabSize
+  let ⟨hVocab⟩ ← if h : 0 < vocabSize then pure (PLift.up h) else
+    throw "Invalid Qwen3-TTS code predictor config: vocab_size must be positive"
   pure {
-    vocabSize := ← fieldD? j "vocab_size" d.vocabSize
+    vocabSize
     hiddenSize := ← fieldD? j "hidden_size" d.hiddenSize
     intermediateSize := ← fieldD? j "intermediate_size" d.intermediateSize
     numHiddenLayers := ← fieldD? j "num_hidden_layers" d.numHiddenLayers
@@ -67,6 +70,7 @@ private def parseCodePredictorConfig (j : Json) (d : TalkerCodePredictorConfig :
     kvHeadsDivide := hHeads
     ropeThetaPos := hTheta
     rmsNormEpsPos := hEps
+    vocabSizePos := hVocab
   }
 
 private def parseTalkerConfig (j : Json) (d : TalkerConfig := {}) : Except String TalkerConfig := do

@@ -203,7 +203,7 @@ The effective retention flag is resolved by the typed API from `createGraph`. -/
 @[extern "lean_torch_from_float_array"] opaque fromFloatArray (arr : @& Array Float) : RawTensor
 
 /-- Draw `numSamples` indices per row of a 2-D probability matrix; Int64 result. -/
-@[extern "lean_torch_multinomial"] opaque multinomial (probs : @& RawTensor)
+@[extern "lean_torch_multinomial"] opaque multinomial! (probs : @& RawTensor)
     (numSamples : @& Nat) (replacement : Bool) : IO RawTensor
 
 /-- In-place-style scatter of `src` into `input` along `dim` at `indices`

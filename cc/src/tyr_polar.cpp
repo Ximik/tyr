@@ -120,7 +120,7 @@ lean_object* lean_torch_newton_schulz_step(
  *   X = sum_i (a_i * X + b_i * X@X.T@X + c_i * X@X.T@X@X.T@X)
  *
  * @param G - Input gradient matrix [batch?, m, n]
- * @param num_iters - Number of iterations (typically 5-10)
+ * @param num_iters - Number of iterations, at most five
  * @return Orthogonalized matrix [batch?, m, n]
  */
 lean_object* lean_torch_polar_express(
@@ -144,8 +144,9 @@ lean_object* lean_torch_polar_express(
     auto X = G / norm;
 
     // Run Newton-Schulz iterations
-    size_t iters = std::min(static_cast<size_t>(num_iters), coeffs.size());
-    for (size_t i = 0; i < iters; i++) {
+    TYR_CONTRACT(num_iters <= coeffs.size(), "polarExpress has coefficients for ", coeffs.size(),
+                 " iterations, got ", num_iters);
+    for (size_t i = 0; i < num_iters; i++) {
         auto [a, b, c] = coeffs[i];
 
         X = newtonSchulzStep(X, a, b, c);

@@ -19,17 +19,17 @@ open Tyr.Checkpoint (PlanM Build execute)
 open Tyr.Checkpoint.PlanM
 
 /-- The weight `name`, converted to the model dtype `dtype` as it is loaded. -/
-private def weightPlan (dtype : DType) (name : String) (shape : Shape) :
+private def weightPlan (dtype : DType) [DType.Numeric dtype] (name : String) (shape : Shape) :
     PlanM device (Build (Tensor { shape, dtype := dtype, device })) :=
   tensorOf #[name] ⟨shape, dtype⟩
 
-private def layerNormPlan (name : String) (dim : Nat) (dtype : DType) :
+private def layerNormPlan (name : String) (dim : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (LayerNorm (device := device) dim dtype)) := do
   let w ← weightPlan dtype s!"{name}.weight" #[dim]
   let b ← weightPlan dtype s!"{name}.bias" #[dim]
   return return { weight := Tensor.detach (← w), bias := Tensor.detach (← b), eps := ⟨1e-5⟩ }
 
-private def audioAttentionPlan (namePrefix : String) (cfg : AudioEncoderConfig) (dtype : DType) :
+private def audioAttentionPlan (namePrefix : String) (cfg : AudioEncoderConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (AudioAttention (device := device) (dtype := dtype) cfg)) := do
   let projDim := cfg.encoderAttentionHeads * AudioEncoderConfig.headDim cfg
   let qProjWeight ← weightPlan dtype s!"{namePrefix}.q_proj.weight" #[projDim, cfg.dModel]
@@ -50,7 +50,7 @@ private def audioAttentionPlan (namePrefix : String) (cfg : AudioEncoderConfig) 
     outProjWeight := Tensor.detach (← outProjWeight)
     outProjBias := Tensor.detach (← outProjBias) }
 
-private def audioLayerPlan (layerIdx : Nat) (cfg : AudioEncoderConfig) (dtype : DType) :
+private def audioLayerPlan (layerIdx : Nat) (cfg : AudioEncoderConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (AudioEncoderLayer (device := device) (dtype := dtype) cfg)) := do
   let p := s!"thinker.audio_tower.layers.{layerIdx}"
   let selfAttn ← audioAttentionPlan s!"{p}.self_attn" cfg dtype
@@ -69,7 +69,7 @@ private def audioLayerPlan (layerIdx : Nat) (cfg : AudioEncoderConfig) (dtype : 
     fc2Bias := Tensor.detach (← fc2Bias)
     finalLayerNorm := ← finalLayerNorm }
 
-private def audioEncoderPlan (cfg : AudioEncoderConfig) (dtype : DType) :
+private def audioEncoderPlan (cfg : AudioEncoderConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (AudioEncoder (device := device) (dtype := dtype) cfg)) := do
   let t := "thinker.audio_tower"
   let conv2d1Weight ← weightPlan dtype s!"{t}.conv2d1.weight" #[cfg.downsampleHiddenSize, 1, 3, 3]
@@ -102,13 +102,13 @@ private def audioEncoderPlan (cfg : AudioEncoderConfig) (dtype : DType) :
     proj2Weight := Tensor.detach (← proj2Weight)
     proj2Bias := Tensor.detach (← proj2Bias) }
 
-private def rmsNormPlan (name : String) (dim : Nat) (eps : Float) (dtype : DType) :
+private def rmsNormPlan (name : String) (dim : Nat) (eps : Float) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (RMSNorm (device := device) dim dtype)) := do
   let w ← weightPlan dtype s!"{name}.weight" #[dim]
   return return { weight := Tensor.detach (← w), eps := ⟨eps⟩ }
 
 private def qwenAttentionPlan (namePrefix : String) (hiddenSize numHeads numKVHeads headDim : Nat)
-    (dtype : DType) :
+    (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (GroupedQueryAttention (device := device) hiddenSize numHeads numKVHeads headDim dtype)) := do
   let qProj ← weightPlan dtype s!"{namePrefix}.q_proj.weight" #[numHeads * headDim, hiddenSize]
   let kProj ← weightPlan dtype s!"{namePrefix}.k_proj.weight" #[numKVHeads * headDim, hiddenSize]
@@ -127,7 +127,7 @@ private def qwenAttentionPlan (namePrefix : String) (hiddenSize numHeads numKVHe
       q_norm := qNorm.map Tensor.detach
       k_norm := kNorm.map Tensor.detach }
 
-private def qwenMLPPlan (namePrefix : String) (hiddenSize intermediateSize : Nat) (dtype : DType) :
+private def qwenMLPPlan (namePrefix : String) (hiddenSize intermediateSize : Nat) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen.QwenMLP (device := device) hiddenSize intermediateSize dtype)) := do
   let gateProj ← weightPlan dtype s!"{namePrefix}.gate_proj.weight" #[intermediateSize, hiddenSize]
   let upProj ← weightPlan dtype s!"{namePrefix}.up_proj.weight" #[intermediateSize, hiddenSize]
@@ -137,7 +137,7 @@ private def qwenMLPPlan (namePrefix : String) (hiddenSize intermediateSize : Nat
     up_proj := Tensor.detach (← upProj)
     down_proj := Tensor.detach (← downProj) }
 
-private def qwenLayerPlan (layerIdx : Nat) (cfg : TextConfig) (dtype : DType) :
+private def qwenLayerPlan (layerIdx : Nat) (cfg : TextConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen.QwenLayer (device := device) cfg.hiddenSize cfg.numAttentionHeads cfg.numKeyValueHeads cfg.headDim cfg.intermediateSize dtype)) := do
   let p := s!"thinker.model.layers.{layerIdx}"
   let inputLayernorm ← rmsNormPlan s!"{p}.input_layernorm" cfg.hiddenSize cfg.rmsNormEps dtype
@@ -149,7 +149,7 @@ private def qwenLayerPlan (layerIdx : Nat) (cfg : TextConfig) (dtype : DType) :
     input_layernorm := ← inputLayernorm, self_attn := ← selfAttn
     post_attention_layernorm := ← postAttentionLayernorm, mlp := ← mlp }
 
-private def textModelPlan (cfg : TextConfig) (dtype : DType) :
+private def textModelPlan (cfg : TextConfig) (dtype : DType) [DType.RealFloating dtype] :
     PlanM device (Build (Qwen.Qwen3Model (device := device) (TextConfig.toQwenConfig cfg) dtype)) := do
   let embedTokens ← weightPlan dtype "thinker.model.embed_tokens.weight" #[cfg.vocabSize, cfg.hiddenSize]
   let layers ← vector fun (i : Fin cfg.numHiddenLayers) => qwenLayerPlan i cfg dtype

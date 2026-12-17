@@ -351,7 +351,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
 
   -- a) fused op alone.
   let (evOp, wallOp) ← timeCuda 20 200 (do force (lagunaMoeFp4Forward (← fresh x1) topIdx topW
-      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
+      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide) true))
   let gbs := bytesPerTok.toFloat / (evOp * 1.0e6)
   IO.println s!"  fused op:       {evOp} ms/event {wallOp} ms/wall  ->  {gbs} GB/s effective FP4 read"
   check (gbs >= 150.0) s!"fused op effective bandwidth {gbs} GB/s ≥ 150 GB/s roofline bar"
@@ -363,7 +363,7 @@ private def runBenchmark (path : String) (device : Device) : IO Unit := do
   let x56 : Tensor { shape := #[56, 3072], device := device, dtype := .BFloat16 } := bfloatDynamic (← Tensor.randn #[56, 3072] false device)
   let (topIdx56, topW56) := block.router.route bigCfg (by decide) x56
   let (evP, wallP) ← timeCuda 3 20 (do force (lagunaMoeFp4Forward (← fresh x56) topIdx56 topW56
-      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide)))
+      experts.gate experts.up experts.down hCuda ⟨by decide, by decide⟩ (by decide) (by decide) true))
   IO.println s!"  fused prefill56: {evP} ms/event {wallP} ms/wall per layer"
 
   -- b) full MoE block decode, fused vs eager.

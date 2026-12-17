@@ -116,10 +116,10 @@ namespace RawTensor
 @[extern "lean_torch_find_token_positions"] opaque findTokenPositions
     (tokens : @& RawTensor) (token : Int64) : RawTensor
 
-@[extern "lean_torch_tensor_softplus"] opaque softplus (input : @& RawTensor) : RawTensor
-@[extern "lean_torch_leaky_relu"] opaque leakyRelu (input : @& RawTensor) (slope : Float) : RawTensor
-@[extern "lean_torch_softcap"] opaque softcap (input : @& RawTensor) (cap : Float) : RawTensor
-@[extern "lean_torch_tensor_floor"] opaque floor (input : @& RawTensor) : RawTensor
+@[extern "lean_torch_tensor_softplus"] opaque softplus! (input : @& RawTensor) : RawTensor
+@[extern "lean_torch_leaky_relu"] opaque leakyRelu! (input : @& RawTensor) (slope : Float) : RawTensor
+@[extern "lean_torch_softcap"] opaque softcap! (input : @& RawTensor) (cap : Float) : RawTensor
+@[extern "lean_torch_tensor_floor"] opaque floor! (input : @& RawTensor) : RawTensor
 @[extern "lean_torch_atan2"] opaque atan2! (y x : @& RawTensor) : RawTensor
 @[extern "lean_torch_cumsum"] opaque cumsum! (input : @& RawTensor) (dim : @& Nat) : RawTensor
 @[extern "lean_torch_scatter_add"] opaque scatterAdd!
@@ -130,9 +130,9 @@ namespace RawTensor
     (input : @& RawTensor) (kernel stride padding : Array Nat) : RawTensor
 @[extern "lean_torch_interpolate"] opaque interpolate! (input : @& RawTensor)
     (size : Array Nat) (mode : InterpolateMode) (alignCorners : Bool) : RawTensor
-@[extern "lean_torch_istft_1d"] opaque istft! (input : @& RawTensor)
+@[extern "lean_torch_istft_1d_try"] opaque istft? (input : @& RawTensor)
     (nFft hopLength winLength : @& Nat) (window : @& RawTensor)
-    (center normalized : Bool) (length : @& Nat) : RawTensor
+    (center normalized : Bool) (length : @& Nat) : Except String RawTensor
 @[extern "lean_torch_timestep_embedding"] opaque timestepEmbedding! (t : @& RawTensor) (dim : @& Nat)
     (maxPeriod timeFactor : Float) : RawTensor
 @[extern "lean_torch_save_ppm"] opaque savePPM! (image : @& RawTensor) (path : @& String) : IO Unit

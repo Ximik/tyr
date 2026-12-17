@@ -34,7 +34,7 @@ structure Request where
   deriving FromJson
 
 private def hostFloat32 (t : RawTensor) : RawTensor :=
-  RawTensor.castDType (RawTensor.toDevice t .CPU) .Float32
+  RawTensor.castDType! (RawTensor.toDevice t .CPU) .Float32
 
 def run (cfg : Config) (dtype : DType) [Compute dtype] (request : Request) (args : Args) (device : Device) :
     IO Output := do

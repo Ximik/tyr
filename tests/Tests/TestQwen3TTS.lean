@@ -154,7 +154,7 @@ def testQwen3TTSBFloat16Generation : IO Unit := do
   -- Both main Talker and the residual-code predictor decode repeatedly. Omitting
   -- ttsPadEmbed exercises the default padding after each generated codec frame.
   let out ← TalkerForConditionalGeneration.generateCodesWithLengths cfg talker prompt
-    3 3 1.0 1 1.0 1.0 1 1.0 1.0 0
+    3 3 1.0 1 1 1.0 1 1 1.0 0
   LeanTest.assertEqual out.codes.toTensor.runtimeShape #[1, 3, cfg.numCodeGroups]
     "BF16 generation completes the requested frames and code groups"
   LeanTest.assertEqual out.lengths #[3] "EOS is suppressed for all requested frames"
@@ -174,7 +174,7 @@ def testQwen3TTSGreedyCodesRegression : IO Unit := do
   let ids ← IO.ofExcept (Indices.ofTensor? ((Tensor.fromInt64Array #[3, 1, 2]).reshape #[1, 3]) _)
   let prompt := TalkerModel.buildInputsFromText cfg talker.model ids
   let out ← TalkerForConditionalGeneration.generateCodesWithLengths cfg talker prompt
-    5 5 1.0 1 1.0 1.0 1 1.0 1.2 0
+    5 5 1.0 1 1 1.0 1 1 1.2 0
   LeanTest.assertEqual (Tensor.toUInt64Array out.codes.toTensor)
     #[85, 63, 9, 39, 99, 24, 27, 21, 115, 55, 9, 21, 18, 10, 9, 21, 77, 4, 9, 39]
 

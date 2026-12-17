@@ -73,6 +73,8 @@ structure TalkerCodePredictorConfig where
   /-- RoPE frequencies and RMSNorm divide by these; checked when the config is built. -/
   ropeThetaPos : 0 < ropeTheta := by native_decide
   rmsNormEpsPos : 0 < rmsNormEps := by native_decide
+  /-- A code is sampled from the vocabulary; checked when the config is built. -/
+  vocabSizePos : 0 < vocabSize := by decide
   deriving Repr
 
 /-- Channels per attention head. -/

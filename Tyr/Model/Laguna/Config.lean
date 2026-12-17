@@ -89,6 +89,14 @@ structure LagunaConfig where
   layer_types : Array LayerType := defaultLayerTypes num_hidden_layers
   /-- Layers whose routed experts are stored NVFP4-packed; the others store them in `dtype`. -/
   routed_experts_packed : Vector Bool num_hidden_layers := Vector.replicate num_hidden_layers false
+  /-- Whether packed experts go through the fused kernel where it applies;
+  `false` dequantizes the routed experts on every call. Not a field of the
+  checkpoint's config. -/
+  fusedMoe : Bool := true
+  /-- Whether the fused kernel for packed experts may take the device's native
+  NVFP4 path; `false` keeps it on the portable kernels. Not a field of the
+  checkpoint's config. -/
+  nativePrefill : Bool := true
 
   eos_token_ids : Array UInt32 := #[2, 24]
 

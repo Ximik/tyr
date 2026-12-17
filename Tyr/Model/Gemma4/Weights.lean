@@ -16,7 +16,7 @@ import Tyr.Core.Util
 
 namespace Tyr.Gemma4
 
-variable {device : Device} {dtype : DType}
+variable {device : Device} {dtype : DType} [DType.Numeric dtype]
 
 open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build Step)
@@ -59,7 +59,7 @@ private def parameterNameCandidates (name : String) : Array String :=
     out
 
 /-- The parameter `name` with shape `shape` at `dtype`. -/
-private def parameterPlan (name : String) (shape : Shape) (dtype : DType) :
+private def parameterPlan (name : String) (shape : Shape) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) :=
   tensorOf (parameterNameCandidates name) ⟨shape, dtype⟩
 
@@ -70,7 +70,7 @@ private def rmsNormPlan (name : String) (dim : Nat) (eps : Float) :
   return return Gemma4RMSNorm.fromCheckpointWeight (Tensor.detach (← w)) eps
 
 /-- The tensor `name` of shape `shape` at `dtype`, detached. -/
-private def weightPlan (name : String) (shape : Shape) (dtype : DType) :
+private def weightPlan (name : String) (shape : Shape) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Tensor ⟨shape, dtype, device⟩)) := do
   return (·.detach) <$> (← parameterPlan name shape dtype)
 
@@ -159,7 +159,7 @@ namespace Gemma4ForCausalLM
 
 /-- The plan of the text model at `dtype`; every weight is converted to it as
 it is loaded. -/
-def plan (cfg : Config) (dtype : DType) :
+def plan (cfg : Config) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Gemma4ForCausalLM (dtype := dtype) (device := device) cfg)) := do
   let embed ← parameterPlan "model.language_model.embed_tokens" #[cfg.vocab_size, cfg.hidden_size] dtype
   let perLayer := Config.hasPerLayerInput cfg

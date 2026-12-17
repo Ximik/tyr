@@ -36,7 +36,8 @@ def stored (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.sha
 
 /-- The stored tensor `name`, required to have shape `spec.shape`, in dtype
 `spec.dtype`: converted as it is read when it is stored in another dtype. -/
-def converted (name : String) (spec : TensorSpec) : Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
+def converted (name : String) (spec : TensorSpec) [DType.Numeric spec.dtype] :
+    Step device (Tensor ⟨spec.shape, spec.dtype, device⟩) :=
   { inputs := #[.converted name spec], run := fun xs => xs[0]?.map Tensor.ofRaw! }
 
 /-- Zeros of shape and dtype `spec`. -/

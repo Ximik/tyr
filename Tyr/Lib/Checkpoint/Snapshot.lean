@@ -213,7 +213,7 @@ private def loadTree [TensorStruct α] (src : SafeTensors.Source) (root : String
       loaded := loaded.insert leaf.name tensor
   TensorStruct.mapAtM (m := IO) (fun _ path _ => do
     let name := leafName root path
-    let some raw := loaded[name]? | throw <| IO.userError s!"{src.path}: '{name}' was not read"
+    let some raw := loaded[name]? | nativeInvariantFailure s!"{decl_name%}: {src.path}: '{name}' was not read"
     pure (Tensor.ofRaw! raw)) .diff {} template
 
 /-- The tree stored under `root` in the SafeTensors file `file`. The template

@@ -30,11 +30,14 @@ instance : OfNat Probability 1 := ⟨one⟩
 def ofFloat? (p : Float) : Option Probability :=
   if 0.0 ≤ p && p ≤ 1.0 then some ⟨p⟩ else none
 
-/-- `numerator / denominator` for `numerator ≤ denominator`. -/
+/-- `numerator / denominator` for `numerator ≤ denominator`. Both are shifted
+right by the same amount first, so that a denominator beyond the range of
+`Float` does not make the quotient `inf / inf`. -/
 def ofRatio (numerator denominator : Nat)
     (_le : numerator ≤ denominator := by first | exact of_decide_eq_true rfl | omega)
     (_pos : 0 < denominator := by first | exact of_decide_eq_true rfl | omega) : Probability :=
-  ⟨numerator.toFloat / denominator.toFloat⟩
+  let shift := denominator.log2 - 1000
+  ⟨(numerator >>> shift).toFloat / (denominator >>> shift).toFloat⟩
 
 instance : ToString Probability := ⟨fun p => toString p.val⟩
 

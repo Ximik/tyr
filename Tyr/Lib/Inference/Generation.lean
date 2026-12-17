@@ -20,7 +20,7 @@ open Tyr
 
 inductive SamplingStrategy where
   | greedy
-  | multinomial (temperature : Float := 1.0) (topK : TopK := none) (topP : Float := 1.0)
+  | multinomial (temperature : Float := 1.0) (topK : TopK := none) (topP : Probability := 1)
   deriving Repr
 
 /-- Callback invoked on every generated token during streaming decode. -/
@@ -44,7 +44,7 @@ def sampleFromLogits {batch vocab : Nat}
       else Tensor.mulScalar logits (1.0 / temperature)
     let filtered := topK.filter scaled
     let filtered :=
-      if topP >= 1.0 then filtered
+      if topP.val >= 1.0 then filtered
       else Tensor.topPFilter filtered topP
     let probs := Tensor.softmax filtered
     pure ((← Tensor.multinomial probs 1 false).reshape #[batch])

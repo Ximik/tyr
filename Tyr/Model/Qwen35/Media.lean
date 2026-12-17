@@ -87,7 +87,6 @@ def patchify (cfg : VLConfig) (frames : Tyr.Media.Frames) : Except String (Patch
   let vision := cfg.vision_config
   let proc := cfg.image_processor
   let factor := vision.patch_size.val * vision.spatial_merge_size.val
-  if factor = 0 then throw "patch_size must be positive"
   let (unitRows, unitCols) ← smartResizeUnits frames.height frames.width factor proc.min_pixels proc.max_pixels
   patchesOf vision proc.image_mean proc.image_std proc.rescale_factor frames unitRows unitCols
 

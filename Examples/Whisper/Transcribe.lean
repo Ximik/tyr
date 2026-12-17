@@ -2,7 +2,7 @@ import Tyr.Model.Whisper
 import Examples.Whisper.Args
 
 open Tyr.Whisper
-open Tyr (TopK PosNat)
+open Tyr (TopK PosNat Probability)
 
 namespace Examples.Whisper
 
@@ -19,7 +19,7 @@ structure Args where
   temperatureInc : Float := 0.2
   noFallback : Bool := true
   topK : TopK := none
-  topP : Float := 1.0
+  topP : Probability := 1
   logprobThreshold : Float := -1.0
   noSpeechThreshold : Float := 0.6
   compressionRatioThreshold : Float := 2.4
@@ -76,7 +76,9 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
       | some topK => parseArgsLoop rest { acc with topK }
       | none => throw <| IO.userError s!"Invalid --top-k: {v} (expected a positive count or none)"
   | "--top-p" :: v :: rest =>
-      parseArgsLoop rest { acc with topP := (← parseFloatArg "--top-p" v) }
+      match Probability.ofFloat? (← parseFloatArg "--top-p" v) with
+      | some topP => parseArgsLoop rest { acc with topP }
+      | none => throw <| IO.userError s!"Invalid --top-p: {v} (expected a number in [0, 1])"
   | "--logprob-thold" :: v :: rest =>
       parseArgsLoop rest { acc with logprobThreshold := (← parseFloatArg "--logprob-thold" v) }
   | "--no-speech-thold" :: v :: rest =>

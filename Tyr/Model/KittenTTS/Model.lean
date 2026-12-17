@@ -1482,12 +1482,10 @@ def debugForward {baseFrames : Nat}
   let packed : Tensor { shape := #[GeneratorConfig.freqBins cfg.generator, GeneratorConfig.harFrames cfg.generator baseFrames, 2], dtype := .Float32, device := device } :=
     Tensor.cat re3 im3 2
   let window : Tensor { shape := #[cfg.generator.genIstftNFft], dtype := .Float32, device := device } := m.window.to post.device
-  let audio1d : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } :=
-    Tensor.reshape
-      (Tensor.istft cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
-        packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
-        ⟨cfg.generator.genIstftHopSize.property, Nat.le_of_lt cfg.generator.istftOverlap, Nat.le_refl _⟩)
-      #[GeneratorConfig.waveSamples cfg.generator baseFrames]
+  let audio1d : Tensor { shape := #[GeneratorConfig.waveSamples cfg.generator baseFrames], dtype := .Float32, device := device } ←
+    IO.ofExcept <| Tensor.istft? cfg.generator.genIstftNFft cfg.generator.genIstftHopSize cfg.generator.genIstftNFft
+      packed window true false (GeneratorConfig.waveSamples cfg.generator baseFrames)
+      ⟨cfg.generator.genIstftHopSize.property, Nat.le_of_lt cfg.generator.istftOverlap, Nat.le_refl _⟩
   pure {
     harSource := Tensor.packShape harSource
     har := Tensor.packShape har

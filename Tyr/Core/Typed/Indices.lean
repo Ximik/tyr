@@ -200,12 +200,15 @@ def indexSelectRows {n c k : Nat} {d : DType} {dev : Device}
   Tensor.ofRaw! (RawTensor.indexSelect! data.raw 0 indices.storage.raw)
 
 /-- `numSamples` columns per row of a matrix of nonnegative weights, drawn from
-the row in proportion to them. A row with a negative or non-finite weight, or
-with fewer positive weights than samples drawn without replacement, is an error. -/
+the row in proportion to them; without replacement a row gives at most as many
+samples as it has columns. A row with a negative or non-finite weight, or with
+fewer positive weights than samples drawn without replacement, is an error. -/
 def multinomial {n v : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
-    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) [NeZero numSamples] (replacement : Bool := false) :
+    (probs : Tensor ⟨#[n, v], d, dev⟩) (numSamples : Nat) [NeZero numSamples] (replacement : Bool := false)
+    (_fits : replacement = true ∨ numSamples ≤ v := by
+      first | exact Or.inl rfl | exact Or.inr (by omega) | exact Or.inr (by assumption)) :
     IO (Indices #[n, numSamples] v dev) := do
-  let raw ← RawTensor.multinomial probs.raw numSamples replacement
+  let raw ← RawTensor.multinomial! probs.raw numSamples replacement
   pure ⟨Tensor.ofRaw! raw⟩
 
 /-- The entries of `input` at `indices` along `dim`: the result has the indices' shape. -/

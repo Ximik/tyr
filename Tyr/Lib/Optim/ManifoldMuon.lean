@@ -35,7 +35,7 @@ structure Config where
   /-- Momentum coefficient for Nesterov-style blending. -/
   momentum : Float := 0.95
   /-- Newton-Schulz iterations used by matrix-sign approximation. -/
-  numIters : Nat := 5
+  numIters : Fin 6 := 5
   /-- Number of dual-ascent iterations for tangent-constrained solve. -/
   dualAscentSteps : Nat := 2
   /-- Step size for dual-ascent variable update. -/

@@ -34,6 +34,8 @@ structure Args where
   enableThinking : Bool := true
   debugIds : Bool := false
   bench : Bool := false
+  portableMoe : Bool := false
+  noFusedMoe : Bool := false
   showHelp : Bool := false
 
 private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := do
@@ -50,6 +52,8 @@ private partial def parseArgsLoop (xs : List String) (acc : Args) : IO Args := d
   | "--no-thinking" :: rest => parseArgsLoop rest { acc with enableThinking := false }
   | "--debug-ids" :: rest => parseArgsLoop rest { acc with debugIds := true }
   | "--bench" :: rest => parseArgsLoop rest { acc with bench := true }
+  | "--portable-moe" :: rest => parseArgsLoop rest { acc with portableMoe := true }
+  | "--no-fused-moe" :: rest => parseArgsLoop rest { acc with noFusedMoe := true }
   | "--help" :: _ => parseArgsLoop [] { acc with showHelp := true }
   | x :: _ => throw <| IO.userError s!"Unknown argument: {x}"
 
@@ -68,6 +72,8 @@ private def printHelp : IO Unit := do
   IO.println "  --no-thinking                Disable the thinking-enabled generation suffix"
   IO.println "  --debug-ids                  Print generated token ids alongside decoded text"
   IO.println "  --bench                      Measure prefill/decode throughput (tok/s)"
+  IO.println "  --portable-moe               Keep the fused MoE kernel on its portable path"
+  IO.println "  --no-fused-moe               Dequantize packed experts instead of using the fused MoE kernel"
   IO.println "Examples:"
   IO.println "  lake exe LagunaRunHF --source poolside/Laguna-S-2.1-NVFP4 --device cuda --stream"
   IO.println "  lake exe LagunaRunHF --source poolside/Laguna-S-2.1-NVFP4 --device cuda --bench --max-new-tokens 128"
@@ -162,7 +168,8 @@ def runMain (argv : List String) : IO UInt32 := do
 
   let tok ← Tyr.Laguna.Tokenizer.loadTokenizer modelDir
   let prompts ← loadPrompts args.promptFile args.prompt
-  let cfg ← Config.loadFromPretrainedDir modelDir (packed := onCuda device) Config.laguna_s_2_1
+  let cfg ← Config.loadFromPretrainedDir modelDir (packed := onCuda device)
+    { Config.laguna_s_2_1 with nativePrefill := !args.portableMoe, fusedMoe := !args.noFusedMoe }
   let model ← LagunaForCausalLM.load modelDir cfg device
   runTextBatches tok cfg model.2 args prompts
   pure 0

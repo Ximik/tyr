@@ -13,17 +13,6 @@ namespace Tyr.Flux
 
 variable {device : Device} {dtype : DType}
 variable [DType.RealFloating dtype]
-/-- Create sinusoidal timestep embeddings.
-    This is implemented as an extern function for efficiency.
-    t: [batch] timestep tensor (values typically in [0, 1])
-    dim: output dimension
-    Returns: [batch, dim] positional embedding -/
-def timestepEmbedding {batch : Nat}
-    (t : Tensor { device := device, shape := #[batch], dtype := .Float32 }) (dim : Nat)
-    (maxPeriod : Float := 10000.0) (timeFactor : Float := 1000.0)
-    : Tensor { device := device, shape := #[batch, dim], dtype := .Float32 } :=
-  Tensor.timestepEmbedding t dim maxPeriod timeFactor
-
 /-- Modulation layer: projects timestep embedding to shift/scale/gate.
     For double blocks: outputs 6 modulation vectors
     For single blocks: outputs 3 modulation vectors -/

@@ -27,13 +27,8 @@ namespace Tyr.Distributed
 open Tyr
 open Tyr.Distributed.Native
 
-/-- Handle for async distributed operations -/
-structure WorkHandle where
-  id : UInt64
-  deriving Repr, BEq
-
 def wait (handle : WorkHandle) : IO Unit :=
-  waitImpl handle.id
+  waitImpl handle
 
 /-! ## Collective Operations -/
 
@@ -51,9 +46,9 @@ def allReduceAsync {σ : StaticSpec} (tensor : Tensor σ) (op : ReduceOp := .sum
     IO (IO (Tensor σ)) := do
   let requiresGrad := tensor.requiresGrad
   let result ← Data.cloneInferenceIO tensor
-  let id ← allReduceImpl result.raw op 1
+  let work ← allReduceImpl result.raw op 1
   return do
-    wait ⟨id⟩
+    wait work
     result.setRequiresGrad requiresGrad
 
 /-- Return the tensor broadcast from `srcRank`, preserving the input value and
@@ -176,8 +171,8 @@ def allReduceGradsAsync {α : Type} [TensorStruct α] (grads : α) (op : ReduceO
     let result ← TensorStruct.mapM (fun t => do
       flagsRef.modify (·.push t.requiresGrad)
       let output ← Data.cloneInferenceIO t
-      let id ← allReduceImpl output.raw op 1
-      handlesRef.modify (·.push (WorkHandle.mk id))
+      let work ← allReduceImpl output.raw op 1
+      handlesRef.modify (·.push work)
       pure output
     ) grads
     let handles ← handlesRef.get

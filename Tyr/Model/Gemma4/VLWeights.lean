@@ -10,7 +10,7 @@ import Tyr.Core.Util
 
 namespace Tyr.Gemma4
 
-variable {device : Device} {dtype : DType}
+variable {device : Device} {dtype : DType} [DType.Numeric dtype]
 
 open Tyr.SafeTensors (Source)
 open Tyr.Checkpoint (PlanM Build execute)
@@ -41,7 +41,7 @@ private def scalarPlan (name : String) : PlanM device (Build (Option Float)) := 
   | some t => return return (Tensor.toFloatArray (← t))[0]?
   | none => return pure none
 
-private def visionLinearPlan (name : String) (outDim inDim : Nat) (dtype : DType) :
+private def visionLinearPlan (name : String) (outDim inDim : Nat) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Gemma4VisionLinear (device := device) outDim inDim dtype)) := do
   let w ← tensorOf (visionParameterNameCandidates name) ⟨#[outDim, inDim], dtype⟩
   let inputMin ← scalarPlan s!"{name}.input_min"
@@ -105,7 +105,7 @@ private def projectorNames : Array String :=
   visionParameterNameCandidates "model.embed_vision.embedding_projection"
 
 /-- The vision tower at `dtype`, the stored dtype of its linear weights. -/
-private def visionModelPlan (cfg : VLConfig) (dtype : DType) :
+private def visionModelPlan (cfg : VLConfig) (dtype : DType) [DType.Numeric dtype] :
     PlanM device (Build (Gemma4VisionModel (device := device) cfg dtype)) := do
   let inputProj ← visionLinearPlan "model.vision_tower.patch_embedder.input_proj"
     cfg.vision_config.hidden_size (VisionConfig.patchDim cfg.vision_config) dtype
@@ -128,7 +128,8 @@ namespace Gemma4ForConditionalGeneration
 /-- The multimodal model: the text model at `textDType`, the vision tower at
 `visionDType` and the projector at `projectorDType`; every weight is converted
 to its dtype as it is loaded. -/
-def plan (cfg : VLConfig) (textDType visionDType projectorDType : DType) :
+def plan (cfg : VLConfig) (textDType visionDType projectorDType : DType)
+    [DType.Numeric textDType] [DType.Numeric visionDType] [DType.Numeric projectorDType] :
     PlanM device (Build (Gemma4ForConditionalGeneration (device := device) cfg textDType visionDType projectorDType)) := do
   let visionTower ← visionModelPlan cfg visionDType
   let projection ← tensorOf projectorNames

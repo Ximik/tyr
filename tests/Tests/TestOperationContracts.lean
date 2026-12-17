@@ -64,8 +64,8 @@ example (_m : Tensor ⟨#[2, 2], .Float32, .CPU⟩) (_m0 : Tensor ⟨#[0, 0], .F
 example (_logits : Tensor ⟨#[2], .Float32, .CPU⟩) (_scalar : Tensor ⟨#[], .Float32, .CPU⟩) : True := by
   have _ := Tensor.topKFilter _logits 1
   fail_if_success have _ := Tensor.topKFilter _scalar 1
-  have _ := Tensor.topPFilter _logits 0.9
-  fail_if_success have _ := Tensor.topPFilter _scalar 0.9
+  have _ := Tensor.topPFilter _logits (Probability.ofRatio 9 10)
+  fail_if_success have _ := Tensor.topPFilter _scalar (Probability.ofRatio 9 10)
   trivial
 
 -- Dtypes the operation has no meaning for.

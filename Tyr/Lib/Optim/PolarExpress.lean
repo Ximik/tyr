@@ -18,8 +18,8 @@ open Tyr
 
 /-- Configuration for Polar Express -/
 structure Config where
-  /-- Number of Newton-Schulz iterations (typically 5) -/
-  numIters : Nat := 5
+  /-- Number of Newton-Schulz iterations; the coefficients cover five. -/
+  numIters : Fin 6 := 5
   /-- Whether to use split baddbmm for memory efficiency (advanced) -/
   splitBaddbmm : Bool := false
   deriving Repr
@@ -41,9 +41,9 @@ structure Config where
     Returns: Orthogonalized gradient of the same spec
 -/
 def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg : Config := {})
-    (_rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
+    (rank : σ.shape.size = 2 ∨ σ.shape.size = 3 := by first | exact Or.inl rfl | exact Or.inr rfl) :
     Tensor σ :=
-  Tensor.polarExpress G cfg.numIters _rank
+  Tensor.polarExpress G cfg.numIters rank
 
 /-- Muon-style orthogonalization that handles tall vs wide matrices.
 
@@ -54,9 +54,9 @@ def apply {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (cfg :
     This ensures the orthogonalization is always applied to the "short" dimension.
 -/
 def muonOrthogonalize {σ : StaticSpec} [DType.RealFloating σ.dtype] (G : Tensor σ) (numIters : Nat := 5)
-    (_rank : 2 ≤ σ.shape.size := by simp) :
+    (rank : 2 ≤ σ.shape.size := by simp) :
     Tensor (σ.withDType .BFloat16) :=
-  Tensor.muonOrthogonalize G numIters _rank
+  Tensor.muonOrthogonalize G numIters rank
 
 /-! ## nanochat's orthogonalization -/
 

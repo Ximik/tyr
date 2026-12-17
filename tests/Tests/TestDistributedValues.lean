@@ -155,8 +155,8 @@ def checkNanoChatOptimizer (rank : Nat) : IO Unit := do
   let split ← run sh #[rows[rank]!] 1 (by decide)
   let pairs := whole.namedTensors.zip split.namedTensors
   for ((name, a), (_, b)) in pairs do
-    let xs := RawTensor.toFloatArray (RawTensor.castDType a .Float32)
-    let ys := RawTensor.toFloatArray (RawTensor.castDType b .Float32)
+    let xs := RawTensor.toFloatArray (RawTensor.castDType! a .Float32)
+    let ys := RawTensor.toFloatArray (RawTensor.castDType! b .Float32)
     let diff := (xs.zip ys).foldl (fun m (x, y) => max m (Float.abs (x - y))) 0.0
     LeanTest.assertTrue (diff ≤ 2e-3) s!"{name} differs by {diff} between one rank and two"
 

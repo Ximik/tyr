@@ -1466,6 +1466,10 @@ lean_object* lean_torch_multinomial(b_lean_obj_arg input, b_lean_obj_arg num_sam
   return tyr::ioCall("multinomial", [&] {
   const uint64_t num_samples = tyr::natTo<int64_t>(num_samples_obj, "num_samples");
   auto input_ = borrowTensor(input);
+  TYR_CONTRACT(input_.dim() == 2 && input_.is_floating_point(),
+      "multinomial requires a real floating matrix of weights");
+  TYR_CONTRACT(num_samples > 0 && (replacement != 0 || num_samples <= static_cast<uint64_t>(input_.size(1))),
+      "multinomial draws at least one sample and, without replacement, at most one per column");
   auto result_ = tyr::refusalAs<tyr::ValueFailure>([&] {
     return torch::multinomial(input_, num_samples, replacement);
   });
@@ -2018,7 +2022,7 @@ lean_object* lean_torch_save_wav(
   int64_t n_samples = wav.numel();
 
   const uint64_t data_size64 = static_cast<uint64_t>(n_samples) * sizeof(int16_t);
-  TYR_OUTSIDE(wav_data_size_fits_riff(data_size64),
+  TYR_VALUE(wav_data_size_fits_riff(data_size64),
       "Cannot save WAV: data size exceeds RIFF 32-bit limit (~4GiB)");
 
   std::ofstream file(path, std::ios::binary);
@@ -2320,14 +2324,14 @@ lean_object* lean_torch_safetensors_write(
   return tyr::ioCall("safeTensorsWrite", [&] {
   const std::string path(lean_string_cstr(path_obj));
   const size_t count = lean_array_size(tensors_obj);
-  TYR_OUTSIDE(lean_array_size(lengths_obj) == count,
+  TYR_CONTRACT(lean_array_size(lengths_obj) == count,
       "SafeTensors save error: tensor and length counts differ.");
   std::vector<torch::Tensor> tensors;
   tensors.reserve(count);
   for (size_t i = 0; i < count; i++) {
     auto t = borrowTensor(lean_array_get_core(tensors_obj, i)).detach().to(torch::kCPU).contiguous();
     const uint64_t declared = lean_unbox_uint64(lean_array_get_core(lengths_obj, i));
-    TYR_OUTSIDE(t.nbytes() == declared, "SafeTensors save error: tensor ", i, " has ", t.nbytes(),
+    TYR_CONTRACT(t.nbytes() == declared, "SafeTensors save error: tensor ", i, " has ", t.nbytes(),
         " bytes, the header declares ", declared, ".");
     tensors.push_back(std::move(t));
   }
@@ -2460,8 +2464,10 @@ lean_object* lean_torch_stft_1d(
   return giveTensor(packed_);
 }
 
-// 1D inverse STFT from real/imag packed input.
-lean_object* lean_torch_istft_1d(
+// 1D inverse STFT from real/imag packed input. Whether the overlapped squares
+// of the window are nonzero at every sample depends on the window's values, so
+// libtorch's refusal is a value failure.
+lean_object* lean_torch_istft_1d_try(
     b_lean_obj_arg input,
     b_lean_obj_arg n_fft_obj,
     b_lean_obj_arg hop_length_obj,
@@ -2470,25 +2476,37 @@ lean_object* lean_torch_istft_1d(
     uint8_t center,
     uint8_t normalized,
     b_lean_obj_arg length_obj) {
-  const uint64_t n_fft = tyr::natTo<int64_t>(n_fft_obj, "n_fft");
-  const uint64_t hop_length = tyr::natTo<int64_t>(hop_length_obj, "hop_length");
-  const uint64_t win_length = tyr::natTo<int64_t>(win_length_obj, "win_length");
-  const uint64_t length = tyr::natTo<int64_t>(length_obj, "length");
-  auto input_ = borrowTensor(input).contiguous();
-  auto window_ = borrowTensor(window);
-  auto complex_ = torch::view_as_complex(input_);
-  auto out_ = torch::istft(
-      complex_,
-      static_cast<int64_t>(n_fft),
-      static_cast<int64_t>(hop_length),
-      static_cast<int64_t>(win_length),
-      window_,
-      center != 0,
-      normalized != 0,
-      true,
-      c10::optional<int64_t>(static_cast<int64_t>(length)),
-      false);
-  return giveTensor(out_);
+  return tyr::tryCall("istft", [&] {
+    const uint64_t n_fft = tyr::natTo<int64_t>(n_fft_obj, "n_fft");
+    const uint64_t hop_length = tyr::natTo<int64_t>(hop_length_obj, "hop_length");
+    const uint64_t win_length = tyr::natTo<int64_t>(win_length_obj, "win_length");
+    const uint64_t length = tyr::natTo<int64_t>(length_obj, "length");
+    auto input_ = borrowTensor(input).contiguous();
+    auto window_ = borrowTensor(window);
+    TYR_CONTRACT(input_.dim() == 3 && input_.size(2) == 2 &&
+        static_cast<uint64_t>(input_.size(0)) == n_fft / 2 + 1,
+        "istft requires an input [nFft / 2 + 1, frames, 2]");
+    TYR_CONTRACT(window_.dim() == 1 && static_cast<uint64_t>(window_.size(0)) == win_length &&
+        0 < hop_length && hop_length <= win_length && win_length <= n_fft,
+        "istft requires a window of winLength samples with 0 < hopLength <= winLength <= nFft");
+    TYR_CONTRACT(input_.scalar_type() == torch::kFloat32 && window_.scalar_type() == torch::kFloat32 &&
+        input_.device() == window_.device(), "istft requires Float32 operands on one device");
+    auto complex_ = torch::view_as_complex(input_);
+    auto out_ = tyr::refusalAs<tyr::ValueFailure>([&] {
+      return torch::istft(
+          complex_,
+          static_cast<int64_t>(n_fft),
+          static_cast<int64_t>(hop_length),
+          static_cast<int64_t>(win_length),
+          window_,
+          center != 0,
+          normalized != 0,
+          true,
+          c10::optional<int64_t>(static_cast<int64_t>(length)),
+          false);
+    });
+    return giveTensor(out_);
+  });
 }
 
 // Logit softcap: cap * tanh(x / cap)

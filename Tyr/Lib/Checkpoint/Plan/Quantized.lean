@@ -34,7 +34,7 @@ private def blockScaled {α : Type} (weight scale : String) (lead : Shape) (outD
     if h : 128 ∣ outDim ∧ 128 ∣ inDim then
       quantized scaleDType h
     else
-      expect weight ⟨lead ++ #[outDim, inDim], weightSpec.dtype⟩
+      expect weight ⟨lead ++ #[outDim, inDim], .Float8E4M3FN⟩
       expect scale ⟨lead ++ #[outDim / 128, inDim / 128], scaleSpec.dtype⟩
       abort (.partialBlocks weight (lead ++ #[outDim, inDim]) 128)
 

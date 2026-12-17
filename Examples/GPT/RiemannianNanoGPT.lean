@@ -139,6 +139,7 @@ private def prototypeTrainBatch (cfg : PrototypeConfig)
         (fun p => GPT.forward p x true)
         y
         hTokens
+        cfg.modelConfig.vocab_pos
         cfg.pullbackMetric.fisherProbeCount
         lr
         cfg.trainConfig.gradClip
@@ -314,6 +315,7 @@ private def riemannianTrainStep {modelCfg : Config} {batch seq : Nat}
         (fun p => GPT.forward p x true)
         y
         hTokens
+        modelCfg.vocab_pos
         pullbackMetric.fisherProbeCount
         lr
         trainCfg.gradClip

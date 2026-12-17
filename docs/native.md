@@ -55,11 +55,11 @@ An `Option` is a scalar for `none` and a constructor with the value in field 0 f
 
 ### Numbers that stand for native objects
 
-A few native objects are handed to Lean as a bare `UInt64`. Lean cannot look inside such a number and can pass back any number at all.
+A few native objects cross the boundary as a `uint64_t`. On the Lean side each is a structure with a private constructor around that number, so Lean code can only pass back a number an export gave it. It can still pass one back after its object is gone.
 
-A *work id* names an asynchronous collective operation of distributed training. Ids come from a counter that starts at 1; `0` means the operation already completed synchronously. An id is looked up in a table, and an unknown id is an `IO` error.
+A *work handle* names an asynchronous collective operation of distributed training. Ids come from a counter that starts at 1; `0` means the operation already completed synchronously. An id is looked up in a table, and one that is not there, such as a handle already waited on, is an `IO` error.
 
-A *CUDA event* and a *CUDA stream* are the bits of the corresponding CUDA pointers. Nothing checks them: the number is cast to a pointer and handed to the CUDA runtime. An event that is never destroyed leaks, and a destroyed or invented number is undefined behavior inside CUDA. The stream is the device's current stream and is not owned by Lean; asking for it when CUDA is unavailable is an `IO` error.
+A *CUDA event* and a *CUDA stream* are the bits of the corresponding CUDA pointers. Nothing checks them: the number is cast to a pointer and handed to the CUDA runtime. An event that is never destroyed leaks, and a destroyed one is undefined behavior inside CUDA. The stream is the device's current stream and is not owned by Lean; asking for it when CUDA is unavailable is an `IO` error.
 
 ## Tensors
 

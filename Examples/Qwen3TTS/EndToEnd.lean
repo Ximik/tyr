@@ -39,15 +39,15 @@ structure Args where
   seed : Option UInt64 := none
   temperature : Float := 0.9
   topK : TopK := none
-  topP : Float := 1.0
+  topP : Probability := 1
   repetitionPenalty : Float := 1.05
   suppressTail : Nat := 1024
   subtalkerTemperature : Float := 0.9
   subtalkerTopK : TopK := none
-  subtalkerTopP : Float := 1.0
+  subtalkerTopP : Probability := 1
   subtalkerTemperaturesByGroup : Option (Array Float) := none
   subtalkerTopKsByGroup : Option (Array TopK) := none
-  subtalkerTopPsByGroup : Option (Array Float) := none
+  subtalkerTopPsByGroup : Option (Array Probability) := none
   encodeAudioPath : Option System.FilePath := none
   encodeOutCodesPath : System.FilePath := "output/qwen3tts_encoded_codes.txt"
   encodeOnly : Bool := false
@@ -127,7 +127,7 @@ private partial def parseArgsLoop : List String → Args → Args
   | "--top-k" :: v :: rest, acc =>
       parseArgsLoop rest { acc with topK := (PosNat.parseOrNone? v).getD acc.topK }
   | "--top-p" :: v :: rest, acc =>
-      parseArgsLoop rest { acc with topP := (parseFloatLit? v).getD acc.topP }
+      parseArgsLoop rest { acc with topP := ((parseFloatLit? v).bind Probability.ofFloat?).getD acc.topP }
   | "--repetition-penalty" :: v :: rest, acc =>
       parseArgsLoop rest { acc with repetitionPenalty := (parseFloatLit? v).getD acc.repetitionPenalty }
   | "--suppress-tail" :: v :: rest, acc =>
@@ -137,13 +137,13 @@ private partial def parseArgsLoop : List String → Args → Args
   | "--subtalker-top-k" :: v :: rest, acc =>
       parseArgsLoop rest { acc with subtalkerTopK := (PosNat.parseOrNone? v).getD acc.subtalkerTopK }
   | "--subtalker-top-p" :: v :: rest, acc =>
-      parseArgsLoop rest { acc with subtalkerTopP := (parseFloatLit? v).getD acc.subtalkerTopP }
+      parseArgsLoop rest { acc with subtalkerTopP := ((parseFloatLit? v).bind Probability.ofFloat?).getD acc.subtalkerTopP }
   | "--subtalker-temp-by-group" :: v :: rest, acc =>
       parseArgsLoop rest { acc with subtalkerTemperaturesByGroup := parseFloatCsv? v }
   | "--subtalker-top-k-by-group" :: v :: rest, acc =>
       parseArgsLoop rest { acc with subtalkerTopKsByGroup := parseTopKCsv? v }
   | "--subtalker-top-p-by-group" :: v :: rest, acc =>
-      parseArgsLoop rest { acc with subtalkerTopPsByGroup := parseFloatCsv? v }
+      parseArgsLoop rest { acc with subtalkerTopPsByGroup := (parseFloatCsv? v).bind (·.mapM Probability.ofFloat?) }
   | "--encode-audio-path" :: v :: rest, acc => parseArgsLoop rest { acc with encodeAudioPath := some v }
   | "--encode-out-codes-path" :: v :: rest, acc => parseArgsLoop rest { acc with encodeOutCodesPath := v }
   | "--encode-only" :: rest, acc => parseArgsLoop rest { acc with encodeOnly := true }
@@ -341,10 +341,8 @@ private def loadSpeakerEmbedding? (cfg : Qwen3TTSConfig) (dtype : RealFloatingDT
           s!"speaker embedding dim mismatch: speaker enc_dim={cfg.speakerEncoderConfig.encDim}, talker hidden={cfg.talkerConfig.hiddenSize}"
       let path ← expandHome p
       let stored ← (← SafeTensors.Source.open path).load "embedding" #[cfg.speakerEncoderConfig.encDim]
-      let converted := RawTensor.convert! #[cfg.speakerEncoderConfig.encDim] stored.2.raw
-        device (some dtype.val)
       let emb : Tensor ⟨#[cfg.speakerEncoderConfig.encDim], dtype.val, device⟩ :=
-        Tensor.ofRaw! converted
+        stored.2.convert dtype.val device
       pure (some (Tensor.reshape emb #[1, 1, cfg.talkerConfig.hiddenSize] (by simp [hDim])))
 
 private def buildTalkerInputsEquivalent

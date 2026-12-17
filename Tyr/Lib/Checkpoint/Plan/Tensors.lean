@@ -14,13 +14,13 @@ def tensor (name : String) (spec : TensorSpec) :
 
 /-- The first of `names` the checkpoint has, missing if none is, in dtype
 `spec.dtype`: converted as it is read when it is stored in another dtype. -/
-def tensorOf (names : Array String) (spec : TensorSpec) :
+def tensorOf (names : Array String) (spec : TensorSpec) [DType.Numeric spec.dtype] :
     PlanM device (Build (Tensor ⟨spec.shape, spec.dtype, device⟩)) := do
   let some name ← firstPresent? names | abort (.missing names)
   step (.converted name spec)
 
 /-- `tensorOf`, `none` if the checkpoint has none of `names`. -/
-def tensorOf? (names : Array String) (spec : TensorSpec) :
+def tensorOf? (names : Array String) (spec : TensorSpec) [DType.Numeric spec.dtype] :
     PlanM device (Option (Build (Tensor ⟨spec.shape, spec.dtype, device⟩))) := do
   if (← firstPresent? names).isNone then return none
   return some (← tensorOf names spec)

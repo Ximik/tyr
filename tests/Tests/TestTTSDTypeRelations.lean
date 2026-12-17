@@ -64,7 +64,7 @@ private def tinyConfig : Qwen3TTSConfig := {
     TalkerCodePredictor.projectInputs modelTalker.codePredictor hidden
   LeanTest.assertEqual projected.raw.dtype .BFloat16
   let codes ← TalkerForConditionalGeneration.generateCodesWithLengths cfg.talkerConfig modelTalker prompt
-    2 2 1.0 1 1.0 1.0 1 1.0 1.0 0
+    2 2 1.0 1 1 1.0 1 1 1.0 0
   LeanTest.assertEqual codes.codes.toTensor.raw.dtype .Int64
   LeanTest.assertEqual codes.codes.toTensor.runtimeShape #[1, 2, cfg.talkerConfig.numCodeGroups]
   LeanTest.assertEqual codes.lengths #[2]

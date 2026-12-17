@@ -62,7 +62,7 @@ def reduceScatter {σ : StaticSpec} (worldSize : UInt64) (input : Tensor σ)
 def allGather {σ : StaticSpec} (worldSize : UInt64) (input : Tensor σ)
     : IO (Tensor (σ.withShape (σ.shape.set! 0 (σ.shape.getD 0 0 * worldSize))))
 
-structure WorkHandle where id : UInt64
+structure WorkHandle  -- made only by an asynchronous collective
 def wait (handle : WorkHandle) : IO Unit
 def waitAll (handles : Array WorkHandle) : IO Unit
 ```

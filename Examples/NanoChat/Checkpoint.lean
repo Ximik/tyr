@@ -129,7 +129,8 @@ def save {cfg : GPT.Config} {sh : Optim.Sharding cfg} {dtype : DType} {device : 
 def loadMeta (dir : System.FilePath) (step : Nat) : IO Meta := do
   IO.ofExcept (Meta.ofJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile (metaPath dir step)))))
 
-def loadModel (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : DType) (device : Device) :
+def loadModel (dir : System.FilePath) (step : Nat) (cfg : GPT.Config) (dtype : DType) [DType.Numeric dtype]
+    (device : Device) :
     IO (GPT.GPT (device := device) cfg dtype) := do
   GPT.GPT.load (← SafeTensors.Source.open (modelPath dir step).toString) cfg dtype device
 

@@ -16,7 +16,7 @@ def copyInto {s : Shape} {d : DType} {dstDevice srcDevice : Device}
 can make a supported conversion fail. -/
 def castDType {σ : StaticSpec} [DType.Numeric σ.dtype] (t : Tensor σ) (dtype : DType) [DType.Numeric dtype] :
     Tensor (σ.withDType dtype) :=
-  Tensor.ofRaw! (RawTensor.castDType t.raw dtype)
+  Tensor.ofRaw! (RawTensor.castDType! t.raw dtype)
 
 /-- `(x - mean[i]) / std[i]` at every position of channel `i` of the middle axis,
     in `x`'s dtype. -/
@@ -33,7 +33,7 @@ def castLike {σ τ : StaticSpec} [DType.Numeric σ.dtype] [DType.Numeric τ.dty
 /-- RMS normalization over the last axis, accumulated in Float32, with the output dtype indexed. -/
 def rmsNorm {σ : StaticSpec} (x : Tensor σ) (eps : Float := 1e-6)
     (_rank : 0 < σ.shape.size := by simp) : Tensor (σ.withDType .Float32) :=
-  let xf := RawTensor.castDType x.raw .Float32
+  let xf := RawTensor.castDType! x.raw .Float32
   let variance := RawTensor.mean! (RawTensor.mul! xf xf)
     (some #[(σ.shape.size - 1)]) true
   (Tensor.ofRaw! (RawTensor.mul! xf (RawTensor.rsqrt! (RawTensor.addScalar! variance eps))))
@@ -449,15 +449,15 @@ def findTokenPositions {n : Nat} {dev : Device}
 /-- `log (1 + exp x)` elementwise. -/
 def softplus {σ : StaticSpec} (t : Tensor σ)
     (_domain : σ.dtype.isRealFloating = true := by first | rfl | exact DType.isRealFloating_of_realFloating | decide) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.softplus t.raw)
+  Tensor.ofRaw! (RawTensor.softplus! t.raw)
 
 /-- `x` where it is positive, `slope * x` elsewhere. -/
 def leakyRelu {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (slope : Float := 0.01) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.leakyRelu x.raw slope)
+  Tensor.ofRaw! (RawTensor.leakyRelu! x.raw slope)
 
 /-- The largest integer not above each element. -/
 def floor {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.floor x.raw)
+  Tensor.ofRaw! (RawTensor.floor! x.raw)
 
 /-- The angle of `(x, y)` elementwise. -/
 def atan2 {s : Shape} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -472,7 +472,7 @@ def cumsum {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (dim 
 
 /-- `cap * tanh (x / cap)`. -/
 def softcap {σ : StaticSpec} [DType.RealFloating σ.dtype] (x : Tensor σ) (cap : Float) : Tensor σ :=
-  Tensor.ofRaw! (RawTensor.softcap x.raw cap)
+  Tensor.ofRaw! (RawTensor.softcap! x.raw cap)
 
 /-- Average over non-overlapping `pool × pool` windows. -/
 def avgPool2d {b c h w : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -516,17 +516,17 @@ def resize2d {b c h w : Nat} {d : DType} {dev : Device}
 
 /-- Inverse of a one-sided STFT whose real and imaginary parts are packed in
 the last axis, cut or padded to `length` samples. Frames `hopLength` apart
-overlap-add under windows of `winLength`, so the hop is at most the window;
-native code rejects a window whose overlapped squares sum to zero at a sample,
-and a rejection aborts. -/
-def istft (nFft hopLength winLength : Nat) {frames : Nat} {dev : Device}
+overlap-add under windows of `winLength`, so the hop is at most the window. A
+window whose overlapped squares sum to zero at a sample is an error. -/
+def istft? (nFft hopLength winLength : Nat) {frames : Nat} {dev : Device}
     (input : Tensor ⟨#[nFft / 2 + 1, frames, 2], .Float32, dev⟩)
     (window : Tensor ⟨#[winLength], .Float32, dev⟩) (center normalized : Bool) (length : Nat)
     (_valid : 0 < hopLength ∧ hopLength ≤ winLength ∧ winLength ≤ nFft := by
       first | exact of_decide_eq_true rfl | (refine ⟨?_, ?_, ?_⟩ <;> omega)) :
-    Tensor ⟨#[length], .Float32, dev⟩ :=
-  if hEmpty : Shape.numel #[length] = 0 then Tensor.empty _ hEmpty
-  else Tensor.ofRaw! (RawTensor.istft! input.raw nFft hopLength winLength window.raw center normalized length)
+    Except String (Tensor ⟨#[length], .Float32, dev⟩) := do
+  if hEmpty : Shape.numel #[length] = 0 then pure (Tensor.empty _ hEmpty)
+  else pure (Tensor.ofRaw!
+    (← RawTensor.istft? input.raw nFft hopLength winLength window.raw center normalized length))
 
 /-- Sinusoidal embeddings `[batch, dim]` of timesteps scaled by `timeFactor`:
 cosines then sines of `dim / 2` frequencies from 1 down to `1 / maxPeriod`, and
