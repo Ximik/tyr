@@ -949,10 +949,9 @@ static void validateCrossEntropyTargets(b_lean_obj_arg logits, b_lean_obj_arg ta
               "cross entropy requires real floating logits");
   TYR_CONTRACT(labels.scalar_type() == torch::kInt64, "cross entropy requires Int64 targets");
   TYR_CONTRACT(input.device() == labels.device(), "cross entropy requires matching devices");
-  // Validate before dispatch so invalid labels do not cause an asynchronous
-  // device-side assertion. libtorch's default ignore_index -100 is rejected on
-  // purpose: such a row would silently drop out of the loss and the mean.
-  TYR_CONTRACT(((labels >= 0) & (labels < input.size(1))).all().item<bool>(),
+  // libtorch's default ignore_index -100 is rejected on purpose: such a row
+  // would silently drop out of the loss and the mean.
+  TYR_CONTRACT_ON_DEVICE(((labels >= 0) & (labels < input.size(1))).all(),
               "cross entropy target is outside the class range");
 }
 
@@ -1678,14 +1677,8 @@ lean_object* lean_torch_index_select(
   TYR_CONTRACT(index.scalar_type() == torch::kInt64 || index.scalar_type() == torch::kInt32,
     "indexSelect requires Int64 or Int32 indices");
   TYR_CONTRACT(data.device() == index.device(), "indexSelect requires matching devices");
-  // Validate before launching device indexing: CUDA out-of-bounds indexing
-  // may assert asynchronously and poison the context instead of throwing.
-  // Device-local comparisons copy only one validity bit back to the host.
-  const auto limit = data.size(dim);
-  if (index.numel() > 0) {
-    TYR_CONTRACT((index.ge(0) & index.lt(limit)).all().item<bool>(),
-      "indexSelect index is out of range for length ", limit);
-  }
+  // libtorch checks the index range itself: on the CPU it throws before
+  // indexing, on CUDA the kernel asserts and the next synchronization fails.
   return giveTensor(torch::index_select(data, dim, index));
 }
 
