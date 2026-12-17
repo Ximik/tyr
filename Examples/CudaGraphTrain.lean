@@ -15,6 +15,7 @@
 import Tyr.Core.FFI.CudaGraph
 import Tyr.Core.FFI.RawTensor
 import Tyr.Core.Torch
+import Tyr.Core.FFI.OwnedKV
 
 namespace Examples.CudaGraphTrain
 
@@ -139,24 +140,25 @@ def dropoutMasks (device : Device) : IO Unit := do
   let dropped ← RawTensor.dropout ones 0.5 true
   CudaGraph.assign out dropped
   CudaGraph.captureEnd
+  -- Snapshots by an action: two equal pure copies would be merged into one.
   CudaGraph.replay
-  let first := RawTensor.toDevice out .CPU
+  let first := RawTensor.toDevice (← Data.Native.cloneInferenceIORaw out) .CPU
   CudaGraph.replay
-  let second := RawTensor.toDevice out .CPU
+  let second := RawTensor.toDevice (← Data.Native.cloneInferenceIORaw out) .CPU
   cudaSynchronize
   let kept := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! first 0.5) none false)
   let differing := RawTensor.item! (RawTensor.mean! (RawTensor.mulScalar! (RawTensor.abs! (RawTensor.sub! first second)) 0.5) none false)
   IO.println s!"dropout: kept fraction of the first mask {kept} (expected about 0.5)"
   IO.println s!"dropout: fraction of positions that differ between two replays {differing} (0 means the mask repeats)"
 
-def run (steps : Nat) : IO Unit := do
+def run (steps : Nat) (dropoutOnly : Bool) : IO Unit := do
   let device ← Device.acquire (.CUDA 0)
-  training device steps
+  unless dropoutOnly do training device steps
   dropoutMasks device
 
 end Examples.CudaGraphTrain
 
 def main (argv : List String) : IO UInt32 := do
   let steps := (argv[0]?.bind String.toNat?).getD 100
-  Examples.CudaGraphTrain.run steps
+  Examples.CudaGraphTrain.run steps (argv[1]? == some "dropout")
   return 0
