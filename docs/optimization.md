@@ -114,7 +114,7 @@ Concrete families (all in `Tyr.Lib.Manifolds`, one file each under `Tyr/Lib/Mani
 | `Elliptope n k` | row-wise unit norms | row normalization |
 | `FixedRank m n k` | rank ≤ `k`, factors `left : m × k`, `right : n × k` of `left · rightᵀ` | addition in factor space; `project?` is the truncated SVD |
 | `PoincareBall n` | `‖x‖ < 1` | Euclidean add + ball projection (`sharp`/`flat` are `id` — not the Poincaré metric) |
-| `Hyperbolic n` | hyperboloid `⟨x,x⟩_L = -1`, `coords : Tensor { shape := #[n+1], dtype := .Float32, device := .CPU }` | Minkowski normalize; `sharp`/`flat` apply the Minkowski metric |
+| `Hyperbolic n` | hyperboloid `⟨x,x⟩_L = -1`, `coords : Tensor { shape := #[n+1], dtype := .Float32, device := .CPU }` | geodesic `exp`; `retract` recomputes the time coordinate of `x + v`; `sharp`/`flat` apply the Minkowski metric |
 
 Grassmann also ships geometry extras: `principalAngles?`, `distance` (chordal, despite the
 geodesic docstring), and a `log` map (`Grassmann.lean`).

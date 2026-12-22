@@ -7,6 +7,7 @@ import Tyr.Lib.Manifolds.PositiveDefinite
 import Tyr.Lib.Manifolds.PSD
 import Tyr.Lib.Manifolds.FixedRank
 import Tyr.Lib.Manifolds.Grassmann
+import Tyr.Lib.Manifolds.Hyperbolic
 
 namespace Tests.AdditionalManifolds
 
@@ -256,9 +257,29 @@ def testGrassmannLogPrincipalAngle : IO Unit := do
   let x := Grassmann.project 3 2 (frame #[1, 0, 0, 1, 0, 0])
   let y := Grassmann.project 3 2 (frame #[1, 0, 0, Float.cos angle, 0, Float.sin angle])
   let tangent ← IO.ofExcept (Grassmann.log? x y)
-  let error := Tensor.frobeniusNorm (Sub.sub tangent.vec (frame #[0, 0, 0, 0, 0, angle]))
+  -- `T·Xᵀ` does not depend on which orthonormal basis represents the subspace.
+  let lifted := Tensor.mm tangent.vec (Tensor.transpose2d x.matrix)
+  let expected := Tensor.mm (frame #[0, 0, 0, 0, 0, angle]) (Tensor.transpose2d (frame #[1, 0, 0, 1, 0, 0]))
+  let error := Tensor.frobeniusNorm (Sub.sub lifted expected)
   LeanTest.assertTrue (error < 1e-6)
     s!"The log of a plane rotated by {angle} about e₁ is {angle}·e₃ in the second column, error {error}"
+
+@[test]
+def testHyperbolicExpFollowsGeodesicAtAnyLength : IO Unit := do
+  let origin : Hyperbolic 2 .Float64 .CPU := Hyperbolic.origin 2
+  let direction (length : Float) : HyperbolicTangent 2 .Float64 .CPU :=
+    ⟨(Tensor.fromFloatArrayShaped #[length, 0, 0] #[3] (by rfl)).castDType .Float64⟩
+  let expected (length : Float) : Tensor ⟨#[3], .Float64, .CPU⟩ :=
+    (Tensor.fromFloatArrayShaped #[Float.sinh length, 0, Float.cosh length] #[3] (by rfl)).castDType .Float64
+  -- A step longer than one, and the zero step, where `sinh t / t` is a limit.
+  for length in [3.0, 0.0] do
+    let y : Hyperbolic 2 .Float64 .CPU := DifferentiableManifold.exp origin (direction length)
+    let error := Tensor.l2Norm (Sub.sub y.coords (expected length))
+    LeanTest.assertTrue (error < 1e-5) s!"exp from the origin along e₁ by {length}: error {error}"
+  let z : Hyperbolic 2 .Float64 .CPU := DifferentiableManifold.retract origin (direction 3.0)
+  let inner := Hyperbolic.minkowskiInner z.coords z.coords
+  LeanTest.assertTrue (Float.abs (inner + 1.0) < 1e-9)
+    s!"A long retraction stays on the hyperboloid, got <z,z>_L = {inner}"
 
 @[test]
 def testIndexedPSDFactorShapeAndUpdate : IO Unit := do

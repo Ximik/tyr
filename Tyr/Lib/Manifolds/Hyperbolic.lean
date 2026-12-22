@@ -53,12 +53,6 @@ def project (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) : Hyperbolic n d dev :
   let timeVec := Tensor.cat (Tensor.zerosFor ⟨#[n], d, dev⟩) tVec 0
   ⟨Tensor.add spatial timeVec⟩
 
-/-- Normalize a time-like vector to the hyperboloid using Minkowski norm. -/
-private def normalize (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) : Hyperbolic n d dev :=
-  let inner := minkowskiInner v v
-  let scale := 1.0 / Float.sqrt (-inner)
-  ⟨Tensor.mulScalar v scale⟩
-
 /-- Random point on H^n via random spatial coordinates and derived time coord. -/
 def random (n : Nat) : IO (Hyperbolic n) := do
   let spatial ← Tensor.randn #[n]
@@ -109,7 +103,9 @@ def applyMetric (v : Tensor ⟨#[n + 1], d, dev⟩) : Tensor ⟨#[n + 1], d, dev
 end HyperbolicTangent
 
 /-- Hyperbolic manifold as a DifferentiableManifold.
-    Uses a simple projection retraction onto the hyperboloid. -/
+    `exp` follows the geodesic: `cosh ‖V‖ · X + sinh ‖V‖ / ‖V‖ · V` in the
+    Minkowski norm. `retract` keeps the spatial part of `X + V` and recomputes
+    the time coordinate, which agrees with `exp` to first order in `V`. -/
 instance hyperbolicManifold (n : Nat) : DifferentiableManifold (Hyperbolic n d dev) where
   Tangent _ := HyperbolicTangent n d dev
   Cotangent _ := HyperbolicTangent n d dev
@@ -121,8 +117,13 @@ instance hyperbolicManifold (n : Nat) : DifferentiableManifold (Hyperbolic n d d
   sharp v := ⟨HyperbolicTangent.applyMetric v.vec⟩
   flat v := ⟨HyperbolicTangent.applyMetric v.vec⟩
   exp X V :=
-    Hyperbolic.normalize n (Tensor.add X.coords V.vec)
+    let square := Hyperbolic.minkowskiInner V.vec V.vec
+    -- Rounding can make the square of a tangent vector negative.
+    let norm := if square < 0.0 then 0.0 else Float.sqrt square
+    -- `sinh t / t` at `t = 0` is its limit.
+    let ratio := if norm == 0.0 then 1.0 else Float.sinh norm / norm
+    ⟨Tensor.add (Tensor.mulScalar X.coords (Float.cosh norm)) (Tensor.mulScalar V.vec ratio)⟩
   retract X V :=
-    Hyperbolic.normalize n (Tensor.add X.coords V.vec)
+    Hyperbolic.project n (Tensor.add X.coords V.vec)
 
 end Tyr.Manifolds
