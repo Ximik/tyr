@@ -57,8 +57,12 @@ jobs:
         if: env.TYR_CI_CLEAN != 'true'
         uses: actions/cache/restore@v4
         with:
+          # Not .lake/build/bin: each executable is relinked from what is cached here.
           path: |
-            .lake/build
+            .lake/build/lib
+            .lake/build/ir
+            .lake/build/codegen
+            .lake/build/ffi
             cc/build
             cc/src/generated
           key: ${{ steps.cache-key.outputs.build }}
@@ -99,8 +103,12 @@ jobs:
         if: steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
+          # Not .lake/build/bin: each executable is relinked from what is cached here.
           path: |
-            .lake/build
+            .lake/build/lib
+            .lake/build/ir
+            .lake/build/codegen
+            .lake/build/ffi
             cc/build
             cc/src/generated
           key: ${{ steps.cache-key.outputs.build }}
