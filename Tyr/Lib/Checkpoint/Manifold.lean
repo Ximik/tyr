@@ -1,4 +1,4 @@
-import Tyr.Lib.Optim.Modular.Manifold
+import Tyr.Lib.Module.Manifold
 import Tyr.Lib.Checkpoint.Plan
 import Tyr.Lib.Checkpoint.Snapshot
 
@@ -8,7 +8,7 @@ A layer is saved as its plain tensors. Loading admits a stored matrix as a
 manifold point only if it is on the manifold within a tolerance the caller
 states, and leaves its values unchanged. -/
 
-namespace Tyr.Optim.Modular
+namespace Tyr.Module
 
 open Tyr
 open Tyr.Checkpoint
@@ -77,4 +77,4 @@ def load (dir : System.FilePath) (tolerance : Float) (name : String := "param") 
 
 end ManifoldVectorParam
 
-end Tyr.Optim.Modular
+end Tyr.Module

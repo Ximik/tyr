@@ -8,6 +8,7 @@ namespace Tests.ModularManifold
 open LeanTest
 open Tyr
 open Tyr.Optim.Modular
+open Tyr.Module
 
 @[test]
 def testStiefelLinearConstraintAfterUpdate : IO Unit := do
@@ -34,6 +35,11 @@ example (_layer : StiefelLinear 4 6) (_w : Tensor ⟨#[6, 4], .Float32, .CPU⟩)
   fail_if_success
     have _ : Tyr.Manifolds.Stiefel 6 4 := ⟨_w, by decide, by decide⟩
   trivial
+
+-- A manifold layer is a module by its forward pass alone.
+example (layer : StiefelLinear 4 6) (x : Tensor ⟨#[3, 4], .Float32, .CPU⟩) :
+    Tensor ⟨#[3, 6], .Float32, .CPU⟩ :=
+  Module.forward layer x
 
 @[test]
 def testStiefelLinearWeightIsTrainableLeaf : IO Unit := do

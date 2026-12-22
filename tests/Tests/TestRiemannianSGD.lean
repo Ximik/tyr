@@ -9,6 +9,7 @@ namespace Tests.RiemannianSGD
 open LeanTest
 open Tyr
 open Tyr.Optim.Modular
+open Tyr.Module
 
 @[test]
 def testTreePullbackAfterOutputCotangentReleasesGraph : IO Unit := do

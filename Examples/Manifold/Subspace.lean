@@ -8,6 +8,7 @@ namespace Examples.Manifold.Subspace
 
 open Tyr
 open Tyr.Optim.Modular
+open Tyr.Module
 open Tyr.Manifolds
 
 abbrev ambient : Nat := 16

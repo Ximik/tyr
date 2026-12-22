@@ -4,6 +4,7 @@ import Tyr.Lib.Module.Linear
 import Tyr.Lib.Module.LayerNorm
 import Tyr.Lib.Module.RMSNorm
 import Tyr.Lib.Module.Init
+import Tyr.Lib.Module.Manifold
 
 /-!
 # Tyr.Lib.Module
