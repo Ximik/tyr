@@ -40,6 +40,10 @@ class MatrixManifoldCarrier (M : Nat → Nat → Type)
   project : {m n : Nat} → ShapeOK m n → AmbientMatrix (device := device) m n → M m n
   /-- Convert manifold value to its ambient matrix representation. -/
   toMatrix : {m n : Nat} → M m n → AmbientMatrix (device := device) m n
+  /-- The point with the given matrix, unchanged, if the matrix is on the
+      manifold within `tolerance`. -/
+  ofMatrix? : {m n : Nat} → ShapeOK m n → AmbientMatrix (device := device) m n →
+    (tolerance : Float) → Except String (M m n)
   /-- The same point with its matrix as an independent autograd leaf. -/
   parameter : {m n : Nat} → M m n → IO (M m n)
   /-- Re-project onto the manifold, reusing an existing value's witnesses. -/
@@ -56,6 +60,7 @@ instance : MatrixManifoldCarrier (fun m n => Stiefel m n .Float32 device) device
   decShapeOK _ _ := inferInstance
   project := fun h x => Stiefel.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
+  ofMatrix? := fun h x tolerance => Stiefel.ofMatrix? _ _ x tolerance h.1 h.2
   parameter := Stiefel.parameter
   projectLike := fun x mat => Stiefel.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
@@ -66,6 +71,7 @@ instance : MatrixManifoldCarrier (fun m n => Grassmann m n .Float32 device) devi
   decShapeOK _ _ := inferInstance
   project := fun h x => Grassmann.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
+  ofMatrix? := fun h x tolerance => Grassmann.ofMatrix? _ _ x tolerance h.1 h.2
   parameter := Grassmann.parameter
   projectLike := fun x mat => Grassmann.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
@@ -89,6 +95,8 @@ instance : MatrixManifoldCarrier (fun m n => OrthogonalMatrix m n device) device
   decShapeOK _ _ := inferInstance
   project := fun h mat => ⟨h.1, Orthogonal.project _ (asSquare h.1 mat) h.2⟩
   toMatrix := fun x => cast (congrArg (fun k => AmbientMatrix (device := device) k _) x.square.symm) x.matrix
+  ofMatrix? := fun h mat tolerance => do
+    pure ⟨h.1, ← Orthogonal.ofMatrix? _ (asSquare h.1 mat) tolerance h.2⟩
   parameter := fun x => do pure ⟨x.square, ← x.val.parameter⟩
   projectLike := fun x mat => ⟨x.square, Orthogonal.project _ (asSquare x.square mat) x.val.nonempty⟩
   dualMapStep := fun x g lr =>
@@ -103,6 +111,10 @@ class VectorManifoldCarrier (V : Nat → Type)
   project : (n : Nat) → AmbientVector (device := device) (ambientDim n) → V n
   /-- Convert manifold value to ambient coordinates. -/
   toVector : {n : Nat} → V n → AmbientVector (device := device) (ambientDim n)
+  /-- The point with the given coordinates, unchanged, if they are on the
+      manifold within `tolerance`. -/
+  ofVector? : (n : Nat) → AmbientVector (device := device) (ambientDim n) →
+    (tolerance : Float) → Except String (V n)
   /-- The same point with its coordinates as an independent autograd leaf. -/
   parameter : {n : Nat} → V n → IO (V n)
   /-- Take one geometry-aware step on the manifold. -/
@@ -112,6 +124,7 @@ instance : VectorManifoldCarrier (fun n => Hyperbolic n .Float32 device) device 
   ambientDim n := n + 1
   project := Hyperbolic.project
   toVector := fun x => x.coords
+  ofVector? := Hyperbolic.ofCoords?
   parameter := Hyperbolic.parameter
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (HyperbolicTangent.project x g) lr

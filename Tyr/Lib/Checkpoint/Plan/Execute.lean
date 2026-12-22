@@ -5,6 +5,7 @@ import Tyr.Lib.Checkpoint.Plan.Tensors
 
 `execute` runs the plan against the header and fails with all its problems if
 there are any; tensors of the checkpoint the plan does not use are not read.
+A value rejected by `PlanM.admitted` fails the load after the read.
 Only then does it read: items in batches of about a gibibyte of stored bytes,
 each batch in one native call, each item's step applied as soon as its batch
 is in, so a step's inputs are released with their batch. On the CPU a stored
@@ -71,9 +72,10 @@ def execute {α : Type} (src : Source) (device : Device) (plan : PlanM device (B
       let some value := item.finish inputs
         | invariantFailure! s!"{decl_name%}: {src.path}: {item.names}: the step got too few tensors"
       values := values.push value
-  let some value := build.run values
-    | invariantFailure! s!"{decl_name%}: {src.path}: the plan recorded no error, yet a part of it has no value"
-  return value
+  match build.run values with
+  | .error reason => throw <| IO.userError s!"{src.path}: the checkpoint holds values the model does not admit:\n  {reason}"
+  | .ok none => invariantFailure! s!"{decl_name%}: {src.path}: the plan recorded no error, yet a part of it has no value"
+  | .ok (some value) => return value
 
 end Tyr.Checkpoint
 

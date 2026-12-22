@@ -285,6 +285,11 @@ lean_exe RunRiemannianNanoGPT where
   root := `Examples.GPT.RunRiemannianNanoGPT
   supportInterpreter := true
 
+/-- A Stiefel-constrained layer learns a subspace and round-trips a checkpoint. -/
+lean_exe ManifoldSubspace where
+  root := `Examples.Manifold.Subspace
+  supportInterpreter := true
+
 /-- Diffusion training executable -/
 lean_exe TrainDiffusion where
   root := `Examples.TrainDiffusion

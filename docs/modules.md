@@ -111,6 +111,8 @@ class MatrixManifoldCarrier (M : UInt64 → UInt64 → Type)
   project : {m n : UInt64} → MatrixShapeOK m n → AmbientMatrix (device := device) m n → M m n
   /-- Convert manifold value to its ambient matrix representation. -/
   toMatrix : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n
+  /-- The point with the given matrix, unchanged, if it is on the manifold within `tolerance`. -/
+  ofMatrix? : {m n : UInt64} → MatrixShapeOK m n → AmbientMatrix (device := device) m n → (tolerance : Float) → Except String (M m n)
   /-- The same point with its matrix as an independent autograd leaf. -/
   parameter : {m n : UInt64} → M m n → IO (M m n)
   /-- Re-project onto the manifold, reusing an existing value's witnesses. -/
@@ -138,7 +140,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
   value : V n
 ```
 
-`ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). Both types have `NormedModule` instances (spectral-norm based, like `Linear`). Neither is a `TensorStruct` while its leaf is a manifold point; `ManifoldLinear.toAmbient` gives the same tensors as `AmbientLinear`, the `ManifoldLinear` over plain matrices that is a `TensorStruct` and holds gradients and optimizer state.
+`ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). `ManifoldLinear.save` / `load` and `ManifoldVectorParam.save` / `load` (`Tyr/Lib/Checkpoint/Manifold.lean`) store a layer as plain tensors and admit a stored weight as a point only if it is on the manifold within a tolerance the caller states. Both types have `NormedModule` instances (spectral-norm based, like `Linear`). Neither is a `TensorStruct` while its leaf is a manifold point; `ManifoldLinear.toAmbient` gives the same tensors as `AmbientLinear`, the `ManifoldLinear` over plain matrices that is a `TensorStruct` and holds gradients and optimizer state.
 
 `ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Tyr/Lib/Optim/DualOptimizer.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
 

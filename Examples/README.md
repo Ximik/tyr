@@ -16,6 +16,14 @@ lake exe TrainGPT --device cpu
 
 Configs available in `Examples/GPT/GPT.lean`: `nanogpt_cpu_shakespeare`, `gpt2_micro`, `gpt2_mini`, `gpt2_small`.
 
+## ManifoldSubspace
+
+A linear layer whose weight is a point of the Stiefel manifold learns the principal subspace of synthetic data, is saved, and is loaded back through the checked loading rule of manifold layers. Needs no data and runs on the CPU in seconds.
+
+```bash
+lake exe ManifoldSubspace
+```
+
 ## TrainDiffusion
 
 Discrete masked diffusion model on ASCII text. Supports animated terminal output during sampling, multi-block generation with overlap for continuity, and checkpoint save/load.

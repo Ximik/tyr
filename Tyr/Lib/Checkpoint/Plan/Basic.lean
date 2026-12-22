@@ -59,16 +59,21 @@ structure PlanState where
   errors : Array LoadError := #[]
 
 /-- How to obtain a value once a plan's items are loaded. Loaders combine
-builds as a monad and cannot make one fail: a build has no value only when
-its part of the plan recorded an error, and such a plan is not executed. -/
+builds as a monad. A build has no value only when its part of the plan
+recorded an error, and such a plan is not executed. A build fails only where
+`PlanM.admitted` rejects the values a stored tensor holds. -/
 structure Build (α : Type) where
   private mk ::
-  /-- The value, from the values of the plan's items in item order. -/
-  run : Array (Sigma Tensor) → Option α
+  /-- The value, from the values of the plan's items in item order: `none`
+  for a part of the plan that recorded an error, an error for stored values
+  that were rejected. -/
+  run : Array (Sigma Tensor) → Except String (Option α)
 
 instance : Monad Build where
-  pure a := ⟨fun _ => some a⟩
-  bind b f := ⟨fun values => (b.run values).bind fun a => (f a).run values⟩
+  pure a := ⟨fun _ => .ok (some a)⟩
+  bind b f := ⟨fun values => do
+    let some a ← b.run values | pure none
+    (f a).run values⟩
 
 /-- A loader for a checkpoint, producing tensors on `device`. -/
 def PlanM (_device : Device) (α : Type) : Type := StateT PlanState (ReaderT Source Id) α
@@ -117,7 +122,7 @@ def fail (error : LoadError) : PlanM device Unit :=
 /-- Record a problem and give this part of the plan a build without a value. -/
 def abort (error : LoadError) : PlanM device (Build α) := do
   fail error
-  return ⟨fun _ => none⟩
+  return ⟨fun _ => .ok none⟩
 
 /-- `name` checked against the header. -/
 private def check (name : String) (spec : TensorSpec) (converted : Bool := false) :
@@ -151,11 +156,26 @@ def step {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, d
       names := names.push name
       if let some stored ← check name spec (converted := true) then
         resolved := resolved.push (.stored { stored, dtype := spec.dtype })
-  if resolved.size != step.inputs.size then return ⟨fun _ => none⟩
+  if resolved.size != step.inputs.size then return ⟨fun _ => .ok none⟩
   let index := (← get).items.size
   modify fun s => { s with
     items := s.items.push { inputs := resolved, names, finish := step.eval } }
-  return ⟨fun values => values[index]?.bind (Tensor.ofSome? _)⟩
+  return ⟨fun values => .ok (values[index]?.bind (Tensor.ofSome? _))⟩
+
+/-- The tensor made by `step`, admitted by `admit` once its values are
+loaded: for a type whose values are those tensors that pass a check the
+header cannot decide. An error of `admit` fails the load. -/
+def admitted {shape : Shape} {dtype : DType} (step : Step device (Tensor ⟨shape, dtype, device⟩))
+    (admit : Tensor ⟨shape, dtype, device⟩ → Except String β) : PlanM device (Build β) := do
+  let names := step.inputs.filterMap fun
+    | .stored name _ | .converted name _ => some name
+    | _ => none
+  let build ← PlanM.step step
+  return ⟨fun values => do
+    let some tensor ← build.run values | pure none
+    match admit tensor with
+    | .ok value => pure (some value)
+    | .error reason => throw s!"{", ".intercalate (names.map (s!"'{·}'")).toList}: {reason}"⟩
 
 end PlanM
 

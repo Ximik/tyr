@@ -53,6 +53,16 @@ def project (n : Nat) (mat : Tensor ⟨#[n, n], d, dev⟩) (hn : 0 < n := by dec
   let (Q, _R) := Tensor.qrComplete mat
   ⟨Q, hn⟩
 
+/-- The point with matrix `mat`, unchanged, if the Frobenius norm of
+    `matᵀ·mat - I` is at most `tolerance`. For a matrix that arrives from
+    outside, such as a checkpoint. -/
+def ofMatrix? (n : Nat) (mat : Tensor ⟨#[n, n], d, dev⟩) (tolerance : Float)
+    (hn : 0 < n := by decide) : Except String (Orthogonal n d dev) :=
+  let gram := Tensor.mm (Tensor.transpose2d mat) mat
+  let deviation := Tensor.frobeniusNorm (Tensor.sub gram (Tensor.eyeFor d dev))
+  if deviation ≤ tolerance then .ok ⟨mat, hn⟩
+  else .error s!"the matrix is not orthogonal: ‖QᵀQ - I‖ = {deviation}, tolerance {tolerance}"
+
 /-- The same point with its matrix as an independent autograd leaf. -/
 def parameter (Q : Orthogonal n d dev) : IO (Orthogonal n d dev) := do
   return ⟨← Tensor.parameter Q.matrix, Q.nonempty⟩

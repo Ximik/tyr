@@ -58,6 +58,16 @@ def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
   let (Q, _R) := Tensor.qrReduced mat h
   ⟨Q, h, hp⟩
 
+/-- The representative with matrix `mat`, unchanged, if the Frobenius norm of
+    `matᵀ·mat - I` is at most `tolerance`. For a matrix that arrives from
+    outside, such as a checkpoint. -/
+def ofMatrix? (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩) (tolerance : Float)
+    (h : p ≤ n := by decide) (hp : 0 < p := by decide) : Except String (Grassmann n p d dev) :=
+  let gram := Tensor.mm (Tensor.transpose2d mat) mat
+  let deviation := Tensor.frobeniusNorm (Tensor.sub gram (Tensor.eyeFor d dev))
+  if deviation ≤ tolerance then .ok ⟨mat, h, hp⟩
+  else .error s!"the columns are not orthonormal: ‖XᵀX - I‖ = {deviation}, tolerance {tolerance}"
+
 /-- The same representative with its matrix as an independent autograd leaf. -/
 def parameter (X : Grassmann n p d dev) : IO (Grassmann n p d dev) := do
   return ⟨← Tensor.parameter X.matrix, X.tall, X.nonempty⟩
