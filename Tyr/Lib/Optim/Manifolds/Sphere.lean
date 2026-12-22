@@ -10,6 +10,7 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 /-- Real sphere S^{n-1} represented as unit-norm vectors in `R^n`. -/
 structure Sphere (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   coords : Tensor ⟨#[n], dtype, device⟩
 
 namespace Sphere

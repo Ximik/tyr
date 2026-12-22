@@ -138,11 +138,6 @@ private def linearApplyParamAdjoint {inDim outDim : Nat} {d : DType} {dev : Devi
   let joined := Tensor.cat weightPart biasPart 0
   Tensor.reshape joined #[outDim * inDim + outDim]
 
-private def makeManifoldLeaf [MatrixManifoldCarrier M device] {m n : Nat}
-    (w : M m n) : IO (M m n) := do
-  let leaf ← Tensor.parameter (MatrixManifoldCarrier.toMatrix (device := device) w)
-  pure (MatrixManifoldCarrier.reAmbient (device := device) w leaf)
-
 /-- Single leaf backward step: metric solve, parameter update, and propagation. -/
 def backwardLeafStep {M : Type} {inDim outDim : Nat} [RiemannianModule M inDim outDim device]
     {rank : Nat}
@@ -234,7 +229,7 @@ instance manifoldLinearRiemannianModule
     let updatedMatrix := Sub.sub (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
       (Tensor.mulScalar dW lr)
     let weight' := MatrixManifoldCarrier.projectLike (device := device) lin.weight updatedMatrix
-    let weight' ← makeManifoldLeaf weight'
+    let weight' ← MatrixManifoldCarrier.parameter (device := device) weight'
     let bias' ← lin.bias.mapM fun b => Tensor.parameter (Sub.sub b (Tensor.mulScalar dB lr))
     pure { lin with weight := weight', bias := bias' }
 

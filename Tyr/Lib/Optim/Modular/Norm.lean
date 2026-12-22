@@ -38,18 +38,13 @@ For composed modules, norms combine via recursive formulas involving:
 
     Mathematical properties:
     - `norm w` measures the "size" of weights in the modular norm
-    - `dualNorm g` measures gradients in the dual norm
     - `nu` bounds the Lipschitz constant w.r.t. inputs
     - `mu` bounds the Lipschitz constant w.r.t. weights
 
     A norm computed from a factorization that does not converge is an error. -/
-class NormedModule (M : Type) extends TensorStruct M where
+class NormedModule (M : Type) where
   /-- Modular norm on weight space: ||w||_M -/
   norm : M → Except String Float
-
-  /-- Dual norm for gradients: ||g||_M*.
-      For spectral norm, the dual is the nuclear norm. -/
-  dualNorm : M → Except String Float
 
   /-- Input sensitivity: ||∂f/∂x|| ≤ ν.
       For linear layers, this equals the spectral norm. -/
@@ -61,6 +56,13 @@ class NormedModule (M : Type) extends TensorStruct M where
 
   /-- Normalize weights to unit modular norm: w / ||w||_M -/
   normalize : M → Except String M
+
+/-- A normed module whose gradients have the type of its weights, with the
+    dual norm that measures them. -/
+class DualNormedModule (M : Type) extends NormedModule M where
+  /-- Dual norm for gradients: ||g||_M*.
+      For spectral norm, the dual is the nuclear norm. -/
+  dualNorm : M → Except String Float
 
   /-- Normalize in dual norm (for gradient updates).
       This "saturates" the norm constraint for optimal descent. -/
@@ -84,15 +86,15 @@ def scale [NormedModule M] [Tyr.FloatingTensorStruct M] (s : Float) (m : M) : M 
 /-- Normalize a gradient update and apply with learning rate.
     Δw = -lr · normalizeDual(grad)
     This is the core of modular optimization. -/
-def normalizedUpdate [NormedModule M] [Tyr.FloatingTensorStruct M] (lr : Float) (grad : M) : M :=
-  scale (-lr) (normalizeDual grad)
+def normalizedUpdate [DualNormedModule M] [Tyr.FloatingTensorStruct M] (lr : Float) (grad : M) : M :=
+  scale (-lr) (DualNormedModule.normalizeDual grad)
 
 end NormedModule
 
 /-! ## Trivial Instances -/
 
 /-- Float is a trivial 0-dimensional normed module. -/
-instance : NormedModule Float where
+instance : DualNormedModule Float where
   norm x := pure (Float.abs x)
   dualNorm x := pure (Float.abs x)
   nu _ := pure 1.0
@@ -101,7 +103,7 @@ instance : NormedModule Float where
   normalizeDual x := if x == 0.0 then 0.0 else x / Float.abs x
 
 /-- Static values have trivial zero norm (they don't contribute to optimization) -/
-instance : NormedModule (Tyr.Static α) where
+instance : DualNormedModule (Tyr.Static α) where
   norm _ := pure 0.0
   dualNorm _ := pure 0.0
   nu _ := pure 1.0  -- Identity for composition

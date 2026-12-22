@@ -110,7 +110,7 @@ def testEmbeddingNormPositive : IO Unit := do
 def testEmbeddingDualNormPositive : IO Unit := do
   -- Embedding dual norm (sum of row norms) should be positive
   let emb ← Embedding.init 1000 64
-  let d ← IO.ofExcept (NormedModule.dualNorm emb)
+  let d ← IO.ofExcept (DualNormedModule.dualNorm emb)
   LeanTest.assertTrue (d > 0.0) s!"Embedding dual norm should be positive, got {d}"
 
 /-! ## Composition Tests -/
@@ -182,9 +182,9 @@ def testArrayNormIsL2 : IO Unit := do
 def testNormalizeDualReducesDualNorm : IO Unit := do
   -- Dual normalization should reduce dual norm
   let lin ← Tyr.Module.Linear.init 10 5
-  let dBefore ← IO.ofExcept (NormedModule.dualNorm lin)
-  let normalized := NormedModule.normalizeDual lin
-  let dAfter ← IO.ofExcept (NormedModule.dualNorm normalized)
+  let dBefore ← IO.ofExcept (DualNormedModule.dualNorm lin)
+  let normalized := DualNormedModule.normalizeDual lin
+  let dAfter ← IO.ofExcept (DualNormedModule.dualNorm normalized)
   LeanTest.assertTrue (dAfter < dBefore + 1e-5)
     s!"Dual norm should decrease after normalization: {dAfter} vs {dBefore}"
 
@@ -218,10 +218,10 @@ def testIndexedEmbeddingLookupGradientAndNorms : IO Unit := do
   LeanTest.assertEqual (Tyr.Tensor.frobeniusNorm unselected) 0.0
     "Unselected embedding rows should have zero gradient"
   let normalized : Embedding 3 2 .Float64 (.CPU) ← IO.ofExcept (NormedModule.normalize emb)
-  let dualNormalized : Embedding 3 2 .Float64 (.CPU) := NormedModule.normalizeDual emb
+  let dualNormalized : Embedding 3 2 .Float64 (.CPU) := DualNormedModule.normalizeDual emb
   LeanTest.assertTrue (Float.abs ((← IO.ofExcept (NormedModule.norm normalized)) - 1.0) < 1e-10)
     "Embedding normalization should produce unit max-row norm"
-  LeanTest.assertTrue (Float.abs ((← IO.ofExcept (NormedModule.dualNorm dualNormalized)) - 1.0) < 1e-10)
+  LeanTest.assertTrue (Float.abs ((← IO.ofExcept (DualNormedModule.dualNorm dualNormalized)) - 1.0) < 1e-10)
     "Embedding dual normalization should produce unit sum of row norms"
   let vectorTokens := Tyr.Indices.full #[3] (0 : Fin 3)
   let vectorOutput : Tyr.Tensor ⟨#[3, 2], .Float64, .CPU⟩ :=

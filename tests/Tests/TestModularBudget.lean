@@ -11,20 +11,11 @@ structure MockLayer where
   muVal : Float
   deriving Repr, BEq
 
-instance : Tyr.TensorStruct MockLayer where
-  map _ x := x
-  mapM _ x := pure x
-  fold _ init _ := init
-  mapAtM _ _ _ x := pure x
-  foldAt _ _ _ init _ := init
-
 instance : NormedModule MockLayer where
   norm m := pure (Float.abs m.muVal)
-  dualNorm m := pure (Float.abs m.muVal)
   nu m := pure m.nuVal
   mu m := pure m.muVal
   normalize m := pure m
-  normalizeDual m := m
 
 @[test]
 def testSequentialDownstreamScalesNonEmpty : IO Unit := do

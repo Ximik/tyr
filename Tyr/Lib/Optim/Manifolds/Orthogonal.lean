@@ -29,6 +29,7 @@ where exp(S) is the matrix exponential.
     Constraint: QᵀQ = QQᵀ = I -/
 structure Orthogonal (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   /-- The underlying n×n orthogonal matrix -/
   matrix : Tensor ⟨#[n, n], dtype, device⟩
   /-- The group acts on a nonempty space. -/
@@ -51,6 +52,10 @@ def random (n : Nat) (hn : 0 < n := by decide) : IO (Orthogonal n) := do
 def project (n : Nat) (mat : Tensor ⟨#[n, n], d, dev⟩) (hn : 0 < n := by decide) : Orthogonal n d dev :=
   let (Q, _R) := Tensor.qrComplete mat
   ⟨Q, hn⟩
+
+/-- The same point with its matrix as an independent autograd leaf. -/
+def parameter (Q : Orthogonal n d dev) : IO (Orthogonal n d dev) := do
+  return ⟨← Tensor.parameter Q.matrix, Q.nonempty⟩
 
 /-- Transpose (also inverse for orthogonal matrices). -/
 def transpose (Q : Orthogonal n d dev) : Orthogonal n d dev :=

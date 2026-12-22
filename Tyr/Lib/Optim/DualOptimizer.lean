@@ -225,7 +225,7 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
   match family with
   | .stiefel =>
     if h : n ≤ m then
-      let x : Tyr.Optim.Manifolds.Stiefel m n d dev := ⟨param, h, Nat.pos_of_ne_zero hNonempty.2⟩
+      let x := Tyr.Optim.Manifolds.Stiefel.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
       let g := Tyr.Optim.Manifolds.StiefelTangent.project x ambientGrad
       pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
     else
@@ -233,7 +233,7 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
       -- (row-orthonormal) Stiefel representative instead, matching Muon's
       -- usual tall/wide handling.
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x : Tyr.Optim.Manifolds.Stiefel n m d dev := ⟨Tensor.transpose2d param, h', Nat.pos_of_ne_zero hNonempty.1⟩
+      let x := Tyr.Optim.Manifolds.Stiefel.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
       let g := Tyr.Optim.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
       pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
   | .orthogonal =>
@@ -241,7 +241,7 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
     if h : m = n then
       let pSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using param
       let gSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using ambientGrad
-      let x : Tyr.Optim.Manifolds.Orthogonal n d dev := ⟨pSquare, Nat.pos_of_ne_zero hNonempty.2⟩
+      let x := Tyr.Optim.Manifolds.Orthogonal.project n pSquare (Nat.pos_of_ne_zero hNonempty.2)
       let tg := Tyr.Optim.Manifolds.OrthogonalTangent.fromAmbient x gSquare
       let x' := Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x tg lr
       pure (by simpa [h] using x'.matrix : Tensor ⟨#[m, n], d, dev⟩)
@@ -249,12 +249,12 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
       throw <| IO.userError s!"MatrixManifoldFamily.orthogonal requires square matrices, got {m}x{n}"
   | .grassmann =>
     if h : n ≤ m then
-      let x : Tyr.Optim.Manifolds.Grassmann m n d dev := ⟨param, h, Nat.pos_of_ne_zero hNonempty.2⟩
+      let x := Tyr.Optim.Manifolds.Grassmann.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
       let g := Tyr.Optim.Manifolds.GrassmannTangent.project x ambientGrad
       pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
     else
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x : Tyr.Optim.Manifolds.Grassmann n m d dev := ⟨Tensor.transpose2d param, h', Nat.pos_of_ne_zero hNonempty.1⟩
+      let x := Tyr.Optim.Manifolds.Grassmann.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
       let g := Tyr.Optim.Manifolds.GrassmannTangent.project x (Tensor.transpose2d ambientGrad)
       pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
 

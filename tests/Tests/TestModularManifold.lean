@@ -21,6 +21,19 @@ def testStiefelLinearConstraintAfterUpdate : IO Unit := do
   LeanTest.assertTrue (Tensor.allclose wtW I (rtol := 1e-4) (atol := 1e-5))
     "StiefelLinear weight should remain on Stiefel after dual-map update"
 
+-- Gradients of a manifold layer are read as plain matrices.
+example (layer : StiefelLinear 4 6) : IO (AmbientLinear 4 6) :=
+  TensorStruct.grads layer.toAmbient
+
+-- A layer holding a manifold point is not a tensor tree, and a point is built
+-- only by its manifold's own operations.
+example (_layer : StiefelLinear 4 6) (_w : Tensor ⟨#[6, 4], .Float32, .CPU⟩) : True := by
+  fail_if_success
+    have _ := TensorStruct.map Tensor.zerosLike _layer
+  fail_if_success
+    have _ : Tyr.Optim.Manifolds.Stiefel 6 4 := ⟨_w, by decide, by decide⟩
+  trivial
+
 @[test]
 def testStiefelLinearWeightIsTrainableLeaf : IO Unit := do
   let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 8 16 true
@@ -143,7 +156,8 @@ def testManifoldUpdatableSequentialComposes : IO Unit := do
   let g1b ← Tensor.randn #[16] false
   let g2w ← Tensor.randn #[16, 16] false
   let g2b ← Tensor.randn #[16] false
-  let grad := ((g1w, When.some g1b), (g2w, When.some g2b))
+  let grad : AmbientLinear 8 16 × AmbientLinear 16 16 :=
+    ({ weight := g1w, bias := When.some g1b }, { weight := g2w, bias := When.some g2b })
 
   let net' ← ManifoldUpdatable.step net grad 0.02
 
@@ -165,7 +179,8 @@ def testManifoldUpdatablePairComposes : IO Unit := do
 
   let gw ← Tensor.randn #[10, 6] false
   let gv ← Tensor.randn #[6] false
-  let grad := ((gw, When.none), gv)
+  let grad : AmbientLinear 6 10 (hasBias := false) × Tensor ⟨#[6], .Float32, .CPU⟩ :=
+    ({ weight := gw, bias := When.none }, gv)
 
   let params' ← ManifoldUpdatable.step params grad 0.01
 

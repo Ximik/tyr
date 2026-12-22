@@ -59,6 +59,7 @@ instance psdFixedRankManifold (n k : Nat) : DifferentiableManifold (PSDFixedRank
 /-- Elliptope factor manifold: row-wise unit norms in `R^{n x k}`. -/
 structure Elliptope (n k : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   factor : Tensor ⟨#[n, k], dtype, device⟩
 
 namespace Elliptope

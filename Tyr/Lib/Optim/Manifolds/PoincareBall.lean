@@ -10,6 +10,7 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 /-- Poincare ball model with ambient coordinates in `R^n`, `||x|| < 1`. -/
 structure PoincareBall (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   coords : Tensor ⟨#[n], dtype, device⟩
 
 namespace PoincareBall

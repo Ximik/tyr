@@ -31,7 +31,7 @@ Input sensitivity ν = ||W||_σ since ||Wx||₂ ≤ ||W||_σ ||x||₂.
 -/
 
 instance (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim] {d : DType} {dev : Device}
-    [DType.FloatingOrComplex d] : NormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
+    [DType.FloatingOrComplex d] : DualNormedModule (Tyr.Module.Linear in_dim out_dim d dev) where
   norm m := do
     let weightNorm ← Tensor.spectralNorm? m.weight
     pure <| match m.bias with
@@ -82,7 +82,7 @@ Input sensitivity ν depends on the activation range, typically O(1).
 -/
 
 instance (dim : Nat) {d : DType} {dev : Device} [DType.FloatingOrComplex d] :
-    NormedModule (Tyr.Module.LayerNorm dim d dev) where
+    DualNormedModule (Tyr.Module.LayerNorm dim d dev) where
   norm m :=
     let wNorm := Tensor.l2Norm m.weight
     let bNorm := Tensor.l2Norm m.bias
@@ -154,7 +154,7 @@ def forward {vocabSize dim batch seq : Nat}
 end Embedding
 
 instance (vocabSize dim : Nat) [NeZero vocabSize] [DType.FloatingOrComplex dtype] :
-    NormedModule (Embedding vocabSize dim dtype device) where
+    DualNormedModule (Embedding vocabSize dim dtype device) where
   norm m := pure (Tyr.Tensor.maxRowNorm m.weight)
 
   dualNorm m :=
