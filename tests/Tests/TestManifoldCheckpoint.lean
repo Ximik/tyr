@@ -6,7 +6,7 @@ namespace Tests.ManifoldCheckpoint
 
 open LeanTest
 open Tyr
-open Tyr.Optim.Modular
+open Tyr.Module
 
 -- The loader of tensor trees does not accept a layer that holds a manifold point.
 example (_layer : StiefelLinear 4 6) (_dir : System.FilePath) : True := by

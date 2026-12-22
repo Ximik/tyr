@@ -7,6 +7,7 @@ import Tyr.Lib.Manifolds.Embedded
 namespace Tyr.Optim.Modular
 
 open Tyr
+open Tyr.Module
 
 variable {device : Device}
 open Tyr.Manifolds

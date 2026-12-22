@@ -6,6 +6,7 @@ open Tyr
 
 variable {device : Device}
 open Tyr.Optim.Modular
+open Tyr.Module
 
 /-- Result of one Riemannian optimizer step. -/
 structure StepResult (M : Type) (rank inDim outDim : Nat) where

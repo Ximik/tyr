@@ -140,7 +140,7 @@ Frobenius-normalized dual map), `Hyperbolic` (Minkowski metric + L2 normalizatio
 (`Ambient`, `toAmbient`, `projectAmbientTangent`) plus `retractAmbientStep`; instances for
 `Tensor σ`, `Stiefel`, `Orthogonal`, `Grassmann`, `Hyperbolic`. Downstream consumers build on
 `DualMapGeometry` rather than this class: `DualOptimizer`'s generic manifold path and
-`Tyr.Lib.Optim.Modular.Manifold`'s `MatrixManifoldCarrier` both call `DualMapGeometry.dualMapStep`.
+`Tyr.Lib.Optim.Modular.Manifold`'s `MatrixManifoldStep` both call `DualMapGeometry.dualMapStep`.
 
 ### First-order optimizers: PolarExpress, NorMuon, DistAdam
 

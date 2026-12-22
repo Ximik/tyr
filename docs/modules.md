@@ -10,12 +10,14 @@ Everything in `Tyr/Lib/Module/` lives in the `torch` namespace; everything in `T
 
 ### Tyr/Lib/Module: layers and the Module class
 
-`Tyr/Lib/Module/Core.lean` defines an Equinox-style typeclass over the `TensorStruct` parameter-tree substrate:
+`Tyr/Lib/Module/Core.lean` defines an Equinox-style typeclass:
 
 ```lean
-class Module (M : Type) (In : Type) (Out : Type) extends TensorStruct M where
+class Module (M : Type) (In : Type) (Out : Type) where
   forward : M → In → Out
 ```
+
+Parameter traversal is the separate `TensorStruct M`, which a module has when its parameters form a tree of tensors.
 
 The concrete layers are plain structures indexed by `UInt64` dimensions, deriving `TensorStruct`; their `ToModuleDisplay` instances (widget rendering) are in `Tyr/Lib/Widget/Module.lean`:
 
@@ -102,7 +104,7 @@ def budgetedSequentialLRs [NormedModule M]
 
 ### Manifold-constrained layers
 
-`Tyr/Lib/Optim/Modular/Manifold.lean` lets a linear layer's weight *live on* a matrix manifold instead of being projected after the fact. The carrier interfaces are:
+`Tyr/Lib/Module/Manifold.lean` lets a linear layer's weight *live on* a matrix manifold instead of being projected after the fact. The carrier interfaces are:
 
 ```lean
 class MatrixManifoldCarrier (M : UInt64 → UInt64 → Type)
@@ -117,9 +119,9 @@ class MatrixManifoldCarrier (M : UInt64 → UInt64 → Type)
   parameter : {m n : UInt64} → M m n → IO (M m n)
   /-- Re-project onto the manifold, reusing an existing value's witnesses. -/
   projectLike : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n → M m n
-  /-- Take one geometry-aware step and retract on-manifold. -/
-  dualMapStep : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n → Float → M m n
 ```
+
+The geometry-aware step is a separate class, `MatrixManifoldStep` with the one field `dualMapStep`, in `Tyr/Lib/Optim/Modular/Manifold.lean` together with `applyDualMapUpdate`, `ManifoldUpdatable` and the `NormedModule` instances.
 
 `MatrixShapeOK m n` is the explicit proof that the ambient matrix has at least
 as many rows as columns. Projection takes this proof directly; `projectLike`
@@ -142,7 +144,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
 
 `ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). `ManifoldLinear.save` / `load` and `ManifoldVectorParam.save` / `load` (`Tyr/Lib/Checkpoint/Manifold.lean`) store a layer as plain tensors and admit a stored weight as a point only if it is on the manifold within a tolerance the caller states. Both types have `NormedModule` instances (spectral-norm based, like `Linear`). Neither is a `TensorStruct` while its leaf is a manifold point; `ManifoldLinear.toAmbient` gives the same tensors as `AmbientLinear`, the `ManifoldLinear` over plain matrices that is a `TensorStruct` and holds gradients and optimizer state.
 
-`ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Tyr/Lib/Optim/DualOptimizer.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
+`ManifoldUpdatable` (`Tyr/Lib/Optim/Modular/Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Tyr/Lib/Optim/DualOptimizer.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
 
 ### Metric factors and the Riemannian recursion
 
@@ -201,7 +203,7 @@ def applyBudget (baseLR multiplier : Float) : Float
 def GroupBudget.ofSensitivities (cfg : BudgetConfig)
     (matrix embedding lmHead scalar : Float) : GroupBudget
 
--- Tyr/Lib/Optim/Modular/Manifold.lean
+-- Tyr/Lib/Module/Manifold.lean
 variable {device : Device}
 
 def ManifoldLinear.init [MatrixManifoldCarrier M device] (in_dim out_dim : UInt64)

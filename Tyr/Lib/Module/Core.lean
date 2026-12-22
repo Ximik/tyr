@@ -9,9 +9,9 @@ namespace Tyr.Module
 
 /-! ## Module Typeclass
 
-`Module M In Out` is a pure parameterized function `M → In → Out`. It extends
-`Tyr.TensorStruct M`, so generic parameter transforms (detach, grads,
-checkpoint traversal) apply independently of the forward API.
+`Module M In Out` is a pure parameterized function `M → In → Out`. Parameter
+transforms (detach, grads, checkpoint traversal) come from `Tyr.TensorStruct M`,
+which a module has when its parameters form a tree of tensors.
 
 ```lean
 structure MyLinear (inDim outDim : Nat) where
@@ -29,9 +29,8 @@ instance {inDim outDim batch : Nat} :
 ```
 -/
 
-/-- A pure module: a parameterized function with no side effects.
-    The module type `M` must have a `Tyr.TensorStruct` instance for parameter traversal. -/
-class Module (M : Type) (In : Type) (Out : Type) extends TensorStruct M where
+/-- A pure module: a parameterized function with no side effects. -/
+class Module (M : Type) (In : Type) (Out : Type) where
   forward : M → In → Out
 
 end Tyr.Module
