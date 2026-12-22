@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -81,4 +81,4 @@ instance sphereManifold (n : Nat) : DifferentiableManifold (Sphere n d dev) wher
   retract x v :=
     Sphere.project n (Tensor.add x.coords v.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

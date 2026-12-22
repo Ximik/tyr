@@ -1,18 +1,18 @@
 import LeanTest
-import Tyr.Lib.Optim.Manifolds.Sphere
-import Tyr.Lib.Optim.Manifolds.Oblique
-import Tyr.Lib.Optim.Manifolds.Positive
-import Tyr.Lib.Optim.Manifolds.PoincareBall
-import Tyr.Lib.Optim.Manifolds.PositiveDefinite
-import Tyr.Lib.Optim.Manifolds.PSD
-import Tyr.Lib.Optim.Manifolds.FixedRank
-import Tyr.Lib.Optim.Manifolds.Grassmann
+import Tyr.Lib.Manifolds.Sphere
+import Tyr.Lib.Manifolds.Oblique
+import Tyr.Lib.Manifolds.Positive
+import Tyr.Lib.Manifolds.PoincareBall
+import Tyr.Lib.Manifolds.PositiveDefinite
+import Tyr.Lib.Manifolds.PSD
+import Tyr.Lib.Manifolds.FixedRank
+import Tyr.Lib.Manifolds.Grassmann
 
 namespace Tests.AdditionalManifolds
 
 open LeanTest
 open Tyr
-open Tyr.Optim.Manifolds
+open Tyr.Manifolds
 
 @[test]
 def testSphereProjectionKeepsUnitNorm : IO Unit := do

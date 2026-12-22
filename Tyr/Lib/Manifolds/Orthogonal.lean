@@ -1,12 +1,12 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Orthogonal.lean
+  Tyr/Lib/Manifolds/Orthogonal.lean
 
   Orthogonal group O(n): n×n orthogonal matrices.
   Includes SkewSymmetric matrices for tangent space representation.
 -/
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -154,4 +154,4 @@ instance orthogonalManifold (n : Nat) : DifferentiableManifold (Orthogonal n d d
     let (Q', _R) := Tensor.qrComplete newQ
     ⟨Q', Q.nonempty⟩
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

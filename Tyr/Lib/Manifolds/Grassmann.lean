@@ -1,11 +1,11 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Grassmann.lean
+  Tyr/Lib/Manifolds/Grassmann.lean
 
   Grassmann manifold Gr(n, p): p-dimensional subspaces of ℝⁿ.
 -/
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -169,4 +169,4 @@ instance grassmannManifold (n p : Nat) : DifferentiableManifold (Grassmann n p d
     let (Q, _R) := Tensor.qrReduced (Tensor.add X.matrix Z.vec) X.tall
     ⟨Q, X.tall, X.nonempty⟩
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

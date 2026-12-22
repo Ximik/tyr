@@ -1,12 +1,12 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Basic.lean
+  Tyr/Lib/Manifolds/Basic.lean
 
   Core differentiable manifold infrastructure.
   Provides the DifferentiableManifold typeclass and EuclideanSpace instances.
 -/
 import Tyr.Core.TensorStruct
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr (Static TensorStruct)
 
@@ -141,4 +141,4 @@ def gradientStep [DifferentiableManifold M]
 end DifferentiableManifold
 
 -- Backward compatibility alias
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

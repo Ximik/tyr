@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -76,4 +76,4 @@ instance obliqueManifold (m n : Nat) : DifferentiableManifold (Oblique m n d dev
   retract x v :=
     Oblique.project m n (Tensor.add x.matrix v.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

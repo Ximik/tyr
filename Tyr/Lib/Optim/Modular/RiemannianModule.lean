@@ -2,14 +2,14 @@ import Tyr.Lib.Optim.Modular.MetricFactor
 import Tyr.Lib.Optim.Modular.Compose
 import Tyr.Lib.Optim.Modular.Manifold
 import Tyr.Lib.Module.Linear
-import Tyr.Lib.Optim.Manifolds.Embedded
+import Tyr.Lib.Manifolds.Embedded
 
 namespace Tyr.Optim.Modular
 
 open Tyr
 
 variable {device : Device}
-open Tyr.Optim.Manifolds
+open Tyr.Manifolds
 
 /-- Local linearization data for one module at one forward point. -/
 structure LocalLinearization (inDim paramDim outDim : Nat) where

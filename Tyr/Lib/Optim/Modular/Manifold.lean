@@ -1,15 +1,15 @@
+import Tyr.Core.TensorStruct.Indexed
 import Tyr.Lib.Optim.Modular.Norm
 import Tyr.Lib.Optim.Modular.Budget
 import Tyr.Lib.Optim.Modular.Compose
-import Tyr.Lib.Optim.Manifolds.Optimizer
-import Tyr.Lib.Optim.DualOptimizer
+import Tyr.Lib.Optim.DualMap
 
 namespace Tyr.Optim.Modular
 
 open Tyr
 
 variable {device : Device}
-open Tyr.Optim.Manifolds
+open Tyr.Manifolds
 
 /-- Ambient matrix type for manifold carriers: Float32 weights with
     explicit placement, matching the carrier instances' manifold types. -/
@@ -316,23 +316,5 @@ instance [ManifoldUpdatable M₁] [ManifoldUpdatable M₂] :
     pure { first, second }
 
 end ManifoldUpdatable
-
-private def meanOrOne (xs : Array Float) : Float :=
-  if xs.isEmpty then 1.0 else xs.foldl (fun acc x => acc + x) 0.0 / xs.size.toFloat
-
-/--
-Compile a matrix-group budget multiplier from modular sensitivities of
-manifold-native modules and inject it into `DualOptimizer.Config`.
--/
-def applyMatrixBudgetFromModules [NormedModule M]
-    (optCfg : Tyr.Optim.DualOptimizer.Config)
-    (budgetCfg : BudgetConfig := {})
-    (modules : Array M)
-    : Except String Tyr.Optim.DualOptimizer.Config := do
-  let scales ← sequentialDownstreamScales budgetCfg modules
-  let matrixMul := meanOrOne scales
-  pure { optCfg with
-    useModularBudget := true
-    budget := { optCfg.budget with matrix := matrixMul } }
 
 end Tyr.Optim.Modular

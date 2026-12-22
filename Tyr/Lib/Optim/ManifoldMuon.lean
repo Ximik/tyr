@@ -14,7 +14,7 @@ import Tyr.Core.TensorStruct.Derive
 import Tyr.Lib.Distributed
 import Tyr.Lib.Optim.PolarExpress
 import Tyr.Lib.Optim.NorMuon
-import Tyr.Lib.Optim.Manifolds.Optimizer
+import Tyr.Lib.Optim.DualMap
 
 namespace Tyr.Optim.ManifoldMuon
 

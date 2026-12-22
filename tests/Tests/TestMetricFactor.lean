@@ -1,13 +1,13 @@
 import LeanTest
 import Tyr.Lib.Optim.Modular.MetricFactor
-import Tyr.Lib.Optim.Manifolds.Embedded
+import Tyr.Lib.Manifolds.Embedded
 
 namespace Tests.MetricFactor
 
 open LeanTest
 open Tyr
 open Tyr.Optim.Modular
-open Tyr.Optim.Manifolds
+open Tyr.Manifolds
 
 private def vectorToColumn {n : Nat} (v : Tensor { shape := #[n], dtype := .Float32, device := .CPU }) : Tensor { shape := #[n, 1], dtype := .Float32, device := .CPU } :=
   Tensor.reshape v #[n, 1] (by simp [Shape.numel])

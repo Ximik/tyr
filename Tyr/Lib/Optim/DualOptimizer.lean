@@ -14,7 +14,7 @@ import Tyr.Lib.Optim.DistAdam
 import Tyr.Lib.Optim.ManifoldMuon
 import Tyr.Lib.Optim.Scheduler
 import Tyr.Lib.Optim.Modular.Budget
-import Tyr.Lib.Optim.Manifolds.Optimizer
+import Tyr.Lib.Optim.DualMap
 
 namespace Tyr.Optim.DualOptimizer
 
@@ -225,45 +225,45 @@ private def stepOnManifoldFamily {m n : Nat} {d : DType} {dev : Device} [DType.R
   match family with
   | .stiefel =>
     if h : n ≤ m then
-      let x := Tyr.Optim.Manifolds.Stiefel.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
-      let g := Tyr.Optim.Manifolds.StiefelTangent.project x ambientGrad
-      pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
+      let x := Tyr.Manifolds.Stiefel.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
+      let g := Tyr.Manifolds.StiefelTangent.project x ambientGrad
+      pure (Tyr.Optim.DualMapGeometry.dualMapStep x g lr).matrix
     else
       -- Wide matrices have no column-orthonormal frame; step the transposed
       -- (row-orthonormal) Stiefel representative instead, matching Muon's
       -- usual tall/wide handling.
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x := Tyr.Optim.Manifolds.Stiefel.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
-      let g := Tyr.Optim.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
-      pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
+      let x := Tyr.Manifolds.Stiefel.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
+      let g := Tyr.Manifolds.StiefelTangent.project x (Tensor.transpose2d ambientGrad)
+      pure (Tensor.transpose2d (Tyr.Optim.DualMapGeometry.dualMapStep x g lr).matrix)
   | .orthogonal =>
     -- Orthogonal requires square matrices.
     if h : m = n then
       let pSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using param
       let gSquare : Tensor ⟨#[n, n], d, dev⟩ := by simpa [h] using ambientGrad
-      let x := Tyr.Optim.Manifolds.Orthogonal.project n pSquare (Nat.pos_of_ne_zero hNonempty.2)
-      let tg := Tyr.Optim.Manifolds.OrthogonalTangent.fromAmbient x gSquare
-      let x' := Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x tg lr
+      let x := Tyr.Manifolds.Orthogonal.project n pSquare (Nat.pos_of_ne_zero hNonempty.2)
+      let tg := Tyr.Manifolds.OrthogonalTangent.fromAmbient x gSquare
+      let x' := Tyr.Optim.DualMapGeometry.dualMapStep x tg lr
       pure (by simpa [h] using x'.matrix : Tensor ⟨#[m, n], d, dev⟩)
     else
       throw <| IO.userError s!"MatrixManifoldFamily.orthogonal requires square matrices, got {m}x{n}"
   | .grassmann =>
     if h : n ≤ m then
-      let x := Tyr.Optim.Manifolds.Grassmann.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
-      let g := Tyr.Optim.Manifolds.GrassmannTangent.project x ambientGrad
-      pure (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix
+      let x := Tyr.Manifolds.Grassmann.project m n param h (Nat.pos_of_ne_zero hNonempty.2)
+      let g := Tyr.Manifolds.GrassmannTangent.project x ambientGrad
+      pure (Tyr.Optim.DualMapGeometry.dualMapStep x g lr).matrix
     else
       let h' : m ≤ n := Nat.le_of_lt (Nat.lt_of_not_le h)
-      let x := Tyr.Optim.Manifolds.Grassmann.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
-      let g := Tyr.Optim.Manifolds.GrassmannTangent.project x (Tensor.transpose2d ambientGrad)
-      pure (Tensor.transpose2d (Tyr.Optim.Manifolds.DualMapGeometry.dualMapStep x g lr).matrix)
+      let x := Tyr.Manifolds.Grassmann.project n m (Tensor.transpose2d param) h' (Nat.pos_of_ne_zero hNonempty.1)
+      let g := Tyr.Manifolds.GrassmannTangent.project x (Tensor.transpose2d ambientGrad)
+      pure (Tensor.transpose2d (Tyr.Optim.DualMapGeometry.dualMapStep x g lr).matrix)
 
 /--
 Single matrix step for the generic manifold path using `DualMapGeometry`.
 
 This path is intentionally simple and composable:
 - shared momentum blending from NorMuon,
-- manifold-family-specific projection/retraction from `Tyr.Lib.Optim.Manifolds`,
+- manifold-family-specific projection/retraction from `Tyr.Lib.Manifolds`,
 - no specialized dual-ascent state.
 -/
 def stepGenericManifoldSingle {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating d]
@@ -437,5 +437,23 @@ def matrixBackendOps {m n : Nat} {d : DType} {dev : Device} [DType.RealFloating 
   stepGroupLocal := fun ps gs ss => stepMatrixGroupLocal ps gs ss cfg step lrMul wdMul
   stepGroupDistributed := fun ps gs ss => stepMatrixGroupDistributed ps gs ss cfg step lrMul wdMul
 }
+
+private def meanOrOne (xs : Array Float) : Float :=
+  if xs.isEmpty then 1.0 else xs.foldl (fun acc x => acc + x) 0.0 / xs.size.toFloat
+
+/--
+Compile a matrix-group budget multiplier from modular sensitivities of
+modules and inject it into `Config`.
+-/
+def applyMatrixBudgetFromModules [NormedModule M]
+    (optCfg : Config)
+    (budgetCfg : BudgetConfig := {})
+    (modules : Array M)
+    : Except String Config := do
+  let scales ← sequentialDownstreamScales budgetCfg modules
+  let matrixMul := meanOrOne scales
+  pure { optCfg with
+    useModularBudget := true
+    budget := { optCfg.budget with matrix := matrixMul } }
 
 end Tyr.Optim.DualOptimizer
