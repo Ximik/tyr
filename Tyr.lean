@@ -22,12 +22,15 @@ import Tyr.Lib.Optim.ManifoldMuon
 import Tyr.Lib.Optim.RiemannianSGD
 import Tyr.Lib.Optim.RiemannianTreeSGD
 import Tyr.Lib.Optim.Scheduler
+import Tyr.Lib.Optim.DualMap
 import Tyr.Lib.Optim.DualOptimizer
 import Tyr.Lib.Optim.DistAdam
 
--- Modular and manifold optimization primitives
+-- Modular optimization primitives
 import Tyr.Lib.Optim.Modular
-import Tyr.Lib.Optim.Manifolds
+
+-- Manifolds
+import Tyr.Lib.Manifolds
 
 -- Distributed training
 import Tyr.Lib.Distributed

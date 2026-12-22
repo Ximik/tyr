@@ -6,7 +6,7 @@
 `GradientTransformation`s (`adamw`, `sgd`, `chain`, `scale_by_schedule`), learning-rate
 schedules, the nanochat/modded-nanogpt-derived first-order optimizers (NorMuon with Polar
 Express orthogonalization, DistAdam, DualOptimizer), and experimental Riemannian
-optimizers (ManifoldMuon, RiemannianSGD, RiemannianTreeSGD). `Tyr/Lib/Optim/Manifolds/` provides the
+optimizers (ManifoldMuon, RiemannianSGD, RiemannianTreeSGD). `Tyr/Lib/Manifolds/` provides the
 differential-geometry layer those Riemannian pieces build on: a `DifferentiableManifold`
 typeclass plus a dozen concrete manifold families over shape-typed tensors. Use the Optax
 core for ordinary training over `TensorStruct` parameter trees; reach for the manifold
@@ -16,8 +16,8 @@ definiteness).
 ## Architecture & main abstractions
 
 The optimizer files under `Tyr/Lib/Optim/` declare `namespace Tyr.Optim.*` (e.g.
-`Tyr.Optim.NorMuon`), while the manifold files under `Tyr/Lib/Optim/Manifolds/` all declare
-`namespace Tyr.Lib.Optim.Manifolds`. `Tyr/Lib/Optim.lean` is the Optax-style core; `Tyr/Lib/Optim/Manifolds.lean` is an
+`Tyr.Optim.NorMuon`), while the manifold files under `Tyr/Lib/Manifolds/` all declare
+`namespace Tyr.Lib.Manifolds`. `Tyr/Lib/Optim.lean` is the Optax-style core; `Tyr/Lib/Manifolds.lean` is an
 umbrella import for the whole geometry layer.
 
 ### The Optax-style core (`Tyr/Lib/Optim.lean`, namespace `Tyr.Optim`)
@@ -63,10 +63,10 @@ Constructors: `constant`, `cosine_decay`, `linear_decay`, `step_decay`, `one_cyc
 `add`, `clamp` (`Scheduler.lean`), plus `linear start stop a b` and the
 weight-decay schedules `linearWeightDecay` / `cosineWeightDecay`.
 
-### The manifold layer (`Tyr/Lib/Optim/Manifolds/Basic.lean`, namespace `Tyr.Lib.Optim.Manifolds`)
+### The manifold layer (`Tyr/Lib/Manifolds/Basic.lean`, namespace `Tyr.Lib.Manifolds`)
 
 The central abstraction is a point-dependent bundle typeclass
-(`Tyr/Lib/Optim/Manifolds/Basic.lean`):
+(`Tyr/Lib/Manifolds/Basic.lean`):
 
 ```lean
 class DifferentiableManifold (M : Type) where
@@ -99,7 +99,7 @@ Three ways in:
 `abbrev Differentiable := DifferentiableManifold` (`Basic.lean`) is a
 backward-compatibility alias.
 
-Concrete families (all in `Tyr.Lib.Optim.Manifolds`, one file each under `Tyr/Lib/Optim/Manifolds/`):
+Concrete families (all in `Tyr.Lib.Manifolds`, one file each under `Tyr/Lib/Manifolds/`):
 
 | Type | Constraint | Retraction / exp |
 |---|---|---|
@@ -119,9 +119,9 @@ Concrete families (all in `Tyr.Lib.Optim.Manifolds`, one file each under `Tyr/Li
 Grassmann also ships geometry extras: `principalAngles?`, `distance` (chordal, despite the
 geodesic docstring), and a `log` map (`Grassmann.lean`).
 
-### Steepest descent beyond the metric (`Tyr/Lib/Optim/Manifolds/Optimizer.lean`)
+### Steepest descent beyond the metric (`Tyr/Lib/Optim/DualMap.lean`)
 
-`DualMapGeometry` (`Optimizer.lean`) is the hook for Finsler-style steepest descent
+`DualMapGeometry` (`DualMap.lean`) is the hook for Finsler-style steepest descent
 where the update direction is *not* the Riemannian `sharp`:
 
 ```lean
@@ -132,11 +132,11 @@ class DualMapGeometry (M : Type) [DifferentiableManifold M] where
 ```
 
 User-facing entry points: `DualMapGeometry.dualMapStep x g lr : M` and
-`dualMapStepWithDiagnostics` (`Optimizer.lean`). Instances: `Float` (sign descent),
+`dualMapStepWithDiagnostics` (`DualMap.lean`). Instances: `Float` (sign descent),
 `Stiefel`, `Orthogonal`, `Grassmann` (spectral/nuclear norms, tangent-projected and
 Frobenius-normalized dual map), `Hyperbolic` (Minkowski metric + L2 normalization).
 
-`EmbeddedManifold` (`Tyr/Lib/Optim/Manifolds/Embedded.lean`) exposes an ambient representation
+`EmbeddedManifold` (`Tyr/Lib/Manifolds/Embedded.lean`) exposes an ambient representation
 (`Ambient`, `toAmbient`, `projectAmbientTangent`) plus `retractAmbientStep`; instances for
 `Tensor σ`, `Stiefel`, `Orthogonal`, `Grassmann`, `Hyperbolic`. Downstream consumers build on
 `DualMapGeometry` rather than this class: `DualOptimizer`'s generic manifold path and
@@ -269,7 +269,7 @@ Optim core (`Tyr.Optim`, `Tyr/Lib/Optim.lean`):
 
 Schedules (`Tyr.Optim.Scheduler`): constructors and combinators as listed above.
 
-Manifolds (`Tyr.Lib.Optim.Manifolds`): `DifferentiableManifold.gradientStep`, `DualMapGeometry.dualMapStep`,
+Manifolds (`Tyr.Lib.Manifolds`): `DifferentiableManifold.gradientStep`, `DualMapGeometry.dualMapStep`,
 `dualMapStepWithDiagnostics`, `EmbeddedManifold.retractAmbientStep`; per-family
 `random`/`project` constructors (`Stiefel.random n p`, `Orthogonal.random n`,
 `Grassmann.random n p`, `Sphere.random n`, `Hyperbolic.random n`, …) and tangent
@@ -356,7 +356,7 @@ let (W1, st1) ← DualOptimizer.stepMatrixSingle W gW st0 cfg 0 1.0 1.0
 Reconstructed example (from `tests/Tests/TestManifoldMuon.lean`):
 
 ```lean
-open Tyr.Lib.Optim.Manifolds
+open Tyr.Lib.Manifolds
 let mut q ← Orthogonal.random 16
 for _ in [:numSteps] do
   let gRaw ← randn #[16, 16] false
@@ -386,7 +386,7 @@ pure (step.params, step.loss, step.diagnostics)
 - `RiemannianTreeSGD.stepCrossEntropy` is exact but scales with `batch*seq*vocab` VJPs;
   use `stepCrossEntropySampledFisher` outside tiny test shapes.
 - `PoincareBall`'s instance uses identity `sharp`/`flat` and a Euclidean-add retraction
-  (`Tyr/Lib/Optim/Manifolds/PoincareBall.lean`) — the ball constraint, not Poincaré geometry.
+  (`Tyr/Lib/Manifolds/PoincareBall.lean`) — the ball constraint, not Poincaré geometry.
 - `DualOptimizer.stepMatrixSingle` throws `IO.userError` when the `MatrixParamState`
   constructor does not match the configured backend (e.g. a config change mid-run) instead
   of silently re-initializing; rebuild state explicitly with `initMatrixParamState cfg`.
@@ -407,4 +407,4 @@ pure (step.params, step.loss, step.diagnostics)
 ---
 
 This is a guide, not an exhaustive reference. Full per-symbol documentation for
-`Tyr.Optim.*` and `Tyr.Lib.Optim.Manifolds.*` is generated by doc-gen4 (see `docbuild/`).
+`Tyr.Optim.*` and `Tyr.Lib.Manifolds.*` is generated by doc-gen4 (see `docbuild/`).

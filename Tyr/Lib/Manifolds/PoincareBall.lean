@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -63,4 +63,4 @@ instance poincareBallManifold (n : Nat) : DifferentiableManifold (PoincareBall n
   exp x v := PoincareBall.project n (Tensor.add x.coords v.vec)
   retract x v := PoincareBall.project n (Tensor.add x.coords v.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

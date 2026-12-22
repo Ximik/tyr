@@ -1,5 +1,5 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Optimizer.lean
+  Tyr/Lib/Optim/DualMap.lean
 
   Generic manifold-optimizer primitives with explicit dual-map support.
 
@@ -7,15 +7,16 @@
   non-Riemannian/Finsler-style optimization where the steepest direction need
   not be the metric sharp-map direction.
 -/
-import Tyr.Lib.Optim.Manifolds.Basic
-import Tyr.Lib.Optim.Manifolds.Stiefel
-import Tyr.Lib.Optim.Manifolds.Orthogonal
-import Tyr.Lib.Optim.Manifolds.Grassmann
-import Tyr.Lib.Optim.Manifolds.Hyperbolic
+import Tyr.Lib.Manifolds.Basic
+import Tyr.Lib.Manifolds.Stiefel
+import Tyr.Lib.Manifolds.Orthogonal
+import Tyr.Lib.Manifolds.Grassmann
+import Tyr.Lib.Manifolds.Hyperbolic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Optim
 
 open Tyr
+open Tyr.Manifolds
 open DifferentiableManifold
 
 variable {d : DType} {dev : Device} [DType.RealFloating d]
@@ -178,4 +179,4 @@ instance hyperbolicDualMapGeometry (n : Nat) : DualMapGeometry (Hyperbolic n d d
     let projected := HyperbolicTangent.project x metric
     { vec := normalizeVectorL2 projected.vec }
 
-end Tyr.Optim.Manifolds
+end Tyr.Optim

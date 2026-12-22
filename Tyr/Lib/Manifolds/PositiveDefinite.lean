@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -69,4 +69,4 @@ instance spdManifold (n : Nat) [DType.RealFloating d] :
   exp x v := SymmetricPositiveDefinite.project n (Tensor.add x.log v.vec)
   retract x v := SymmetricPositiveDefinite.project n (Tensor.add x.log v.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

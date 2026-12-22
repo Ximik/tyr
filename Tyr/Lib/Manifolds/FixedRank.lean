@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -86,4 +86,4 @@ instance fixedRankManifold (m n k : Nat) : DifferentiableManifold (FixedRank m n
   flat := id
   exp x v := ⟨Tensor.add x.left v.left, Tensor.add x.right v.right⟩
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

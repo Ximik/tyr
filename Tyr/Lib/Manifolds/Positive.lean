@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -71,4 +71,4 @@ instance positiveManifold (m n : Nat) : DifferentiableManifold (Positive m n d d
       simpa using Tensor.div quad (Tensor.addScalar denom 1e-12)
     Positive.project m n (Tensor.add (Tensor.add x.matrix v.vec) second)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

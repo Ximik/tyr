@@ -1,11 +1,11 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Stiefel.lean
+  Tyr/Lib/Manifolds/Stiefel.lean
 
   Stiefel manifold St(n, p): n×p matrices with orthonormal columns.
 -/
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -120,4 +120,4 @@ instance stiefelManifold (n p : Nat) : DifferentiableManifold (Stiefel n p d dev
     let (Q, _R) := Tensor.qrReduced (Tensor.add X.matrix Z.vec) X.tall
     ⟨Q, X.tall, X.nonempty⟩
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

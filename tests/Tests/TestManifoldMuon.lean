@@ -7,15 +7,16 @@
   - Small benchmark smoke check
 -/
 import LeanTest
-import Tyr.Lib.Optim.Manifolds
+import Tyr.Lib.Manifolds
 import Tyr.Lib.Optim.ManifoldMuon
 
 namespace Tests.ManifoldMuon
 
 open LeanTest
-open Tyr.Optim.Manifolds
-open Tyr.Optim.Manifolds.DifferentiableManifold
+open Tyr.Manifolds
+open Tyr.Manifolds.DifferentiableManifold
 open Tyr
+open Tyr.Optim
 open Tyr.Optim.ManifoldMuon
 
 private def benchmarkOrthogonalDualMapStep (numSteps : Nat := 5) : IO Float := do

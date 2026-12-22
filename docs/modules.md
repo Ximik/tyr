@@ -140,7 +140,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
 
 `ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). Both types have `NormedModule` instances (spectral-norm based, like `Linear`). Neither is a `TensorStruct` while its leaf is a manifold point; `ManifoldLinear.toAmbient` gives the same tensors as `AmbientLinear`, the `ManifoldLinear` over plain matrices that is a `TensorStruct` and holds gradients and optimizer state.
 
-`ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Manifold.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
+`ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Tyr/Lib/Optim/DualOptimizer.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
 
 ### Metric factors and the Riemannian recursion
 
@@ -281,16 +281,16 @@ Reconstructed example (from `tests/Tests/TestModularManifold.lean`):
 
 ```lean
 import Tyr.Lib.Optim.Modular
-import Tyr.Lib.Optim.Manifolds
+import Tyr.Lib.Manifolds
 
 open Tyr Tyr.Optim.Modular
 
 def manifoldStepExample : IO Unit := do
-  let layer ← ManifoldLinear.init (M := Tyr.Optim.Manifolds.Stiefel) 8 16 true
+  let layer ← ManifoldLinear.init (M := Tyr.Manifolds.Stiefel) 8 16 true
   let gW ← Tensor.randn #[16, 8] false
   let gB ← Tensor.randn #[16] false
   let layer' := ManifoldLinear.applyDualMapUpdate layer gW (some gB) 0.02
-  let w := MatrixManifoldCarrier.toMatrix (M := Tyr.Optim.Manifolds.Stiefel) layer'.weight
+  let w := MatrixManifoldCarrier.toMatrix (M := Tyr.Manifolds.Stiefel) layer'.weight
   let wtW := Tensor.mm (Tensor.transpose2d w) w
   IO.println s!"Gram shape: {wtW.runtimeShape}" -- #[8, 8], approximately identity
 ```

@@ -1,10 +1,10 @@
-import Tyr.Lib.Optim.Manifolds.Basic
-import Tyr.Lib.Optim.Manifolds.Stiefel
-import Tyr.Lib.Optim.Manifolds.Orthogonal
-import Tyr.Lib.Optim.Manifolds.Grassmann
-import Tyr.Lib.Optim.Manifolds.Hyperbolic
+import Tyr.Lib.Manifolds.Basic
+import Tyr.Lib.Manifolds.Stiefel
+import Tyr.Lib.Manifolds.Orthogonal
+import Tyr.Lib.Manifolds.Grassmann
+import Tyr.Lib.Manifolds.Hyperbolic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -56,4 +56,4 @@ instance hyperbolicEmbedded (n : Nat) : EmbeddedManifold (Hyperbolic n d dev) wh
   toAmbient := fun x => x.coords
   projectAmbientTangent := fun {x} Z => HyperbolicTangent.project x Z
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

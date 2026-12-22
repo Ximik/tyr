@@ -1,6 +1,6 @@
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -114,4 +114,4 @@ instance elliptopeManifold (n k : Nat) : DifferentiableManifold (Elliptope n k d
   exp x v := Elliptope.project n k (Tensor.add x.factor v.vec)
   retract x v := Elliptope.project n k (Tensor.add x.factor v.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds

@@ -1,11 +1,11 @@
 /-
-  Tyr/Lib/Optim/Manifolds/Hyperbolic.lean
+  Tyr/Lib/Manifolds/Hyperbolic.lean
 
   Hyperbolic manifold H^n in the hyperboloid model.
 -/
-import Tyr.Lib.Optim.Manifolds.Basic
+import Tyr.Lib.Manifolds.Basic
 
-namespace Tyr.Optim.Manifolds
+namespace Tyr.Manifolds
 
 open Tyr
 open DifferentiableManifold
@@ -125,4 +125,4 @@ instance hyperbolicManifold (n : Nat) : DifferentiableManifold (Hyperbolic n d d
   retract X V :=
     Hyperbolic.normalize n (Tensor.add X.coords V.vec)
 
-end Tyr.Optim.Manifolds
+end Tyr.Manifolds
