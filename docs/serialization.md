@@ -34,7 +34,8 @@ A loader is a plan: a description, made against the header, of the tensors a mod
 - Declaring a result gives a `Build`: the typed value, available once the plan has run.
 - A loader returns the `Build` of its whole model.
 - Every problem is recorded and planning continues; nothing is read while planning.
-- A loader cannot make a `Build` fail. A `Build` has no value only when its part of the plan recorded an error.
+- A `Build` has no value only when its part of the plan recorded an error.
+- A `Build` fails only where `admitted` rejects the values a stored tensor holds.
 
 | Declaration | Result |
 | --- | --- |
@@ -45,6 +46,7 @@ A loader is a plan: a description, made against the header, of the tensors a mod
 | `zeros spec`, `ones spec`, `eye n dtype` | a constant, read from no file |
 | `stack names elem dtype` | stored tensors stacked along a new first axis |
 | `step s` | one tensor computed from several inputs |
+| `admitted s admit` | the tensor of step `s` as a value of a checked type; an error of `admit` fails the load |
 | `vector f`, `array n f`, `dvector f`, `select b x y` | a container of results |
 | `expect name spec` | a check against the header; nothing is loaded |
 | `abort error` | a recorded error for this part of the plan |
@@ -56,6 +58,7 @@ A loader is a plan: a description, made against the header, of the tensors a mod
 `execute src device plan` runs a plan.
 
 - All recorded problems are reported together, before any tensor data is read.
+- A value rejected by `admitted` is reported after the read.
 - A tensor the plan does not use is not read and is not an error.
 - Stored tensors are read in batches of about a gibibyte, each batch in one native call.
 - `src.load` and `src.loadAs` read one tensor through the same executor.

@@ -65,6 +65,16 @@ def random (n : Nat) : IO (Hyperbolic n) := do
 def origin (n : Nat) : Hyperbolic n d dev :=
   ⟨Tensor.cat (Tensor.zerosFor ⟨#[n], d, dev⟩) (Tensor.onesFor ⟨#[1], d, dev⟩) 0⟩
 
+/-- The point with coordinates `v`, unchanged, if `⟨v,v⟩_L` is within
+    `tolerance` of `-1` and `v` is on the future sheet. For coordinates that
+    arrive from outside, such as a checkpoint. -/
+def ofCoords? (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) (tolerance : Float) :
+    Except String (Hyperbolic n d dev) :=
+  let deviation := Float.abs (minkowskiInner v v + 1.0)
+  let time := -minkowskiInner v (origin n).coords
+  if deviation ≤ tolerance && time > 0.0 then .ok ⟨v⟩
+  else .error s!"the vector is not on the future sheet of the hyperboloid: ⟨x,x⟩_L + 1 = {deviation}, tolerance {tolerance}, time coordinate {time}"
+
 /-- The same point with its coordinates as an independent autograd leaf. -/
 def parameter (x : Hyperbolic n d dev) : IO (Hyperbolic n d dev) := do
   return ⟨← Tensor.parameter x.coords⟩

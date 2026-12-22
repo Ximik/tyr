@@ -43,6 +43,7 @@ import Tests.TestManifoldMuon
 import Tests.TestDualOptimizerDispatch
 import Tests.TestModularBudget
 import Tests.TestModularManifold
+import Tests.TestManifoldCheckpoint
 import Tests.TestMetricFactor
 import Tests.TestRiemannianSGD
 import Tests.TestRiemannianNanoGPT
