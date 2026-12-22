@@ -30,7 +30,7 @@ abbrev MatrixShapeOK (m n : Nat) : Prop := n ≤ m ∧ 0 < n
     Each carrier states which `m × n` shapes it admits. Shape-legality
     witnesses travel as plain proof arguments on `project` (discharged by
     `decide` at concrete call sites) or are reused from an existing manifold
-    value (`reAmbient`/`projectLike`). -/
+    value (`projectLike`). -/
 class MatrixManifoldCarrier (M : Nat → Nat → Type)
     (device : outParam Device) where
   /-- Shapes this manifold family admits. -/
@@ -40,9 +40,8 @@ class MatrixManifoldCarrier (M : Nat → Nat → Type)
   project : {m n : Nat} → ShapeOK m n → AmbientMatrix (device := device) m n → M m n
   /-- Convert manifold value to its ambient matrix representation. -/
   toMatrix : {m n : Nat} → M m n → AmbientMatrix (device := device) m n
-  /-- Replace the ambient contents of an existing manifold value, keeping its
-      shape witnesses. Does not re-project; the caller asserts validity. -/
-  reAmbient : {m n : Nat} → M m n → AmbientMatrix (device := device) m n → M m n
+  /-- The same point with its matrix as an independent autograd leaf. -/
+  parameter : {m n : Nat} → M m n → IO (M m n)
   /-- Re-project onto the manifold, reusing an existing value's witnesses. -/
   projectLike : {m n : Nat} → M m n → AmbientMatrix (device := device) m n → M m n
   /-- Take one geometry-aware step and retract on-manifold. -/
@@ -57,7 +56,7 @@ instance : MatrixManifoldCarrier (fun m n => Stiefel m n .Float32 device) device
   decShapeOK _ _ := inferInstance
   project := fun h x => Stiefel.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
-  reAmbient := fun x mat => ⟨mat, x.tall, x.nonempty⟩
+  parameter := Stiefel.parameter
   projectLike := fun x mat => Stiefel.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (StiefelTangent.project x g) lr
@@ -67,7 +66,7 @@ instance : MatrixManifoldCarrier (fun m n => Grassmann m n .Float32 device) devi
   decShapeOK _ _ := inferInstance
   project := fun h x => Grassmann.project _ _ x h.1 h.2
   toMatrix := fun x => x.matrix
-  reAmbient := fun x mat => ⟨mat, x.tall, x.nonempty⟩
+  parameter := Grassmann.parameter
   projectLike := fun x mat => Grassmann.project _ _ mat x.tall x.nonempty
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (GrassmannTangent.project x g) lr
@@ -90,7 +89,7 @@ instance : MatrixManifoldCarrier (fun m n => OrthogonalMatrix m n device) device
   decShapeOK _ _ := inferInstance
   project := fun h mat => ⟨h.1, Orthogonal.project _ (asSquare h.1 mat) h.2⟩
   toMatrix := fun x => cast (congrArg (fun k => AmbientMatrix (device := device) k _) x.square.symm) x.matrix
-  reAmbient := fun x mat => ⟨x.square, ⟨asSquare x.square mat, x.val.nonempty⟩⟩
+  parameter := fun x => do pure ⟨x.square, ← x.val.parameter⟩
   projectLike := fun x mat => ⟨x.square, Orthogonal.project _ (asSquare x.square mat) x.val.nonempty⟩
   dualMapStep := fun x g lr =>
     ⟨x.square, DualMapGeometry.dualMapStep x.val (OrthogonalTangent.fromAmbient x.val (asSquare x.square g)) lr⟩
@@ -104,9 +103,8 @@ class VectorManifoldCarrier (V : Nat → Type)
   project : (n : Nat) → AmbientVector (device := device) (ambientDim n) → V n
   /-- Convert manifold value to ambient coordinates. -/
   toVector : {n : Nat} → V n → AmbientVector (device := device) (ambientDim n)
-  /-- Replace the ambient contents of an existing manifold value. Does not
-      re-project; the caller asserts validity. -/
-  reAmbient : {n : Nat} → V n → AmbientVector (device := device) (ambientDim n) → V n
+  /-- The same point with its coordinates as an independent autograd leaf. -/
+  parameter : {n : Nat} → V n → IO (V n)
   /-- Take one geometry-aware step on the manifold. -/
   dualMapStep : {n : Nat} → V n → AmbientVector (device := device) (ambientDim n) → Float → V n
 
@@ -114,27 +112,35 @@ instance : VectorManifoldCarrier (fun n => Hyperbolic n .Float32 device) device 
   ambientDim n := n + 1
   project := Hyperbolic.project
   toVector := fun x => x.coords
-  reAmbient := fun _ x => ⟨x⟩
+  parameter := Hyperbolic.parameter
   dualMapStep := fun x g lr =>
     DualMapGeometry.dualMapStep x (HyperbolicTangent.project x g) lr
 
 /--
-Linear layer whose weight is stored on a matrix manifold.
+Linear layer whose weight has type `M out_dim in_dim`.
 
-The weight is natively represented by `M out_dim in_dim`, so retractions are
-part of the layer-level update path rather than an external afterthought.
+With a matrix manifold as `M` the weight is a point of it, so retractions are
+part of the layer-level update path rather than an external afterthought. With
+plain matrices as `M` (`AmbientLinear`) the same record holds what is not a
+point: a gradient or optimizer state.
 -/
-structure ManifoldLinear (M : Nat → Nat → Type) [MatrixManifoldCarrier M device]
+structure ManifoldLinear (M : Nat → Nat → Type)
     (in_dim out_dim : Nat) (hasBias : Bool := true) where
   weight : M out_dim in_dim
   bias : When (AmbientVector (device := device) out_dim) hasBias
 
+/-- `ManifoldLinear` over plain matrices: gradients and optimizer state of a
+    manifold-linear layer. -/
+abbrev AmbientLinear (in_dim out_dim : Nat) (device : Device := .CPU) (hasBias : Bool := true) :=
+  ManifoldLinear (device := device) (fun m n => AmbientMatrix m n device) in_dim out_dim hasBias
+
 namespace ManifoldLinear
 
-private def makeLeafWeight [MatrixManifoldCarrier M device] {in_dim out_dim : Nat}
-    (w : M out_dim in_dim) : IO (M out_dim in_dim) := do
-  let leaf ← Tensor.parameter (MatrixManifoldCarrier.toMatrix (device := device) w)
-  pure (MatrixManifoldCarrier.reAmbient (device := device) w leaf)
+/-- The layer's tensors as plain matrices, sharing the layer's autograd leaves. -/
+def toAmbient [MatrixManifoldCarrier M device] {in_dim out_dim : Nat} {hasBias : Bool}
+    (lin : ManifoldLinear (device := device) M in_dim out_dim hasBias) :
+    AmbientLinear in_dim out_dim device hasBias :=
+  { weight := MatrixManifoldCarrier.toMatrix (device := device) lin.weight, bias := lin.bias }
 
 /-- Initialize manifold-linear weights by projecting a random matrix. -/
 def init [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
@@ -142,7 +148,8 @@ def init [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
     (h : MatrixManifoldCarrier.ShapeOK M out_dim in_dim := by decide)
     : IO (ManifoldLinear (device := device) M in_dim out_dim hasBias) := do
   let w0 ← Tensor.randn #[out_dim, in_dim] false device
-  let weight ← makeLeafWeight (MatrixManifoldCarrier.project (device := device) h w0)
+  let weight ← MatrixManifoldCarrier.parameter (device := device)
+    (MatrixManifoldCarrier.project (device := device) (M := M) h w0)
   let bias ← When.build hasBias (Tensor.parameter (Tensor.zeros #[out_dim] (device := device)))
   pure { weight, bias }
 
@@ -161,7 +168,8 @@ def applyDualMapUpdate [MatrixManifoldCarrier M device] {in_dim out_dim : Nat} {
     (weightGrad : AmbientMatrix (device := device) out_dim in_dim)
     (biasGrad : When (AmbientVector (device := device) out_dim) hasBias)
     (lr : Float) : IO (ManifoldLinear (device := device) M in_dim out_dim hasBias) := do
-  let weight' ← makeLeafWeight (MatrixManifoldCarrier.dualMapStep (device := device) lin.weight weightGrad lr)
+  let weight' ← MatrixManifoldCarrier.parameter (device := device)
+    (MatrixManifoldCarrier.dualMapStep (device := device) lin.weight weightGrad lr)
   let bias' ← When.mapM Tensor.parameter
     (When.zipWith (fun b g => Sub.sub b (Tensor.mulScalar g lr)) lin.bias biasGrad)
   pure { lin with weight := weight', bias := bias' }
@@ -174,17 +182,12 @@ structure ManifoldVectorParam (V : Nat → Type) [VectorManifoldCarrier V device
 
 namespace ManifoldVectorParam
 
-/-- Ensure manifold-vector value is represented by a trainable leaf tensor. -/
-private def makeLeafValue [VectorManifoldCarrier V device] {n : Nat}
-    (v : V n) : IO (V n) := do
-  let leaf ← Tensor.parameter (VectorManifoldCarrier.toVector (device := device) v)
-  pure (VectorManifoldCarrier.reAmbient (device := device) v leaf)
-
 /-- Initialize from random ambient coordinates projected to manifold. -/
 def init [VectorManifoldCarrier V device] (n : Nat) : IO (ManifoldVectorParam (device := device) V n) := do
   let d := (VectorManifoldCarrier.ambientDim (device := device) (V := V) n)
   let vRaw ← Tensor.randn #[d] false device
-  let v ← makeLeafValue (VectorManifoldCarrier.project (device := device) n vRaw)
+  let v ← VectorManifoldCarrier.parameter (device := device)
+    (VectorManifoldCarrier.project (device := device) (V := V) n vRaw)
   pure { value := v }
 
 /-- Apply one dual-map manifold update for this vector parameter. -/
@@ -193,88 +196,36 @@ def applyDualMapUpdate [VectorManifoldCarrier V device] {n : Nat}
     (grad : AmbientVector (device := device) (VectorManifoldCarrier.ambientDim (device := device) (V := V) n))
     (lr : Float) : IO (ManifoldVectorParam (device := device) V n) := do
   let v' := VectorManifoldCarrier.dualMapStep (device := device) p.value grad lr
-  pure { value := ← makeLeafValue v' }
+  pure { value := ← VectorManifoldCarrier.parameter (device := device) v' }
 
 end ManifoldVectorParam
 
-instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) (hasBias : Bool) :
+instance (in_dim out_dim : Nat) (hasBias : Bool) [TensorStruct (M out_dim in_dim)] :
     TensorStruct (ManifoldLinear (device := device) M in_dim out_dim hasBias) where
-  map f lin := {
-    weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight
-      (TensorStruct.map f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight))
-    bias := TensorStruct.map f lin.bias
-  }
+  map f lin := { weight := TensorStruct.map f lin.weight, bias := TensorStruct.map f lin.bias }
   mapM f lin := do
-    let w ← TensorStruct.mapM f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    let weight ← TensorStruct.mapM f lin.weight
     let bias ← TensorStruct.mapM f lin.bias
-    pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
-  fold f init lin :=
-    TensorStruct.fold f
-      (TensorStruct.fold f init (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
+    pure { weight, bias }
+  fold f init lin := TensorStruct.fold f (TensorStruct.fold f init lin.weight) lin.bias
   mapAtM f role path lin := do
-    let w ← TensorStruct.mapAtM f role (path.push "weight")
-      (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    let weight ← TensorStruct.mapAtM f role (path.push "weight") lin.weight
     let bias ← TensorStruct.mapAtM f role (path.push "bias") lin.bias
-    pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
+    pure { weight, bias }
   foldAt f role path init lin :=
     TensorStruct.foldAt f role (path.push "bias")
-      (TensorStruct.foldAt f role (path.push "weight") init
-        (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
+      (TensorStruct.foldAt f role (path.push "weight") init lin.weight) lin.bias
 
-instance [VectorManifoldCarrier V device] (n : Nat) : TensorStruct (ManifoldVectorParam (device := device) V n) where
-  map f p := {
-    value := VectorManifoldCarrier.reAmbient (device := device) p.value
-      (TensorStruct.map f (VectorManifoldCarrier.toVector (device := device) p.value))
-  }
-  mapM f p := do
-    let v ← TensorStruct.mapM f (VectorManifoldCarrier.toVector (device := device) p.value)
-    pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
-  fold f init p := TensorStruct.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
-  mapAtM f role path p := do
-    let v ← TensorStruct.mapAtM f role (path.push "value") (VectorManifoldCarrier.toVector (device := device) p.value)
-    pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
-  foldAt f role path init p :=
-    TensorStruct.foldAt f role (path.push "value") init (VectorManifoldCarrier.toVector (device := device) p.value)
-
-instance {P : StaticSpec → Prop} [MatrixManifoldCarrier M device] (in_dim out_dim : Nat)
-    [TensorStructFor.Fact (P ⟨#[out_dim, in_dim], .Float32, device⟩)]
-    [TensorStructFor.Fact (P ⟨#[out_dim], .Float32, device⟩)] (hasBias : Bool) :
+instance {P : StaticSpec → Prop} (in_dim out_dim : Nat) (hasBias : Bool)
+    [TensorStructFor P (M out_dim in_dim)]
+    [TensorStructFor.Fact (P ⟨#[out_dim], .Float32, device⟩)] :
     TensorStructFor P (ManifoldLinear (device := device) M in_dim out_dim hasBias) where
-  map f lin := {
-    weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight
-      (TensorStructFor.map f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight))
-    bias := TensorStructFor.map f lin.bias
-  }
+  map f lin := { weight := TensorStructFor.map f lin.weight, bias := TensorStructFor.map f lin.bias }
   mapM f lin := do
-    let w ← TensorStructFor.mapM f (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
+    let weight ← TensorStructFor.mapM f lin.weight
     let bias ← TensorStructFor.mapM f lin.bias
-    pure { weight := MatrixManifoldCarrier.reAmbient (device := device) lin.weight w, bias }
-  fold f init lin :=
-    TensorStructFor.fold f
-      (TensorStructFor.fold f init (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)) lin.bias
-
-instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
-    [TensorStructFor.Fact
-      (P ⟨#[VectorManifoldCarrier.ambientDim (device := device) (V := V) n], .Float32, device⟩)] :
-    TensorStructFor P (ManifoldVectorParam (device := device) V n) where
-  map f p := {
-    value := VectorManifoldCarrier.reAmbient (device := device) p.value
-      (TensorStructFor.map f (VectorManifoldCarrier.toVector (device := device) p.value))
-  }
-  mapM f p := do
-    let v ← TensorStructFor.mapM f (VectorManifoldCarrier.toVector (device := device) p.value)
-    pure { value := VectorManifoldCarrier.reAmbient (device := device) p.value v }
-  fold f init p := TensorStructFor.fold f init (VectorManifoldCarrier.toVector (device := device) p.value)
-
-instance {P : StaticSpec → Prop} [VectorManifoldCarrier V device] (n : Nat)
-    [TensorStructFor.Fact
-      (P ⟨#[VectorManifoldCarrier.ambientDim (device := device) (V := V) n], .Float32, device⟩)] :
-    TensorStructZip P (ManifoldVectorParam (device := device) V n) where
-  zipWith f a b := {
-    value := VectorManifoldCarrier.reAmbient (device := device) a.value
-      (TensorStructZip.zipWith f (VectorManifoldCarrier.toVector (device := device) a.value)
-        (VectorManifoldCarrier.toVector (device := device) b.value))
-  }
+    pure { weight, bias }
+  fold f init lin := TensorStructFor.fold f (TensorStructFor.fold f init lin.weight) lin.bias
 
 instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim] [NeZero out_dim]
     (hasBias : Bool) : NormedModule (ManifoldLinear (device := device) M in_dim out_dim hasBias) where
@@ -283,11 +234,6 @@ instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim]
     pure <| match lin.bias.toOption with
       | some b => max weightNorm (Tensor.l2Norm b)
       | none => weightNorm
-  dualNorm lin := do
-    let weightDual ← Tensor.nuclearNorm? (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
-    pure <| match lin.bias.toOption with
-      | some b => weightDual + Tensor.l2Norm b
-      | none => weightDual
   nu lin := Tensor.spectralNorm? (MatrixManifoldCarrier.toMatrix (device := device) lin.weight)
   mu _ := pure 1.0
   normalize lin := do
@@ -299,20 +245,10 @@ instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) [NeZero in_dim]
       let bNorm := Tensor.l2Norm b
       if bNorm == 0.0 then b else Tensor.mulScalar b (1.0 / bNorm)
     pure { lin with weight, bias }
-  normalizeDual lin :=
-    let w := MatrixManifoldCarrier.toMatrix (device := device) lin.weight
-    let fnorm := Tensor.frobeniusNorm w
-    let w' := if fnorm == 0.0 then w else Tensor.mulScalar w (1.0 / fnorm)
-    let weight := MatrixManifoldCarrier.projectLike (device := device) lin.weight w'
-    let bias := lin.bias.map fun b =>
-      let bNorm := Tensor.l2Norm b
-      if bNorm == 0.0 then b else Tensor.mulScalar b (1.0 / bNorm)
-    { lin with weight, bias }
 
 instance [VectorManifoldCarrier V device] (n : Nat) :
     NormedModule (ManifoldVectorParam (device := device) V n) where
   norm p := pure (Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value))
-  dualNorm p := pure (Tensor.l2Norm (VectorManifoldCarrier.toVector (device := device) p.value))
   nu _ := pure 1.0
   mu _ := pure 1.0
   normalize p :=
@@ -321,12 +257,6 @@ instance [VectorManifoldCarrier V device] (n : Nat) :
     let d := Tensor.l2Norm v
     let v' := if d == 0.0 then v else Tensor.mulScalar v (1.0 / d)
     pure { value := VectorManifoldCarrier.project (device := device) n' v' }
-  normalizeDual p :=
-    let n' := n
-    let v := VectorManifoldCarrier.toVector (device := device) p.value
-    let d := Tensor.l2Norm v
-    let v' := if d == 0.0 then v else Tensor.mulScalar v (1.0 / d)
-    { value := VectorManifoldCarrier.project (device := device) n' v' }
 
 /-- Convenience alias: manifold-linear with Stiefel-constrained weights. -/
 abbrev StiefelLinear (in_dim out_dim : Nat) (device : Device := .CPU) (hasBias : Bool := true) :=
@@ -343,10 +273,6 @@ abbrev OrthogonalLinear (dim : Nat) (device : Device := .CPU) (hasBias : Bool :=
 /-- Convenience alias: single hyperbolic vector parameter. -/
 abbrev HyperbolicVector (n : Nat) (device : Device := .CPU) :=
   ManifoldVectorParam (device := device) (fun n => Hyperbolic n .Float32 device) n
-
-/-- Cotangent payload for `ManifoldLinear (device := device)`: weight cotangent plus a bias cotangent exactly when the layer has a bias. -/
-abbrev ManifoldLinearCotangent (in_dim out_dim : Nat) (hasBias : Bool) :=
-  AmbientMatrix (device := device) out_dim in_dim × When (AmbientVector (device := device) out_dim) hasBias
 
 /--
 Composable manifold-update interface.
@@ -366,8 +292,8 @@ def step [ManifoldUpdatable P] (params : P) (grad : ManifoldUpdatable.Cotangent 
 
 instance [MatrixManifoldCarrier M device] (in_dim out_dim : Nat) (hasBias : Bool) :
     ManifoldUpdatable (ManifoldLinear (device := device) M in_dim out_dim hasBias) where
-  Cotangent _ := ManifoldLinearCotangent (device := device) in_dim out_dim hasBias
-  applyUpdate lin g lr := ManifoldLinear.applyDualMapUpdate lin g.1 g.2 lr
+  Cotangent _ := AmbientLinear in_dim out_dim device hasBias
+  applyUpdate lin g lr := ManifoldLinear.applyDualMapUpdate lin g.weight g.bias lr
 
 instance [VectorManifoldCarrier V device] (n : Nat) :
     ManifoldUpdatable (ManifoldVectorParam (device := device) V n) where

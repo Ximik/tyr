@@ -24,6 +24,7 @@ where <x,y>_L = sum_{i=1..n} x_i y_i - x_{n+1} y_{n+1}.
 /-- Hyperbolic space H^n represented as an (n+1)-vector on the hyperboloid. -/
 structure Hyperbolic (n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   /-- Ambient coordinates in R^{n+1} -/
   coords : Tensor ⟨#[n + 1], dtype, device⟩
 
@@ -53,7 +54,7 @@ def project (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) : Hyperbolic n d dev :
   ⟨Tensor.add spatial timeVec⟩
 
 /-- Normalize a time-like vector to the hyperboloid using Minkowski norm. -/
-def normalize (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) : Hyperbolic n d dev :=
+private def normalize (n : Nat) (v : Tensor ⟨#[n + 1], d, dev⟩) : Hyperbolic n d dev :=
   let inner := minkowskiInner v v
   let scale := 1.0 / Float.sqrt (-inner)
   ⟨Tensor.mulScalar v scale⟩
@@ -69,6 +70,10 @@ def random (n : Nat) : IO (Hyperbolic n) := do
 /-- Origin point (0, ..., 0, 1). -/
 def origin (n : Nat) : Hyperbolic n d dev :=
   ⟨Tensor.cat (Tensor.zerosFor ⟨#[n], d, dev⟩) (Tensor.onesFor ⟨#[1], d, dev⟩) 0⟩
+
+/-- The same point with its coordinates as an independent autograd leaf. -/
+def parameter (x : Hyperbolic n d dev) : IO (Hyperbolic n d dev) := do
+  return ⟨← Tensor.parameter x.coords⟩
 
 end Hyperbolic
 

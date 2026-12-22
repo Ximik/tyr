@@ -34,6 +34,7 @@ This differs from Stiefel where XᵀZ is skew-symmetric. For Grassmann, XᵀZ = 
     The `tall` witness records that orthonormal p-column frames need n ≥ p. -/
 structure Grassmann (n p : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   /-- Representative matrix with orthonormal columns -/
   matrix : Tensor ⟨#[n, p], dtype, device⟩
   /-- Orthonormal p-column frames in ℝⁿ require p ≤ n. -/
@@ -56,6 +57,10 @@ def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
   have : NeZero p := ⟨Nat.pos_iff_ne_zero.mp hp⟩
   let (Q, _R) := Tensor.qrReduced mat h
   ⟨Q, h, hp⟩
+
+/-- The same representative with its matrix as an independent autograd leaf. -/
+def parameter (X : Grassmann n p d dev) : IO (Grassmann n p d dev) := do
+  return ⟨← Tensor.parameter X.matrix, X.tall, X.nonempty⟩
 
 /-- Standard basis subspace: span{e₁, ..., eₚ}
     Created by projecting a simple matrix to get orthonormal columns. -/

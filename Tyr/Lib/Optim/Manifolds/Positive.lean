@@ -10,6 +10,7 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 /-- Positive manifold of elementwise-positive `m x n` matrices. -/
 structure Positive (m n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   matrix : Tensor ⟨#[m, n], dtype, device⟩
 
 namespace Positive

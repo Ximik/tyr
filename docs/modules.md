@@ -55,14 +55,18 @@ structure RMSNorm (dim : UInt64) (dtype : DType := .Float32)
 The core abstraction is `NormedModule` (`Tyr/Lib/Optim/Modular/Norm.lean`):
 
 ```lean
-class NormedModule (M : Type) extends TensorStruct M where
+class NormedModule (M : Type) where
   norm : M → Except String Float      -- modular norm on weights, ‖w‖_M
-  dualNorm : M → Except String Float  -- dual norm for gradients, ‖g‖_M*
   nu : M → Except String Float        -- input sensitivity bound ‖∂f/∂x‖
   mu : M → Except String Float        -- weight sensitivity bound ‖∂f/∂w‖
   normalize : M → Except String M     -- scale to unit modular norm
+
+class DualNormedModule (M : Type) extends NormedModule M where
+  dualNorm : M → Except String Float  -- dual norm for gradients, ‖g‖_M*
   normalizeDual : M → M               -- normalize in the dual norm (for updates)
 ```
+
+`DualNormedModule` is for modules whose gradients have the type of their weights. A layer whose weight is a manifold point is only a `NormedModule`.
 
 A norm computed from a singular value decomposition that does not converge is an error.
 
@@ -107,9 +111,8 @@ class MatrixManifoldCarrier (M : UInt64 → UInt64 → Type)
   project : {m n : UInt64} → MatrixShapeOK m n → AmbientMatrix (device := device) m n → M m n
   /-- Convert manifold value to its ambient matrix representation. -/
   toMatrix : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n
-  /-- Replace the ambient contents of an existing manifold value, keeping its
-      shape witnesses. Does not re-project; the caller asserts validity. -/
-  reAmbient : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n → M m n
+  /-- The same point with its matrix as an independent autograd leaf. -/
+  parameter : {m n : UInt64} → M m n → IO (M m n)
   /-- Re-project onto the manifold, reusing an existing value's witnesses. -/
   projectLike : {m n : UInt64} → M m n → AmbientMatrix (device := device) m n → M m n
   /-- Take one geometry-aware step and retract on-manifold. -/
@@ -126,7 +129,7 @@ The layer types:
 ```lean
 variable {device : Device}
 
-structure ManifoldLinear (M : UInt64 → UInt64 → Type) [MatrixManifoldCarrier M device]
+structure ManifoldLinear (M : UInt64 → UInt64 → Type)
     (in_dim out_dim : UInt64) where
   weight : M out_dim in_dim
   bias : Option (Tensor { shape := #[out_dim], dtype := .Float32, device := device }) := none
@@ -135,7 +138,7 @@ structure ManifoldVectorParam (V : UInt64 → Type) [VectorManifoldCarrier V dev
   value : V n
 ```
 
-`ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). Both types have `TensorStruct` and `NormedModule` instances (spectral-norm based, like `Linear`).
+`ManifoldLinear.init` projects random weights onto the manifold and re-wraps them as trainable leaves; `forward2d` runs through `toMatrix`; `applyDualMapUpdate` takes a geometry-aware `dualMapStep` on the weight and a plain Euclidean step on the bias (`Manifold.lean`). Aliases: `StiefelLinear`, `GrassmannLinear`, `OrthogonalLinear dim` (square), `HyperbolicVector n` (`Manifold.lean`). Both types have `NormedModule` instances (spectral-norm based, like `Linear`). Neither is a `TensorStruct` while its leaf is a manifold point; `ManifoldLinear.toAmbient` gives the same tensors as `AmbientLinear`, the `ManifoldLinear` over plain matrices that is a `TensorStruct` and holds gradients and optimizer state.
 
 `ManifoldUpdatable` (`Manifold.lean`) is a composable update interface — `Cotangent : P → Type` plus `applyUpdate : (p : P) → Cotangent p → Float → IO P` — with instances for both manifold types, pairs, and `Sequential`, so tree-shaped parameter structures get geometry-aware steps via `ManifoldUpdatable.step`. `applyMatrixBudgetFromModules` (`Manifold.lean`) compiles modular sensitivities of a module array into the `matrix` budget multiplier of a `Tyr.Optim.DualOptimizer.Config` and sets `useModularBudget := true`.
 
@@ -174,7 +177,7 @@ Built-in layers (all in namespace `torch`):
 
 Note: `RMSNorm.forward5d` (`RMSNorm.lean`) is misnamed — it is a 4D forward on the attention layout `[batch, n_head, seq, head_dim]`; `forward4d` uses `[batch, seq, n_head, head_dim]`. Neither 4D variant has a `Module` instance.
 
-`NormedModule` instances and their norms (`Tyr/Lib/Optim/Modular/`):
+`DualNormedModule` instances and their norms (`Tyr/Lib/Optim/Modular/`):
 
 | Instance | `norm` | `dualNorm` | `nu` |
 |---|---|---|---|
@@ -185,7 +188,7 @@ Note: `RMSNorm.forward5d` (`RMSNorm.lean`) is misnamed — it is a 4D forward on
 | `M₁ × M₂` | `√(n₁² + n₂²)` | `√(d₁² + d₂²)` | `max(ν₁, ν₂)` |
 | `Array M`, `Vector M n` | ℓ₂ over elements | ℓ₂ over elements | `Π νᵢ` |
 
-Caveat: `normalizeDual` for `Linear` and `ManifoldLinear` uses Frobenius normalization as an approximation of the true nuclear-norm dual projection — the code says so only in a comment (`Atomic.lean`, `Manifold.lean`).
+Caveat: `normalizeDual` for `Linear` uses Frobenius normalization as an approximation of the true nuclear-norm dual projection — the code says so only in a comment (`Atomic.lean`).
 
 Budget and manifold entry points:
 

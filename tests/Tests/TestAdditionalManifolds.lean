@@ -244,9 +244,8 @@ def testGrassmannLogPrincipalAngle : IO Unit := do
   let angle : Float := 0.5
   let frame (values : Array Float) (h : values.size = 6 := by rfl) : Tensor ⟨#[3, 2], .Float64, .CPU⟩ :=
     (Tensor.fromFloatArrayShaped values #[3, 2] h).castDType .Float64
-  let x : Grassmann 3 2 .Float64 .CPU := ⟨frame #[1, 0, 0, 1, 0, 0], by decide, by decide⟩
-  let y : Grassmann 3 2 .Float64 .CPU :=
-    ⟨frame #[1, 0, 0, Float.cos angle, 0, Float.sin angle], by decide, by decide⟩
+  let x := Grassmann.project 3 2 (frame #[1, 0, 0, 1, 0, 0])
+  let y := Grassmann.project 3 2 (frame #[1, 0, 0, Float.cos angle, 0, Float.sin angle])
   let tangent ← IO.ofExcept (Grassmann.log? x y)
   let error := Tensor.frobeniusNorm (Sub.sub tangent.vec (frame #[0, 0, 0, 0, 0, angle]))
   LeanTest.assertTrue (error < 1e-6)

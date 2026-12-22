@@ -10,6 +10,7 @@ variable {d : DType} {dev : Device} [DType.RealFloating d]
 /-- Oblique manifold OB(m,n): matrices with unit-norm columns. -/
 structure Oblique (m n : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   matrix : Tensor ⟨#[m, n], dtype, device⟩
 
 namespace Oblique

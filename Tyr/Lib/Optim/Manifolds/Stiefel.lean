@@ -31,6 +31,7 @@ The tangent space at X is the horizontal space:
     The `tall` witness records that orthonormal p-column frames need n ≥ p. -/
 structure Stiefel (n p : Nat) (dtype : DType := .Float32)
     (device : Device := .CPU) where
+  private mk ::
   /-- The underlying n×p matrix -/
   matrix : Tensor ⟨#[n, p], dtype, device⟩
   /-- Orthonormal p-column frames in ℝⁿ require p ≤ n. -/
@@ -60,6 +61,10 @@ def project (n p : Nat) (mat : Tensor ⟨#[n, p], d, dev⟩)
   have : NeZero p := ⟨Nat.pos_iff_ne_zero.mp hp⟩
   let (Q, _R) := Tensor.qrReduced mat h
   ⟨Q, h, hp⟩
+
+/-- The same point with its matrix as an independent autograd leaf. -/
+def parameter (X : Stiefel n p d dev) : IO (Stiefel n p d dev) := do
+  return ⟨← Tensor.parameter X.matrix, X.tall, X.nonempty⟩
 
 end Stiefel
 
