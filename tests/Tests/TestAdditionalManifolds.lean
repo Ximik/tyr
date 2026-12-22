@@ -68,12 +68,21 @@ def testElliptopeRowsUnit : IO Unit := do
     "Expected elliptope rows to have unit norm"
 
 @[test]
-def testFixedRankProjectionFinite : IO Unit := do
+def testFixedRankProjectionIsClosestOfItsRank : IO Unit := do
   let a0 ← Tensor.randn #[8, 6] false
-  let x := FixedRankEmbedded.project 8 6 3 a0
-  let fn := Tensor.frobeniusNorm x.matrix
-  LeanTest.assertTrue (Float.isFinite fn && fn > 0.0)
-    s!"Expected finite non-zero fixed-rank projection norm, got {fn}"
+  let x ← IO.ofExcept (FixedRank.project? 8 6 3 a0)
+  -- The truncated SVD leaves exactly the trailing singular values as residual.
+  let (_, s, _) ← IO.ofExcept (Tensor.svdReduced? a0)
+  let tail : Tensor ⟨#[3], .Float32, .CPU⟩ := Tensor.slice s 0 3 3
+  let residual := Tensor.frobeniusNorm (Sub.sub a0 x.toMatrix)
+  LeanTest.assertTrue (Float.abs (residual - Tensor.l2Norm tail) < 1e-4)
+    s!"Expected the residual to be the norm of the dropped singular values, got {residual}"
+  -- A wide input is factored through its transpose.
+  let wide := Tensor.transpose2d a0
+  let y ← IO.ofExcept (FixedRank.project? 6 8 3 wide)
+  LeanTest.assertTrue
+    (Tensor.frobeniusNorm (Sub.sub y.toMatrix (Tensor.transpose2d x.toMatrix)) < 1e-4)
+    "Expected the projection of a transpose to be the transpose of the projection"
 
 example (_x : Sphere 3) (_v : Tensor { shape := #[4], dtype := .Float32, device := .CPU }) : True := by
   fail_if_success
@@ -270,7 +279,7 @@ def testIndexedPSDFactorShapeAndUpdate : IO Unit := do
 
 example (_a : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU }) : True := by
   fail_if_success
-    have _ := FixedRankEmbedded.project 2 3 4 _a
+    have _ := FixedRank.project? 2 3 4 _a
   fail_if_success
     have _ := Tensor.slice _a 2 0 1
   fail_if_success
@@ -283,21 +292,22 @@ example (_a : Tensor { shape := #[2, 3], dtype := .Float32, device := .CPU }) : 
 def testIndexedFixedRankSlicingAndUpdate : IO Unit := do
   let ones : Tensor ⟨#[2, 3], .Float64, .CPU⟩ := Tensor.onesLike (Tensor.zerosFor _)
   let input := Tensor.mulScalar ones 2.0
-  let x := FixedRankEmbedded.project 2 3 1 input
-  assertValid x.matrix
+  let x ← IO.ofExcept (FixedRank.project? 2 3 1 input)
+  assertValid x.toMatrix
   LeanTest.assertTrue
-    (Tensor.frobeniusNorm (Sub.sub x.matrix (Tensor.mulScalar ones 4.0)) < 1e-10)
-    "Rank-one approximation should use the requested column and row slices"
-  let tangent : FixedRankTangent 2 3 1 .Float64 (.CPU) := ⟨ones⟩
-  let y : FixedRankEmbedded 2 3 1 .Float64 (.CPU) :=
+    (Tensor.frobeniusNorm (Sub.sub x.toMatrix input) < 1e-10)
+    "A rank-one matrix is its own rank-one projection"
+  let tangent : FixedRankTangent 2 3 1 .Float64 (.CPU) := FixedRankTangent.ofMatrixGradient x ones
+  let y : FixedRank 2 3 1 .Float64 (.CPU) :=
     DifferentiableManifold.retract x tangent
-  assertValid y.matrix
+  assertValid y.toMatrix
+  let expected := Tensor.mm (Add.add x.left tangent.left) (Tensor.transpose2d (Add.add x.right tangent.right))
   LeanTest.assertTrue
-    (Tensor.frobeniusNorm (Sub.sub y.matrix (Tensor.mulScalar ones 25.0)) < 1e-10)
-    "Retraction should preserve valid rank bounds and apply the factor-product approximation"
-  let empty := FixedRankEmbedded.project 2 3 0 input
-  assertValid empty.matrix
-  LeanTest.assertEqual (Tensor.frobeniusNorm empty.matrix) 0.0
+    (Tensor.frobeniusNorm (Sub.sub y.toMatrix expected) < 1e-10)
+    "Retraction adds the tangent to each factor"
+  let empty ← IO.ofExcept (FixedRank.project? 2 3 0 input)
+  assertValid empty.toMatrix
+  LeanTest.assertEqual (Tensor.frobeniusNorm empty.toMatrix) 0.0
     "Zero-rank approximation must produce the full-shaped zero matrix"
   let endpoint : Tensor ⟨#[2, 0], .Float64, .CPU⟩ := Tensor.slice input 1 3 0
   assertValid endpoint

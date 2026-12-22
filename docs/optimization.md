@@ -112,7 +112,7 @@ Concrete families (all in `Tyr.Lib.Optim.Manifolds`, one file each under `Tyr/Li
 | `SymmetricPositiveDefinite n` | SPD | log-Euclidean: `project(log + v)` on the logarithm the point carries |
 | `PSDFixedRank n k` | `Y Yᵀ` factor, `Y : Tensor { shape := #[n, k], dtype := .Float32, device := .CPU }` | addition in factor space |
 | `Elliptope n k` | row-wise unit norms | row normalization |
-| `FixedRankEmbedded m n k` | rank ≤ `k` | slice-based low-rank projection |
+| `FixedRank m n k` | rank ≤ `k`, factors `left : m × k`, `right : n × k` of `left · rightᵀ` | addition in factor space; `project?` is the truncated SVD |
 | `PoincareBall n` | `‖x‖ < 1` | Euclidean add + ball projection (`sharp`/`flat` are `id` — not the Poincaré metric) |
 | `Hyperbolic n` | hyperboloid `⟨x,x⟩_L = -1`, `coords : Tensor { shape := #[n+1], dtype := .Float32, device := .CPU }` | Minkowski normalize; `sharp`/`flat` apply the Minkowski metric |
 
