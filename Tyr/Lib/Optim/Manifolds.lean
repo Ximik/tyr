@@ -34,7 +34,7 @@ constrained parameterization code can depend on a single import.
 - [`Positive`](##Tyr.Optim.Manifolds.Positive): elementwise-positive matrices.
 - [`PositiveDefinite`](##Tyr.Lib.Optim.Manifolds.PositiveDefinite): symmetric positive definite matrix geometry.
 - [`PSD`](##Tyr.Lib.Optim.Manifolds.PSD): fixed-rank PSD factor and elliptope manifolds.
-- [`FixedRank`](##Tyr.Lib.Optim.Manifolds.FixedRank): embedded fixed-rank matrix manifold geometry.
+- [`FixedRank`](##Tyr.Lib.Optim.Manifolds.FixedRank): matrices of bounded rank held as two factors.
 - [`PoincareBall`](##Tyr.Optim.Manifolds.PoincareBall): hyperbolic geometry in the ball model.
 - [`Hyperbolic`](##Tyr.Optim.Manifolds.Hyperbolic): hyperboloid-model hyperbolic geometry.
 
